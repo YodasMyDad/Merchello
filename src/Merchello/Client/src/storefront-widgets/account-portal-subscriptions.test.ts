@@ -280,6 +280,7 @@ describe("Customer Account Portal — Subscriptions tab hardening", () => {
                 amount: 25.5,
                 currencyCode: "USD",
                 quantity: 1,
+                renewalTotal: 25.5,
                 cancelAtPeriodEnd: false,
                 isPaused: false,
                 shippingAddress: {
@@ -369,7 +370,7 @@ describe("Customer Account Portal — Subscriptions tab hardening", () => {
     await el.updateComplete;
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/merchello/account/subscriptions/sub-sns/quantity",
-      expect.objectContaining({ method: "PUT", body: JSON.stringify({ quantity: 3 }) }),
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ quantity: 3, confirmedRenewalTotal: 25.5 }) }),
     );
 
     // 3. Edit Shipping Address

@@ -487,7 +487,8 @@ public class FedExShippingProvider(
                     ProviderName = Metadata.DisplayName,
                     Metadata = Metadata,
                     ServiceLevels = [],
-                    Errors = response.Errors.Select(FormatFedExError).ToList()
+                    Errors = response.Errors.Select(FormatFedExError).ToList(),
+                    Outage = response.Outage
                 };
             }
 
@@ -618,7 +619,8 @@ public class FedExShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"FedEx API error: {ex.Message}"]
+                Errors = [$"FedEx API error: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
         catch (Exception ex)
@@ -629,7 +631,8 @@ public class FedExShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"Error getting FedEx rates: {ex.Message}"]
+                Errors = [$"Error getting FedEx rates: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
     }
@@ -712,7 +715,8 @@ public class FedExShippingProvider(
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -783,7 +787,8 @@ public class FedExShippingProvider(
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

@@ -278,22 +278,35 @@ public class ExchangeRateCache(
             }
         }
 
-        return new ExchangeRateSnapshot(
-            snapshot.ProviderAlias,
-            snapshot.BaseCurrency.ToUpperInvariant(),
-            normalizedRates,
-            snapshot.TimestampUtc);
+        return snapshot with
+        {
+            BaseCurrency = snapshot.BaseCurrency.ToUpperInvariant(),
+            Rates = normalizedRates
+        };
     }
 
     private sealed class MultiCurrencySnapshotEnvelope
     {
         public Dictionary<string, ExchangeRateSnapshot> SnapshotsByBaseCurrency { get; set; } =
             new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// When the rates of each base currency were fetched. Not the same as the snapshot's own timestamp, which is the
+        /// provider's: the European Central Bank, for example, gives the rates of Friday until Monday afternoon.
+        /// </summary>
+        public Dictionary<string, DateTime> FetchedAtUtcByBaseCurrency { get; set; } =
+            new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private Dictionary<string, ExchangeRateSnapshot> ParseSnapshotsMap(string? json)
+    /// <summary>
+    /// Reads the stored snapshots by base currency. The fetch time is null when it is unknown: earlier versions kept one
+    /// time for all base currencies together, and that says nothing about each of them.
+    /// </summary>
+    private Dictionary<string, (ExchangeRateSnapshot Snapshot, DateTime? FetchedAtUtc)> ParseSnapshotsMap(
+        string? json,
+        DateTime? lastFetchedAtUtc)
     {
-        var map = new Dictionary<string, ExchangeRateSnapshot>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, (ExchangeRateSnapshot Snapshot, DateTime? FetchedAtUtc)>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrWhiteSpace(json))
         {
             return map;
@@ -315,7 +328,11 @@ public class ExchangeRateCache(
                             var normalized = NormalizeSnapshot(kvp.Value);
                             if (normalized.Rates.Count > 0)
                             {
-                                map[normalized.BaseCurrency] = normalized;
+                                map[normalized.BaseCurrency] = (
+                                    normalized,
+                                    envelope.FetchedAtUtcByBaseCurrency?.TryGetValue(kvp.Key, out var fetchedAtUtc) == true
+                                        ? fetchedAtUtc
+                                        : null);
                             }
                         }
                     }
@@ -330,7 +347,7 @@ public class ExchangeRateCache(
                 var normalized = NormalizeSnapshot(legacy);
                 if (normalized.Rates.Count > 0)
                 {
-                    map[normalized.BaseCurrency] = normalized;
+                    map[normalized.BaseCurrency] = (normalized, lastFetchedAtUtc);
                 }
             }
         }
@@ -364,20 +381,18 @@ public class ExchangeRateCache(
             return null;
         }
 
-        var map = ParseSnapshotsMap(setting.LastRatesJson);
+        var map = ParseSnapshotsMap(setting.LastRatesJson, setting.LastFetchedAt);
         if (map.Count == 0)
         {
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
-            map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact))
-        {
-            return (exact, setting.LastFetchedAt);
-        }
+        var loaded = !string.IsNullOrWhiteSpace(preferredBaseCurrency) &&
+                     map.TryGetValue(preferredBaseCurrency.Trim().ToUpperInvariant(), out var exact)
+            ? exact
+            : map.Values.OrderByDescending(s => s.Snapshot.TimestampUtc).First();
 
-        var latest = map.Values.OrderByDescending(s => s.TimestampUtc).FirstOrDefault();
-        return latest != null ? (latest, setting.LastFetchedAt) : null;
+        return (loaded.Snapshot with { FetchedAtUtc = loaded.FetchedAtUtc }, loaded.FetchedAtUtc);
     }
 
     private async Task PersistSnapshotToDatabaseAsync(ExchangeRateSnapshot snapshot, CancellationToken cancellationToken)
@@ -422,15 +437,23 @@ public class ExchangeRateCache(
 
                 // Merge by base currency so stores sharing a global exchange-rate provider with different
                 // store currencies (e.g. USD + EUR) do not overwrite each other's snapshot.
-                var existingMap = ParseSnapshotsMap(targetSetting.LastRatesJson);
-                existingMap[snapshot.BaseCurrency] = snapshot;
+                var fetchedAtUtc = DateTime.UtcNow;
+                var existingMap = ParseSnapshotsMap(targetSetting.LastRatesJson, targetSetting.LastFetchedAt);
+                var fetchedSnapshot = snapshot with { FetchedAtUtc = fetchedAtUtc };
+                existingMap[snapshot.BaseCurrency] = (fetchedSnapshot, fetchedAtUtc);
 
                 var serialized = existingMap.Count == 1
-                    ? JsonSerializer.Serialize(snapshot)
-                    : JsonSerializer.Serialize(new MultiCurrencySnapshotEnvelope { SnapshotsByBaseCurrency = existingMap });
+                    ? JsonSerializer.Serialize(fetchedSnapshot)
+                    : JsonSerializer.Serialize(new MultiCurrencySnapshotEnvelope
+                    {
+                        SnapshotsByBaseCurrency = existingMap.ToDictionary(x => x.Key, x => x.Value.Snapshot),
+                        FetchedAtUtcByBaseCurrency = existingMap
+                            .Where(x => x.Value.FetchedAtUtc.HasValue)
+                            .ToDictionary(x => x.Key, x => x.Value.FetchedAtUtc!.Value)
+                    });
 
                 targetSetting.LastRatesJson = serialized;
-                targetSetting.LastFetchedAt = DateTime.UtcNow;
+                targetSetting.LastFetchedAt = fetchedAtUtc;
                 targetSetting.UpdateDate = DateTime.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
                 return true;

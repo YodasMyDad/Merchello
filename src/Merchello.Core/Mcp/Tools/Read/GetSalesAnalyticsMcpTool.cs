@@ -21,6 +21,11 @@ public class GetSalesAnalyticsMcpTool(IReportingService reportingService) : IMcp
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         var days = McpToolJsonHelper.GetInt(arguments, "days", 30, 1, 365);
         var end = McpToolJsonHelper.GetOptionalDateTimeUtc(arguments, "endDateUtc") ?? DateTime.UtcNow;
         var start = McpToolJsonHelper.GetOptionalDateTimeUtc(arguments, "startDateUtc") ?? end.AddDays(-days);

@@ -15,6 +15,10 @@ vi.mock("@umbraco-cms/backoffice/modal", async () => {
   };
 });
 
+vi.mock("@umbraco-cms/backoffice/element-api", () => ({
+  UmbElementMixin: <T>(base: T): T => base,
+}));
+
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: {
     getMcpProposal: (...args: unknown[]) => getProposalMock(...args),
@@ -131,10 +135,82 @@ describe("mcp proposal review modal", () => {
     applyBtn!.click();
     await flushRender(modal);
 
-    expect(modal.shadowRoot?.querySelector('[data-testid="stale-proposal-banner"]')).not.toBeNull();
+    const banner = modal.shadowRoot?.querySelector('[data-testid="stale-proposal-banner"]');
+    expect(banner).not.toBeNull();
+    // The server says which shown values are no longer true
+    expect(banner?.textContent).toContain("Snapshot hash mismatch.");
     expect(
       modal.shadowRoot?.querySelector<HTMLElement>('[data-testid="apply-proposal-button"]')?.hasAttribute("disabled"),
     ).toBe(true);
+  });
+
+  it("tells what was saved and what was not when it stops halfway, also when it is opened again", async () => {
+    const error = "SKU 'A' already exists.\nThese changes were saved: product 'Mug'.\nThese changes were not saved: variant 'Red'.";
+    getProposalMock.mockResolvedValue({
+      data: createProposal({ status: "Failed", statusLabel: "Failed", errorCode: "execution_partly_saved", resultJson: JSON.stringify({ error }) }),
+    });
+
+    const modal = new MerchelloMcpProposalReviewModalElement();
+    modal.data = { proposalId: "prop-1" };
+    document.body.appendChild(modal);
+    await flushRender(modal);
+
+    expect(modal.shadowRoot?.querySelector(".error-banner span")?.textContent).toBe(error);
+    expect(modal.shadowRoot?.querySelector('[data-testid="apply-proposal-button"]')).toBeNull();
+  });
+
+  it("shows the whole list of changes that will be applied", async () => {
+    getProposalMock.mockResolvedValue({ data: createProposal() });
+
+    const modal = new MerchelloMcpProposalReviewModalElement();
+    modal.data = { proposalId: "prop-1" };
+    document.body.appendChild(modal);
+    await flushRender(modal);
+
+    const list = modal.shadowRoot?.querySelector("merchello-mcp-proposal-changes");
+    expect(list?.changes).toEqual(createProposal().preview?.changes);
+  });
+
+  it("does not let a proposal of an earlier version be applied, only cancelled", async () => {
+    getProposalMock.mockResolvedValue({ data: createProposal({ requiresRestaging: true }) });
+
+    const modal = new MerchelloMcpProposalReviewModalElement();
+    modal.data = { proposalId: "prop-1" };
+    document.body.appendChild(modal);
+    await flushRender(modal);
+
+    expect(modal.shadowRoot?.querySelector('[data-testid="outdated-proposal-banner"]')).not.toBeNull();
+    expect(modal.shadowRoot?.querySelector("#proposal-typed-confirm")).toBeNull();
+    const applyBtn = modal.shadowRoot?.querySelector<HTMLElement>('[data-testid="apply-proposal-button"]');
+    expect(applyBtn?.hasAttribute("disabled")).toBe(true);
+    applyBtn?.click();
+    await flushRender(modal);
+    expect(executeProposalMock).not.toHaveBeenCalled();
+    expect(
+      modal.shadowRoot?.querySelector<HTMLElement>('uui-button[label="Cancel Proposal"]')?.hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("escapes markup and shows invisible characters in the title, summary, warnings and skipped items", async () => {
+    const text = "<img src=x>\u200Btext";
+    getProposalMock.mockResolvedValue({
+      data: createProposal({
+        title: text,
+        summary: text,
+        preview: { affectedCount: 1, changes: [], warnings: [text], skipped: [text] },
+      }),
+    });
+
+    const modal = new MerchelloMcpProposalReviewModalElement();
+    modal.data = { proposalId: "prop-1" };
+    document.body.appendChild(modal);
+    await flushRender(modal);
+
+    const longTexts = Array.from(modal.shadowRoot!.querySelectorAll("merchello-mcp-long-text"));
+    await Promise.all(longTexts.map((e) => e.updateComplete));
+    const roots = [modal.shadowRoot!, ...longTexts.map((e) => e.shadowRoot!)];
+    expect(roots.flatMap((root) => Array.from(root.querySelectorAll("img")))).toHaveLength(0);
+    expect(roots.flatMap((root) => Array.from(root.querySelectorAll(".invisible-character")))).toHaveLength(4);
   });
 
   it("renders expired banner and hides Apply when proposal is expired", async () => {

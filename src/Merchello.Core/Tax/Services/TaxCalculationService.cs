@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -15,7 +16,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     /// <inheritdoc />
     public OrderTaxResult CalculateOrderTax(OrderTaxInput input, string currencyCode)
     {
-        if (input.PricesIncludeTax || input.ShippingPricesIncludeTax)
+        if (input.PricesIncludeTax || input.ShippingPricesIncludeTax || input.TaxableItems.Any(i => i.PricesIncludeTax == true))
         {
             return CalculateGrossOrderTax(input, currencyCode);
         }
@@ -40,7 +41,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
 
         // Pro-rate unlinked before-tax order discounts across post-linked-discount remaining amounts
         // for ALL eligible items (taxable and non-taxable) so order discounts do not shift 100% onto taxable lines.
-        var totalRemainingAll = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
+        var orderDiscount = OrderDiscountShares.Create(input, i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
 
         foreach (var item in input.TaxableItems)
         {
@@ -49,12 +50,9 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var taxableAmount = remainingAfterLinked;
 
             // Pro-rate unlinked before-tax discounts across all remaining items
-            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingAll > 0 && remainingAfterLinked > 0)
+            if (remainingAfterLinked > 0)
             {
-                var proportion = remainingAfterLinked / totalRemainingAll;
-                var proRatedDiscount = currencyService.Round(
-                    input.UnlinkedBeforeTaxDiscountTotal * proportion, currencyCode);
-                taxableAmount += proRatedDiscount; // proRatedDiscount is negative
+                taxableAmount -= currencyService.Round(orderDiscount.For(item, remainingAfterLinked), currencyCode);
             }
 
             // Subtract after-tax discount contribution (pre-tax equivalent)
@@ -168,41 +166,37 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
         decimal dynamicVatTotalRawBaseNet = 0m;
         decimal dynamicVatTotalEffectiveGross = 0m;
         decimal dynamicVatTotalRawDestTax = 0m;
+        decimal addedLineItemTax = 0m;
         var roundingMode = input.RoundingMode;
 
-        var totalRemainingAll = input.TaxableItems.Sum(i => Math.Max(0m, i.ItemTotal + i.LinkedDiscount));
+        // An order with both kinds of price counts as tax inclusive, and so do its order discounts.
+        var isMixed = input.TaxableItems.Any(i => IncludesTax(i, input) != input.PricesIncludeTax);
+
+        var orderDiscount = OrderDiscountShares.Create(input, i => WithTax(i, Math.Max(0m, i.ItemTotal + i.LinkedDiscount)));
 
         foreach (var item in input.TaxableItems)
         {
             var remainingAfterLinked = Math.Max(0m, item.ItemTotal + item.LinkedDiscount);
             var effectiveAmount = remainingAfterLinked;
 
-            if (input.UnlinkedBeforeTaxDiscountTotal < 0 && totalRemainingAll > 0 && remainingAfterLinked > 0)
+            if (remainingAfterLinked > 0)
             {
-                var proportion = remainingAfterLinked / totalRemainingAll;
-                var proRatedDiscount = currencyService.Round(
-                    input.UnlinkedBeforeTaxDiscountTotal * proportion, currencyCode);
-                effectiveAmount += proRatedDiscount;
+                effectiveAmount -= currencyService.Round(
+                    WithoutAddedTax(item, orderDiscount.For(item, WithTax(item, remainingAfterLinked))), currencyCode);
             }
 
             effectiveAmount = Math.Max(0m, effectiveAmount - item.AfterTaxDiscountContribution);
 
-            if (!input.PricesIncludeTax)
+            if (!IncludesTax(item, input))
             {
-                // Products are NET, only shipping is tax-inclusive
+                // This item is NET: shipping or other items are tax-inclusive
                 if (!input.IsTaxExempt && item.IsTaxable && effectiveAmount > 0m && item.TaxRate > 0m)
                 {
-                    var unroundedLineTax = effectiveAmount * (item.TaxRate / 100m);
-                    rawLineItemTax += unroundedLineTax;
-                    lineItemTax += roundingMode switch
-                    {
-                        OrderRoundingMode.Unit when item.Quantity > 1 =>
-                            currencyService.Round(
-                                currencyService.Round((effectiveAmount / item.Quantity) * (item.TaxRate / 100m), currencyCode) * item.Quantity,
-                                currencyCode),
-                        OrderRoundingMode.Total => unroundedLineTax,
-                        _ => currencyService.Round(unroundedLineTax, currencyCode)
-                    };
+                    rawLineItemTax += effectiveAmount * (item.TaxRate / 100m);
+                    var lineTax = MixedTaxBasisLines.CalculateAddedTax(
+                        effectiveAmount, item.Quantity, item.TaxRate, roundingMode, currencyService, currencyCode);
+                    lineItemTax += lineTax;
+                    addedLineItemTax += lineTax;
                 }
 
                 continue;
@@ -234,9 +228,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var embeddedHomeRate = item.HomeTaxRate ?? (input.HomeTaxRate is > 0m ? input.HomeTaxRate : null);
 
             if (input.EnableCrossBorderDynamicVat &&
-                embeddedHomeRate.HasValue &&
-                embeddedHomeRate.Value > 0m &&
-                embeddedHomeRate.Value != destinationRate)
+                CrossBorderTax.Applies(embeddedHomeRate, destinationRate))
             {
                 // Cross-border dynamic VAT: strip home VAT to base NET, then apply destination VAT
                 var baseNetUnrounded = effectiveAmount / (1m + (embeddedHomeRate.Value / 100m));
@@ -264,11 +256,8 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 }
                 else
                 {
-                    var baseNet = currencyService.Round(baseNetUnrounded, currencyCode);
-                    var destTax = destinationRate > 0m
-                        ? currencyService.Round(destTaxUnrounded, currencyCode)
-                        : 0m;
-                    var adjustedGross = currencyService.Round(baseNet + destTax, currencyCode);
+                    var (_, destTax, adjustedGross) = CrossBorderTax.Convert(
+                        effectiveAmount, embeddedHomeRate.Value, destinationRate, currencyService, currencyCode);
                     grossSubtotalAdjustment += adjustedGross - effectiveAmount;
                     lineItemTax += destTax;
                 }
@@ -323,7 +312,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             }
             else
             {
-                shippingHomeRate = CalculateProportionalHomeShippingRate(input);
+                shippingHomeRate = CalculateProportionalHomeShippingRate(input) ?? 0m;
             }
 
             if (shippingHomeRate > 0m)
@@ -351,7 +340,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                     var totalWeight = allItemsForShipping.Sum(i =>
                     {
                         var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                        return input.PricesIncludeTax && netDivisorRate > 0m
+                        return IncludesTax(i, input) && netDivisorRate > 0m
                             ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                             : Math.Max(0m, i.ItemTotal);
                     });
@@ -361,7 +350,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                         {
                             var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
                             var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                            var weight = input.PricesIncludeTax && netDivisorRate > 0m
+                            var weight = IncludesTax(i, input) && netDivisorRate > 0m
                                 ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                                 : Math.Max(0m, i.ItemTotal);
                             return weight * rate;
@@ -370,9 +359,10 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 }
             }
 
-            if (shippingHomeRate > 0m && shippingHomeRate != destShippingRate)
+            // A home rate of 0 means that the delivery price holds no tax. Only an unknown one is taken for the destination's.
+            if (CrossBorderTax.Applies(shippingHomeRate, destShippingRate))
             {
-                var baseNetShipping = currencyService.Round(input.ShippingAmount / (1m + (shippingHomeRate / 100m)), currencyCode);
+                var baseNetShipping = currencyService.Round(input.ShippingAmount / (1m + (shippingHomeRate.Value / 100m)), currencyCode);
                 rawShippingTax = destShippingRate > 0m ? baseNetShipping * (destShippingRate / 100m) : 0m;
                 shippingTax = roundingMode == OrderRoundingMode.Total
                     ? rawShippingTax
@@ -403,7 +393,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 var totalWeight = allItemsForShipping.Sum(i =>
                 {
                     var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                    return input.PricesIncludeTax && netDivisorRate > 0m
+                    return IncludesTax(i, input) && netDivisorRate > 0m
                         ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                         : Math.Max(0m, i.ItemTotal);
                 });
@@ -413,7 +403,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                     {
                         var rate = i.IsTaxable ? Math.Max(0m, i.TaxRate) : 0m;
                         var netDivisorRate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-                        var weight = input.PricesIncludeTax && netDivisorRate > 0m
+                        var weight = IncludesTax(i, input) && netDivisorRate > 0m
                             ? Math.Max(0m, i.ItemTotal) / (1m + (netDivisorRate / 100m))
                             : Math.Max(0m, i.ItemTotal);
                         return weight * rate;
@@ -459,7 +449,8 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
                 PaymentFeeTax = paymentFeeTax,
                 GrossSubtotalAdjustment = currencyService.Round(grossSubtotalAdjustment, currencyCode),
                 GrossShippingAdjustment = currencyService.Round(grossShippingAdjustment, currencyCode),
-                PricesIncludedTax = input.PricesIncludeTax
+                PricesIncludedTax = input.PricesIncludeTax || isMixed,
+                AddedLineItemTax = isMixed ? currencyService.Round(addedLineItemTax, currencyCode) : 0m
             };
         }
 
@@ -471,9 +462,23 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             PaymentFeeTax = paymentFeeTax,
             GrossSubtotalAdjustment = currencyService.Round(grossSubtotalAdjustment, currencyCode),
             GrossShippingAdjustment = currencyService.Round(grossShippingAdjustment, currencyCode),
-            PricesIncludedTax = input.PricesIncludeTax
+            PricesIncludedTax = input.PricesIncludeTax || isMixed,
+            AddedLineItemTax = isMixed ? currencyService.Round(addedLineItemTax, currencyCode) : 0m
         };
+
+        decimal WithTax(TaxableItemWithDiscounts item, decimal amount) =>
+            isMixed && item.IsTaxable && !IncludesTax(item, input)
+                ? amount * (1m + (Math.Max(0m, item.TaxRate) / 100m))
+                : amount;
+
+        decimal WithoutAddedTax(TaxableItemWithDiscounts item, decimal amount) =>
+            isMixed && item.IsTaxable && !IncludesTax(item, input)
+                ? amount / (1m + (Math.Max(0m, item.TaxRate) / 100m))
+                : amount;
     }
+
+    private static bool IncludesTax(TaxableItemWithDiscounts item, OrderTaxInput input) =>
+        item.PricesIncludeTax ?? input.PricesIncludeTax;
 
     private decimal CalculateUnitGrossBackOutTax(decimal grossLineTotal, int quantity, decimal taxRate, string currencyCode)
     {
@@ -543,7 +548,7 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
             var taxAmount = 0m;
             if (item.IsTaxable && item.TaxRate > 0)
             {
-                if (request.PricesIncludeTax)
+                if (item.PricesIncludeTax ?? request.PricesIncludeTax)
                 {
                     var rawTax = taxableAmount - (taxableAmount / (1m + (item.TaxRate / 100m)));
                     taxAmount = request.RoundingMode switch
@@ -735,27 +740,28 @@ public class TaxCalculationService(ICurrencyService currencyService) : ITaxCalcu
     /// <summary>
     /// Computes the net-weighted proportional home tax rate across ALL sellable items
     /// (including zero-rated and non-taxable items at 0%), matching destination proportional shipping math.
+    /// Null when there is nothing to weigh, such as an order of free items.
     /// </summary>
-    private static decimal CalculateProportionalHomeShippingRate(OrderTaxInput input)
+    private static decimal? CalculateProportionalHomeShippingRate(OrderTaxInput input)
     {
         var allItems = input.TaxableItems;
         var totalWeight = allItems.Sum(i =>
         {
             var rate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-            return input.PricesIncludeTax && rate > 0m
+            return IncludesTax(i, input) && rate > 0m
                 ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
                 : Math.Max(0m, i.ItemTotal);
         });
 
         if (totalWeight <= 0m)
         {
-            return 0m;
+            return null;
         }
 
         var weightedSum = allItems.Sum(i =>
         {
             var rate = i.IsTaxable ? Math.Max(0m, i.HomeTaxRate ?? i.TaxRate) : 0m;
-            var netWeight = input.PricesIncludeTax && rate > 0m
+            var netWeight = IncludesTax(i, input) && rate > 0m
                 ? Math.Max(0m, i.ItemTotal) / (1m + (rate / 100m))
                 : Math.Max(0m, i.ItemTotal);
             return netWeight * rate;

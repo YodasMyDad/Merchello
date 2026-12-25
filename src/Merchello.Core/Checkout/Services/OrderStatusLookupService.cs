@@ -1,11 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
@@ -87,7 +89,7 @@ public class OrderStatusLookupService(
             return null;
         }
 
-        var (invoice, isCustomerAnonymized, warehousesById, productImagesById) = loaded.Value;
+        var (invoice, isCustomerAnonymized, warehousesById, productImagesById, shippingOptionNames) = loaded.Value;
         if (isCustomerAnonymized)
         {
             return null;
@@ -114,7 +116,7 @@ public class OrderStatusLookupService(
             ? relativePath
             : StoreUrlHelper.BuildStorefrontUrl(effectiveWebsiteUrl, relativePath);
 
-        return MapToOrderStatusView(invoice, warehousesById, productImagesById, statusUrl);
+        return MapToOrderStatusView(invoice, warehousesById, productImagesById, shippingOptionNames, statusUrl);
     }
 
     public async Task<(OrderStatusViewDto? Order, string? Token, string? OrderStatusUrl)> LookupOrderAsync(
@@ -147,7 +149,7 @@ public class OrderStatusLookupService(
             return (null, null, null);
         }
 
-        var (invoice, warehousesById, productImagesById) = loaded.Value;
+        var (invoice, warehousesById, productImagesById, shippingOptionNames) = loaded.Value;
 
         // Phase 2: Mint persistent signed URL for bookmarking & PRG redirect
         var token = await GenerateOrderStatusTokenAsync(invoice, cancellationToken);
@@ -157,11 +159,11 @@ public class OrderStatusLookupService(
             ? relativePath
             : StoreUrlHelper.BuildStorefrontUrl(effectiveWebsiteUrl, relativePath);
 
-        var dto = MapToOrderStatusView(invoice, warehousesById, productImagesById, statusUrl);
+        var dto = MapToOrderStatusView(invoice, warehousesById, productImagesById, shippingOptionNames, statusUrl);
         return (dto, token, statusUrl);
     }
 
-    private async Task<(Invoice Invoice, bool IsCustomerAnonymized, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById)?> LoadInvoiceSnapshotByIdAsync(
+    private async Task<(Invoice Invoice, bool IsCustomerAnonymized, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById, Dictionary<Guid, string> ShippingOptionNames)?> LoadInvoiceSnapshotByIdAsync(
         Guid invoiceId,
         CancellationToken cancellationToken)
     {
@@ -181,7 +183,7 @@ public class OrderStatusLookupService(
 
             if (invoice == null)
             {
-                return ((Invoice, bool, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>)?)null;
+                return ((Invoice, bool, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>, Dictionary<Guid, string>)?)null;
             }
 
             var isAnonymized = await db.Customers
@@ -192,13 +194,13 @@ public class OrderStatusLookupService(
 
             var warehousesById = await LoadOrderWarehousesAsync(db, invoice, cancellationToken);
             var productImagesById = await LoadProductImagesAsync(db, invoice, cancellationToken);
-            return (invoice, isAnonymized, warehousesById, productImagesById);
+            return (invoice, isAnonymized, warehousesById, productImagesById, await LoadShippingOptionNamesAsync(db, invoice, cancellationToken));
         });
         scope.Complete();
         return snapshot;
     }
 
-    private async Task<(Invoice Invoice, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById)?> LoadInvoiceSnapshotByNumberAndEmailAsync(
+    private async Task<(Invoice Invoice, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById, Dictionary<Guid, string> ShippingOptionNames)?> LoadInvoiceSnapshotByNumberAndEmailAsync(
         string normalizedOrderNumber,
         string normalizedEmail,
         CancellationToken cancellationToken)
@@ -229,7 +231,7 @@ public class OrderStatusLookupService(
 
             if (candidates.Count == 0)
             {
-                return ((Invoice, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>)?)null;
+                return ((Invoice, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>, Dictionary<Guid, string>)?)null;
             }
 
             Guid? matchedInvoiceId = null;
@@ -276,7 +278,7 @@ public class OrderStatusLookupService(
 
             var warehousesById = await LoadOrderWarehousesAsync(db, matchedInvoice, cancellationToken);
             var productImagesById = await LoadProductImagesAsync(db, matchedInvoice, cancellationToken);
-            return (matchedInvoice, warehousesById, productImagesById);
+            return (matchedInvoice, warehousesById, productImagesById, await LoadShippingOptionNamesAsync(db, matchedInvoice, cancellationToken));
         });
         scope.Complete();
         return snapshot;
@@ -374,6 +376,27 @@ public class OrderStatusLookupService(
             .AsNoTracking()
             .Where(w => warehouseIds.Contains(w.Id))
             .ToDictionaryAsync(w => w.Id, cancellationToken);
+    }
+
+    /// <summary>
+    /// The names of the flat-rate methods. Only a carrier's service has its name on the order itself.
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> LoadShippingOptionNamesAsync(
+        MerchelloDbContext db,
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        var optionIds = (invoice.Orders ?? [])
+            .Select(o => o.ShippingOptionId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        return optionIds.Count == 0
+            ? []
+            : await db.ShippingOptions
+                .AsNoTracking()
+                .Where(o => optionIds.Contains(o.Id) && o.Name != null)
+                .ToDictionaryAsync(o => o.Id, o => o.Name!, cancellationToken);
     }
 
     private async Task<byte[]?> ResolveSigningKeyBytesAsync(
@@ -556,17 +579,10 @@ public class OrderStatusLookupService(
 
         if (storeSettingsService != null)
         {
-            try
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
             {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-                if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store.WebsiteUrl))
-                {
-                    return runtime.Merchello.Store.WebsiteUrl.Trim();
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "Could not resolve store WebsiteUrl from runtime store settings.");
+                return runtime.Merchello.Store.WebsiteUrl.Trim();
             }
         }
 
@@ -577,6 +593,7 @@ public class OrderStatusLookupService(
         Invoice invoice,
         Dictionary<Guid, Warehouse> warehousesById,
         Dictionary<Guid, string> productImagesById,
+        Dictionary<Guid, string> shippingOptionNames,
         string orderStatusUrl)
     {
         var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
@@ -604,12 +621,14 @@ public class OrderStatusLookupService(
         var (fulfillmentLabel, fulfillmentCss) = ResolveFulfillmentStatus(orders, invoice.IsCancelled);
         var (paymentLabel, paymentCss) = ResolvePaymentStatusBadge(paymentDetails.Status, invoice.IsCancelled);
 
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .Select(li =>
             {
-                var lineTotal = li.Amount * li.Quantity;
+                var unitPrice = prices.UnitPrice(li);
+                var lineTotal = prices.LineTotal(li);
                 string? imageUrl = null;
                 if (li.ProductId.HasValue)
                 {
@@ -624,13 +643,13 @@ public class OrderStatusLookupService(
                     Name = li.Name ?? string.Empty,
                     ProductRootName = li.GetProductRootName(),
                     Quantity = li.Quantity,
-                    UnitPrice = li.Amount,
+                    UnitPrice = unitPrice,
                     LineTotal = lineTotal,
-                    FormattedUnitPrice = FormatAmount(li.Amount),
+                    FormattedUnitPrice = FormatAmount(unitPrice),
                     FormattedLineTotal = FormatAmount(lineTotal),
-                    DisplayUnitPrice = li.Amount,
+                    DisplayUnitPrice = unitPrice,
                     DisplayLineTotal = lineTotal,
-                    FormattedDisplayUnitPrice = FormatAmount(li.Amount),
+                    FormattedDisplayUnitPrice = FormatAmount(unitPrice),
                     FormattedDisplayLineTotal = FormatAmount(lineTotal),
                     ImageUrl = imageUrl,
                     LineItemType = li.LineItemType
@@ -641,6 +660,7 @@ public class OrderStatusLookupService(
         var hasDigitalProducts = orders.Any(o =>
             string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase)) ||
             orders.SelectMany(o => o.LineItems ?? []).Any(li =>
+                li.IncludesDownload() ||
                 li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var phys) &&
                 string.Equals(phys.UnwrapJsonElement()?.ToString(), "false", StringComparison.OrdinalIgnoreCase));
 
@@ -656,7 +676,9 @@ public class OrderStatusLookupService(
                         ? o.ShippingServiceName
                         : orderIsPickup
                             ? (wh?.Name != null ? $"Local Pickup — {wh.Name}" : "Local Pickup")
-                            : "Standard Shipping",
+                            : shippingOptionNames.TryGetValue(o.ShippingOptionId, out var optionName)
+                                ? optionName
+                                : "Shipping",
                     DeliveryEstimate = orderIsPickup ? wh?.ExpectedReadyTimeLabel : null,
                     Cost = o.ShippingCost,
                     FormattedCost = o.ShippingCost <= 0m ? "Free" : FormatAmount(o.ShippingCost),
@@ -711,11 +733,9 @@ public class OrderStatusLookupService(
             })
             .ToList();
 
-        var shippingTotal = orders.Sum(o => o.ShippingCost);
-        var primaryPayment = (invoice.Payments ?? [])
-            .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess)
-            .OrderByDescending(p => p.DateCreated)
-            .FirstOrDefault();
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var shippingTotal = charges.Shipping;
+        var shownPayments = ShownPayments.For(invoice, paymentDetails, FormatAmount);
 
         return new OrderStatusViewDto
         {
@@ -733,22 +753,28 @@ public class OrderStatusLookupService(
             IsLocalPickup = isAllLocalPickup,
             HasLocalPickup = hasLocalPickup,
             HasDigitalProducts = hasDigitalProducts,
-            PaymentMethod = primaryPayment?.PaymentMethod,
+            PaymentMethod = shownPayments.PaymentMethod,
+            Payments = shownPayments.Payments,
+            AmountDue = shownPayments.AmountDue,
+            FormattedAmountDue = FormatAmount(shownPayments.AmountDue),
+            PurchaseOrder = invoice.PurchaseOrder,
             BillingAddress = MapMaskedCustomerAddress(invoice.BillingAddress),
             ShippingAddress = MapMaskedCustomerAddress(invoice.ShippingAddress),
             LineItems = lineItems,
             DeliveryMethods = deliveryMethods,
             Shipments = shipments,
-            SubTotal = invoice.SubTotal,
-            FormattedSubTotal = FormatAmount(invoice.SubTotal),
-            Discount = invoice.Discount,
-            FormattedDiscount = FormatAmount(invoice.Discount),
+            SubTotal = prices.SubTotal,
+            FormattedSubTotal = FormatAmount(prices.SubTotal),
+            Discount = prices.Discount,
+            FormattedDiscount = FormatAmount(prices.Discount),
             Shipping = shippingTotal,
             FormattedShipping = shippingTotal <= 0m ? "Free" : FormatAmount(shippingTotal),
             Tax = invoice.Tax,
             FormattedTax = FormatAmount(invoice.Tax),
-            PaymentFee = invoice.PaymentFee ?? 0m,
-            FormattedPaymentFee = FormatAmount(invoice.PaymentFee ?? 0m),
+            PaymentFee = charges.PaymentFee,
+            FormattedPaymentFee = FormatAmount(charges.PaymentFee),
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
+            FormattedAdjustmentsAfterTax = FormatAmount(charges.AdjustmentsAfterTax),
             Total = invoice.Total,
             FormattedTotal = FormatAmount(invoice.Total),
             CurrencyCode = currencyCode,

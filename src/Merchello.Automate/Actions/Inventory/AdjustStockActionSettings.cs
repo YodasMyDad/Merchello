@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -37,10 +38,12 @@ public sealed class AdjustStockActionSettings
     [Required]
     [Field(
         Label = "Quantity / Delta",
-        Description = "Relative adjustment (for example 10 or -5) in AdjustDelta mode, or non-negative quantity in SetAbsolute mode.",
+        Description = "Relative adjustment (for example 10 or -5) in AdjustDelta mode, or non-negative quantity in SetAbsolute mode. A whole number or a ${...} binding.",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 4)]
-    public int Quantity { get; set; }
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string Quantity { get; set; } = "0";
 
     [Field(
         Label = "Reason",

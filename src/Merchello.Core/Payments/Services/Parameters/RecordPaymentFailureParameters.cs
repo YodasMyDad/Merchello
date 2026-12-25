@@ -22,6 +22,17 @@ public class RecordPaymentFailureParameters
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional reference the gateway's webhooks use for this payment, when that is not <see cref="TransactionId"/>.
+    /// A failure then never affects a payment with another reference.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
+    /// Optional idempotency key the payment was made with, when the gateway sends it back. It names the payment exactly.
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>
     /// Invoice ID if included in the webhook metadata.
     /// </summary>
     public Guid? InvoiceId { get; init; }
@@ -50,4 +61,10 @@ public class RecordPaymentFailureParameters
     /// Unique webhook event ID.
     /// </summary>
     public string? WebhookEventId { get; init; }
+
+    /// <summary>
+    /// Optional time at which the payment failed. The shopper can try a payment in the browser again, and older news must not
+    /// end the new try.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; init; }
 }

@@ -1,7 +1,7 @@
 @model MerchelloStarRatingViewModel
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/star-rating.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/star-rating.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-star-rating class="@Model.CssClass"
                        product-root-id="@Model.ProductRootId"

@@ -1,18 +1,16 @@
 using System.Globalization;
-using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.DataSync.Services.Processors;
-using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
-using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -26,8 +24,11 @@ public class DataSyncValidator(
     IMerchelloStoreSettingsService storeSettingsService,
     IOptions<DataSyncSettings> options,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncValidator
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IEnumerable<IDataSyncEntityProcessor>? processors = null) : IDataSyncValidator
 {
+    private readonly Dictionary<DataSyncEntityType, IDataSyncImportPlanner> _planners =
+        (processors ?? []).OfType<IDataSyncImportPlanner>().ToDictionary(p => p.EntityType);
     private readonly DataSyncSettings _settings = options.Value;
 
     public async Task<DataSyncValidationResultDto> ValidateAsync(
@@ -67,7 +68,7 @@ public class DataSyncValidator(
         switch (entityType)
         {
             case DataSyncEntityType.Products:
-                distinctEntities = ValidateProducts(document, mappedRows, importOptions, issues);
+                distinctEntities = await ValidateProductsAsync(document, mappedRows, importOptions, issues, cancellationToken);
                 break;
             case DataSyncEntityType.Inventory:
                 distinctEntities = await ValidateInventoryAsync(mappedRows, issues, cancellationToken);
@@ -85,6 +86,8 @@ public class DataSyncValidator(
                 distinctEntities = ValidateReviews(mappedRows, issues);
                 break;
         }
+
+        AddCellValueIssues(entityType, document, schema, mappedRows, issues);
 
         var errorRows = issues
             .Where(i => i.Severity == DataSyncIssueSeverity.Error && i.RowNumber.HasValue)
@@ -144,16 +147,41 @@ public class DataSyncValidator(
         var targetToSource = DataSyncMappedRow.BuildTargetMap(mappings);
         var mappedRows = document.Rows.Select(r => new DataSyncMappedRow(r, targetToSource)).ToList();
 
-        return entityType switch
+        var plan = _planners.TryGetValue(entityType, out var planner)
+            ? await planner.PlanImportAsync(new PlanDataSyncImportParameters
+            {
+                Document = document,
+                TargetToSourceMap = targetToSource,
+                Options = importOptions
+            }, cancellationToken)
+            : null;
+
+        var preview = entityType switch
         {
-            DataSyncEntityType.Products => await BuildProductsPreviewAsync(mappedRows, document.FileHealth, importOptions, cancellationToken),
+            DataSyncEntityType.Products => await BuildProductsPreviewAsync(mappedRows, document.FileHealth, importOptions, plan, cancellationToken),
             DataSyncEntityType.Inventory => await BuildInventoryPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Customers => await BuildCustomersPreviewAsync(mappedRows, importOptions, cancellationToken),
             DataSyncEntityType.Orders => await BuildOrdersPreviewAsync(mappedRows, importOptions, cancellationToken),
-            DataSyncEntityType.Shipping => await BuildShippingPreviewAsync(mappedRows, importOptions, cancellationToken),
-            DataSyncEntityType.Reviews => await BuildReviewsPreviewAsync(mappedRows, importOptions, cancellationToken),
+            DataSyncEntityType.Shipping => BuildShippingPreview(mappedRows),
+            DataSyncEntityType.Reviews => await BuildReviewsPreviewAsync(mappedRows, importOptions, plan, cancellationToken),
             _ => new DataSyncDryRunPreviewDto { EntityType = entityType }
         };
+
+        if (plan != null)
+        {
+            preview.WillCreateCount = plan.WillCreateCount ?? preview.WillCreateCount;
+            preview.WillUpdateCount = plan.WillUpdateCount ?? preview.WillUpdateCount;
+            preview.WillSkipCount = plan.WillSkipCount ?? preview.WillSkipCount;
+            var losses = plan.Losses;
+            preview.ValuesToClear = [.. losses.Values];
+            preview.RecordsToRemove = [.. losses.Removals];
+            preview.LossKeys = [.. plan.LossKeys];
+            preview.Warnings.AddRange(plan.Warnings);
+        }
+
+        preview.ClearFingerprint = DataSyncImportPlan.GetFingerprint(preview.LossKeys);
+
+        return preview;
     }
 
     private static void AddFileHealthIssues(DataSyncFileHealthDto health, List<DataSyncIssueDto> issues)
@@ -197,17 +225,178 @@ public class DataSyncValidator(
         }
     }
 
-    private int ValidateProducts(
+    /// <summary>
+    /// Reports every mapped cell whose value cannot be read as the type of its field, and every number that can be
+    /// read two ways together with the reading the import uses.
+    /// </summary>
+    private static void AddCellValueIssues(
+        DataSyncEntityType entityType,
+        DataSyncTableDocument document,
+        IReadOnlyList<DataSyncTargetFieldDto> schema,
+        List<DataSyncMappedRow> rows,
+        List<DataSyncIssueDto> issues)
+    {
+        var reported = issues
+            .Where(i => i.Severity == DataSyncIssueSeverity.Error && i.RowNumber.HasValue && i.Field != null)
+            .Select(i => (i.RowNumber!.Value, i.Field!))
+            .ToHashSet();
+
+        foreach (var field in schema.Where(f => rows.Any(r => r.HasColumn(f.Key))))
+        {
+            switch (field.DataType)
+            {
+                case "decimal" or "int":
+                    AddNumberIssues(field.Key, field.Label, field.DataType == "int", row => row.Get(field.Key));
+                    break;
+                // Review platforms also write words such as "verified-buyer" here, which the import understands
+                case "bool" when field.Key != "IsVerifiedBuyer":
+                    AddUnreadableIssues(field, row => row.GetBool(field.Key).HasValue, "TRUE or FALSE");
+                    break;
+                case "datetime":
+                    AddUnreadableIssues(field, row => row.GetDateTimeUtc(field.Key).HasValue, "a date such as 2026-01-31T09:00:00Z");
+                    break;
+            }
+        }
+
+        AddTextIssues("VariantBarcode", (_, raw) => DataSyncTextCellCheck.FindBarcodeProblem(raw), row => ProductImportReader.Barcode(row));
+        AddTextIssues("HsCode", (_, raw) => DataSyncTextCellCheck.FindHsCodeProblem(raw));
+        AddTextIssues("AddressPostalCode", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("AddressCountryCode")));
+        AddTextIssues("BillingZip", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("BillingCountry")));
+        AddTextIssues("ShippingZip", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("ShippingCountry")));
+
+        if (entityType == DataSyncEntityType.Products)
+        {
+            foreach (var (_, priceHeader, compareAtHeader) in ProductDataSyncProcessor.DetectMarketPriceColumns(document.Headers))
+            {
+                AddNumberIssues(priceHeader, priceHeader, false, row => row.GetFromColumn(priceHeader));
+                if (!string.IsNullOrWhiteSpace(compareAtHeader))
+                {
+                    AddNumberIssues(compareAtHeader, compareAtHeader, false, row => row.GetFromColumn(compareAtHeader));
+                }
+            }
+        }
+
+        return;
+
+        void AddNumberIssues(string key, string label, bool wholeNumber, Func<DataSyncMappedRow, string?> read)
+        {
+            var ambiguous = new List<(int RowNumber, string Raw, decimal Value)>();
+            var hasPlainDotDecimal = false;
+
+            foreach (var row in rows)
+            {
+                var raw = read(row);
+                if (raw == null || DataSyncHelpers.IsNotStockedMarker(entityType, raw))
+                {
+                    continue;
+                }
+
+                var parsed = DataSyncNumberParser.Parse(raw);
+                if (!parsed.IsValid || (wholeNumber && parsed.Value != Math.Truncate(parsed.Value!.Value)))
+                {
+                    if (reported.Add((row.RowNumber, key)))
+                    {
+                        AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation,
+                            parsed.IsValid ? "invalid_whole_number" : "invalid_decimal",
+                            parsed.IsValid
+                                ? $"{label}: '{raw}' is read as {Format(parsed.Value!.Value)}, which is not a whole number."
+                                : $"{label}: '{raw}' is not a number.",
+                            rowNumber: row.RowNumber, field: key, rawValue: raw,
+                            autoFixCode: parsed.IsValid ? null : DataSyncAutoFixCodes.StripCurrencySymbols);
+                    }
+
+                    continue;
+                }
+
+                if (wholeNumber && DataSyncMappedRow.ToInt(raw) == null)
+                {
+                    if (reported.Add((row.RowNumber, key)))
+                    {
+                        AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "number_out_of_range",
+                            $"{label}: {raw} is out of range. Use a number up to {int.MaxValue}.",
+                            rowNumber: row.RowNumber, field: key, rawValue: raw);
+                    }
+
+                    continue;
+                }
+
+                if (parsed.IsAmbiguous)
+                {
+                    ambiguous.Add((row.RowNumber, raw, parsed.Value!.Value));
+                }
+                else if (raw.Contains('.') && !raw.Contains(','))
+                {
+                    hasPlainDotDecimal = true;
+                }
+            }
+
+            foreach (var group in ambiguous.GroupBy(a => a.Raw.Contains(',')))
+            {
+                var first = group.First();
+                // "1.250" next to "12.50" is clearly a decimal point. On its own it may have been meant as 1250.
+                var severity = !group.Key && hasPlainDotDecimal ? DataSyncIssueSeverity.Info : DataSyncIssueSeverity.Warning;
+                AddIssue(issues, severity, DataSyncStage.Validation, "ambiguous_number",
+                    $"{label}: {group.Count()} value(s) can be read two ways. '{first.Raw}' is read as {Format(first.Value)}. " +
+                    (group.Key
+                        ? "One comma followed by three digits separates thousands. Write the decimals with a dot if you meant a fraction."
+                        : "One dot is always the decimal point. Remove the dot if you meant thousands."),
+                    rowNumber: first.RowNumber, field: key, rawValue: first.Raw);
+            }
+        }
+
+        void AddUnreadableIssues(DataSyncTargetFieldDto field, Func<DataSyncMappedRow, bool> isReadable, string expected)
+        {
+            foreach (var row in rows)
+            {
+                var raw = row.Get(field.Key);
+                if (raw != null && !isReadable(row) && reported.Add((row.RowNumber, field.Key)))
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, $"invalid_{field.DataType}",
+                        $"{field.Label}: '{raw}' cannot be read and is ignored. Use {expected}.",
+                        rowNumber: row.RowNumber, field: field.Key, rawValue: raw);
+                }
+            }
+        }
+
+        void AddTextIssues(string key, Func<DataSyncMappedRow, string, string?> findProblem, Func<DataSyncMappedRow, string?>? read = null)
+        {
+            if (schema.FirstOrDefault(f => f.Key == key) is not { } field)
+            {
+                return;
+            }
+
+            foreach (var row in rows)
+            {
+                // An apostrophe at the start only tells a spreadsheet that the cell is text
+                var raw = (read != null ? read(row) : row.Get(key))?.TrimStart('\'').Trim();
+                if (!string.IsNullOrEmpty(raw) && findProblem(row, raw) is { } problem)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "unlikely_text",
+                        $"{field.Label}: '{raw}' {problem}. It is imported as it is.",
+                        rowNumber: row.RowNumber, field: key, rawValue: raw);
+                }
+            }
+        }
+
+        static string Format(decimal value) => value.ToString("0.############", CultureInfo.InvariantCulture);
+    }
+
+    private async Task<int> ValidateProductsAsync(
         DataSyncTableDocument document,
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
-        List<DataSyncIssueDto> issues)
+        List<DataSyncIssueDto> issues,
+        CancellationToken cancellationToken)
     {
+        var existingHandles = _planners.GetValueOrDefault(DataSyncEntityType.Products) is ProductDataSyncProcessor products
+            ? await products.FindExistingHandlesAsync(rows, importOptions, cancellationToken)
+            : [];
+        var websiteUrl = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.Store?.WebsiteUrl;
         var enabledFixes = new HashSet<string>(importOptions.EnabledAutoFixes ?? [], StringComparer.OrdinalIgnoreCase);
         var truncateEnabled = enabledFixes.Contains(DataSyncAutoFixCodes.TruncateMaxLength);
         var marketPriceCols = ProductDataSyncProcessor.DetectMarketPriceColumns(document.Headers);
         var seenHandles = new Dictionary<string, List<DataSyncMappedRow>>(StringComparer.OrdinalIgnoreCase);
-        var seenSkus = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var seenSkus = new Dictionary<string, (int RowNumber, Guid? VariantId)>(StringComparer.OrdinalIgnoreCase);
         var hostValidationCache = new Dictionary<string, (bool Valid, string Error)>(StringComparer.OrdinalIgnoreCase);
         var slugOptionCount = 0;
 
@@ -242,15 +431,17 @@ public class DataSyncValidator(
             var sku = row.Get("VariantSku");
             if (!string.IsNullOrWhiteSpace(sku))
             {
-                if (seenSkus.TryGetValue(sku, out var firstRow))
+                var variantId = ProductExportCells.VariantId(row);
+                if (!seenSkus.TryGetValue(sku, out var first))
+                {
+                    seenSkus[sku] = (row.RowNumber, variantId);
+                }
+                // An export of a shop that already has the SKU twice tells the variants apart by their ID
+                else if (first.VariantId == null || variantId == null || first.VariantId == variantId)
                 {
                     AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "duplicate_sku",
-                        $"Duplicate SKU '{sku}' (first seen on row {firstRow}).",
+                        $"Duplicate SKU '{sku}' (first seen on row {first.RowNumber}).",
                         rowNumber: row.RowNumber, entityKey: handle, field: "VariantSku", rawValue: sku);
-                }
-                else
-                {
-                    seenSkus[sku] = row.RowNumber;
                 }
             }
 
@@ -286,8 +477,8 @@ public class DataSyncValidator(
             ValidateMaxLength(row, handle, "VariantBarcode", 150, truncateEnabled, issues);
 
             // Cached host URL validation (eliminates per-row DNS storms!)
-            ValidateImageUrlCached(row, handle, "ImageSrc", hostValidationCache, importOptions.ContinueOnImageFailure, issues);
-            ValidateImageUrlCached(row, handle, "VariantImage", hostValidationCache, importOptions.ContinueOnImageFailure, issues);
+            ValidateImageUrlCached(row, handle, "ImageSrc", hostValidationCache, websiteUrl, importOptions.ContinueOnImageFailure, issues);
+            ValidateImageUrlCached(row, handle, "VariantImage", hostValidationCache, websiteUrl, importOptions.ContinueOnImageFailure, issues);
 
             // Detect slugified option values (e.g. "a-1", "white")
             for (var o = 1; o <= 3; o++)
@@ -304,7 +495,7 @@ public class DataSyncValidator(
         foreach (var (handle, handleRows) in seenHandles)
         {
             var firstTitle = handleRows.Select(r => r.Get("Title")).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
-            if (string.IsNullOrWhiteSpace(firstTitle))
+            if (string.IsNullOrWhiteSpace(firstTitle) && !existingHandles.Contains(handle))
             {
                 AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "missing_title",
                     $"Handle '{handle}' has no Title; handle will be used as product name.",
@@ -388,8 +579,13 @@ public class DataSyncValidator(
             var sku = row.Get("Sku");
             if (string.IsNullOrWhiteSpace(sku))
             {
-                AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "missing_sku",
-                    "Variant SKU is required for inventory rows.", rowNumber: row.RowNumber, field: "Sku");
+                // Variants without a SKU are in every export. The variant ID identifies them; without it the row is skipped.
+                if (row.Get("VariantId") == null)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "missing_sku",
+                        "The row has no Variant SKU and will be skipped.", rowNumber: row.RowNumber, field: "Sku");
+                }
+
                 continue;
             }
 
@@ -650,7 +846,8 @@ public class DataSyncValidator(
 
             var countryRaw = row.Get("CountryCode");
             var country = ShippingDataSyncProcessor.NormalizeCountry(countryRaw);
-            if (string.IsNullOrEmpty(country) || (country != "*" && (country.Length != 2 || !country.All(char.IsAsciiLetter))))
+            if (!ShippingOptionImportReader.IsRowWithoutDestination(row) &&
+                (string.IsNullOrEmpty(country) || (country != "*" && (country.Length != 2 || !country.All(char.IsAsciiLetter)))))
             {
                 AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_country_code",
                     $"Row {row.RowNumber}: Country Code '{countryRaw}' must be a 2-letter ISO code (e.g. GB, US) or '*' for Rest of World.",
@@ -747,10 +944,12 @@ public class DataSyncValidator(
         return distinctOptions.Count;
     }
 
+    // The record and picture counts come from ProductDataSyncProcessor.PlanImportAsync
     private async Task<DataSyncDryRunPreviewDto> BuildProductsPreviewAsync(
         List<DataSyncMappedRow> rows,
         DataSyncFileHealthDto health,
         DataSyncImportOptionsDto importOptions,
+        DataSyncImportPlan? plan,
         CancellationToken cancellationToken)
     {
         var preview = new DataSyncDryRunPreviewDto
@@ -768,39 +967,13 @@ public class DataSyncValidator(
                 ? taxGroups.FirstOrDefault(t => t.Id == importOptions.DefaultTaxGroupId.Value)?.TaxPercentage ?? 0m
                 : taxGroups.FirstOrDefault()?.TaxPercentage ?? 0m);
 
-        var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
-        HashSet<string> existingUrls;
-        HashSet<string> existingHandles;
         HashSet<string> existingTypes;
         HashSet<string> existingCollections;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (existingUrls, existingHandles, existingTypes, existingCollections) = await scope.ExecuteWithContextAsync(async db =>
+            (existingTypes, existingCollections) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var rootQuery = db.RootProducts.AsNoTracking();
-                if (allowedProductRootIds != null)
-                {
-                    rootQuery = allowedProductRootIds.Count == 0
-                        ? rootQuery.Where(_ => false)
-                        : rootQuery.Where(r => allowedProductRootIds.Contains(r.Id));
-                }
-
-                var roots = await rootQuery.Select(r => new { r.RootUrl, r.ExtendedData }).ToListAsync(cancellationToken);
-                var urls = new HashSet<string>(roots.Where(r => !string.IsNullOrWhiteSpace(r.RootUrl)).Select(r => r.RootUrl!), StringComparer.OrdinalIgnoreCase);
-                var handles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var r in roots)
-                {
-                    if (r.ExtendedData.TryGetValue("Shopify:Handle", out var hObj))
-                    {
-                        var h = hObj.UnwrapJsonElement()?.ToString();
-                        if (!string.IsNullOrWhiteSpace(h))
-                        {
-                            handles.Add(h);
-                        }
-                    }
-                }
-
                 var types = new HashSet<string>(
                     await db.ProductTypes.AsNoTracking().Where(t => t.Name != null).Select(t => t.Name!).ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
@@ -808,7 +981,7 @@ public class DataSyncValidator(
                     await db.ProductCollections.AsNoTracking().Where(c => c.Name != null).Select(c => c.Name!).ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
 
-                return (urls, handles, types, collections);
+                return (types, collections);
             });
             scope.Complete();
         }
@@ -818,7 +991,6 @@ public class DataSyncValidator(
             .GroupBy(r => r.Get("Handle")!, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var distinctImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var newTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var newCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -826,23 +998,6 @@ public class DataSyncValidator(
         {
             var handle = group.Key;
             var targetUrl = DataSyncHelpers.BuildTargetProductUrl(handle, importOptions);
-            var exists = existingHandles.Contains(handle) || existingUrls.Contains(targetUrl) || existingUrls.Contains(handle);
-
-            if (exists)
-            {
-                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
-                {
-                    preview.WillSkipCount++;
-                }
-                else
-                {
-                    preview.WillUpdateCount++;
-                }
-            }
-            else
-            {
-                preview.WillCreateCount++;
-            }
 
             if (preview.SampleUrlPreviews.Count < 10)
             {
@@ -873,16 +1028,6 @@ public class DataSyncValidator(
                     }
                 }
 
-                if (row.Get("ImageSrc") is string img && !string.IsNullOrWhiteSpace(img))
-                {
-                    distinctImages.Add(img);
-                }
-
-                if (row.Get("VariantImage") is string vImg && !string.IsNullOrWhiteSpace(vImg))
-                {
-                    distinctImages.Add(vImg);
-                }
-
                 if (row.Get("Type") is string type && !string.IsNullOrWhiteSpace(type) && !existingTypes.Contains(type))
                 {
                     newTypes.Add(type);
@@ -890,7 +1035,7 @@ public class DataSyncValidator(
 
                 if (row.Get("Collection") is string colStr && !string.IsNullOrWhiteSpace(colStr))
                 {
-                    foreach (var col in colStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    foreach (var col in DataSyncNameList.Parse(colStr, existingCollections))
                     {
                         if (!existingCollections.Contains(col))
                         {
@@ -901,7 +1046,7 @@ public class DataSyncValidator(
             }
         }
 
-        preview.ImagesToDownloadCount = distinctImages.Count;
+        preview.ImagesToDownloadCount = plan?.NewImageCount ?? 0;
         preview.NewProductTypes = [.. newTypes.OrderBy(x => x)];
         preview.NewCollections = [.. newCollections.OrderBy(x => x)];
         return preview;
@@ -1021,6 +1166,7 @@ public class DataSyncValidator(
         return preview;
     }
 
+    // The counts come from OrderDataSyncProcessor.PlanImportAsync
     private async Task<DataSyncDryRunPreviewDto> BuildOrdersPreviewAsync(
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
@@ -1029,103 +1175,14 @@ public class DataSyncValidator(
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Orders };
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
 
-        Dictionary<string, ExistingOrderSyncSnapshot> existingInvoices;
         HashSet<string> existingCustomerEmails;
         HashSet<string> existingSkus;
         Dictionary<string, Guid> catalogTitleLookup;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (existingInvoices, existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
+            (existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var invoiceSnapshots = new Dictionary<string, ExistingOrderSyncSnapshot>(StringComparer.OrdinalIgnoreCase);
-
-                var rawInvoices = await db.Invoices
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .AsSplitQuery()
-                    .Select(i => new
-                    {
-                        i.Id,
-                        i.InvoiceNumber,
-                        i.Source,
-                        i.IsCancelled,
-                        i.Total,
-                        Orders = i.Orders!.Select(o => new
-                        {
-                            o.Status,
-                            Shipments = o.Shipments!.Select(s => new
-                            {
-                                s.Status,
-                                s.TrackingNumber,
-                                s.TrackingUrl,
-                                s.Carrier,
-                                s.ExtendedData
-                            }).ToList()
-                        }).ToList(),
-                        Payments = i.Payments!.Select(p => new
-                        {
-                            p.PaymentSuccess,
-                            p.PaymentType,
-                            p.Amount
-                        }).ToList()
-                    })
-                    .ToListAsync(cancellationToken);
-
-                foreach (var inv in rawInvoices)
-                {
-                    if (string.IsNullOrWhiteSpace(inv.InvoiceNumber))
-                    {
-                        continue;
-                    }
-
-                    var firstOrder = inv.Orders.FirstOrDefault();
-                    var firstShipment = firstOrder?.Shipments.FirstOrDefault();
-                    var trackingNumbers = firstOrder?.Shipments
-                        .Where(s => !string.IsNullOrWhiteSpace(s.TrackingNumber))
-                        .Select(s => s.TrackingNumber!.Trim())
-                        .ToList();
-                    var hasUndeliveredShipments = firstOrder?.Shipments.Any(s => s.Status != ShipmentStatus.Delivered) ?? false;
-                    var externalFulfillmentIds = firstOrder?.Shipments
-                        .Select(s => s.ExtendedData != null &&
-                                     s.ExtendedData.TryGetValue(OrderDataSyncProcessor.ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
-                            ? extIdObj.UnwrapJsonElement()?.ToString()?.Trim()
-                            : null)
-                        .Where(id => !string.IsNullOrWhiteSpace(id))
-                        .Select(id => id!)
-                        .ToList();
-                    var paidTotal = inv.Payments
-                        .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
-                        .Sum(p => p.Amount);
-                    var refundedTotal = inv.Payments
-                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
-                        .Sum(p => Math.Abs(p.Amount));
-                    var hasSuccessfulPayment = inv.Payments.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
-
-                    invoiceSnapshots.TryAdd(
-                        inv.InvoiceNumber,
-                        new ExistingOrderSyncSnapshot(
-                            InvoiceId: inv.Id,
-                            InvoiceNumber: inv.InvoiceNumber,
-                            IsImported: string.Equals(inv.Source?.Type, Constants.InvoiceSources.Import, StringComparison.OrdinalIgnoreCase),
-                            IsCancelled: inv.IsCancelled,
-                            Total: inv.Total,
-                            PrimaryOrderStatus: firstOrder?.Status,
-                            HasOrders: inv.Orders.Count > 0,
-                            HasShipments: (firstOrder?.Shipments.Count ?? 0) > 0,
-                            PrimaryShipmentStatus: firstShipment?.Status,
-                            PrimaryTrackingNumber: firstShipment?.TrackingNumber,
-                            PrimaryTrackingUrl: firstShipment?.TrackingUrl,
-                            PrimaryCarrier: firstShipment?.Carrier,
-                            ExistingPaidTotal: paidTotal,
-                            ExistingRefundedTotal: refundedTotal,
-                            HasSuccessfulPayment: hasSuccessfulPayment,
-                            ExistingTrackingNumbers: trackingNumbers,
-                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0,
-                            HasUndeliveredShipments: hasUndeliveredShipments,
-                            ExistingExternalFulfillmentIds: externalFulfillmentIds));
-                }
-
                 var emails = new HashSet<string>(
                     await db.Customers.AsNoTracking().Select(c => c.Email).ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
@@ -1162,7 +1219,7 @@ public class DataSyncValidator(
                     }
                 }
 
-                return (invoiceSnapshots, emails, skus, titleLookup);
+                return (emails, skus, titleLookup);
             });
             scope.Complete();
         }
@@ -1191,24 +1248,7 @@ public class DataSyncValidator(
         {
             var rawOrderNumber = group.Key.Trim();
             var orderNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, importOptions);
-            var groupRows = group.ToList();
-            var primary = groupRows[0];
-
-            if (existingInvoices.TryGetValue(orderNumber, out var existingSnapshot))
-            {
-                if (OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, groupRows, importOptions))
-                {
-                    preview.WillUpdateCount++;
-                }
-                else
-                {
-                    preview.WillSkipCount++;
-                }
-            }
-            else
-            {
-                preview.WillCreateCount++;
-            }
+            var primary = group.First();
 
             if (primary.Get("Location") is string loc && !string.IsNullOrWhiteSpace(loc))
             {
@@ -1310,174 +1350,23 @@ public class DataSyncValidator(
         return preview;
     }
 
-    private async Task<DataSyncDryRunPreviewDto> BuildShippingPreviewAsync(
-        List<DataSyncMappedRow> rows,
-        DataSyncImportOptionsDto importOptions,
-        CancellationToken cancellationToken)
+    // The counts come from ShippingDataSyncProcessor.PlanImportAsync
+    private static DataSyncDryRunPreviewDto BuildShippingPreview(List<DataSyncMappedRow> rows)
     {
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Shipping };
-        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, cancellationToken);
+        var optionRows = rows.Where(r => r.Get("OptionName") != null).ToList();
+        preview.DetectedLocations =
+        [
+            .. optionRows.Select(r => r.Get("Location")).OfType<string>()
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        ];
 
-        Dictionary<string, Guid> warehousesByName;
-        HashSet<Guid> allowedWarehouseIdSet;
-        Guid defaultWarehouseId;
-        HashSet<(Guid WarehouseId, string OptionKey)> existingOptionKeys;
-        List<(Guid Id, Guid WarehouseId, string Name, int DaysFrom, int DaysTo, bool IsNextDay)> existingOptionDetails;
-
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            (warehousesByName, allowedWarehouseIdSet, defaultWarehouseId, existingOptionKeys, existingOptionDetails) = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var whQuery = db.Warehouses.AsNoTracking();
-                if (allowedWarehouseIds != null)
-                {
-                    whQuery = allowedWarehouseIds.Count == 0
-                        ? whQuery.Where(_ => false)
-                        : whQuery.Where(w => allowedWarehouseIds.Contains(w.Id));
-                }
-
-                var whs = await whQuery
-                    .OrderBy(w => w.Name)
-                    .Select(w => new { w.Id, w.Name })
-                    .ToListAsync(cancellationToken);
-
-                var whIdSet = whs.Select(w => w.Id).ToHashSet();
-                var byName = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-                foreach (var w in whs)
-                {
-                    if (!string.IsNullOrWhiteSpace(w.Name))
-                    {
-                        byName.TryAdd(w.Name.Trim(), w.Id);
-                    }
-                }
-
-                var defWhId = importOptions.DefaultWarehouseId.HasValue && whIdSet.Contains(importOptions.DefaultWarehouseId.Value)
-                    ? importOptions.DefaultWarehouseId.Value
-                    : whs.FirstOrDefault()?.Id ?? Guid.Empty;
-
-                var existingOpts = await db.ShippingOptions.AsNoTracking()
-                    .Where(o => whIdSet.Contains(o.WarehouseId) && o.Name != null)
-                    .Select(o => new { o.Id, o.WarehouseId, o.Name, o.DaysFrom, o.DaysTo, o.IsNextDay })
-                    .ToListAsync(cancellationToken);
-
-                var optSet = existingOpts
-                    .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant()))
-                    .ToHashSet();
-
-                var optDetails = existingOpts
-                    .Select(o => (o.Id, o.WarehouseId, o.Name!, o.DaysFrom, o.DaysTo, o.IsNextDay))
-                    .ToList();
-
-                return (byName, whIdSet, defWhId, optSet, optDetails);
-            });
-            scope.Complete();
-        }
-
-        var existingByIdSet = existingOptionDetails
-            .Select(o => (o.WarehouseId, o.Id))
-            .ToHashSet();
-        var existingByNameAndTransit = existingOptionDetails
-            .Select(o => (o.WarehouseId, o.Name!.Trim().ToUpperInvariant(), o.IsNextDay ? 1 : o.DaysFrom, o.IsNextDay ? 1 : o.DaysTo, o.IsNextDay))
-            .ToHashSet();
-
-        var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var carrierOnlyCount = 0;
-
-        var rowsWithWh = rows
-            .Where(r => !string.IsNullOrWhiteSpace(r.Get("OptionName")))
-            .Select(r =>
-            {
-                var loc = r.Get("Location")?.Trim() ?? string.Empty;
-                if (!string.IsNullOrEmpty(loc))
-                {
-                    locations.Add(loc);
-                }
-
-                Guid resolvedWhId;
-                if (!string.IsNullOrEmpty(loc) &&
-                    importOptions.LocationWarehouseMap.TryGetValue(loc, out var mappedId) &&
-                    allowedWarehouseIdSet.Contains(mappedId))
-                {
-                    resolvedWhId = mappedId;
-                }
-                else if (!string.IsNullOrEmpty(loc) && warehousesByName.TryGetValue(loc, out var exactId))
-                {
-                    resolvedWhId = exactId;
-                }
-                else if (!string.IsNullOrEmpty(loc) && importOptions.CreateMissingWarehouses)
-                {
-                    resolvedWhId = Guid.Empty;
-                }
-                else
-                {
-                    resolvedWhId = defaultWarehouseId;
-                }
-
-                var optKey = r.Get("OptionKey")?.Trim();
-                return (
-                    WarehouseId: resolvedWhId,
-                    OptionName: DataSyncHelpers.Truncate(r.Get("OptionName")!.Trim(), 200)!,
-                    OptionKey: string.IsNullOrWhiteSpace(optKey) ? null : optKey,
-                    Row: r);
-            })
-            .ToList();
-
-        var grouped = ShippingDataSyncProcessor.BuildOptionGroups(rowsWithWh);
-        var incomingCountByName = grouped
-            .GroupBy(g => (g.WarehouseId, g.OptionName.ToUpperInvariant()))
-            .ToDictionary(g => g.Key, g => g.Count());
-
-        foreach (var group in grouped)
-        {
-            var actionable = group.Rows
-                .Where(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "carrier_calculated")
-                .ToList();
-            if (actionable.Count == 0)
-            {
-                carrierOnlyCount++;
-                preview.WillSkipCount++;
-                continue;
-            }
-
-            if (group.WarehouseId == Guid.Empty && !importOptions.CreateMissingWarehouses)
-            {
-                preview.WillSkipCount++;
-                continue;
-            }
-
-            var firstActionable = actionable.FirstOrDefault(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) != "exclude")
-                ?? actionable[0];
-            var isNextDay = firstActionable.GetBool("IsNextDay") ?? false;
-            var rawDaysFrom = firstActionable.GetInt("DaysFrom");
-            var rawDaysTo = firstActionable.GetInt("DaysTo");
-            var daysFrom = isNextDay ? 1 : (rawDaysFrom is > 0 ? rawDaysFrom.Value : 3);
-            var daysTo = isNextDay ? 1 : (rawDaysTo is > 0 ? Math.Max(daysFrom, rawDaysTo.Value) : Math.Max(daysFrom, 5));
-            var normalizedName = group.OptionName.ToUpperInvariant();
-
-            var isExisting = group.WarehouseId != Guid.Empty && (
-                (!string.IsNullOrWhiteSpace(group.OptionKey) && Guid.TryParse(group.OptionKey, out var parsedId) && existingByIdSet.Contains((group.WarehouseId, parsedId))) ||
-                existingByNameAndTransit.Contains((group.WarehouseId, normalizedName, daysFrom, daysTo, isNextDay)) ||
-                (incomingCountByName.GetValueOrDefault((group.WarehouseId, normalizedName), 1) == 1 && existingOptionKeys.Contains((group.WarehouseId, normalizedName))));
-
-            if (isExisting)
-            {
-                if (importOptions.UpdateMode == DataSyncUpdateMode.CreateOnly)
-                {
-                    preview.WillSkipCount++;
-                }
-                else
-                {
-                    preview.WillUpdateCount++;
-                }
-            }
-            else
-            {
-                preview.WillCreateCount++;
-            }
-        }
-
-        preview.DetectedLocations = [.. locations.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)];
-
+        var carrierOnlyCount = ShippingDataSyncProcessor
+            .BuildOptionGroups(optionRows
+                .Select(r => (Guid.Empty, $"{r.Get("OptionName")}|{r.Get("Location")}", r.Get("OptionKey"), r))
+                .ToList())
+            .Count(g => g.Rows.All(r => ShippingDataSyncProcessor.NormalizeRateType(r.Get("RateType")) == "carrier_calculated"));
         if (carrierOnlyCount > 0)
         {
             preview.Warnings.Add($"{carrierOnlyCount} carrier-calculated shipping option(s) will be skipped — configure live carriers under Settings > Shipping Providers.");
@@ -1506,6 +1395,13 @@ public class DataSyncValidator(
                 AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_review_rating",
                     "Rating must be an integer between 1 and 5.",
                     rowNumber: row.RowNumber, field: "Rating", rawValue: row.Get("Rating"));
+                continue;
+            }
+
+            // Our exports identify the review itself, so such a row needs neither a text nor a product
+            if (Guid.TryParse(row.Get("ExternalReviewId"), out _))
+            {
+                validCount++;
                 continue;
             }
 
@@ -1549,6 +1445,7 @@ public class DataSyncValidator(
     private async Task<DataSyncDryRunPreviewDto> BuildReviewsPreviewAsync(
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
+        DataSyncImportPlan? plan,
         CancellationToken cancellationToken)
     {
         var preview = new DataSyncDryRunPreviewDto
@@ -1687,6 +1584,7 @@ public class DataSyncValidator(
             preview.Warnings.Add($"{spamCount} spam/hidden/archived review(s) will be quarantined and never published on the storefront.");
         }
 
+        photoUrlCount = plan?.NewImageCount ?? photoUrlCount;
         if (photoUrlCount > 0)
         {
             preview.HistoricalSafetyGuarantees.Add(
@@ -1751,25 +1649,11 @@ public class DataSyncValidator(
         string field,
         List<DataSyncIssueDto> issues)
     {
-        var raw = row.Get(field);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return;
-        }
-
-        var parsed = row.GetDecimal(field);
-        if (!parsed.HasValue)
-        {
-            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_decimal",
-                $"Field '{field}' value '{raw}' is not a valid decimal number.",
-                rowNumber: row.RowNumber, entityKey: entityKey, field: field, rawValue: raw,
-                autoFixCode: DataSyncAutoFixCodes.StripCurrencySymbols);
-        }
-        else if (parsed.Value < 0m)
+        if (row.GetDecimal(field) is { } parsed && parsed < 0m)
         {
             AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
-                $"Field '{field}' cannot be negative ({parsed.Value}).",
-                rowNumber: row.RowNumber, entityKey: entityKey, field: field, rawValue: raw);
+                $"Field '{field}' cannot be negative ({parsed}).",
+                rowNumber: row.RowNumber, entityKey: entityKey, field: field, rawValue: row.Get(field));
         }
     }
 
@@ -1779,20 +1663,8 @@ public class DataSyncValidator(
         string rawHeader,
         List<DataSyncIssueDto> issues)
     {
-        var raw = row.RawRow[rawHeader]?.Trim();
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return;
-        }
-
-        if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
-        {
-            AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "invalid_decimal",
-                $"Column '{rawHeader}' value '{raw}' is not a valid decimal number.",
-                rowNumber: row.RowNumber, entityKey: entityKey, field: rawHeader, rawValue: raw,
-                autoFixCode: DataSyncAutoFixCodes.StripCurrencySymbols);
-        }
-        else if (parsed < 0m)
+        var raw = row.GetFromColumn(rawHeader);
+        if (DataSyncNumberParser.Parse(raw).Value is { } parsed && parsed < 0m)
         {
             AddIssue(issues, DataSyncIssueSeverity.Error, DataSyncStage.Validation, "negative_decimal",
                 $"Column '{rawHeader}' cannot be negative ({parsed}).",
@@ -1828,11 +1700,20 @@ public class DataSyncValidator(
         string handle,
         string field,
         Dictionary<string, (bool Valid, string Error)> hostCache,
+        string? websiteUrl,
         bool continueOnFailure,
         List<DataSyncIssueDto> issues)
     {
         var url = row.Get(field);
         if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        // Pictures of this shop, from its own export, are already in the media library
+        if (url.StartsWith("/media/", StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(websiteUrl) &&
+             url.StartsWith($"{websiteUrl.Trim().TrimEnd('/')}/media/", StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }

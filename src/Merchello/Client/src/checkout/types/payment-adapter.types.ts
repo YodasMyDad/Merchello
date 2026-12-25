@@ -1,3 +1,4 @@
+import type { ApiFailureInfo } from "../api/checkout-api.js";
 import type {
   AddressDto,
   ExpressCheckoutConfigDto,
@@ -37,7 +38,22 @@ export interface PaymentAddressContext {
   country?: string;
 }
 
-export interface PaymentSubmitOptions {
+/**
+ * The server's answer to a charge, plus what the client knows about the request. `httpStatus` is 0 when no answer
+ * came back.
+ */
+export interface ChargeResult extends ProcessPaymentResultDto, ApiFailureInfo {}
+
+/**
+ * Tells the checkout what happened to a charge, so it knows whether the same idempotency key must be used again.
+ * An adapter that sends its charge with `postCharge()` does this already.
+ */
+export interface ChargeTracking {
+  onChargeSent?: () => void;
+  onChargeAnswered?: (result: ChargeResult) => void;
+}
+
+export interface PaymentSubmitOptions extends ChargeTracking {
   invoiceId?: string;
   email?: string;
   customerEmail?: string;
@@ -66,6 +82,10 @@ export interface PaymentCustomerContext {
   billingPhoneRequired: boolean;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
+  quoteTotal?: number | null;
+  /** The order total on the page, before gift cards. Send it with a payment, so that no other total is charged. */
+  orderTotalShown?: number;
+  orderCurrencyShown?: string;
 }
 
 export interface PaymentAdapterConfig {
@@ -96,7 +116,7 @@ export interface IMerchelloPaymentAdapter {
     session: PaymentSessionResultDto,
     hostOrContext?: PaymentHostApi | Record<string, unknown>,
   ): Promise<void> | void;
-  submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ChargeResult>;
   tokenize?(): Promise<PaymentTokenizeResult>;
   tokenizeWithVerification?(options?: PaymentSubmitOptions): Promise<PaymentTokenizeResult>;
   /**
@@ -134,6 +154,22 @@ export interface ExpressProcessResult {
   errorMessage?: string;
 }
 
+export interface ExpressProcessOptions {
+  deferRedirect?: boolean;
+  /** The total the wallet showed when the shopper approved it. The server does not charge more than the shopper approved. */
+  approvedTotal?: number;
+  approvedCurrency?: string;
+}
+
+export interface ExpressRefusal {
+  errorMessage?: string | null;
+  errorMessageKey?: string | null;
+  /** The new total, when the order costs more than the wallet showed. */
+  formattedTotal?: string | null;
+  total?: number | null;
+  currency?: string | null;
+}
+
 export interface ExpressHostApi {
   isProcessing: boolean;
   error: string | null;
@@ -145,11 +181,17 @@ export interface ExpressHostApi {
     paymentToken: string,
     customerData: ExpressCustomerData,
     providerData?: Record<string, unknown>,
-    options?: { deferRedirect?: boolean },
+    options?: ExpressProcessOptions,
   ): Promise<ExpressProcessResult>;
   quoteExpressCheckout(request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto>;
   getFormAddressFallback?(): { email: string; shippingAddress: AddressDto | null; billingAddress: AddressDto | null };
   setError?(message: string | null): void;
+  /** The shopper's own choice about marketing, when there is one. */
+  readonly acceptsMarketing?: boolean;
+  /** For a wallet that pays in the browser: saves what the page still holds before the order is made. */
+  saveBeforeOrder?(): Promise<void>;
+  /** When the order costs more than the wallet showed, shows it as it is now and returns the message for the shopper. */
+  showNewTotal?(refusal: ExpressRefusal): Promise<string | null>;
 }
 
 export interface ExpressAdapterLayoutUpdate {
@@ -213,19 +255,27 @@ export interface PaymentHostApi {
   getVaultSettings(): VaultSettings;
   getCustomerContext(): PaymentCustomerContext;
   flushPendingCheckoutData?(): Promise<boolean>;
+  /** Why the server made no order for a widget, in the shopper's language. A changed total is then also on the page. */
+  describeWidgetRefusal?(refusal: WidgetOrderRefusal): Promise<string | null>;
   /**
    * Acquires the checkout submission lock when a widget-owned payment flow (PayPal, Shop Pay, Braintree local)
    * initiates capture/confirmation outside CheckoutEngine.submitOrder(). Returns false if another submission is active.
    */
   beginExternalSubmit?(): boolean;
   /**
-   * Releases the submission lock acquired via beginExternalSubmit() when the flow ends without redirecting.
+   * Identifies the payment that beginExternalSubmit() started. Undefined when none is running.
    */
-  endExternalSubmit?(): void;
+  externalSubmitId?: number;
+  /**
+   * Releases the submission lock acquired via beginExternalSubmit() when the flow ends without redirecting.
+   * @param id The externalSubmitId read right after beginExternalSubmit(). The call then does nothing when the shopper
+   * gave that payment up, because another one may be running by now. Without it, the running payment ends.
+   */
+  endExternalSubmit?(id?: number): void;
   fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
   loadScript(src: string): Promise<void>;
   handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;
-  submitPayment(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
+  submitPayment(invoiceId: string, options?: PaymentSubmitOptions): Promise<ChargeResult>;
   teardownCurrentAdapter(invalidateSequence?: boolean): Promise<void>;
   createFormFields(fields: PaymentFormFieldDto[]): DocumentFragment;
   collectFormData(fields: PaymentFormFieldDto[]): Record<string, string>;
@@ -234,6 +284,15 @@ export interface PaymentHostApi {
   clearErrors(): void;
   getMethodIcon(method: PaymentMethodDto): string;
   getMethodStyle(method: PaymentMethodDto, isSelected?: boolean): string;
+}
+
+export interface WidgetOrderRefusal {
+  errorMessage?: string | null;
+  errorMessageKey?: string | null;
+  /** The new total, when the order was refused because of it. */
+  formattedTotal?: string | null;
+  orderTotal?: number | null;
+  orderCurrency?: string | null;
 }
 
 export interface MerchelloCheckoutPublicApi {

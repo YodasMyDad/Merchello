@@ -1,11 +1,9 @@
-using System.Text.Json;
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Proposals;
 using Merchello.Core.Mcp.Services.Interfaces;
-using Merchello.Core.Mcp.Tools.Stage;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
 using Microsoft.AspNetCore.Http;
@@ -26,11 +24,6 @@ namespace Merchello.AI.Tools;
 public sealed class StageProviderHandoffTool(
     IServiceScopeFactory serviceScopeFactory) : AIToolBase<StageProviderHandoffArgs>
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     public override string Description =>
         "Stages non-sensitive provider settings (payment, shipping, tax, fulfilment, exchange-rate, or address-lookup) and returns a secure Backoffice handoff URL where the merchant enters secret API keys/tokens directly. Hard-rejects any secret keys or tokens passed in arguments.";
 
@@ -87,7 +80,7 @@ public sealed class StageProviderHandoffTool(
             CurrentUser = authorizer.GetCurrentBackOfficeUser()
         };
 
-        var payloadElement = JsonSerializer.SerializeToElement(args, JsonOptions);
+        var payloadElement = MerchelloAIStagingHelper.ToArguments(args.GetGivenValues());
         var result = await proposalService.StageAsync(
             McpActionKind.ProviderHandoff,
             stageContext,
@@ -102,6 +95,6 @@ public sealed class StageProviderHandoffTool(
             return MerchelloAIToolResults.InvalidArgument(err);
         }
 
-        return McpStageToolHelper.FormatStagedResult(result.ResultObject, baseUrl).Data!;
+        return MerchelloAIStagingHelper.FormatStagedResult(result.ResultObject, baseUrl);
     }
 }

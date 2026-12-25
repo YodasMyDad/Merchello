@@ -34,6 +34,11 @@ public class ChargeSavedMethodParameters
     public string? IdempotencyKey { get; init; }
 
     /// <summary>
+    /// Whether the server made up <see cref="IdempotencyKey"/>. After a decline the shopper then pays again with the same key.
+    /// </summary>
+    internal bool IsServerKey { get; init; }
+
+    /// <summary>
     /// When true, allows charging an invoice that is already marked as paid
     /// (for example, post-purchase upsell add-on charges before the invoice edit is persisted).
     /// </summary>

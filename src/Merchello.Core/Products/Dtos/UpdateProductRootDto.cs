@@ -1,3 +1,4 @@
+using Merchello.Core.Products.Models;
 using System.ComponentModel.DataAnnotations;
 
 namespace Merchello.Core.Products.Dtos;
@@ -7,6 +8,11 @@ namespace Merchello.Core.Products.Dtos;
 /// </summary>
 public class UpdateProductRootDto
 {
+    /// <summary>
+    /// Looks at the record as it is inside the save, while the write lock is held. A text stops the save with that error.
+    /// </summary>
+    internal Func<ProductRoot, string?>? CheckBeforeSave { get; set; }
+
     public string? RootName { get; set; }
     public List<Guid>? RootImages { get; set; }
 

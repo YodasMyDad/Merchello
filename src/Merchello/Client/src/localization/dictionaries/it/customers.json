@@ -171,6 +171,8 @@
     "openOrdersWarning": "Fatture: %0%. La rimozione dei dettagli di spedizione prima del completamento dell'evasione potrebbe impedire la consegna.",
     "acknowledgeOpenOrdersLabel": "Conferma la presenza di ordini aperti e procedi con la cancellazione",
     "acknowledgeOpenOrdersText": "Comprendo che ci sono ordini aperti in corso e autorizzo esplicitamente la cancellazione immediata dei dati personali",
+    "unansweredPaymentsWarning": "Fatture: %0%. Il fornitore di pagamento non ha comunicato l'esito di un pagamento, di un addebito o di un rimborso. Risolvilo prima: dopo la cancellazione non potrai vedere di chi fosse.",
+    "acknowledgeUnansweredPayments": "Ho capito e autorizzo la cancellazione dei dati personali ora",
     "deleteLinkedMemberLabel": "Elimina definitivamente anche l'account membro Umbraco collegato",
     "deleteLinkedMemberText": "Elimina definitivamente anche l'account membro Umbraco collegato (%0%)",
     "deleteLinkedMemberHint": "Lascia deselezionato se il membro Umbraco è condiviso con aree non commerciali del sito. Il collegamento MemberKey del cliente viene sempre rimosso.",

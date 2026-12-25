@@ -89,4 +89,16 @@ public class RefundPreviewDto
     /// Human-readable explanation when <see cref="IsRefundLimitExceeded"/> is <see langword="true"/>.
     /// </summary>
     public string? RefundLimitExceededReason { get; set; }
+
+    /// <summary>
+    /// The refunds of this order that got no clear answer from the gateway. They count as refunded, and staff have to
+    /// record what became of them before anything else is refunded.
+    /// </summary>
+    public List<UnconfirmedRefundDto> UnconfirmedRefunds { get; set; } = [];
+
+    /// <summary>
+    /// A return of this order whose refund may have been made, in words for staff, or <see langword="null"/>. The answer is
+    /// recorded on the return.
+    /// </summary>
+    public string? UnconfirmedReturn { get; set; }
 }

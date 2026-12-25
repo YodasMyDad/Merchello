@@ -61,7 +61,7 @@ flowchart TB
 
 ### Clean Layering & Single Source of Truth
 
-Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 47 Roslyn analyzers `MERCH001`–`MERCH047` in `Merchello.ArchitectureAnalyzers`).
+Dependencies flow strictly inward: `Your Site → Merchello (Web RCL) → Merchello.Core` (enforced by 48 Roslyn analyzers `MERCH001`–`MERCH048` in `Merchello.ArchitectureAnalyzers`).
 
 <div class="grid cards" markdown="1">
 

@@ -11,21 +11,30 @@ namespace Merchello.Core.Accounting.Factories;
 public class LineItemFactory(ICurrencyService currencyService)
 {
     /// <summary>
+    /// Keeps on a line that its product is not released yet, so documents and emails can tell the customer.
+    /// </summary>
+    internal static void SetReleaseFacts(Dictionary<string, object> extendedData, bool isPreOrder, DateTime? expectedReleaseDateUtc)
+    {
+        if (isPreOrder)
+        {
+            extendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
+        }
+
+        if (expectedReleaseDateUtc.HasValue)
+        {
+            extendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
+                expectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>
     /// Creates a line item from a product.
     /// </summary>
     public LineItem CreateFromProduct(Product product, int quantity)
     {
         var taxRate = product.ProductRoot.TaxGroup?.TaxPercentage ?? 0m;
         var extendedData = new Dictionary<string, object>();
-        if (product.IsPreOrder)
-        {
-            extendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
-        }
-        if (product.ExpectedReleaseDateUtc.HasValue)
-        {
-            extendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
-                product.ExpectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-        }
+        SetReleaseFacts(extendedData, product.IsPreOrder, product.ExpectedReleaseDateUtc);
 
         return new LineItem
         {
@@ -422,7 +431,8 @@ public class LineItemFactory(ICurrencyService currencyService)
         decimal taxRate,
         Guid? taxGroupId,
         bool isDigitalProduct,
-        decimal? amountInStoreCurrency = null)
+        decimal? amountInStoreCurrency = null,
+        decimal? costInStoreCurrency = null)
     {
         var extendedData = new Dictionary<string, object>
         {
@@ -445,6 +455,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Amount = unitAmount,
             AmountInStoreCurrency = amountInStoreCurrency,
             Cost = cost,
+            CostInStoreCurrency = costInStoreCurrency,
             Quantity = Math.Max(1, quantity),
             IsTaxable = isTaxable,
             TaxRate = taxRate,
@@ -552,7 +563,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             OrderId = orderId,
             LineItemType = LineItemType.Product,
             ProductId = product.Id,
-            Name = product.Name ?? product.ProductRoot?.RootName ?? "Unknown Product",
+            Name = ProductDisplayName.Combine(product.ProductRoot?.RootName, product.Name) ?? "Unknown Product",
             Sku = product.Sku ?? $"PROD-{product.Id:N}"[..20],
             Amount = unitPrice,
             OriginalAmount = originalAmount,

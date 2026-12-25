@@ -93,6 +93,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/modals/customer-erase-modal.element.js"),
   },
 
+  // What is left to do after a customer was deleted
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Deleted.Modal",
+    name: "Customer Deleted Modal",
+    js: () => import("@customers/modals/customer-deleted-modal.element.js"),
+  },
+
   // Customer merge modal
   {
     type: "modal",

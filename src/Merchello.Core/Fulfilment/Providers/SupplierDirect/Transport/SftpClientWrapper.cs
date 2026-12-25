@@ -241,39 +241,40 @@ public sealed class SftpClientWrapper : IFtpClient
         bool overwrite = false,
         CancellationToken ct = default)
     {
-        ct.ThrowIfCancellationRequested();
-
-        if (!_client.IsConnected)
-        {
-            await EnsureHostAllowedAsync(ct);
-            await _client.ConnectAsync(ct);
-        }
-
-        // Check if file exists when not overwriting
-        if (!overwrite && await _client.ExistsAsync(remotePath, ct))
+        await ConnectAsync(ct);
+        if (!await RemoteFileUpload.UploadAsync(new SftpRemoteFiles(_client), remotePath, content, overwrite, ct))
         {
             _logger.LogDebug("SFTP file already exists and overwrite=false: {RemotePath}", remotePath);
             return false;
         }
 
-        // Ensure parent directory exists
-        var directory = Path.GetDirectoryName(remotePath)?.Replace('\\', '/');
-        if (!string.IsNullOrEmpty(directory) && !await _client.ExistsAsync(directory, ct))
-        {
-            await CreateDirectoryRecursiveAsync(directory, ct);
-        }
-
-        await using var localStream = new MemoryStream(content, writable: false);
-        await using var remoteStream = await _client.OpenAsync(
-            remotePath,
-            overwrite ? FileMode.Create : FileMode.CreateNew,
-            FileAccess.Write,
-            ct);
-        await localStream.CopyToAsync(remoteStream, ct);
-        await remoteStream.FlushAsync(ct);
-
         _logger.LogInformation("SFTP upload successful: {RemotePath} ({Size} bytes)", remotePath, content.Length);
         return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<RemoteFileState> CompareFileAsync(string remotePath, byte[] content, CancellationToken ct = default)
+    {
+        await ConnectAsync(ct);
+        return await RemoteFileUpload.CompareAsync(new SftpRemoteFiles(_client), remotePath, content, ct);
+    }
+
+    private async Task ConnectAsync(CancellationToken ct)
+    {
+        if (_client.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            await EnsureHostAllowedAsync(ct);
+            await _client.ConnectAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            throw new FileNotDeliveredException(ex);
+        }
     }
 
     /// <inheritdoc />
@@ -323,21 +324,5 @@ public sealed class SftpClientWrapper : IFtpClient
 
         _client.Dispose();
         return ValueTask.CompletedTask;
-    }
-
-    private async Task CreateDirectoryRecursiveAsync(string path, CancellationToken ct)
-    {
-        var parts = path.Split('/').Where(p => !string.IsNullOrEmpty(p)).ToList();
-        var currentPath = "";
-
-        foreach (var part in parts)
-        {
-            ct.ThrowIfCancellationRequested();
-            currentPath = currentPath + "/" + part;
-            if (!await _client.ExistsAsync(currentPath, ct))
-            {
-                await _client.CreateDirectoryAsync(currentPath, ct);
-            }
-        }
     }
 }

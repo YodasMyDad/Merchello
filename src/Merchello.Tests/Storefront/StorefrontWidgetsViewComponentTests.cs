@@ -15,6 +15,7 @@ using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
+using Merchello.Widgets;
 using Merchello.Widgets.Models;
 using Merchello.Widgets.ViewComponents;
 using Microsoft.AspNetCore.Http;
@@ -100,9 +101,10 @@ public class StorefrontWidgetsViewComponentTests
         vm.BasketUrl.ShouldBeNull();
         vm.CheckoutUrl.ShouldBe("/uk/checkout");
         vm.ScriptUrls.ShouldBe([
-            "/App_Plugins/Merchello/js/storefront/mini-cart.js",
-            "/App_Plugins/Merchello/js/storefront/product-search.js"
+            $"/App_Plugins/Merchello/js/storefront/mini-cart.js?v={MerchelloAssets.Version}",
+            $"/App_Plugins/Merchello/js/storefront/product-search.js?v={MerchelloAssets.Version}"
         ]);
+        vm.StylesheetUrl.ShouldBe($"/App_Plugins/Merchello/css/widgets.css?v={MerchelloAssets.Version}");
 
         var explicitBasketResult = await vc.InvokeAsync(basketUrl: "/uk/basket");
         var explicitVm = explicitBasketResult.ShouldBeOfType<ViewViewComponentResult>().ViewData!.Model

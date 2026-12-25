@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Order;
@@ -23,6 +24,12 @@ public class FulfilmentCancellationHandler(
     {
         // Only handle transitions to Cancelled status
         if (notification.NewStatus != OrderStatus.Cancelled)
+        {
+            return;
+        }
+
+        // The provider cancelled it itself.
+        if (notification.State.ContainsKey(OrderStatusChangePublisher.CancelledByProviderStateKey))
         {
             return;
         }

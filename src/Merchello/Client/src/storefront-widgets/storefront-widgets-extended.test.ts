@@ -598,6 +598,26 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(el.shadowRoot?.querySelector(".drawer")).toBeNull();
   });
 
+  it.each([
+    [{ left: -28, right: 212 }, "translateX(36px)"], // The button is at the left of a phone
+    [{ left: 200, right: 440 }, "translateX(-58px)"], // Right-to-left languages open the other way
+    [{ left: 100, right: 340 }, ""],
+  ])("the country list stays on a screen of 390 pixels (%o)", async (place, transform) => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ countries: [{ code: "GB", name: "United Kingdom" }], current: { code: "GB", name: "United Kingdom" } }), { status: 200 })));
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(place as DOMRect);
+    const el = document.createElement("merchello-country-switcher") as MerchelloCountrySwitcherElement;
+    document.body.append(el);
+    await el.refresh();
+    await el.updateComplete;
+    el.shadowRoot!.querySelector<HTMLButtonElement>(".trigger")!.click();
+    await el.updateComplete;
+
+    expect(el.shadowRoot!.querySelector<HTMLElement>(".menu")!.style.transform).toBe(transform);
+    vi.restoreAllMocks();
+  });
+
   it("sibling merchello-country-switcher instances sync via originId and support keyboard navigation", async () => {
     let currentCountry = { code: "US", name: "United States" };
     let currentCurrency = { currencyCode: "USD", currencySymbol: "$", decimalPlaces: 2 };
@@ -1749,5 +1769,34 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(text).toContain("2027");
     expect(text).not.toContain("May 31");
     expect(text).toContain("Available on Backorder");
+  });
+
+  it("merchello-mini-cart says which product brought an item along", async () => {
+    const basket = {
+      items: [
+        { id: "li-1", name: "Camera", quantity: 1, formattedDisplayLineTotal: "$100.00", isAutoAdded: false, autoAddedForProductName: null },
+        { id: "li-2", name: "Memory card", quantity: 1, formattedDisplayLineTotal: "$5.00", isAutoAdded: true, autoAddedForProductName: "Camera" },
+      ],
+      itemCount: 2,
+      formattedDisplayTotal: "$105.00",
+      isEmpty: false,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) =>
+        Promise.resolve(new Response(JSON.stringify(String(input).endsWith("/basket") ? basket : {}), { status: 200 })),
+      ),
+    );
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 10));
+    await el.open();
+    await el.updateComplete;
+
+    const items = [...(el.shadowRoot?.querySelectorAll("li.item") ?? [])].map((item) => item.textContent ?? "");
+    expect(items).toHaveLength(2);
+    expect(items[0]).not.toContain("added automatically");
+    expect(items[1]).toContain("1 added automatically with Camera");
   });
 });

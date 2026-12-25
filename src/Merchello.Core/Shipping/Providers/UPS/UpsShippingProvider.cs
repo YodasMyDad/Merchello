@@ -426,7 +426,8 @@ public class UpsShippingProvider(
                         ProviderName = Metadata.DisplayName,
                         Metadata = Metadata,
                         ServiceLevels = [],
-                        Errors = alerts.Select(a => $"{a.Code}: {a.Description}").ToList()
+                        Errors = alerts.Select(a => $"{a.Code}: {a.Description}").ToList(),
+                        Outage = response.Outage
                     };
                 }
             }
@@ -542,7 +543,8 @@ public class UpsShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"UPS API error: {ex.Message}"]
+                Errors = [$"UPS API error: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
         catch (Exception ex)
@@ -553,7 +555,8 @@ public class UpsShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"Error getting UPS rates: {ex.Message}"]
+                Errors = [$"Error getting UPS rates: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
     }
@@ -636,7 +639,8 @@ public class UpsShippingProvider(
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -711,7 +715,8 @@ public class UpsShippingProvider(
             ServiceLevels = filteredLevels,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

@@ -17,6 +17,12 @@ public class SellingPlanDto
     public string? StripePriceId { get; set; }
     public string? PayPalPlanId { get; set; }
     public string? BraintreePlanId { get; set; }
+
+    /// <summary>
+    /// Whether renewals of physical products are delivered free of charge.
+    /// </summary>
+    public bool FreeRenewalShipping { get; set; }
+
     public bool IsActive { get; set; }
     public int SortOrder { get; set; }
     public DateTime DateCreated { get; set; }

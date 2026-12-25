@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
+import { ChangedSinceLoadedError } from "@shared/types/changed-since-loaded-error.js";
 import { isApiAuthReady, MerchelloApi, setApiConfig } from "@api/merchello-api.js";
+import { StockConflictError } from "@products/types/stock-conflict-error.js";
+import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 
 interface MockResponseOptions {
   ok?: boolean;
@@ -43,6 +47,66 @@ describe("merchello api client", () => {
       baseUrl: "",
       credentials: "same-origin",
     });
+  });
+
+  it("keeps the new renewal total of a refused address, and sends the confirmed one", async () => {
+    const priceChange = { error: "Each renewal would cost more.", newRenewalTotal: 19, formattedNewRenewalTotal: "£19.00" };
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: priceChange }))
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { error: "Changed by someone else." } }));
+
+    const { error } = await MerchelloApi.updateSubscriptionShippingAddress("s", { countryCode: "FR" });
+    expect(error).toBeInstanceOf(RenewalPriceChangeError);
+    expect((error as RenewalPriceChangeError).priceChange).toEqual(priceChange);
+
+    const { error: other } = await MerchelloApi.updateSubscriptionShippingAddress("s", { countryCode: "FR" }, 19);
+    expect(other).not.toBeInstanceOf(RenewalPriceChangeError);
+    expect(JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body))).toEqual({
+      shippingAddress: { countryCode: "FR" },
+      confirmedRenewalTotal: 19,
+    });
+  });
+
+  it("sends the known renewal total with a quantity, and keeps the new one of the answer", async () => {
+    const priceChange = { error: "Each renewal would cost more.", newRenewalTotal: 34 };
+    fetchMock.mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: priceChange }));
+
+    const { error } = await MerchelloApi.updateSubscriptionQuantity("s", 3, 14);
+
+    expect((error as RenewalPriceChangeError).priceChange).toEqual(priceChange);
+    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({
+      quantity: 3,
+      confirmedRenewalTotal: 14,
+    });
+  });
+
+  it("sends a searched gift card code in the body and not in the URL", async () => {
+    fetchMock.mockResolvedValueOnce(createMockResponse());
+
+    await MerchelloApi.getGiftCards({ search: "GC-ABCDEFGH2345", page: 1 });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/gift-cards\/search$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ search: "GC-ABCDEFGH2345", page: 1 });
+  });
+
+  it("keeps the stock conflicts of a refused variant save, and none when the response has none", async () => {
+    const stockConflicts = [{ variantId: "v", warehouseId: "w", expectedStock: 10, liveStock: 6 }];
+    const refusal = (jsonData: unknown): Response =>
+      createMockResponse({ ok: false, status: 400, statusText: "Bad Request", jsonData });
+    fetchMock
+      .mockResolvedValueOnce(refusal({ errors: ["Stock changed", "Stock changed"], stockConflicts }))
+      .mockResolvedValueOnce(refusal({ errors: ["Stock changed"] }));
+
+    const { error } = await MerchelloApi.updateVariant("p", "v", { sku: "A" });
+    expect(error).toBeInstanceOf(StockConflictError);
+    expect(error?.message).toBe("Stock changed; Stock changed");
+    expect((error as StockConflictError).stockConflicts).toEqual(stockConflicts);
+
+    const { error: older } = await MerchelloApi.updateVariant("p", "v", { sku: "A" });
+    expect(older).not.toBeInstanceOf(StockConflictError);
+    expect(older?.message).toBe("Stock changed");
   });
 
   it("uses GET with default base url and parses json responses", async () => {
@@ -257,17 +321,51 @@ describe("merchello api client", () => {
 
     fetchMock.mockResolvedValueOnce(createMockResponse({ jsonData: payload }));
 
-    const result = await MerchelloApi.saveStoreConfiguration(payload);
+    const request = {
+      storeKey: "default",
+      changes: [{ field: "store.pricesIncludeTax", value: true, expectedValue: false }],
+    };
+    const result = await MerchelloApi.changeStoreConfiguration(request);
 
     expect(result.error).toBeUndefined();
     expect(result.data).toEqual(payload);
     expect(fetchMock).toHaveBeenCalledWith(
       "/umbraco/api/v1/settings/store-configuration",
       expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify(payload),
+        method: "PATCH",
+        body: JSON.stringify(request),
       })
     );
+  });
+
+  it("keeps the current values of a refused settings save", async () => {
+    const settingConflicts = [{ field: "store.name", expectedValue: "Old", currentValue: "Anna" }];
+    fetchMock.mockResolvedValueOnce(
+      createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Changed."], settingConflicts } }),
+    );
+
+    const { error } = await MerchelloApi.changeStoreConfiguration({ storeKey: "default", changes: [] });
+
+    expect(error).toBeInstanceOf(SettingConflictError);
+    expect((error as SettingConflictError).settingConflicts).toEqual(settingConflicts);
+    expect(error?.message).toContain("Changed.");
+  });
+
+  it("tells a discount that somebody else changed apart from other refused saves", async () => {
+    const update = { id: "d1", dateUpdated: "2026-12-25T10:00:00.1234567Z" } as Parameters<typeof MerchelloApi.updateDiscount>[1];
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Load again."], isChangedSinceLoaded: true } }))
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Something else."] } }));
+
+    const changed = await MerchelloApi.updateDiscount("d1", update);
+    const other = await MerchelloApi.updateDiscount("d1", update);
+
+    expect(changed.error).toBeInstanceOf(ChangedSinceLoadedError);
+    expect(changed.error?.message).toContain("Load again.");
+    expect(other.error).toBeInstanceOf(Error);
+    expect(other.error).not.toBeInstanceOf(ChangedSinceLoadedError);
+    // The version goes back exactly as it came: a JavaScript date would lose the last digits
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).dateUpdated).toBe("2026-12-25T10:00:00.1234567Z");
   });
 
   it("calls UCP flow tester endpoints with expected routes, verbs, and payloads", async () => {
@@ -986,6 +1084,9 @@ describe("merchello api client", () => {
             if (lower === "content-disposition") {
               return "attachment; filename=\"fallback.pdf\"; filename*=UTF-8''statement%202026.pdf";
             }
+            if (lower === "x-merchello-statement-omitted-invoices") {
+              return "2";
+            }
             return null;
           },
         } as Headers,
@@ -1007,10 +1108,25 @@ describe("merchello api client", () => {
     expect(okResult.error).toBeUndefined();
     expect(okResult.filename).toBe("statement 2026.pdf");
     expect(okResult.blob).toBe(pdfBlob);
+    expect(okResult.omittedInvoiceCount).toBe(2);
 
     const htmlResult = await MerchelloApi.downloadCustomerStatement("cust-1");
     expect(htmlResult.blob).toBeUndefined();
     expect(htmlResult.error?.message).toContain("PDF");
+  });
+
+  it("tells the server when staff confirm that the provider does not have the order", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(createMockResponse({ jsonData: { orderId: "ord-1" } })));
+
+    await MerchelloApi.releaseOrderFulfillment("ord-1");
+    await MerchelloApi.releaseOrderFulfillment("ord-1", true);
+    await MerchelloApi.retryOrderFulfillment("ord-1", true);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/umbraco/api/v1/orders/ord-1/fulfillment/release",
+      "/umbraco/api/v1/orders/ord-1/fulfillment/release?isConfirmedNotReceived=true",
+      "/umbraco/api/v1/orders/ord-1/fulfillment/retry?isConfirmedNotReceived=true",
+    ]);
   });
 
   it("calls retryOrderFulfillment endpoint and forwards customerId on getOutstandingInvoices", async () => {

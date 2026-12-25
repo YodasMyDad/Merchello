@@ -4,6 +4,7 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { CreateProductModalData, CreateProductModalValue } from "@products/modals/create-product-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import { UmbPropertyEditorConfigCollection } from "@umbraco-cms/backoffice/property-editor";
@@ -73,6 +74,8 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     { alias: "onlyPickElementTypes", value: true },
   ]);
 
+  #missingChoices = new MerchelloMissingChoicesController(this);
+
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
@@ -97,6 +100,11 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
     ]);
 
     this._isSimpleMode = storeSettings.isSimpleMode;
+    this.#missingChoices.report(
+      "lists",
+      productTypesResult.error ?? taxGroupsResult.error ?? warehousesResult.error ?? elementTypesResult.error,
+      () => this._loadLookupData(),
+    );
 
     // Check for errors
     if (productTypesResult.error || taxGroupsResult.error || warehousesResult.error) {
@@ -127,11 +135,13 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
       this._elementTypes = elementTypesResult.data;
     }
 
-    // Set default values if only one option exists (or pre-select sensible first option in Simple Mode)
-    if (this._productTypes.length === 1 || (this._isSimpleMode && this._productTypes.length > 0)) {
+    // Set default values if only one option exists (or pre-select sensible first option in Simple Mode).
+    // After a retry the user may have chosen already.
+    const canPreselect = (count: number): boolean => count === 1 || (this._isSimpleMode && count > 0);
+    if (!this._formData.productTypeId && canPreselect(this._productTypes.length)) {
       this._formData = { ...this._formData, productTypeId: this._productTypes[0].id };
     }
-    if (this._taxGroups.length === 1 || (this._isSimpleMode && this._taxGroups.length > 0)) {
+    if (!this._formData.taxGroupId && canPreselect(this._taxGroups.length)) {
       this._formData = { ...this._formData, taxGroupId: this._taxGroups[0].id };
     }
     if (this._isSimpleMode) {
@@ -495,6 +505,7 @@ export class MerchelloCreateProductModalElement extends UmbModalBaseElement<
 
     return html`
       <div class="form-content">
+        ${this.#missingChoices.render()}
         ${errorMessages.length > 0
           ? html`
               <div class="error-summary">

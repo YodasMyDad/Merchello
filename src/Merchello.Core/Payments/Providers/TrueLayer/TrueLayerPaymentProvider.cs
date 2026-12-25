@@ -131,6 +131,7 @@ public partial class TrueLayerPaymentProvider(
         Description = "Accept instant Pay by Bank (Open Banking) payments across the UK and Europe via TrueLayer Payments API v3, with instant closed-loop refunds.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = false,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
@@ -564,10 +565,16 @@ public partial class TrueLayerPaymentProvider(
 
             if (request.InvoiceId != Guid.Empty)
             {
-                if (payment.Metadata is null ||
-                    !payment.Metadata.TryGetValue("invoiceId", out var metaInvoiceId) ||
-                    !Guid.TryParse(metaInvoiceId, out var parsedInvoiceId) ||
-                    parsedInvoiceId != request.InvoiceId)
+                var metaInvoiceId = payment.Metadata?.GetValueOrDefault("invoiceId");
+                if (string.IsNullOrWhiteSpace(metaInvoiceId))
+                {
+                    logger.LogWarning("TrueLayer payment {PaymentId} does not say which invoice it is for.", payment.Id);
+                    return PaymentMismatch.CreateWithoutReference(
+                        payment.Status?.Trim().ToLowerInvariant() is "authorization_required" or "failed" or "attempt_failed",
+                        payment.Id ?? paymentId.Trim());
+                }
+
+                if (!Guid.TryParse(metaInvoiceId, out var parsedInvoiceId) || parsedInvoiceId != request.InvoiceId)
                 {
                     logger.LogWarning(
                         "TrueLayer payment {PaymentId} metadata invoiceId does not match requested invoice {InvoiceId}.",
@@ -580,6 +587,7 @@ public partial class TrueLayerPaymentProvider(
             var resolvedCurrency = !string.IsNullOrWhiteSpace(payment.Currency)
                 ? payment.Currency.Trim().ToUpperInvariant()
                 : request.CurrencyCode?.Trim().ToUpperInvariant();
+            var isMoneyTaken = payment.Status?.Trim().ToLowerInvariant() is "settled" or "executed" or "authorized" or "authorizing";
 
             if (!string.IsNullOrWhiteSpace(request.CurrencyCode) &&
                 !string.IsNullOrWhiteSpace(resolvedCurrency) &&
@@ -590,7 +598,7 @@ public partial class TrueLayerPaymentProvider(
                     payment.Id,
                     resolvedCurrency,
                     request.CurrencyCode);
-                return PaymentResult.Failed("TrueLayer payment currency does not match the invoice currency.", "currency_mismatch");
+                return PaymentMismatch.Create(isMoneyTaken, "TrueLayer payment currency does not match the invoice currency.", "currency_mismatch", payment.Id);
             }
 
             if (request.Amount.HasValue && payment.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(resolvedCurrency))
@@ -603,7 +611,7 @@ public partial class TrueLayerPaymentProvider(
                         payment.Id,
                         payment.AmountInMinor.Value,
                         expectedMinor);
-                    return PaymentResult.Failed("TrueLayer payment amount does not match the invoice amount.", "amount_mismatch");
+                    return PaymentMismatch.Create(isMoneyTaken, "TrueLayer payment amount does not match the invoice amount.", "amount_mismatch", payment.Id);
                 }
             }
 
@@ -634,7 +642,7 @@ public partial class TrueLayerPaymentProvider(
                     ErrorCode = status,
                     ErrorMessage = "Payment was not authorised at your bank."
                 },
-                "failed" or "attempt_failed" => PaymentResult.Failed(
+                "failed" or "attempt_failed" => PaymentResult.Declined(
                     !string.IsNullOrWhiteSpace(payment.FailureReason)
                         ? $"TrueLayer payment failed: {payment.FailureReason}"
                         : "TrueLayer payment failed.",
@@ -670,27 +678,28 @@ public partial class TrueLayerPaymentProvider(
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("TrueLayer is not configured.");
+            return RefundResult.Refused("TrueLayer is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for a TrueLayer refund.");
+            return RefundResult.Refused("Transaction ID is required for a TrueLayer refund.");
         }
 
         if (request.Amount is <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var paymentId = request.TransactionId.Trim();
 
+        var isSent = false;
         try
         {
             var accessToken = await GetAccessTokenAsync(config, cancellationToken);
             if (string.IsNullOrWhiteSpace(accessToken))
             {
-                return RefundResult.Failure("Failed to authenticate with TrueLayer.");
+                return RefundResult.Refused("Failed to authenticate with TrueLayer.");
             }
 
             var currency = request.CurrencyCode?.Trim().ToUpperInvariant();
@@ -710,7 +719,7 @@ public partial class TrueLayerPaymentProvider(
 
             if (!request.Amount.HasValue && fullPaymentAmount is null)
             {
-                return RefundResult.Failure("Unable to determine the TrueLayer payment amount to refund.", "refund_amount_unknown");
+                return RefundResult.Refused("Unable to determine the TrueLayer payment amount to refund.", "refund_amount_unknown");
             }
 
             long? amountInMinor = null;
@@ -748,6 +757,7 @@ public partial class TrueLayerPaymentProvider(
             var path = $"/v3/payments/{Uri.EscapeDataString(paymentId)}/refunds";
 
             using var httpRequest = CreateSignedPostRequest(config, accessToken, path, idempotencyKey, body);
+            isSent = true;
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -762,7 +772,7 @@ public partial class TrueLayerPaymentProvider(
                     response.StatusCode,
                     errorCode,
                     errorMessage);
-                return RefundResult.Failure(errorMessage, errorCode);
+                return RefundFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var createdRefund = JsonSerializer.Deserialize<TrueLayerCreateRefundResponse>(
@@ -781,17 +791,19 @@ public partial class TrueLayerPaymentProvider(
         }
         catch (InvalidOperationException ex)
         {
-            return RefundResult.Failure(ex.Message, "configuration_error");
+            return isSent
+                ? RefundResult.Failure(ex.Message)
+                : RefundResult.Refused(ex.Message, "configuration_error");
         }
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "Network error refunding TrueLayer payment {PaymentId}", paymentId);
-            return RefundResult.Failure($"Network error communicating with TrueLayer: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with TrueLayer: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected error refunding TrueLayer payment {PaymentId}", paymentId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 
@@ -888,20 +900,47 @@ public partial class TrueLayerPaymentProvider(
 
         var config = _config;
         var completeOnExecuted = config?.CompleteOnExecuted ?? false;
+        var isCompleted = eventType == "payment_settled" ||
+            (completeOnExecuted && eventType is "payment_executed" or "payment_creditable");
+
+        // TrueLayer signs the webhooks of all its customers with the same keys, so a valid signature does not say whose
+        // payment this is. Only our own payments can be read with our credentials.
+        TrueLayerPaymentResponse? payment = null;
+        if (!skipValidation &&
+            config is { IsConfigured: true } &&
+            !string.IsNullOrWhiteSpace(paymentId) &&
+            (isCompleted || eventType is "payment_failed" or "payment_reversed" or "refund_failed"))
+        {
+            var accessToken = await GetAccessTokenAsync(config, cancellationToken);
+            if (string.IsNullOrWhiteSpace(accessToken))
+            {
+                return WebhookProcessingResult.Failure("Failed to authenticate with TrueLayer.");
+            }
+
+            (payment, var lookupError, _, var statusCode) = await GetPaymentAsync(config, accessToken, paymentId, cancellationToken);
+            if (payment is null && statusCode == HttpStatusCode.NotFound && !isCompleted)
+            {
+                logger.LogWarning(
+                    "Ignoring TrueLayer event {EventType} for payment {PaymentId}: it is not a payment of this TrueLayer account.",
+                    eventType,
+                    paymentId);
+                return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: paymentId, eventId: eventId);
+            }
+
+            if (payment is null)
+            {
+                return WebhookProcessingResult.Failure(lookupError ?? $"Unable to read TrueLayer payment '{paymentId}'.");
+            }
+
+            invoiceId = ExtractInvoiceId(payment.Metadata) ?? invoiceId;
+        }
 
         switch (eventType)
         {
             case "payment_settled":
             case "payment_executed" when completeOnExecuted:
             case "payment_creditable" when completeOnExecuted:
-                return await HandlePaymentCompletedWebhookAsync(
-                    config,
-                    webhookEvent,
-                    paymentId,
-                    invoiceId,
-                    eventId,
-                    skipValidation,
-                    cancellationToken);
+                return HandlePaymentCompletedWebhook(webhookEvent, payment, paymentId, invoiceId, eventId);
 
             case "payment_executed":
             case "payment_creditable":
@@ -942,12 +981,27 @@ public partial class TrueLayerPaymentProvider(
                     paymentId,
                     webhookEvent.FailureReason);
                 return WebhookProcessingResult.Successful(
-                    string.IsNullOrWhiteSpace(webhookEvent.RefundId) ? WebhookEventType.Unknown : WebhookEventType.RefundFailed,
-                    transactionId: webhookEvent.RefundId?.Trim() ?? paymentId ?? eventId ?? string.Empty,
+                    WebhookEventType.RefundFailed,
+                    transactionId: !string.IsNullOrWhiteSpace(webhookEvent.RefundId) ? webhookEvent.RefundId.Trim() : eventId ?? paymentId ?? string.Empty,
                     invoiceId: invoiceId,
                     eventId: eventId,
                     originalTransactionId: paymentId,
                     reason: webhookEvent.FailureReason);
+
+            case "payment_reversed" when !string.IsNullOrWhiteSpace(paymentId):
+                // After the money had arrived, TrueLayer sent it back to the customer:
+                // https://docs.truelayer.com/docs/payment-webhooks
+                return new WebhookProcessingResult
+                {
+                    Success = true,
+                    EventType = WebhookEventType.RefundCompleted,
+                    TransactionId = $"{paymentId}:reversed",
+                    OriginalTransactionId = paymentId,
+                    InvoiceId = invoiceId,
+                    IsFullRefund = true,
+                    EventId = eventId,
+                    Reason = "TrueLayer reversed the payment and sent the money back to the customer"
+                };
 
             default:
                 return WebhookProcessingResult.Successful(
@@ -958,49 +1012,24 @@ public partial class TrueLayerPaymentProvider(
         }
     }
 
-    private async Task<WebhookProcessingResult> HandlePaymentCompletedWebhookAsync(
-        TrueLayerConfig? config,
+    private WebhookProcessingResult HandlePaymentCompletedWebhook(
         TrueLayerWebhookEvent webhookEvent,
+        TrueLayerPaymentResponse? payment,
         string? paymentId,
         Guid? invoiceId,
-        string? eventId,
-        bool skipValidation,
-        CancellationToken cancellationToken)
+        string? eventId)
     {
         if (string.IsNullOrWhiteSpace(paymentId))
         {
             return WebhookProcessingResult.Failure("TrueLayer payment webhook is missing payment_id.");
         }
 
-        var currency = webhookEvent.Currency?.Trim().ToUpperInvariant();
-        decimal? amount = webhookEvent.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency)
-            ? FromMinorUnits(webhookEvent.AmountInMinor.Value, currency)
+        // TrueLayer v3 webhook payloads typically omit amount_in_minor and currency.
+        var currency = (payment?.Currency ?? webhookEvent.Currency)?.Trim().ToUpperInvariant();
+        var amountInMinor = payment?.AmountInMinor ?? webhookEvent.AmountInMinor;
+        decimal? amount = amountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency)
+            ? FromMinorUnits(amountInMinor.Value, currency)
             : null;
-
-        // TrueLayer v3 webhook payloads typically omit amount_in_minor and currency; hydrate authoritatively from GET /v3/payments/{id}.
-        if ((!amount.HasValue || !invoiceId.HasValue || string.IsNullOrWhiteSpace(currency)) &&
-            !skipValidation &&
-            config is { IsConfigured: true })
-        {
-            var accessToken = await GetAccessTokenAsync(config, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(accessToken))
-            {
-                var (payment, errorMessage, _, _) = await GetPaymentAsync(config, accessToken, paymentId, cancellationToken);
-                if (payment is null)
-                {
-                    return WebhookProcessingResult.Failure(
-                        errorMessage ?? $"Unable to hydrate TrueLayer payment '{paymentId}' for webhook reconciliation.");
-                }
-
-                currency ??= payment.Currency?.Trim().ToUpperInvariant();
-                if (!amount.HasValue && payment.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency))
-                {
-                    amount = FromMinorUnits(payment.AmountInMinor.Value, currency);
-                }
-
-                invoiceId ??= ExtractInvoiceId(payment.Metadata);
-            }
-        }
 
         if (!amount.HasValue)
         {
@@ -1112,6 +1141,14 @@ public partial class TrueLayerPaymentProvider(
             },
             new()
             {
+                EventType = "payment_reversed",
+                DisplayName = "Payment Reversed",
+                Description = "Fired when TrueLayer sends the money of a settled payment back to the customer.",
+                Category = WebhookEventCategory.Refund,
+                MerchelloEventType = WebhookEventType.RefundCompleted
+            },
+            new()
+            {
                 EventType = "refund_executed",
                 DisplayName = "Refund Executed",
                 Description = "Fired when a closed-loop refund back to the customer's bank account completes.",
@@ -1171,6 +1208,22 @@ public partial class TrueLayerPaymentProvider(
                     "amount_in_minor": {{amountMinor}},
                     "currency": "{{currency}}",
                     "executed_at": "{{timestamp}}",
+                    "metadata": {
+                        "invoiceId": "{{invoiceId}}",
+                        "source": "merchello"
+                    }
+                }
+                """;
+        }
+        else if (string.Equals(eventType, "payment_reversed", StringComparison.OrdinalIgnoreCase))
+        {
+            payload = $$"""
+                {
+                    "type": "payment_reversed",
+                    "event_version": 1,
+                    "event_id": "{{eventId}}",
+                    "payment_id": "{{paymentId}}",
+                    "reversed_at": "{{timestamp}}",
                     "metadata": {
                         "invoiceId": "{{invoiceId}}",
                         "source": "merchello"

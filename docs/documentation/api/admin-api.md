@@ -51,6 +51,7 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/products?page=1&pageSize=25" 
 **Built-in M2M API Key Security Guardrails:**
 
 - **Strict least-privilege RBAC:** A key's granted `Merchello.*` scopes are always enforced (even if `Merchello:Authorization:EnforcementMode` is set to `LegacySectionOnly`). Creators cannot grant permissions or stores they do not hold themselves.
+- **Gift cards:** Changing cards needs `Merchello.GiftCards.Manage`, and reading a full code needs `Merchello.GiftCards.ViewCodes`. The audit trail records every code a key reads, with the name of the key.
 - **No automated refunds:** `Merchello.Payments.Refund` cannot be assigned to M2M API keys because refunds enforce per-user store-currency caps and require a human Backoffice session.
 - **No self-management:** API keys receive `403 Forbidden` on `/umbraco/api/v1/api-keys*` — keys can only be viewed (`Merchello.Settings.Read`), created, updated, rotated, revoked, or deleted (`Merchello.Settings.Write`) by an authenticated Umbraco Backoffice user.
 - **No ambiguous dual credentials:** Sending `X-Merchello-Api-Key` together with a non-`mk_` `Authorization: Bearer` token is rejected immediately with `400 Bad Request`.
@@ -95,6 +96,31 @@ curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
 !!! warning "Protect API User Credentials"
     Never embed API User `client_secret` values in browser JavaScript or mobile apps. Keep OAuth token exchange strictly on trusted backend servers and rotate secrets periodically.
 
+### Changing Store Settings and Assignments
+
+Use `PATCH` to change single values. Everything you do not name stays as it is.
+
+| Endpoint | Body |
+| --- | --- |
+| `PATCH /settings/store-configuration` | `{ "changes": [{ "field": "store.pricesIncludeTax", "value": true, "expectedValue": false }] }` |
+| `PATCH /stores/{id}` | `{ "changes": [{ "field": "displayName", "value": "UK" }], "addAllowedUserGroupKeys": [], "removeAllowedUserGroupKeys": [] }` |
+| `PATCH /stores/{id}/domains` | `{ "changes": [{ "id": "...", "value": { "hostname": "uk.example.com", "isPrimary": true }, "expectedValue": { ... } }] }` (leave out `id` to add, `value` to remove) |
+| `PATCH /stores/{id}/catalog` | `{ "restrictCatalogToAssignedProducts": true, "addProductRootIds": [], "removeProductRootIds": [] }` |
+| `PATCH /stores/{id}/warehouses` | `{ "restrictWarehousesToAssigned": true, "addWarehouseIds": [], "removeWarehouseIds": [] }` |
+| `PATCH /products/{id}/stores` | `{ "addStoreIds": [], "removeStoreIds": [] }` |
+| `PATCH /products/{id}/selling-plans` | `{ "addSellingPlanGroupIds": [], "removeSellingPlanGroupIds": [] }` |
+
+- `field` is the path of the value in the matching `GET` response.
+- `expectedValue` is optional. When the current value is different, nothing is saved and the answer is **`409 Conflict`**, with the current values in `settingConflicts`.
+
+!!! warning "`PUT` replaces the whole list"
+    `PUT` on the same addresses saves exactly what you send. (Only for a product's stores, a user limited to some stores never changes the others.) What you leave out of a list is removed, and old values replace new ones, so it can undo a change that a colleague made after you loaded the data. Use `PATCH` wherever you can.
+
+    For `PUT /settings/store-configuration` you can also send back the `version` from the `GET` response. If the settings changed since then, nothing is saved and the answer is `409 Conflict`. Load the settings again and repeat your change. Leave `version` out to replace all settings without this check.
+
+!!! warning "`PUT /products/{id}/options` deletes what the list leaves out"
+    The body is the complete list of options and values. An option or value that is not in it is deleted, **together with its variants and their stock**. There is no check for changes in between: when a colleague added a size after you loaded the product, sending your older list back deletes that size and its variants without a message. Always call `GET /products/{id}` just before, change that list, keep every `id`, and send it back at once. The Backoffice does the same.
+
 ### Multi-Store Scoping (`X-Merchello-Store`)
 
 On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Guid`, or `?storeId=`) on Admin API calls to target a specific store:
@@ -114,6 +140,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
   - `400 Bad Request`: domain validation or `CrudResult<T>` failure (returns validation messages in the response body; see [CrudResult Pattern](../advanced/crud-result-pattern.md)).
   - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
   - `404 Not Found`: target entity ID does not exist.
+  - `409 Conflict`: the value was changed by somebody else, or the request targets another store than the active one.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---
@@ -123,7 +150,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
 | Area | Route prefix(es) under `/umbraco/api/v1` | Capabilities |
 | --- | --- | --- |
 | **Orders, Drafts, Returns, Statuses & Shipments** | `/orders/*`, `/shipments/*`, `/draft-orders*`, `/returns*`, `/return-reasons*`, `/invoices/{invoiceId}/returns*`, `/custom-order-statuses*`, `/document-templates*` | Query, create manual/draft orders (`POST /draft-orders`, payment links, quote PDFs, convert/cancel), edit/preview invoices, apply discounts, cancel, add notes, batch-mark paid, export CSV rows (`POST /orders/export`, requires `Orders.Read` + `Customers.Export`), full Returns/RMA lifecycle & configurable return reasons (`ReturnsApiController`), custom order statuses (`PUT /orders/{orderId}/custom-status`), PDF/document templates, shipments, explicit-release fulfilment (`POST /orders/{orderId}/fulfillment/release`) |
-| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*`, `/selling-plans*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions, subscription metrics/pause/resume/cancel/quantity/sync (`POST /subscriptions/{id}/sync`), and Subscribe & Save selling plan groups/plans (`SellingPlansApiController`) |
+| **Payments, Gift Cards & Subscriptions** | `/invoices/{id}/payments*`, `/payments/*`, `/payment-links*`, `/saved-payment-methods/*`, `/gift-cards*`, `/subscriptions*`, `/selling-plans*` | Payment status, manual payments, manual capture (`POST /payments/{id}/capture`), authorization void (`POST /payments/{id}/void`), refund preview & processing with per-group refund caps, the answer about a refund without a clear answer (`POST /payments/{id}/unconfirmed-refunds/{refundId}/resolve`), payment link lifecycle, vaulted methods, gift card issue/bulk/activate/suspend/cancel/reload/adjust/transactions full code (`POST /gift-cards/{id}/reveal-code`; all other responses have masked codes), search with the code in the body (`POST /gift-cards/search`) and bought cards that wait for staff (`/gift-cards/purchased/{invoiceId}`), subscription metrics/pause/resume/cancel/quantity/sync (`POST /subscriptions/{id}/sync`), and Subscribe & Save selling plan groups/plans (`SellingPlansApiController`) |
 | **Multi-Store, Markets & Localization** | `/stores*`, `/products/{id}/stores`, `/markets*`, `/price-lists*`, `/localization/*` | Storefront CRUD, domain/catalog/warehouse assignments, per-store provider override inspection/removal, markets, fixed price lists & entries, multi-language translations (products, collections, filters, shipping options, emails) |
 | **Products, Bundles, SEO, Reviews, Waitlist & Search** | `/products*`, `/products/{id}/bundle-components`, `/products/types*`, `/products/collections*`, `/products/seo/*`, `/products/url-history*`, `/products/redirects*`, `/filter-groups*`, `/filters*`, `/reviews*`, `/back-in-stock*`, `/search-providers*`, `/search/global` | Product root & variant CRUD, bundle components (`ProductBundleConfigDto`), options/add-ons, types, collections, filter groups, shipping exclusions, SEO sitemap summary, product URL history & 301/302 redirect import/export (`ProductSeoApiController`), product review moderation/replies/invitations (`ReviewsApiController`), Back-in-Stock Waitlist administration & manual notification processing (`BackInStockApiController`), pluggable search provider activation/settings/index rebuild & stats, and Backoffice global command-palette search (`BackofficeSearchApiController`) |
 | **Product Feeds & Sync** | `/product-feeds*`, `/product-sync/*`, `/data-sync/*` | Multi-channel Google Shopping (XML + Promotions), OpenAI (JSONL/JSON/CSV/TSV), and social catalog feeds (Meta/Facebook & Instagram, TikTok Catalog, Pinterest Catalog in CSV/TSV/XML + `.gz`), validation, metadata, Shopify-format CSV import/export runs, and multi-entity data sync |

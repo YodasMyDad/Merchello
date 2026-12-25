@@ -2,6 +2,7 @@ using System.Text.Json;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Mcp.Services;
 using Merchello.Core.Mcp.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Tools.Read;
@@ -22,7 +23,12 @@ public class ListAvailableProvidersMcpTool(IMcpProviderInspectorService inspecto
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var category = McpToolJsonHelper.GetOptionalString(arguments, "category") ?? "all";
+        var category = McpProviderInspectorService.NormalizeCategory(McpToolJsonHelper.GetOptionalString(arguments, "category"));
+        if (McpToolArgumentValidator.ValidateChoice(this, "category", category) is { } invalidCategory)
+        {
+            return invalidCategory;
+        }
+
         var result = await inspectorService.ListAvailableProvidersAsync(category, ct);
         return McpToolResult.Ok(result);
     }

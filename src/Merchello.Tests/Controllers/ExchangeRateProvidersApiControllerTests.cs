@@ -96,6 +96,30 @@ public class ExchangeRateProvidersApiControllerTests
         cacheMock.Verify(c => c.InvalidateAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task GetSnapshot_GivesTheFetchTimeOfTheRates_NotOfTheSharedProviderSetting()
+    {
+        var fetchedAtUtc = new DateTime(2026, 3, 2, 9, 30, 0, DateTimeKind.Utc);
+        var (controller, providerManagerMock, cacheMock) = CreateControllerWithFrankfurter();
+        providerManagerMock
+            .Setup(m => m.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredExchangeRateProvider(
+                Mock.Of<IExchangeRateProvider>(),
+                new ExchangeRateProviderSetting { ProviderKey = "frankfurter", LastFetchedAt = fetchedAtUtc.AddHours(5) }));
+        cacheMock
+            .Setup(c => c.GetSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ExchangeRateSnapshot("frankfurter", "USD", new() { ["GBP"] = 0.8m }, fetchedAtUtc.Date)
+            {
+                FetchedAtUtc = fetchedAtUtc
+            });
+
+        var result = await controller.GetSnapshot();
+
+        var dto = result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ExchangeRateSnapshotDto>();
+        dto.LastFetchedAt.ShouldBe(fetchedAtUtc);
+        dto.TimestampUtc.ShouldBe(fetchedAtUtc.Date);
+    }
+
     private static (
         ExchangeRateProvidersApiController Controller,
         Mock<IExchangeRateProviderManager> ProviderManagerMock,

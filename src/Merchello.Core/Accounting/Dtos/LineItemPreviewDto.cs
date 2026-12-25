@@ -21,6 +21,21 @@ public class LineItemPreviewDto
     public decimal DiscountedUnitPrice { get; set; }
 
     /// <summary>
+    /// The unit price to show, so that the lines add up to the subtotal shown.
+    /// </summary>
+    public decimal ShownUnitPrice { get; set; }
+
+    /// <summary>
+    /// <see cref="CalculatedTotal"/> in the same terms as <see cref="ShownUnitPrice"/>.
+    /// </summary>
+    public decimal ShownTotal { get; set; }
+
+    /// <summary>
+    /// <see cref="DiscountedUnitPrice"/> in the same terms as <see cref="ShownUnitPrice"/>.
+    /// </summary>
+    public decimal ShownDiscountedUnitPrice { get; set; }
+
+    /// <summary>
     /// Calculated discount amount for this line item
     /// </summary>
     public decimal DiscountAmount { get; set; }

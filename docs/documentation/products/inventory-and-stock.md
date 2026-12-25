@@ -33,16 +33,53 @@ Each `ProductWarehouse` row stores:
 
 **Available stock** is `Math.Max(0, Stock - ReservedStock)`. Never check `Stock` alone.
 
+## Editing Stock in the Backoffice and Admin API
+
+- **Only edited fields are saved.** The product editor, variant editor, variants grid, and **Batch Update** leave every stock value you did not change as it is, even if orders shipped while the page was open.
+- **An edited stock figure becomes the new `Stock`.** If the live figure changed while you were editing, the save is refused with a message showing the old and new figures. Your figure stays in the field: check it and save again to confirm. Editing the figure never changes `ReservedStock`.
+- **Bulk Edit → Assign warehouses** adds the new location with `Stock = 0` and tracking on, unless the variant is already untracked at all of its locations.
+- **A selected warehouse with no stock record** shows as **Out of Stock**, because checkout cannot sell from it. The variant as a whole is out of stock when none of its warehouses can sell it, or when it has no warehouse at all, and **Untracked** (sold without limit) when any of them is untracked. A bundle that is exploded into its components sells from their stock, so it shows as **Untracked** itself. The stock filter in the products list follows the same rules and lists **Untracked** products under **In Stock**. To find physical variants without a stock record, filter by **Out of Stock**.
+
+`PUT /umbraco/api/v1/products/{productRootId}/variants/{variantId}` follows the same rule for each `warehouseStock` item. Every field except `warehouseId` is optional:
+
+```json
+{
+  "warehouseStock": [
+    { "warehouseId": "…", "stock": 20, "expectedStock": 10 }
+  ]
+}
+```
+
+| Field | When left out | Notes |
+|-------|---------------|-------|
+| `stock` | Keeps the live figure | Absolute figure, not a difference |
+| `expectedStock` | No check; `stock` overwrites the live figure | The figure your system last read. When the live figure is neither `expectedStock` nor `stock`, the request returns `400` with `stockConflicts` and nothing is saved |
+| `reorderPoint` / `reorderQuantity` | Keeps the current value | Send `null` to clear |
+| `trackStock` | Keeps the current setting | A new stock record is tracked by default |
+
+A refused request names each figure by ID. To confirm your figure, send it again with `liveStock` as the new `expectedStock`:
+
+```json
+{
+  "errors": ["Stock at Main changed from 10 to 6 while you were editing, so 20 was not saved. Check the figure and save again."],
+  "stockConflicts": [
+    { "variantId": "…", "warehouseId": "…", "expectedStock": 10, "liveStock": 6 }
+  ]
+}
+```
+
 ## Stock Lifecycle
 
 | Stage | Method (`IInventoryService`) | Mutation | Notes |
 |-------|------------------------------|----------|-------|
 | Order placed | `ReserveStockAsync(productId, warehouseId, qty, ct)` / `ReserveStockDetailedAsync(...)` | `ReservedStock += qty` | Requires `Stock - ReservedStock >= qty` unless `AllowBackorder == true` (in which case `(ReservedStock + qty) - Stock <= BackorderLimit`, or unlimited when `BackorderLimit == null`) |
 | Order shipped | `AllocateStockAsync(productId, warehouseId, qty, ct)` | `Stock -= qty`, `ReservedStock -= qty` (clamped at 0) | Fires `LowStockNotification` if `Stock <= (ReorderPoint ?? Store.LowStockThreshold)`; if default variant hits 0, calls `IProductService.EnsureDefaultVariantIsAvailableAsync()` (reassigns to cheapest available variant) |
+| Order set to `Shipped` or `Completed` without a shipment | Same as above, for everything no shipment has taken | As above, once | The change is refused when the warehouse does not have enough stock. A shipment made later does not take the items again |
 | Order cancelled | `ReleaseReservationAsync(productId, warehouseId, qty, ct)` | `ReservedStock -= qty` (clamped at 0) | Undoes reservation before shipment |
+| Several items leave together | `AllocateStockAsync(AllocateStockParameters, ct)` | As above, all items or none | `UnreservedQuantity` is the part this order never reserved: it only uses stock that nobody else has reserved |
 | Shipment returned | `ReverseAllocationAsync(productId, warehouseId, qty, ct)` | `Stock += qty` | Restores physical stock; leaves `ReservedStock` untouched |
 
-All four mutations return `CrudResult<bool>`. Always verify `result.Success`.
+All these mutations return `CrudResult<bool>`. Always verify `result.Success`.
 
 ## Checking Availability
 
@@ -82,6 +119,8 @@ All stock mutations use `ProductWarehouse.RowVersion` optimistic concurrency. On
 | Reverse | - | `StockAdjustedNotification` |
 | Low stock | - | `LowStockNotification` (`ProductId`, `WarehouseId`, `ProductName`, `CurrentStock`, `Threshold`) |
 
+Low stock warnings, the low stock lists for Automate, AI and MCP, and the low stock count of MCP only include stock that the shop sells from: stock of a product at a warehouse that is assigned to it, and stock of the parts of a bundle (`ExplodeComponents`) at a warehouse that is assigned to the bundle, even when that warehouse is not assigned to the part itself. The own stock record of digital products is left out, and that of such a bundle too, unless all its parts are digital: then the bundle sells from its own record. **Inventory** and the inventory report show every record, also at a warehouse that the product no longer uses.
+
 Cancel a stock operation by implementing `INotificationAsyncHandler<T>` and calling `CancelOperation(reason)`:
 
 ```csharp
@@ -103,6 +142,8 @@ public class HoldStockHandler : INotificationAsyncHandler<StockReservingNotifica
 
 ## Multi-Warehouse Selection
 
+Checkout sells a physical product only from the warehouses that are linked to it. A stock record in another warehouse does not count: product page, category pages, search, upsells and feeds show the product as out of stock. The health check "Products Missing Warehouses" lists products without a linked warehouse.
+
 When a product is assigned to multiple warehouses, warehouse selection follows a strict priority order (preserved by custom grouping strategies; see [Order Grouping Strategies](../shipping/shipping-overview.md#order-grouping-strategies)):
 
 1. **`ProductRootWarehouse.PriorityOrder`:** lowest value first.
@@ -116,8 +157,8 @@ Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMy
 Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder = true`, optional `BackorderLimit`) and optionally mark variants as pre-orders on `Product` (`IsPreOrder = true`, `ExpectedReleaseDateUtc`):
 
 1. **Checkout & Reservation:** When on-hand stock cannot cover the requested quantity, `IWarehouseService.SelectWarehouseForProduct` and `IStorefrontContextService.GetBasketAvailabilityAsync` evaluate backorder-enabled warehouses (including exploded bundle components via `IProductBundleService.CalculateBundleStockCapacityAsync`) and `IInventoryService.ReserveStockDetailedAsync()` reserves beyond zero up to `BackorderLimit`. Backorder/pre-order status and expected release dates are disclosed to shoppers prior to payment across PDP, Basket, Mini-Cart, Checkout, and Order Confirmation.
-2. **Awaiting Stock Routing & 3PL Guard:** `InvoiceService` routes any order containing a backordered item to `OrderStatus.AwaitingStock` and stamps `IsBackorder`, `IsPreOrder`, and `ExpectedReleaseDateUtc` onto `LineItem.ExtendedData` (localized in confirmation emails and storefront/headless availability APIs). Both `FulfilmentSubmissionService` and `IShipmentService` block premature 3PL submission or shipment creation while an order is `AwaitingStock`, and `FulfilmentSyncService` excludes `AwaitingStock` demand from `ReservedStock` so 3PL inventory syncs never fabricate phantom stock.
-3. **Strict FIFO Replenishment Promotion:** Whenever physical stock is increased (`StockAdjustedNotification` from manual adjustments, exact counts, transfers, return restocks, disabling `TrackStock`, or 3PL `FulfilmentSyncService`), a reservation is released (`StockReleasedNotification`), or payment settles (`PaymentCreatedNotification`/`PaymentCapturedNotification`), `BackorderPromotionHandler` invokes `IBackorderPromotionService.PromoteAwaitingStockOrdersAsync()`. Under sorted stock locks, it ignores unpaid abandoned checkouts, protects reservations held by non-awaiting orders/draft holds and blocked multi-line older orders, and strictly promotes the oldest settled/approved-terms `AwaitingStock` orders (FIFO) atomically to `OrderStatus.ReadyToFulfill`. For paid 3PL orders, `FulfilmentHoldReleaseHandler` automatically submits promoted orders to the configured fulfilment provider.
+2. **Awaiting Stock Routing & 3PL Guard:** `InvoiceService` routes any order containing a backordered item to `OrderStatus.AwaitingStock` and stamps `IsBackorder`, `IsPreOrder`, and `ExpectedReleaseDateUtc` onto `LineItem.ExtendedData` (localized in confirmation emails and storefront/headless availability APIs). Both `FulfilmentSubmissionService` and `IShipmentService` block premature 3PL submission or shipment creation while an order is `AwaitingStock`, and `FulfilmentSyncService` adds only the reservations of orders that the 3PL already has to the number it reports, so inventory syncs never fabricate phantom stock.
+3. **Strict FIFO Replenishment Promotion:** Whenever physical stock is increased (`StockAdjustedNotification` from manual adjustments, exact counts, transfers, return restocks, disabling `TrackStock`, or 3PL `FulfilmentSyncService`), a reservation is released (`StockReleasedNotification`), or payment settles (`PaymentCreatedNotification`/`PaymentCapturedNotification`), `BackorderPromotionHandler` invokes `IBackorderPromotionService.PromoteAwaitingStockOrdersAsync()`. Under sorted stock locks, it ignores unpaid abandoned checkouts (a paid order that staff partly refunded still counts as paid), protects reservations held by non-awaiting orders/draft holds and blocked multi-line older orders, and strictly promotes the oldest settled/approved-terms `AwaitingStock` orders (FIFO) atomically to `OrderStatus.ReadyToFulfill`. For paid 3PL orders, `FulfilmentHoldReleaseHandler` automatically submits promoted orders to the configured fulfilment provider.
 
 ## Dedicated Inventory Screen (Simple & Enterprise Modes)
 

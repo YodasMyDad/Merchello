@@ -38,6 +38,11 @@ public sealed class ManageCustomerSegmentAction(
             return segErr!;
         }
 
+        if (!TryParseChoice(settings.Mode, nameof(settings.Mode), "Add", "Remove", out var isRemove, out var isRemoveErr))
+        {
+            return isRemoveErr!;
+        }
+
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInOptionalStoreScopeAsync(scope.ServiceProvider, settings.StoreId, async () =>
         {
@@ -54,7 +59,6 @@ public sealed class ManageCustomerSegmentAction(
                 return FailValidation($"Customer segment '{segment.Name}' is automated; membership can only be modified on manual segments.");
             }
 
-            var isRemove = string.Equals(settings.Mode, "Remove", StringComparison.OrdinalIgnoreCase);
             var result = isRemove
                 ? await segmentService.RemoveMembersAsync(segmentId, [customerId], cancellationToken)
                 : await segmentService.AddMembersAsync(

@@ -1,4 +1,4 @@
-@using Merchello.Core.Accounting.Models
+@using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Order
 @using Merchello.Core.Shared.Helpers
@@ -17,25 +17,10 @@
         ? Model.OrderStatusUrl
         : StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, "/checkout/order-lookup");
 
-    static string HumanizeOrderStatus(OrderStatus status) => status switch
-    {
-        OrderStatus.Pending => "Pending",
-        OrderStatus.AwaitingStock => "Awaiting Stock",
-        OrderStatus.ReadyToFulfill => "Ready to Fulfil",
-        OrderStatus.Processing => "Processing",
-        OrderStatus.PartiallyShipped => "Partially Shipped",
-        OrderStatus.Shipped => "Shipped",
-        OrderStatus.Completed => "Completed",
-        OrderStatus.Cancelled => "Cancelled",
-        OrderStatus.OnHold => "On Hold",
-        OrderStatus.FulfilmentFailed => "Fulfilment Failed",
-        _ => status.ToString()
-    };
-
-    var oldStatusLabel = HumanizeOrderStatus(Model.Notification.OldStatus);
+    var oldStatusLabel = Model.Notification.OldStatus.ToLabel();
     var newStatusLabel = !string.IsNullOrWhiteSpace(order.CustomOrderStatus?.Name)
         ? order.CustomOrderStatus.Name
-        : HumanizeOrderStatus(Model.Notification.NewStatus);
+        : Model.Notification.NewStatus.ToLabel();
     var hidePrices = invoice?.IsGift == true;
     var mjml = Html.Mjml() as MjmlHelper;
 }
@@ -68,8 +53,8 @@
 <mj-section padding="0 20px">
   <mj-column>
     @(mjml != null
-        ? mjml.LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol, hidePrices, invoice?.Culture)
-        : Html.Mjml().LineItemsTable(order.LineItems, invoice?.CurrencyCode, invoice?.CurrencySymbol))
+        ? mjml.InvoiceLineItemsTable(order.LineItems, invoice, hidePrices, invoice?.Culture)
+        : Html.Mjml().InvoiceLineItemsTable(order.LineItems, invoice))
   </mj-column>
 </mj-section>
 }
@@ -86,7 +71,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about your order, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions about your order, please contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

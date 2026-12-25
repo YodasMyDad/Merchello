@@ -1,4 +1,5 @@
 import type {
+  ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
   ProcessPaymentResultDto,
@@ -7,8 +8,13 @@ import type {
   ExpressCustomerAddress,
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressProcessOptions,
+  ExpressRefusal,
+  ChargeResult,
+  ChargeTracking,
   PaymentCustomerContext,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
 import {
   formatFixedSdkAmount,
@@ -17,6 +23,7 @@ import {
   toMinorUnits,
   toStripeMinorUnits,
 } from "../utils/formatting.js";
+import { CHARGE_TIMEOUT_MS, createUnconfirmedChargeResult, runCharge } from "../utils/charge-result.js";
 import { loadScript, waitForGlobal } from "../utils/script-loader.js";
 import { safeRedirect } from "../utils/security.js";
 
@@ -364,6 +371,24 @@ export async function requestExpressQuote(
   return parsed.data;
 }
 
+/** What the wallet shows, in the currency it was opened with. */
+export function getShownTotal(
+  config: ExpressCheckoutConfigDto,
+  total: number = config.amount,
+): Pick<ExpressProcessOptions, "approvedTotal" | "approvedCurrency"> {
+  return { approvedTotal: total, approvedCurrency: config.currency };
+}
+
+/** Why the server made no payment for the wallet. When the order costs more now, the page shows the new total too. */
+export async function describeExpressRefusal(
+  parsed: ParsedJsonResponse<ExpressRefusal>,
+  fallbackError: string,
+  checkout?: ExpressHostApi,
+): Promise<string> {
+  const newTotal = parsed.data ? await checkout?.showNewTotal?.(parsed.data) : null;
+  return newTotal || parsed.errorMessage || parsed.data?.errorMessage || fallbackError;
+}
+
 export function getVaultSettings(): VaultSettings {
   return (
     window.MerchelloPayment?.getVaultSettings?.() ?? {
@@ -371,6 +396,17 @@ export function getVaultSettings(): VaultSettings {
       setAsDefaultMethod: false,
     }
   );
+}
+
+/** The message for a shopper whose widget got no order from the server. */
+export async function describeWidgetRefusal(
+  refusal: WidgetOrderRefusal | null | undefined,
+  fallbackError: string,
+): Promise<string> {
+  const described = refusal
+    ? await window.MerchelloPayment?.describeWidgetRefusal?.(refusal).catch(() => null)
+    : null;
+  return described || refusal?.errorMessage || fallbackError;
 }
 
 export function getCustomerContext(): PaymentCustomerContext | null {
@@ -462,6 +498,37 @@ export async function fetchWithTimeout(
   } finally {
     window.clearTimeout(id);
   }
+}
+
+/**
+ * Sends a charge to the server. Always resolves: an answer that never came, or that says nothing about the money, has
+ * the status `unconfirmed`. Pass the options of `submit()`, so a retry of the same payment keeps its idempotency key.
+ */
+export async function postCharge(
+  body: Record<string, unknown>,
+  tracking: ChargeTracking = {},
+): Promise<ChargeResult> {
+  return runCharge(async () => {
+    const response = await fetchWithTimeout(
+      "/api/merchello/checkout/process-payment",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      CHARGE_TIMEOUT_MS,
+    );
+    const fallbackError = `Payment failed (${response.status}).`;
+    const parsed = await parseJsonResponse<ChargeResult>(response, fallbackError);
+    if (parsed.ok && parsed.data) {
+      return parsed.data;
+    }
+    if (parsed.ok || response.ok) {
+      return createUnconfirmedChargeResult(response.status);
+    }
+    const msg = parsed.errorMessage || fallbackError;
+    return { ...parsed.data, success: false, error: msg, errorMessage: msg, httpStatus: response.status };
+  }, tracking);
 }
 
 export function renderAdapterError(container: HTMLElement, message: string): void {

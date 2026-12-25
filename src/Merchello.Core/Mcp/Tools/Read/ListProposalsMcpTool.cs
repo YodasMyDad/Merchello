@@ -14,7 +14,7 @@ public class ListProposalsMcpTool(IMcpProposalService proposalService) : IMcpToo
     public string RequiredScope => McpScopes.McpRead;
     public IReadOnlyList<string> RequiredPermissions => [];
     public bool IsStageTool => false;
-    public string InputSchemaJson => """{"type":"object","properties":{"status":{"type":"string","enum":["Pending","Executing","Executed","Cancelled","Expired","Failed"]},"actionKind":{"type":"string"},"page":{"type":"integer","minimum":1,"default":1},"pageSize":{"type":"integer","minimum":1,"maximum":50,"default":20}}}""";
+    public string InputSchemaJson => $$"""{"type":"object","properties":{"status":{"type":"string","enum":["Pending","Executing","Executed","Cancelled","Expired","Failed"]},"actionKind":{"type":"string","enum":["{{string.Join("\",\"", Enum.GetNames<McpActionKind>())}}"]},"page":{"type":"integer","minimum":1,"default":1},"pageSize":{"type":"integer","minimum":1,"maximum":50,"default":20} } }""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["title", "summary", "createdByUserName", "confirmedByUserName"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(
@@ -22,26 +22,23 @@ public class ListProposalsMcpTool(IMcpProposalService proposalService) : IMcpToo
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         McpProposalStatus? status = null;
         var statusRaw = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusRaw))
         {
-            if (!Enum.TryParse<McpProposalStatus>(statusRaw, ignoreCase: true, out var parsedStatus))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown proposal status '{statusRaw}'.");
-            }
-            status = parsedStatus;
+            status = Enum.Parse<McpProposalStatus>(statusRaw, ignoreCase: true);
         }
 
         McpActionKind? actionKind = null;
         var kindRaw = McpToolJsonHelper.GetOptionalString(arguments, "actionKind");
         if (!string.IsNullOrWhiteSpace(kindRaw))
         {
-            if (!Enum.TryParse<McpActionKind>(kindRaw, ignoreCase: true, out var parsedKind))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown actionKind '{kindRaw}'.");
-            }
-            actionKind = parsedKind;
+            actionKind = Enum.Parse<McpActionKind>(kindRaw, ignoreCase: true);
         }
 
         var page = McpToolJsonHelper.GetInt(arguments, "page", 1, 1, 1000);

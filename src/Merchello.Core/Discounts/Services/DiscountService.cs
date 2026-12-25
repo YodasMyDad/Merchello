@@ -16,7 +16,6 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -33,8 +32,10 @@ public class DiscountService(
     ILogger<DiscountService> logger,
     IStoreContext? storeContext = null) : IDiscountService
 {
+    internal const string ChangedSinceLoadedMessage =
+        "Somebody else changed this discount while you were editing it. Nothing was saved. Load the discount again and repeat your changes.";
+
     private const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private const int SqliteLockRetryAttempts = 4;
     private const int QueryChunkSize = 500;
 
     #region CRUD Operations
@@ -173,34 +174,30 @@ public class DiscountService(
                 return null;
             }
 
-            if (poolCode.RedemptionCount >= poolCode.MaxRedemptions)
+            if (poolCode.RedemptionCount < poolCode.MaxRedemptions)
             {
-                // Allow single-use pool codes to revalidate during embedded payment init / retry
-                // when their sole redemption belongs to an unpaid, non-cancelled invoice for this exact basket (H25).
-                if (excludeBasketId.HasValue &&
-                    excludeBasketId.Value != Guid.Empty &&
-                    poolCode.MaxRedemptions == 1 &&
-                    poolCode.RedeemedInvoiceId.HasValue)
-                {
-                    var heldByUnpaidSameBasket = await db.Invoices
-                        .AsNoTracking()
-                        .Where(i => i.Id == poolCode.RedeemedInvoiceId.Value &&
-                                    i.BasketId == excludeBasketId.Value &&
-                                    !i.IsDeleted &&
-                                    !i.IsCancelled &&
-                                    !i.Payments!.Any(p => p.PaymentSuccess && p.PaymentType == Payments.Models.PaymentType.Payment))
-                        .AnyAsync(ct);
+                return poolCode.Discount;
+            }
 
-                    if (heldByUnpaidSameBasket)
-                    {
-                        return poolCode.Discount;
-                    }
-                }
-
+            if (excludeBasketId is not { } basketId || basketId == Guid.Empty)
+            {
                 return null;
             }
 
-            return poolCode.Discount;
+            // An unpaid invoice of this very basket may hold a use. It gives that use back when the shopper pays for a
+            // newer invoice, so it does not count against them. Older versions kept only the last invoice, on the code.
+            var heldByThisBasket = await db.Invoices
+                .AsNoTracking()
+                .CountAsync(
+                    i => i.BasketId == basketId &&
+                         !i.IsDeleted &&
+                         !i.IsCancelled &&
+                         !i.Payments!.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) &&
+                         (i.Id == poolCode.RedeemedInvoiceId ||
+                          db.DiscountUsages.Any(u => u.InvoiceId == i.Id && u.DiscountCouponCodeId == poolCode.Id)),
+                    ct);
+
+            return poolCode.RedemptionCount - heldByThisBasket < poolCode.MaxRedemptions ? poolCode.Discount : null;
         });
         scope.Complete();
         return result;
@@ -423,12 +420,22 @@ public class DiscountService(
             return result;
         }
 
+        Discount? createdBefore = null;
         try
         {
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
+                    if (parameters.RequestedId.HasValue)
+                    {
+                        createdBefore = await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discount.Id, ct);
+                        if (createdBefore != null)
+                        {
+                            return false;
+                        }
+                    }
+
                     discount.StoreId ??= storeContext?.GetStampStoreId();
                     db.Discounts.Add(discount);
                     await db.SaveChangesAsync(ct);
@@ -441,6 +448,13 @@ public class DiscountService(
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
             result.AddErrorMessage($"Discount code '{discount.Code}' is already in use.");
+            return result;
+        }
+
+        if (createdBefore != null)
+        {
+            result.ResultObject = createdBefore;
+            result.AddWarningMessage("This discount was already created by an earlier attempt.");
             return result;
         }
 
@@ -460,19 +474,30 @@ public class DiscountService(
         var result = new CrudResult<Discount>();
 
         Discount? discount;
+        Discount? original = null;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             discount = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Discounts
+            {
+                var found = await db.Discounts
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .FirstOrDefaultAsync(d => d.Id == discountId, ct));
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                original = found == null ? null : (Discount)db.Entry(found).CurrentValues.ToObject();
+                return found;
+            });
             readScope.Complete();
         }
 
-        if (discount == null)
+        if (discount == null || original == null)
         {
             result.AddErrorMessage("Discount not found.");
+            return result;
+        }
+
+        if (IsChangedSinceLoaded(discount, parameters))
+        {
+            result.AddErrorMessage(ChangedSinceLoadedMessage);
             return result;
         }
 
@@ -810,13 +835,51 @@ public class DiscountService(
         {
             using (var writeScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                var problem = await writeScope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    db.Discounts.Update(discount);
+                    if (parameters.CheckBeforeSave != null || parameters.LoadedDateUpdated.HasValue)
+                    {
+                        await SqlServerRowLock.AcquireAsync<Discount>(db, discountId, ct);
+                    }
+
+                    var current = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                    if (current == null)
+                    {
+                        return "Discount not found.";
+                    }
+
+                    if (IsChangedSinceLoaded(current, parameters))
+                    {
+                        return ChangedSinceLoadedMessage;
+                    }
+
+                    if (parameters.CheckBeforeSave?.Invoke(current) is { } changed)
+                    {
+                        return changed;
+                    }
+
+                    // Write only what this update changed, so a value someone else saved since the read stays.
+                    var before = db.Entry(original).CurrentValues;
+                    var after = db.Entry(discount).CurrentValues;
+                    var now = db.Entry(current).CurrentValues;
+                    foreach (var property in before.Properties)
+                    {
+                        if (!Equals(before[property], after[property]))
+                        {
+                            now[property] = after[property];
+                        }
+                    }
+
                     await db.SaveChangesAsync(ct);
-                    return true;
+                    discount = current;
+                    return null;
                 });
                 writeScope.Complete();
+                if (problem != null)
+                {
+                    result.AddErrorMessage(problem);
+                    return result;
+                }
             }
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
@@ -1188,15 +1251,21 @@ public class DiscountService(
             return;
         }
 
-        // Step 3: Persist approved transitions in a short write scope with SQLite lock retry
+        // Step 3: Persist approved transitions in a short write scope, tried again when it loses to another write
         var approvedIds = approvedTransitions.Keys.ToList();
-        var updatedTransitions = await ExecuteWithSqliteLockRetryAsync(async () =>
+        var updatedTransitions = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             var persisted = new List<(Discount Discount, DiscountStatus OldStatus, DiscountStatus NewStatus)>();
 
             using var writeScope = efCoreScopeProvider.CreateScope();
             await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                // Another server can be doing the same. With the lock only one of them finds the old status.
+                foreach (var id in approvedIds.Order())
+                {
+                    await SqlServerRowLock.AcquireAsync<Discount>(db, id, ct);
+                }
+
                 var discountsToUpdate = await db.Discounts
                     .Where(d => approvedIds.Contains(d.Id))
                     .ToListAsync(ct);
@@ -1241,7 +1310,7 @@ public class DiscountService(
 
             writeScope.Complete();
             return persisted;
-        }, ct);
+        }, logger, "Updating discount statuses", ct);
 
         // Step 4: Publish "After" notifications AFTER scope completion
         foreach (var (discount, oldStatus, newStatus) in updatedTransitions)
@@ -1807,10 +1876,28 @@ public class DiscountService(
             .Select(g => new { CouponCodeId = g.Key, Count = g.Count() })
             .ToListAsync(cancellationToken);
 
-        var handledCodeIds = new HashSet<Guid>();
-        foreach (var item in couponUsageCounts)
+        var handledCodeIds = couponUsageCounts.Select(c => c.CouponCodeId).ToList();
+
+        // Legacy fallback for pre-migration usages without DiscountCouponCodeId populated. It comes first because it reads the
+        // whole table on SQL Server: with their own codes locked already, two releases at once would wait for each other.
+        var legacyQuery = db.DiscountCouponCodes
+            .Where(c => c.RedeemedInvoiceId.HasValue &&
+                        invoiceIds.Contains(c.RedeemedInvoiceId.Value) &&
+                        c.RedemptionCount > 0);
+        if (handledCodeIds.Count > 0)
         {
-            handledCodeIds.Add(item.CouponCodeId);
+            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
+        }
+
+        await legacyQuery.ExecuteUpdateAsync(setters => setters
+            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
+            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
+            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
+            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
+            cancellationToken);
+
+        foreach (var item in couponUsageCounts.OrderBy(c => c.CouponCodeId))
+        {
             var decrement = item.Count;
             await db.DiscountCouponCodes
                 .Where(c => c.Id == item.CouponCodeId && c.RedemptionCount > 0)
@@ -1831,23 +1918,6 @@ public class DiscountService(
                         c => c.RedemptionCount <= decrement ? (DateTime?)null : c.RedeemedAtUtc),
                     cancellationToken);
         }
-
-        // Legacy fallback for pre-migration usages without DiscountCouponCodeId populated
-        var legacyQuery = db.DiscountCouponCodes
-            .Where(c => c.RedeemedInvoiceId.HasValue &&
-                        invoiceIds.Contains(c.RedeemedInvoiceId.Value) &&
-                        c.RedemptionCount > 0);
-        if (handledCodeIds.Count > 0)
-        {
-            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
-        }
-
-        await legacyQuery.ExecuteUpdateAsync(setters => setters
-            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
-            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
-            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
-            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
-            cancellationToken);
     }
 
     #endregion
@@ -1877,7 +1947,7 @@ public class DiscountService(
             var effectiveStartDate = parameters.StartDate ?? effectiveEndDate.AddDays(-30);
 
             // Aggregate directly in SQL over indexed DiscountUsages joined to store-scoped active invoices.
-            // Uses double sums and OrderBy/FirstOrDefault for SQLite compatibility (avoids ef_sum/ef_min/ef_max).
+            // Uses double sums and OrderBy/FirstOrDefault for SQLite compatibility (avoids ef_sum/ef_min/ef_max/ef_compare).
             var scopedInvoices = db.Invoices
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, i => i.StoreId);
@@ -1890,7 +1960,7 @@ public class DiscountService(
                 {
                     u.InvoiceId,
                     CustomerId = u.CustomerId ?? i.CustomerId,
-                    DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
+                    DiscountAmount = Math.Abs((double)u.Amount),
                     InvoiceTotal = (double)(i.TotalInStoreCurrency ?? i.Total),
                     DateUsed = i.DateCreated
                 };
@@ -2040,7 +2110,7 @@ public class DiscountService(
                     {
                         u.DiscountId,
                         CustomerId = u.CustomerId ?? i.CustomerId,
-                        DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
+                        DiscountAmount = Math.Abs((double)u.Amount),
                         DateUsed = i.DateCreated
                     };
 
@@ -2147,6 +2217,10 @@ public class DiscountService(
         return result;
     }
 
+    private static bool IsChangedSinceLoaded(Discount discount, UpdateDiscountParameters parameters) =>
+        parameters.LoadedDateUpdated is { } loaded &&
+        discount.DateUpdated.Ticks != (loaded.Kind == DateTimeKind.Local ? loaded.ToUniversalTime() : loaded).Ticks;
+
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
@@ -2164,11 +2238,12 @@ public class DiscountService(
         // Touching the parent Discount row inside the active EF Core scope transaction acquires an
         // exclusive row lock on SQL Server (and upgrades the write lock on SQLite) across all web nodes
         // for the lifetime of the transaction, serializing concurrent limit checks + usage inserts
-        // without requiring a new database column or migration.
+        // without requiring a new database column or migration. The value stays the same: an order that uses the
+        // discount is no edit, and must not stop somebody who is editing it.
         return db.Discounts
             .Where(d => d.Id == discountId)
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(d => d.DateUpdated, DateTime.UtcNow),
+                setters => setters.SetProperty(d => d.DateUpdated, d => d.DateUpdated),
                 ct);
     }
 
@@ -2632,55 +2707,6 @@ public class DiscountService(
     }
 
     #endregion
-
-    private async Task<T> ExecuteWithSqliteLockRetryAsync<T>(
-        Func<Task<T>> operation,
-        CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            try
-            {
-                return await operation();
-            }
-            catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < SqliteLockRetryAttempts)
-            {
-                var delay = GetSqliteLockRetryDelay(attempt);
-                logger.LogWarning(
-                    ex,
-                    "SQLite lock contention during discount status updates (attempt {Attempt}/{MaxAttempts}). Retrying in {DelayMs}ms.",
-                    attempt,
-                    SqliteLockRetryAttempts,
-                    (int)delay.TotalMilliseconds);
-                await Task.Delay(delay, ct);
-            }
-        }
-    }
-
-    private static bool IsTransientSqliteLockException(Exception exception)
-    {
-        if (exception is DbUpdateException dbUpdateException &&
-            dbUpdateException.InnerException is SqliteException dbUpdateSqliteException)
-        {
-            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 ||
-                   dbUpdateSqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   dbUpdateSqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (exception is SqliteException sqliteException)
-        {
-            return sqliteException.SqliteErrorCode is 5 or 6 ||
-                   sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return exception.InnerException is not null && IsTransientSqliteLockException(exception.InnerException);
-    }
-
-    private static TimeSpan GetSqliteLockRetryDelay(int attempt)
-        => TimeSpan.FromMilliseconds(Math.Min(1200, 200 * attempt));
 
     #region Private Validation Helpers
 

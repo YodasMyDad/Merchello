@@ -703,6 +703,12 @@ describe("CheckoutEngine", () => {
 
     vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true });
     vi.spyOn(api, "saveShipping").mockResolvedValue({ success: true });
+    // Pay is pressed straight after typing the postcode, so delivery is quoted as part of the submission
+    vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: createPayload().state.basket,
+      shippingGroups: createPayload().state.shippingGroups,
+    });
     const initiatePaySpy = vi.spyOn(api, "initiatePayment").mockClear();
 
     const seenKeys: string[] = [];
@@ -971,7 +977,7 @@ describe("CheckoutEngine", () => {
       expect(getStateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           countryCode: "GB",
-          includePaymentOptions: false,
+          includePaymentOptions: true,
           includeUpsells: true,
         }),
         expect.anything(),
@@ -981,6 +987,12 @@ describe("CheckoutEngine", () => {
   });
 
   it("places payment-stage failures only in paymentError and suppresses duplicate errors on DirectForm field validation", async () => {
+    // Pay is pressed straight after typing the postcode, so delivery is quoted as part of the submission
+    vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: createPayload().state.basket,
+      shippingGroups: createPayload().state.shippingGroups,
+    });
     vi.spyOn(api, "saveAddresses").mockResolvedValue({ success: true });
     vi.spyOn(api, "saveShipping").mockResolvedValue({ success: true });
     vi.spyOn(api, "initiatePayment").mockResolvedValue({

@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
@@ -72,6 +73,8 @@ public class OrderConfirmationService(
         decimal totalShipping = 0;
         var hasDigitalLineItems = false;
 
+        var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+
         if (invoice.Orders != null)
         {
             foreach (var order in invoice.Orders)
@@ -94,7 +97,9 @@ public class OrderConfirmationService(
 
                     lineItemProductNames[li.Id] = li.GetProductRootName() ?? li.Name ?? string.Empty;
 
-                    var lineTotal = li.Quantity * li.Amount;
+                    var isDiscount = li.LineItemType == LineItemType.Discount;
+                    var unitPrice = isDiscount ? prices.DiscountAmount(li, li.Amount) : prices.UnitPrice(li);
+                    var lineTotal = isDiscount ? prices.DiscountAmount(li, li.Quantity * li.Amount) : prices.LineTotal(li);
                     var imageUrl = li.ExtendedData?.GetValueOrDefault("ImageUrl").UnwrapJsonElement()?.ToString();
                     var productRootName = li.GetProductRootName();
                     var customProps = li.GetCustomProperties();
@@ -145,17 +150,17 @@ public class OrderConfirmationService(
                         ProductRootName = productRootName,
                         SelectedOptions = selectedOptions,
                         Quantity = li.Quantity,
-                        UnitPrice = li.Amount,
+                        UnitPrice = unitPrice,
                         LineTotal = lineTotal,
-                        FormattedUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedUnitPrice = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
-                        DisplayUnitPrice = li.Amount,
+                        DisplayUnitPrice = unitPrice,
                         DisplayLineTotal = lineTotal,
-                        FormattedDisplayUnitPrice = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayUnitPrice = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedDisplayLineTotal = currencyService.FormatAmount(lineTotal, currencyCode),
-                        DisplayUnitPriceWithAddons = li.Amount,
+                        DisplayUnitPriceWithAddons = unitPrice,
                         DisplayLineTotalWithAddons = lineTotal,
-                        FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(li.Amount, currencyCode),
+                        FormattedDisplayUnitPriceWithAddons = currencyService.FormatAmount(unitPrice, currencyCode),
                         FormattedDisplayLineTotalWithAddons = currencyService.FormatAmount(lineTotal, currencyCode),
                         TaxRate = li.TaxRate,
                         IsTaxable = li.IsTaxable,
@@ -266,16 +271,6 @@ public class OrderConfirmationService(
             }
         }
 
-        string? paymentMethod = null;
-        if (invoice.Payments != null)
-        {
-            var successfulPayment = invoice.Payments.FirstOrDefault(p => p.PaymentSuccess);
-            if (successfulPayment != null)
-            {
-                paymentMethod = successfulPayment.PaymentMethod ?? successfulPayment.PaymentProviderAlias;
-            }
-        }
-
         var isTaxEstimated = false;
         if (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxIsEstimated, out var isTaxEstimatedValue))
         {
@@ -295,7 +290,14 @@ public class OrderConfirmationService(
             ? reasonValue.UnwrapJsonElement()?.ToString()
             : null;
 
-        var paymentStatus = ResolvePaymentStatus(invoice, currencyCode);
+        var paymentDetails = paymentService?.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = currencyCode
+        });
+        var paymentStatus = paymentDetails?.Status ?? ResolvePaymentStatus(invoice);
+        var shownPayments = ShownPayments.For(invoice, paymentDetails, amount => currencyService.FormatAmount(amount, currencyCode));
         var isRefunded = paymentStatus == InvoicePaymentStatus.Refunded;
 
         // Populate instant digital download links only for active, fully paid invoices
@@ -328,34 +330,27 @@ public class OrderConfirmationService(
             }
         }
 
-        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
-        var paymentFee = invoice.PaymentFee ?? 0m;
-        var effectiveSubTotal = invoice.SubTotal;
-        var effectiveDiscount = invoice.Discount;
-        if (isTaxExempt && invoice.PricesIncludeTax && invoice.AdjustedSubTotal < invoice.SubTotal)
-        {
-            var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
-            var rawShippingDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var rawPaymentFeeDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
-                (totalShipping > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
-            (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
-                invoice.SubTotal,
-                invoice.Discount,
-                invoice.AdjustedSubTotal,
-                nonProductDiscount,
-                currencyCode,
-                currencyService);
-        }
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var paymentFee = charges.PaymentFee;
+        var effectiveSubTotal = prices.SubTotal;
+        var effectiveDiscount = prices.Discount;
 
         List<SubscriptionListItemDto> subscriptions = [];
         if (subscriptionService != null && !invoice.IsDeleted)
         {
             subscriptions = await subscriptionService.GetByInvoiceIdAsync(invoice.Id, cancellationToken);
+            foreach (var subscription in subscriptions)
+            {
+                // The buyer sees what they typed. The customer record can be somebody else's with the same address.
+                subscription.CustomerName = invoice.BillingAddress.Name ?? string.Empty;
+                subscription.CustomerEmail = invoice.BillingAddress.Email ?? string.Empty;
+                if (OrderPlacedWithoutAccount.IsMarked(invoice))
+                {
+                    subscription.ShippingAddress = null;
+                    subscription.SavedPaymentMethodId = null;
+                    subscription.SavedPaymentMethodLabel = null;
+                }
+            }
         }
 
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
@@ -395,14 +390,19 @@ public class OrderConfirmationService(
             FormattedSubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             Discount = effectiveDiscount,
             FormattedDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
-            Shipping = totalShipping,
-            FormattedShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            Shipping = charges.Shipping,
+            FormattedShipping = currencyService.FormatAmount(charges.Shipping, currencyCode),
             PaymentFee = paymentFee,
+            PaymentFeeTaxRate = (invoice.Orders ?? [])
+                .SelectMany(o => o.LineItems ?? [])
+                .FirstOrDefault(li => li is { LineItemType: LineItemType.PaymentFee, IsTaxable: true, TaxRate: > 0m })?.TaxRate,
             FormattedPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
+            FormattedAdjustmentsAfterTax = currencyService.FormatAmount(charges.AdjustmentsAfterTax, currencyCode),
             Tax = invoice.Tax,
             IsTaxEstimated = isTaxEstimated,
             TaxEstimationReason = taxEstimationReason,
-            IsTaxExempt = isTaxExempt,
+            IsTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice),
             FormattedTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             Total = invoice.Total,
             FormattedTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
@@ -415,10 +415,13 @@ public class OrderConfirmationService(
             FormattedDisplaySubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             DisplayDiscount = effectiveDiscount,
             FormattedDisplayDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
-            DisplayShipping = totalShipping,
-            FormattedDisplayShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            DisplayShipping = charges.Shipping,
+            FormattedDisplayShipping = currencyService.FormatAmount(charges.Shipping, currencyCode),
+            ShippingIncludingTax = charges.Shipping == totalShipping ? null : Math.Max(charges.Shipping, totalShipping),
             DisplayPaymentFee = paymentFee,
             FormattedDisplayPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
+            DisplayAdjustmentsAfterTax = charges.AdjustmentsAfterTax,
+            FormattedDisplayAdjustmentsAfterTax = currencyService.FormatAmount(charges.AdjustmentsAfterTax, currencyCode),
             DisplayTax = invoice.Tax,
             FormattedDisplayTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             DisplayTotal = invoice.Total,
@@ -427,7 +430,11 @@ public class OrderConfirmationService(
             ShippingPricesIncludeTax = shippingPricesIncludeTax,
 
             Shipments = shipments,
-            PaymentMethod = paymentMethod,
+            PaymentMethod = shownPayments.PaymentMethod,
+            Payments = shownPayments.Payments,
+            AmountDue = shownPayments.AmountDue,
+            FormattedAmountDue = currencyService.FormatAmount(shownPayments.AmountDue, currencyCode),
+            PurchaseOrder = invoice.PurchaseOrder,
             HasDigitalProducts = hasDigitalLineItems || downloadLinks.Count > 0,
             DownloadLinks = downloadLinks,
 
@@ -463,19 +470,8 @@ public class OrderConfirmationService(
         return runtime.Merchello;
     }
 
-    private InvoicePaymentStatus ResolvePaymentStatus(Invoice invoice, string currencyCode)
+    private static InvoicePaymentStatus ResolvePaymentStatus(Invoice invoice)
     {
-        if (paymentService != null)
-        {
-            var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-            {
-                Payments = invoice.Payments ?? [],
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = currencyCode
-            });
-            return paymentDetails.Status;
-        }
-
         if (invoice.Total <= 0m)
         {
             return invoice.Payments?.Any(p => p.PaymentSuccess) == true

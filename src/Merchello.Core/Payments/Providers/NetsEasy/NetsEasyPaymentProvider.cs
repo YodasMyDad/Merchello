@@ -375,11 +375,17 @@ public partial class NetsEasyPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = lookup.OrderReference ?? lookup.MyReference;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Nets Easy payment reference is missing or does not match the requested invoice.", "invoice_mismatch");
+                    return PaymentMismatch.CreateWithoutReference(
+                        lookup.ChargedAmount <= 0 && lookup.CancelledAmount > 0 && lookup.CancelledAmount >= lookup.ReservedAmount,
+                        paymentId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Nets Easy payment reference does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -389,7 +395,11 @@ public partial class NetsEasyPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Nets Easy payment currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).", "currency_mismatch");
+                    return PaymentMismatch.Create(
+                        lookup.ChargedAmount > 0 || lookup.ReservedAmount > lookup.CancelledAmount,
+                        $"Nets Easy payment currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        paymentId);
                 }
             }
 
@@ -430,12 +440,19 @@ public partial class NetsEasyPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.SecretKey))
         {
             return PaymentCaptureResult.Failure("Nets Easy is not configured.");
@@ -504,7 +521,9 @@ public partial class NetsEasyPaymentProvider(
                 orderItems = new[]
                 {
                     CreateSingleOrderItem(orderRef ?? transactionId, "Payment capture", minorAmount)
-                }
+                },
+                // One payment is captured once, so the rest of the reservation is released
+                finalCharge = true
             };
 
             using var response = await SendAsync(
@@ -512,7 +531,7 @@ public partial class NetsEasyPaymentProvider(
                 HttpMethod.Post,
                 $"payments/{Uri.EscapeDataString(transactionId)}/charges",
                 chargePayload,
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -523,7 +542,10 @@ public partial class NetsEasyPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(text));
-                return PaymentCaptureResult.Failure($"Nets Easy charge failed ({(int)response.StatusCode}).");
+                var message = $"Nets Easy charge failed ({(int)response.StatusCode}).";
+                return IsRefusedCharge(response.StatusCode, text)
+                    ? PaymentCaptureResult.Failure(message)
+                    : CaptureFailure.FromStatus((int)response.StatusCode, message);
             }
 
             using var doc = JsonDocument.Parse(text);
@@ -539,7 +561,7 @@ public partial class NetsEasyPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Nets Easy payment {PaymentId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Nets Easy payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Nets Easy payment.");
         }
     }
 
@@ -609,30 +631,30 @@ public partial class NetsEasyPaymentProvider(
     {
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.SecretKey))
         {
-            return RefundResult.Failure("Nets Easy is not configured.");
+            return RefundResult.Refused("Nets Easy is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var refundAmount = request.Amount ?? request.OriginalAmount ?? 0m;
         if (refundAmount <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var currency = (request.CurrencyCode ?? "DKK").Trim().ToUpperInvariant();
         var minorAmount = currencyService.ToMinorUnits(refundAmount, currency);
         if (minorAmount <= 0)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var quantizedAmount = currencyService.FromMinorUnits(minorAmount, currency);
@@ -640,6 +662,7 @@ public partial class NetsEasyPaymentProvider(
             ? request.IdempotencyKey.Trim()
             : Guid.NewGuid().ToString("N");
         var refundReason = string.IsNullOrWhiteSpace(request.Reason) ? "Merchello refund" : request.Reason;
+        long refundedMinorTotal = 0;
 
         try
         {
@@ -692,12 +715,11 @@ public partial class NetsEasyPaymentProvider(
                     totalRemaining,
                     eligibleCharges.Count,
                     request.TransactionId);
-                return RefundResult.Failure("Requested refund exceeds remaining refundable amount across captured Nets Easy charges.");
+                return RefundResult.Refused("Requested refund exceeds remaining refundable amount across captured Nets Easy charges.");
             }
 
             var remainingToRefund = minorAmount;
             var refundedIds = new List<string>(eligibleCharges.Count);
-            long refundedMinorTotal = 0;
 
             foreach (var charge in eligibleCharges)
             {
@@ -736,10 +758,9 @@ public partial class NetsEasyPaymentProvider(
                         refundedMinorTotal,
                         string.Join(",", refundedIds),
                         TruncateForLog(sliceText));
-                    return RefundResult.Failure(
-                        refundedMinorTotal > 0
-                            ? $"Nets Easy split refund partially completed ({currencyService.FromMinorUnits(refundedMinorTotal, currency)} {currency} refunded; manual reconciliation required) before failing ({(int)sliceResponse.StatusCode})."
-                            : $"Nets Easy refund failed ({(int)sliceResponse.StatusCode}).");
+                    return refundedMinorTotal > 0
+                        ? RefundResult.Failure($"Nets Easy split refund partially completed ({currencyService.FromMinorUnits(refundedMinorTotal, currency)} {currency} refunded; manual reconciliation required) before failing ({(int)sliceResponse.StatusCode}).")
+                        : RefundFailure.FromStatus((int)sliceResponse.StatusCode, $"Nets Easy refund failed ({(int)sliceResponse.StatusCode}).");
                 }
 
                 using var sliceDoc = JsonDocument.Parse(sliceText);
@@ -766,7 +787,8 @@ public partial class NetsEasyPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Nets Easy charge {ChargeId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Nets Easy payment.");
+            const string message = "An unexpected error occurred while refunding the Nets Easy payment.";
+            return refundedMinorTotal > 0 ? RefundResult.Failure(message) : RefundFailure.FromException(ex, message, isSent: true);
         }
     }
 
@@ -834,13 +856,25 @@ public partial class NetsEasyPaymentProvider(
                     ? TryExtractGuid(orderObj, "reference")
                     : null);
 
-            if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(currency)) &&
+            var normalizedEvent = NormalizeEventName(eventName);
+            var isSimulated = IsTestMode &&
+                              TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+                              string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase);
+            NetsEasyPaymentSummary? summary = null;
+            if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(currency) || (IsPaymentStateEvent(normalizedEvent) && !isSimulated)) &&
                 _config is { SecretKey.Length: > 0 } config &&
                 !string.IsNullOrWhiteSpace(paymentId))
             {
                 var fetched = await FetchPaymentSummaryAsync(config, paymentId, cancellationToken);
+                if (!fetched.Success && !isSimulated && IsHandledEvent(normalizedEvent))
+                {
+                    // Nexi sends the event again
+                    return WebhookProcessingResult.Failure(fetched.ErrorMessage ?? "Nets Easy status lookup failed.");
+                }
+
                 if (fetched.Success)
                 {
+                    summary = fetched;
                     if (!invoiceId.HasValue)
                     {
                         var fetchedRef = fetched.OrderReference ?? fetched.MyReference;
@@ -861,17 +895,26 @@ public partial class NetsEasyPaymentProvider(
                 ? currencyService.FromMinorUnits(minorAmount.Value, currency ?? "DKK")
                 : null;
 
-            var normalizedEvent = eventName.Trim().ToLowerInvariant();
             var eventType = normalizedEvent switch
             {
-                "payment.charge.created" or "payment.charge.created.v2" or "payment.checkout.completed" => WebhookEventType.PaymentCompleted,
-                "payment.reservation.created" or "payment.reservation.created.v2" => WebhookEventType.PaymentCompleted,
+                "payment.charge.created" => WebhookEventType.PaymentCompleted,
+                "payment.reservation.created" => WebhookEventType.PaymentCompleted,
                 "payment.refund.completed" => WebhookEventType.RefundCompleted,
                 "payment.refund.failed" => WebhookEventType.RefundFailed,
                 "payment.cancel.created" => WebhookEventType.PaymentCancelled,
                 "payment.charge.failed" or "payment.reservation.failed" => WebhookEventType.PaymentFailed,
                 _ => WebhookEventType.Unknown
             };
+
+            var isAuthorizedOnly = normalizedEvent == "payment.reservation.created";
+            var isCapturedTotal = false;
+            if (summary is { } paid &&
+                IsPaymentStateEvent(normalizedEvent) &&
+                ReadPaymentState(paid, currency ?? "DKK") is { } state)
+            {
+                (eventType, amount, isAuthorizedOnly) = state;
+                isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && !isAuthorizedOnly;
+            }
 
             var refundId = data.TryGetProperty("refundId", out var ridEl) ? ridEl.GetString() : null;
             var chargeId = data.TryGetProperty("chargeId", out var cidEl) ? cidEl.GetString() : null;
@@ -897,7 +940,8 @@ public partial class NetsEasyPaymentProvider(
                 Amount = amount,
                 CurrencyCode = currency,
                 Reason = failureReason,
-                IsAuthorizedOnly = normalizedEvent.StartsWith("payment.reservation.", StringComparison.Ordinal)
+                IsAuthorizedOnly = isAuthorizedOnly,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1234,7 +1278,7 @@ public partial class NetsEasyPaymentProvider(
                 transactionId,
                 targetChargeId,
                 TruncateForLog(text));
-            return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
+            return RefundFailure.FromStatus((int)response.StatusCode, $"Nets Easy refund failed ({(int)response.StatusCode}).");
         }
 
         using var doc = JsonDocument.Parse(text);

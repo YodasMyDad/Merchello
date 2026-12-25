@@ -6,6 +6,7 @@ import type {
   ConfigurationFieldType,
   ProviderFieldDto,
 } from "@shared/types/provider-fields.types.js";
+import type { ProviderSettingsScopeDto } from "@shared/types/provider-settings-scope.types.js";
 
 // Re-export shared types for convenience
 export type { SelectOptionDto, ConfigurationFieldType };
@@ -101,13 +102,11 @@ export interface FulfilmentProviderListItemDto {
 }
 
 /** Persisted fulfilment provider configuration with current settings values */
-export interface FulfilmentProviderConfigurationDto {
+export interface FulfilmentProviderConfigurationDto extends ProviderSettingsScopeDto {
   id: string;
   providerKey: string;
   displayName: string;
   isEnabled: boolean;
-  isStoreOverride?: boolean;
-  inheritsGlobal?: boolean;
   inventorySyncMode: InventorySyncMode;
   configuration?: Record<string, string>;
   sortOrder: number;
@@ -147,6 +146,8 @@ export interface UpdateFulfilmentProviderDto {
   inventorySyncMode?: InventorySyncMode;
   /** Configuration values (key-value pairs) */
   configuration?: Record<string, string>;
+  /** In a store: true to use the global settings, false to use the values sent with this request */
+  useGlobalConfiguration?: boolean;
 }
 
 /** Request to toggle fulfilment provider enabled status */

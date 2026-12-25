@@ -31,6 +31,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         _fixture = fixture;
         _fixture.ResetDatabase();
         _fixture.MockHttpContext.ClearSession();
+        _fixture.OfferPurchaseOrderInCheckout();
         _adapter = fixture.GetService<ICommerceProtocolAdapter>();
         _checkoutService = fixture.GetService<ICheckoutService>();
         _lineItemFactory = fixture.GetService<LineItemFactory>();

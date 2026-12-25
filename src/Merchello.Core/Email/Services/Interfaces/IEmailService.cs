@@ -111,6 +111,13 @@ public interface IEmailService
     Task<EmailDeliveryDetailDto?> GetDeliveryDetailAsync(Guid deliveryId, CancellationToken ct = default);
 
     /// <summary>
+    /// Gets the emails about one entity that were sent or are still going to be sent, as delivery ID by email
+    /// configuration ID. An email that failed for good is not included.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, Guid>> GetActiveDeliveriesAsync(string topic, Guid entityId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, Guid>>(new Dictionary<Guid, Guid>());
+
+    /// <summary>
     /// Manually retries a failed or abandoned email outbound delivery.
     /// </summary>
     Task<CrudResult<EmailDeliveryDto>> RetryDeliveryAsync(Guid deliveryId, CancellationToken ct = default);

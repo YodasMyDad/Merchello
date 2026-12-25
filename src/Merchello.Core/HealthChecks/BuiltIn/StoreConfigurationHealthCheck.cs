@@ -1,10 +1,18 @@
+using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Providers.Interfaces;
+using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.HealthChecks.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
+using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -18,6 +26,7 @@ namespace Merchello.Core.HealthChecks.BuiltIn;
 /// - Digital product download signing secret (DownloadTokenSecret >= 32 chars)
 /// - Lingering merchant store keys in appsettings.json when DB-backed settings exist
 /// - InstallSeedData enabled in non-Development environments
+/// - Store provider overrides whose settings cannot be read, or that run on defaults while the global settings differ
 /// </summary>
 public class StoreConfigurationHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
@@ -25,7 +34,15 @@ public class StoreConfigurationHealthCheck(
     IConfiguration? configuration = null,
     IHostEnvironment? hostEnvironment = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IHealthCheck
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IPaymentProviderManager? paymentProviderManager = null,
+    IProviderSettingsProtector? settingsProtector = null,
+    IShippingProviderManager? shippingProviderManager = null,
+    IFulfilmentProviderManager? fulfilmentProviderManager = null,
+    ITaxProviderManager? taxProviderManager = null,
+    IExchangeRateProviderManager? exchangeRateProviderManager = null,
+    IAddressLookupProviderManager? addressLookupProviderManager = null,
+    IReviewProviderManager? reviewProviderManager = null) : IHealthCheck
 {
     private const int MinDownloadSecretLength = 32;
     private const int MaxInClauseBatchSize = 500;
@@ -96,14 +113,23 @@ public class StoreConfigurationHealthCheck(
         var issues = new List<ConfigurationIssue>();
         var settings = merchelloOptions.Value;
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+
         var scopeFilter = storeContext?.GetScopeFilter();
+        var isEveryStoreViewed = scopeFilter == null || scopeFilter.Value.IsUnrestrictedAllStores;
+        List<Guid> viewedStoreIds = scopeFilter switch
+        {
+            { IsAllStores: false } => [ProviderStoreScopeHelper.ResolveCacheKey(storeContext)],
+            { AllowedStoreIds: { } allowedStoreIds } => [.. allowedStoreIds],
+            _ => []
+        };
 
         bool hasPersistedStore;
         bool hasDigitalProducts;
-        List<string> testModePaymentProviders;
+        List<PaymentProviderSetting> paymentSettings;
+        List<Guid> storesWithProviderRows;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (hasPersistedStore, hasDigitalProducts, testModePaymentProviders) = await scope.ExecuteWithContextAsync(async db =>
+            (hasPersistedStore, hasDigitalProducts, paymentSettings, storesWithProviderRows) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var persistedStore = await db.MerchelloStores.AsNoTracking().AnyAsync(ct);
 
@@ -132,101 +158,44 @@ public class StoreConfigurationHealthCheck(
                     digitalProducts = digitalIds.Any(allowedProductRootIds.Contains);
                 }
 
-                List<string> testProviders;
-                if (scopeFilter == null || scopeFilter.Value.IsUnrestrictedAllStores)
-                {
-                    testProviders = await db.ProviderConfigurations
-                        .OfType<PaymentProviderSetting>()
-                        .AsNoTracking()
-                        .Where(p => p.IsEnabled &&
-                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
-                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
-                        .Select(p => p.DisplayName ?? p.ProviderKey)
-                        .ToListAsync(ct);
-                }
-                else if (!scopeFilter.Value.IsAllStores && scopeFilter.Value.StoreId != Guid.Empty)
-                {
-                    var activeStoreId = scopeFilter.Value.StoreId;
-                    var candidates = await db.ProviderConfigurations
-                        .OfType<PaymentProviderSetting>()
-                        .AsNoTracking()
-                        .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
-                                    (p.StoreId == null || p.StoreId == activeStoreId))
-                        .Select(p => new
-                        {
-                            p.ProviderKey,
-                            p.DisplayName,
-                            p.StoreId,
-                            p.IsEnabled,
-                            IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
-                        })
-                        .ToListAsync(ct);
-
-                    testProviders = candidates
-                        .GroupBy(p => p.ProviderKey, StringComparer.OrdinalIgnoreCase)
-                        .Select(g => g.FirstOrDefault(p => p.StoreId == activeStoreId) ?? g.FirstOrDefault(p => p.StoreId == null))
-                        .Where(p => p != null && p.IsEnabled && p.IsTestMode)
-                        .Select(p => p!.DisplayName ?? p.ProviderKey)
-                        .ToList();
-                }
-                else if (scopeFilter.Value.IsAllStores && scopeFilter.Value.AllowedStoreIds != null)
-                {
-                    var allowedStoreIds = scopeFilter.Value.AllowedStoreIds.ToList();
-                    if (allowedStoreIds.Count == 0)
+                // Project the columns: a legacy row can hold NULL in the test mode column.
+                var paymentRows = await db.ProviderConfigurations
+                    .OfType<PaymentProviderSetting>()
+                    .AsNoTracking()
+                    .Where(p => (p.StoreId == null || isEveryStoreViewed || viewedStoreIds.Contains(p.StoreId.Value)) &&
+                                p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
+                    .Select(p => new PaymentProviderSetting
                     {
-                        testProviders = [];
-                    }
-                    else
-                    {
-                        var candidates = await db.ProviderConfigurations
-                            .OfType<PaymentProviderSetting>()
-                            .AsNoTracking()
-                            .Where(p => p.ProviderKey != Constants.PaymentProviders.Aliases.Manual &&
-                                        (p.StoreId == null || (p.StoreId.HasValue && allowedStoreIds.Contains(p.StoreId.Value))))
-                            .Select(p => new
-                            {
-                                p.ProviderKey,
-                                p.DisplayName,
-                                p.StoreId,
-                                p.IsEnabled,
-                                IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false
-                            })
-                            .ToListAsync(ct);
+                        StoreId = p.StoreId,
+                        ProviderKey = p.ProviderKey,
+                        DisplayName = p.DisplayName ?? p.ProviderKey,
+                        IsEnabled = p.IsEnabled,
+                        IsTestMode = EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) ?? false,
+                        SettingsJson = p.SettingsJson
+                    })
+                    .ToListAsync(ct);
 
-                        var effectiveTestNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var storeId in allowedStoreIds)
-                        {
-                            foreach (var group in candidates.GroupBy(p => p.ProviderKey, StringComparer.OrdinalIgnoreCase))
-                            {
-                                var effective = group.FirstOrDefault(p => p.StoreId == storeId) ??
-                                                group.FirstOrDefault(p => p.StoreId == null);
-                                if (effective is { IsEnabled: true, IsTestMode: true })
-                                {
-                                    effectiveTestNames.Add(effective.DisplayName ?? effective.ProviderKey);
-                                }
-                            }
-                        }
+                var storesWithRows = await db.ProviderConfigurations
+                    .AsNoTracking()
+                    .Where(p => p.StoreId != null && (isEveryStoreViewed || viewedStoreIds.Contains(p.StoreId.Value)))
+                    .Select(p => p.StoreId!.Value)
+                    .Distinct()
+                    .ToListAsync(ct);
 
-                        testProviders = effectiveTestNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-                    }
-                }
-                else
-                {
-                    testProviders = await db.ProviderConfigurations
-                        .OfType<PaymentProviderSetting>()
-                        .AsNoTracking()
-                        .Where(p => p.StoreId == null &&
-                                    p.IsEnabled &&
-                                    EF.Property<bool?>(p, nameof(PaymentProviderSetting.IsTestMode)) == true &&
-                                    p.ProviderKey != Constants.PaymentProviders.Aliases.Manual)
-                        .Select(p => p.DisplayName ?? p.ProviderKey)
-                        .ToListAsync(ct);
-                }
-
-                return (persistedStore, digitalProducts, testProviders);
+                return (persistedStore, digitalProducts, paymentRows, storesWithRows);
             });
             scope.Complete();
         }
+
+        var isDevelopment = hostEnvironment?.IsDevelopment() ?? false;
+        if (isEveryStoreViewed)
+        {
+            viewedStoreIds = [.. paymentSettings.Select(s => s.StoreId ?? Guid.Empty).Append(Guid.Empty).Distinct()];
+        }
+
+        var testModePaymentProviders = isDevelopment
+            ? []
+            : await FindTestModePaymentProvidersAsync(paymentSettings, viewedStoreIds, ct);
 
         if (hasDigitalProducts &&
             (string.IsNullOrWhiteSpace(settings.DownloadTokenSecret) ||
@@ -240,7 +209,6 @@ public class StoreConfigurationHealthCheck(
                 IsError: true));
         }
 
-        var isDevelopment = hostEnvironment?.IsDevelopment() ?? false;
         if (!isDevelopment && settings.InstallSeedData)
         {
             issues.Add(new ConfigurationIssue(
@@ -251,13 +219,34 @@ public class StoreConfigurationHealthCheck(
                 IsError: false));
         }
 
-        if (!isDevelopment && testModePaymentProviders.Count > 0)
+        if (testModePaymentProviders.Count > 0)
         {
             issues.Add(new ConfigurationIssue(
                 Id: "payment-providers-in-test-mode",
                 Title: "Payment Providers Running in Test Mode",
                 Summary: $"Enabled payment provider(s) still in Test Mode outside Development: {string.Join(", ", testModePaymentProviders)}. Switch to Live Mode before accepting real orders.",
                 EditPath: "section/merchello/workspace/merchello-provider-payments/edit/payments",
+                IsError: false));
+        }
+
+        var (unreadableProviders, unclearProviders) = await FindProvidersWithSettingsProblemsAsync(storesWithProviderRows, ct);
+        if (unreadableProviders.Count > 0)
+        {
+            issues.Add(new ConfigurationIssue(
+                Id: "store-provider-settings-unreadable",
+                Title: "Store Provider Settings Cannot Be Read",
+                Summary: $"The saved settings of these store providers cannot be decrypted or read: {string.Join(", ", unreadableProviders)}. A provider that needs credentials does not run in that store. Open the provider in that store and enter its settings again, or choose the global settings.",
+                EditPath: "section/merchello/workspace/merchello-providers/edit/providers",
+                IsError: true));
+        }
+
+        if (unclearProviders.Count > 0)
+        {
+            issues.Add(new ConfigurationIssue(
+                Id: "store-provider-settings-unclear",
+                Title: "Store Providers Do Not Use the Global Settings",
+                Summary: $"An older version saved these store providers without settings: {string.Join(", ", unclearProviders)}. They run without settings of their own, on the provider's defaults, and the global settings are different. Open the provider in that store and choose the global settings, or save settings of its own.",
+                EditPath: "section/merchello/workspace/merchello-providers/edit/providers",
                 IsError: false));
         }
 
@@ -278,6 +267,163 @@ public class StoreConfigurationHealthCheck(
         }
 
         return issues;
+    }
+
+    /// <summary>
+    /// Names of the payment providers that are on with test credentials in any store of the current view. A store without
+    /// its own credentials uses the global ones, and their test mode.
+    /// </summary>
+    private async Task<List<string>> FindTestModePaymentProvidersAsync(
+        List<PaymentProviderSetting> settings,
+        IEnumerable<Guid> storeIds,
+        CancellationToken ct)
+    {
+        var providers = paymentProviderManager == null
+            ? []
+            : await paymentProviderManager.GetAvailableProvidersAsync(ct);
+        var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var storeId in storeIds)
+        {
+            // The resolver changes the rows it is given, so every store gets its own copies.
+            var rows = settings
+                .Where(s => s.StoreId == null || s.StoreId == storeId)
+                .Select(s => new PaymentProviderSetting
+                {
+                    StoreId = s.StoreId,
+                    ProviderKey = s.ProviderKey,
+                    DisplayName = s.DisplayName,
+                    IsEnabled = s.IsEnabled,
+                    IsTestMode = s.IsTestMode,
+                    SettingsJson = s.SettingsJson
+                })
+                .ToList();
+            foreach (var alias in rows.Select(r => r.ProviderKey).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var provider = providers.FirstOrDefault(p =>
+                    string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase))?.Provider;
+                var (setting, source) = await ProviderCredentialResolver.ResolveAsync(
+                    rows,
+                    alias,
+                    storeId,
+                    token => provider?.GetConfigurationFieldsAsync(token) ?? ValueTask.FromResult<IEnumerable<ProviderConfigurationField>>([]),
+                    json => settingsProtector?.IsProtected(json) == true ? settingsProtector.Unprotect(json) : json,
+                    followsGlobalSwitch: true,
+                    ct,
+                    runsWithoutReadableSettings: true,
+                    isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
+                if (setting is { IsEnabled: true } && source is { IsTestMode: true })
+                {
+                    names.Add(setting.DisplayName ?? alias);
+                }
+            }
+        }
+
+        return [.. names];
+    }
+
+    /// <summary>
+    /// The providers, in every store, that an older version saved without settings and for which staff must still choose
+    /// between the global settings and the store's own.
+    /// </summary>
+    internal async Task<IReadOnlyCollection<string>> FindProvidersThatNeedASettingsChoiceAsync(CancellationToken ct)
+    {
+        List<Guid> storeIds;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            storeIds = await scope.ExecuteWithContextAsync(async db =>
+                await db.ProviderConfigurations
+                    .AsNoTracking()
+                    .Where(p => p.StoreId != null)
+                    .Select(p => p.StoreId!.Value)
+                    .Distinct()
+                    .ToListAsync(ct));
+            scope.Complete();
+        }
+
+        return (await FindProvidersWithSettingsProblemsAsync(storeIds, ct)).Unclear;
+    }
+
+    /// <summary>
+    /// The providers that are on in a store while their settings cannot be read, or while nobody has chosen between the
+    /// defaults they run on and the global settings.
+    /// </summary>
+    private async Task<(SortedSet<string> Unreadable, SortedSet<string> Unclear)> FindProvidersWithSettingsProblemsAsync(
+        IReadOnlyCollection<Guid> storeIds,
+        CancellationToken ct)
+    {
+        SortedSet<string> unreadable = new(StringComparer.OrdinalIgnoreCase);
+        SortedSet<string> unclear = new(StringComparer.OrdinalIgnoreCase);
+        if (storeContext == null)
+        {
+            return (unreadable, unclear);
+        }
+
+        foreach (var storeId in storeIds)
+        {
+            var store = multiStoreService == null ? null : await multiStoreService.GetStoreByIdAsync(storeId, ct);
+            var storeName = store?.DisplayName ?? storeId.ToString();
+            using var storeScope = storeContext.BeginScope(storeId, store?.StoreKey, isDefaultStore: false, isMultiStoreActive: true);
+            foreach (var (name, setting) in await LoadProviderRowsAsync(ct))
+            {
+                if (setting is not { StoreId: not null } || !(setting.IsEnabled || setting.CannotRun))
+                {
+                    continue;
+                }
+
+                if (setting.HasUnreadableConfiguration)
+                {
+                    unreadable.Add($"{name} ({storeName})");
+                }
+                else if (setting.NeedsSettingsChoice)
+                {
+                    unclear.Add($"{name} ({storeName})");
+                }
+            }
+        }
+
+        return (unreadable, unclear);
+    }
+
+    private async Task<List<(string Name, ProviderConfiguration? Setting)>> LoadProviderRowsAsync(CancellationToken ct)
+    {
+        List<(string, ProviderConfiguration?)> rows = [];
+        if (paymentProviderManager != null)
+        {
+            rows.AddRange((await paymentProviderManager.GetAvailableProvidersAsync(ct) ?? []).Select(p => (p.DisplayName, (ProviderConfiguration?)p.Setting)));
+        }
+
+        if (shippingProviderManager != null)
+        {
+            rows.AddRange((await shippingProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.DisplayName, (ProviderConfiguration?)p.Configuration)));
+        }
+
+        if (fulfilmentProviderManager != null)
+        {
+            rows.AddRange((await fulfilmentProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.DisplayName, (ProviderConfiguration?)p.Configuration)));
+        }
+
+        if (taxProviderManager != null)
+        {
+            rows.AddRange((await taxProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.Metadata.DisplayName, (ProviderConfiguration?)p.Setting)));
+        }
+
+        if (exchangeRateProviderManager != null)
+        {
+            rows.AddRange((await exchangeRateProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.Metadata.DisplayName, (ProviderConfiguration?)p.Setting)));
+        }
+
+        if (addressLookupProviderManager != null)
+        {
+            rows.AddRange((await addressLookupProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.Metadata.DisplayName, (ProviderConfiguration?)p.Setting)));
+        }
+
+        if (reviewProviderManager != null)
+        {
+            rows.AddRange((await reviewProviderManager.GetProvidersAsync(ct) ?? []).Select(p => (p.Metadata.DisplayName, (ProviderConfiguration?)p.Setting)));
+        }
+
+        return rows;
     }
 
     private sealed record ConfigurationIssue(

@@ -52,16 +52,9 @@ public sealed class GetAbandonedCheckoutsTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        AbandonedCheckoutStatus? statusFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.Status))
+        if (!MerchelloAIToolResults.TryParseFilter<AbandonedCheckoutStatus>(args.Status, "status", out var statusFilter, out var statusError))
         {
-            if (!Enum.TryParse<AbandonedCheckoutStatus>(args.Status, ignoreCase: true, out var parsedStatus))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid status '{args.Status}'. Valid values: Active, Abandoned, Recovered, Converted, Expired.");
-            }
-
-            statusFilter = parsedStatus;
+            return statusError;
         }
 
         var page = Math.Max(1, args.Page);
@@ -86,6 +79,7 @@ public sealed class GetAbandonedCheckoutsTool(
             page = result.CurrentPage,
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             items = result.Items.Select(a => new
             {
                 id = a.Id,

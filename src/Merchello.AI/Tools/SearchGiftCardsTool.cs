@@ -1,6 +1,7 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -53,16 +54,9 @@ public sealed class SearchGiftCardsTool(
             scope.ServiceProvider,
             resolvedStore);
 
-        GiftCardStatus? statusFilter = null;
-        if (!string.IsNullOrWhiteSpace(args.Status))
+        if (!MerchelloAIToolResults.TryParseFilter<GiftCardStatus>(args.Status, "status", out var statusFilter, out var statusError))
         {
-            if (!Enum.TryParse<GiftCardStatus>(args.Status, ignoreCase: true, out var parsed))
-            {
-                return MerchelloAIToolResults.InvalidArgument(
-                    $"Invalid status '{args.Status}'. Valid values: Inactive, Active, Depleted, Expired, Suspended, Cancelled.");
-            }
-
-            statusFilter = parsed;
+            return statusError;
         }
 
         var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
@@ -83,10 +77,11 @@ public sealed class SearchGiftCardsTool(
             page = result.PageIndex,
             totalPages = result.TotalPages,
             totalItems = result.TotalItems,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             items = result.Items.Select(c => new
             {
                 giftCardId = c.Id,
-                maskedCode = string.IsNullOrEmpty(c.Code) || c.Code.Length <= 4 ? "****" : $"****-{c.Code[^4..]}",
+                maskedCode = GiftCardCodeMask.Mask(c.Code),
                 status = c.Status.ToString(),
                 cardType = c.CardType.ToString(),
                 initialBalance = c.InitialBalance,

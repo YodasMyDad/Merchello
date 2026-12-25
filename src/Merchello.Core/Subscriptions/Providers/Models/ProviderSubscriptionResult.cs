@@ -20,6 +20,16 @@ public class ProviderSubscriptionResult
     public bool CancelAtPeriodEnd { get; init; }
     public string? ApprovalRedirectUrl { get; init; }
 
+    /// <summary>
+    /// What the provider charges for each renewal in full, for all items. Null when it does not say.
+    /// </summary>
+    public decimal? RenewalTotal { get; init; }
+
+    /// <summary>
+    /// Whether the provider gave no clear answer, so that the request may have been carried out.
+    /// </summary>
+    public bool IsOutcomeUnknown { get; init; }
+
     public static ProviderSubscriptionResult Succeeded(
         string providerSubscriptionId,
         SubscriptionStatus status = SubscriptionStatus.Active,
@@ -50,6 +60,17 @@ public class ProviderSubscriptionResult
         new()
         {
             Success = false,
+            ErrorMessage = errorMessage
+        };
+
+    /// <summary>
+    /// The request may have been carried out: a timeout, a dropped connection or an error on the provider's side.
+    /// </summary>
+    public static ProviderSubscriptionResult Unknown(string errorMessage) =>
+        new()
+        {
+            Success = false,
+            IsOutcomeUnknown = true,
             ErrorMessage = errorMessage
         };
 }

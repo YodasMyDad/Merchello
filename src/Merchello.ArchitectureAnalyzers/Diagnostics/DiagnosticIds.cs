@@ -49,4 +49,5 @@ internal static class DiagnosticIds
     public const string NoFailOpenControllerSecurityGuard = "MERCH045";
     public const string RequireStorefrontCsrfOnMutatingAction = "MERCH046";
     public const string RequireProvidersManageOnProviderTestEndpoints = "MERCH047";
+    public const string NoOptionsFallbackForStoreSettings = "MERCH048";
 }

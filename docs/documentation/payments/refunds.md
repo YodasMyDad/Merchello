@@ -33,9 +33,18 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
 | **Zero-Value (`zero`)** | **No / No** | `$0` order—nothing to refund |
 
 !!! note "Refunds can fail after they are accepted"
-    A gateway can accept a refund and report later that it failed. The webhook then marks the refund as failed, adds an internal invoice note with the reason, and makes the amount refundable again so you can reissue it. When Nets Easy splits one refund across several charges and only part of it fails, Merchello adds a note and leaves the amounts for you to check. It does the same when the failed refund cannot be matched to one on the order, which can happen with full WorldPay refunds.
+    A gateway can accept a refund and report later that it failed. The webhook then marks the refund as failed, adds an internal invoice note with the reason, and makes the amount refundable again so you can reissue it. When Nets Easy splits one refund across several charges and only part of it fails, only that part becomes refundable again.
 
-    Most gateways send this without extra setup. Subscribe your webhook to these events where you choose them yourself:
+    Merchello matches the failure by the gateway's refund ID. When it cannot tell which refund failed, or the gateway reports an unclear end, the refund still counts as made. An internal note asks you to check the gateway, and the **Refund** window asks for the answer, as described below. A failure that matches no refund on the order only adds a note.
+
+    If the gateway later reports the failed refund as made after all, it counts as refunded again and a note says so. When the gateway reports a refund as made and more than one refund of the order can be meant, Merchello does not guess: everything keeps counting, and a note asks you to check the gateway.
+
+    - **Messages:** emails and webhooks that announced the refund are not corrected. The internal note tells your staff, who can contact the customer. A refund that counts again is announced again.
+
+    - **Gift cards:** a card that waited because of the refund is issued. A card that was taken back or suspended stays that way, because you normally refund again. A note says which cards those are. If you do not refund again, activate a suspended card under **Gift Cards**.
+    - **Tax:** your tax provider still has the tax return of the failed refund. The next refund of the order uses it, so the tax is not returned twice. If you do not refund again, correct the return at the tax provider. A note says so.
+
+    Mollie, Amazon Pay, Nets Easy, Buckaroo and Quickpay send this without extra setup. Subscribe your webhook to these events where you choose them yourself:
 
     | Gateway | Event |
     |---------|-------|
@@ -44,7 +53,23 @@ Disabled providers can still refund existing payments (`requireEnabled: false`).
     | Braintree | **Refund: Failed** |
     | WorldPay | `refundFailed` |
     | Revolut | `ORDER_FAILED` |
-    | TrueLayer | `refund_failed` |
+    | TrueLayer | `refund_failed`, and `payment_reversed` for a payment that TrueLayer sent back |
+
+!!! warning "Refunds without a clear answer"
+    When a gateway does not say whether it made a refund, for example after a timeout, Merchello counts it as made. No other refund of that order can be started until someone has checked the gateway and recorded the answer. The **Refund** window lists these refunds and asks for each one what the gateway shows:
+
+    | Answer | What Merchello does |
+    |--------|---------------------|
+    | It was refunded: only record it | Records the refund without calling the gateway |
+    | It was not refunded: make a new refund | Removes it, so that you can refund again |
+    | Not sure: send the same refund again | Sends the same request with the same key. Only offered within 55 minutes of the first try, and for gateways that document that they do not pay the same key twice: Amazon Pay, Klarna, Kustom, Mollie, PayPal, Shop Pay, Stripe and TrueLayer |
+
+    **Who can answer:** someone with a refund limit cannot state that a refund they started themselves was not made. Someone else who may refund payments has to do that, and the window says so. The amount keeps counting towards the limit of the person who started it, unless the gateway itself reported the failure. People without a limit can always answer.
+
+    A webhook that reports the refund, or its failure, gives the answer by itself. The refund of a return is answered [on that return](../orders/returns-and-rma.md#when-a-refund-does-not-finish). This applies to every refund: from the order page, the API, Umbraco Automate and AI proposals.
+
+!!! note "Stores that change their gateway account"
+    A payment is refunded, captured and voided with the gateway account that took it, also after the store switched between its own account and the global one. Payments taken with version 2.14.2 or older use the account that the store uses now. When the store's own credentials were removed, Merchello can only try the global account, and the error says so.
 
 ## Processing, Previewing & Recording Refunds in C#
 
@@ -74,7 +99,16 @@ var manual = await paymentService.RecordManualRefundAsync(new RecordManualRefund
 `ProcessRefundAsync` flow (serialized under the per-invoice lock `InvoicePaymentLocks`): (1) validates payment is not itself a refund and `amount` is within the refundable ceiling (`CalculateRefundableCeilingAsync`: remaining payment balance bounded by invoice net remaining after successful refunds, lost chargebacks `PaymentType.Chargeback`, and prior completed `StoreCredit` RMAs), (2) re-evaluates RBAC refund caps inside the lock when `AuthorizingUser` is supplied, (3) publishes cancelable `PaymentRefundingNotification`, (4) resolves provider (`requireEnabled: false`) and checks `SupportsRefunds`/`SupportsPartialRefunds`, (5) calls `provider.RefundPaymentAsync()`, (6) saves negative child `Payment` (`ParentPaymentId`, `PaymentType.Refund` or `PartialRefund`, `-refundAmount` + `AmountInStoreCurrency`), and (7) publishes `PaymentRefundedNotification`.
 
 !!! warning "Reconciling failed local saves"
-    If the gateway refund succeeds but local DB persistence fails, reconcile via `RecordManualRefundAsync` (or `isManualRefund: true`) instead of retrying `ProcessRefundAsync`.
+    If the gateway makes the refund but it cannot be saved, `ProcessRefundAsync` returns an error with `IsOutcomeUnknown`, and the refund keeps counting as made. Record it as refunded in the refund window, or with `RecordManualRefundAsync` (or `isManualRefund: true`). Do not send it again.
+
+An idempotency key belongs to one refund. `ProcessRefundAsync` returns an error, and sends nothing, when the key belongs to:
+
+- a refund that the gateway refused, that failed later, or that staff marked as not made
+- a refund of another amount or another payment
+
+Use a new key for the new refund. The refund window does this by itself.
+
+When `result` is a `PaymentRefundResult` with `IsOutcomeUnknown = true`, the money may have gone back. Do not start another refund: `IUnconfirmedRefundService.ResolveAsync` records what the gateway shows.
 
 ## Backoffice API & RBAC Refund Caps { #backoffice-api-rbac-refund-caps }
 
@@ -83,6 +117,7 @@ Exposed by [`PaymentsApiController`](https://github.com/YodasMyDad/Merchello/blo
 - **Role-based store-currency caps (`MerchelloRefundCap`, `IRefundAuthorizationService`):** See [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md#store-currency-refund-caps).
   - `POST /umbraco/api/v1/payments/{paymentId}/preview-refund` (`{ "amount": 25.00, "percentage": null }`) returns `RefundPreviewDto` including `requestedAmountInStoreCurrency`, `storeCurrencyCode`, `storeCurrencySymbol`, `userMaxRefundAmount`, `enforceRefundCapPerInvoice`, `existingRefundedInStoreCurrency`, `isRefundLimitExceeded`, and `refundLimitExceededReason`.
   - `POST /umbraco/api/v1/payments/{paymentId}/refund` (`{ "amount": 25.00, "reason": "Customer return", "isManualRefund": false }`) rejects any `amount <= 0` with **`400 Bad Request`** (for both provider and manual refunds—omit `amount` or pass `null` to refund the full remaining refundable ceiling). `reason` is required (max 1000 chars).
+  - `RefundPreviewDto.unconfirmedRefunds` lists the refunds without a clear answer. `POST /umbraco/api/v1/payments/{paymentId}/unconfirmed-refunds/{refundId}/resolve` (`{ "action": 10 }`; `0` send again, `10` record as refunded, `20` not refunded) records the answer. `notRefundedNeedsColleague` is `true` when the current user cannot answer `20`. In the payment list of an invoice, `hasUnconfirmedRefund` marks the payments that have such a refund.
   - **Pre-check + locked authoritative cap enforcement:** The controller evaluates `IRefundAuthorizationService.AuthorizeRefundAsync` before contacting any gateway and returns **`403 Forbidden`** (`ProblemDetails` with `requestedAmountInStoreCurrency`, `existingRefundedInStoreCurrency`, `maxRefundAmount`, `storeCurrencyCode`, `enforcePerInvoiceCumulative`) if exceeded. `PaymentService` then re-evaluates the cap **inside the per-invoice lock (`InvoicePaymentLocks`)** so concurrent partial refunds cannot race past a cap.
   - **Cumulative cap & refundable ceiling deductions:** When `EnforcePerInvoiceCumulative` is enabled, `existingRefundedInStoreCurrency` cumulatively counts both settled and in-flight/pending non-voided refund rows (`PaymentSuccess || CaptureStatus != PaymentCaptureStatus.Voided`) **and** completed `StoreCredit` RMAs on the invoice. Both the refundable ceiling and null-amount full-remaining refunds deduct prior refunds, lost chargebacks (`PaymentType.Chargeback`), and completed `StoreCredit` RMAs.
   - **Privilege anti-escalation guard (`MerchelloUserGroupPrivilegeGuardHandler`):** Fails closed on `UserGroupSavingNotification`—blocks non-administrators from granting Merchello permissions they do not hold, raising refund caps or adding/switching cap currencies above their own effective cap, or disabling `EnforcePerInvoiceCumulative` when they are cumulatively constrained (and cancels saves whenever the acting backoffice user cannot be resolved on an HTTP request).

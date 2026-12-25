@@ -1,3 +1,4 @@
+using System.Reflection;
 using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -284,6 +285,54 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
         provider.Verify(p => p.VoidPaymentAsync(token, It.IsAny<CancellationToken>()), isConfirmedInBrowser ? Times.Once : Times.Never);
     }
 
+    /// <summary>
+    /// Staff cancel the order while its gift cards are redeemed, and the wallet has charged already. The shopper only reads
+    /// that nothing was charged when that money went back.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExpressCheckout_OrderCancelledWhileTheGiftCardPays_SaysWhatHappenedToTheMoney(bool canVoid)
+    {
+        const string token = "pi_express_cancelled";
+        var provider = RegisterExpressProvider();
+        provider
+            .Setup(p => p.VoidPaymentAsync(token, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PaymentVoidResult { Success = canVoid });
+        provider
+            .Setup(p => p.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RefundResult.Failure("no"));
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-CANCELLED-EXPRESS", 5m);
+        await PersistBasketAndSessionAsync(basket, session);
+        var giftCardId = await ApplyGiftCardAsync(basket.Id);
+        await _checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, token, ExpressProvider);
+        var payments = CancelsOrderAfterPayment.Create(_paymentService, () =>
+        {
+            using var db = _fixture.CreateDbContext();
+            db.Invoices.Single(x => x.BasketId == basket.Id).IsCancelled = true;
+            db.SaveChanges();
+        });
+
+        var response = await CreateExpressService(payments).ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = ExpressProvider,
+            MethodAlias = ExpressMethod,
+            PaymentToken = token,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+
+        var result = response.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNull().ShouldContain(canVoid ? "You haven't been charged" : "you may have been charged");
+        (await GetGiftCardBalanceAsync(giftCardId)).ShouldBe(20m);
+    }
+
     private async Task<Guid> ApplyGiftCardAsync(Guid basketId)
     {
         var card = (await _fixture.GetService<IGiftCardService>().CreateGiftCardAsync(new CreateGiftCardParameters
@@ -304,6 +353,33 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
             }
         ]);
         return card.Id;
+    }
+
+    /// <summary>The real payment service, with something that happens right after the payment of a gift card was recorded.</summary>
+    public class CancelsOrderAfterPayment : DispatchProxy
+    {
+        private IPaymentService _payments = null!;
+        private Action _cancel = null!;
+
+        internal static IPaymentService Create(IPaymentService payments, Action cancel)
+        {
+            var proxy = Create<IPaymentService, CancelsOrderAfterPayment>();
+            var state = (CancelsOrderAfterPayment)(object)proxy;
+            (state._payments, state._cancel) = (payments, cancel);
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var answer = targetMethod!.Invoke(_payments, args);
+            if (targetMethod.Name == nameof(IPaymentService.RecordPaymentAsync))
+            {
+                ((Task)answer!).GetAwaiter().GetResult();
+                _cancel();
+            }
+
+            return answer;
+        }
     }
 
     private async Task<decimal> GetGiftCardBalanceAsync(Guid giftCardId)
@@ -466,10 +542,10 @@ public class PostAuditCheckoutPaymentParityTests : IClassFixture<ServiceTestFixt
         return providerMock;
     }
 
-    private CheckoutExpressPaymentService CreateExpressService() =>
+    private CheckoutExpressPaymentService CreateExpressService(IPaymentService? payments = null) =>
         new(
             _fixture.PaymentProviderManagerMock.Object,
-            _paymentService,
+            payments ?? _paymentService,
             _savedPaymentMethodService,
             _invoiceService,
             _checkoutService,

@@ -233,13 +233,13 @@ public class InventoryConcurrencyTests
         // Net change: (20 * 5) - (20 * 3) = 100 - 60 = +40
         // Expected final: 50 + 40 = 90 reserved (if all succeed)
         // But some reserves may fail due to insufficient stock after +50 reserved
-        var reserveTasks = Enumerable.Range(0, 20).Select(_ =>
+        var reserveTasks = Enumerable.Range(0, 20).Select(_ => Task.Run(() =>
             _fixture.GetService<IInventoryService>()
-                .ReserveStockAsync(product.Id, warehouse.Id, 5));
+                .ReserveStockAsync(product.Id, warehouse.Id, 5)));
 
-        var releaseTasks = Enumerable.Range(0, 20).Select(_ =>
+        var releaseTasks = Enumerable.Range(0, 20).Select(_ => Task.Run(() =>
             _fixture.GetService<IInventoryService>()
-                .ReleaseReservationAsync(product.Id, warehouse.Id, 3));
+                .ReleaseReservationAsync(product.Id, warehouse.Id, 3)));
 
         var allResults = await Task.WhenAll(reserveTasks.Concat(releaseTasks));
 
@@ -380,6 +380,10 @@ public class InventoryConcurrencyTests
         var product = dataBuilder.CreateProduct();
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: StressAvailableStock, trackStock: true);
         await dataBuilder.SaveChangesAsync();
+
+        // A scope opens its connection without async, so 600 first logins at once leave no thread for the requests that
+        // have a connection already. That is a cold start, not a deadlock.
+        await SqlServerConnectionPool.FillAsync(_fixture);
 
         // Act: Fire 600 concurrent reservations
         var results = await ConcurrentTestHelper.RunWithResultTrackingAsync(

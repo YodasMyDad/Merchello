@@ -23,7 +23,7 @@ public class StageBulkCatalogUpdateMcpTool(IMcpProposalService proposalService) 
     public string InputSchemaJson =>
         """{"type":"object","required":["productIds"],"properties":{"productIds":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"string"},"description":"Explicit variant GUIDs (1-100 max; wildcards forbidden)."},"priceAdjustment":{"type":"object","required":["mode","value"],"properties":{"mode":{"type":"string","enum":["percent","fixed","set"]},"value":{"type":"number"}}},"taxGroupId":{"type":"string"},"availableForPurchase":{"type":"boolean"},"addCollectionIds":{"type":"array","items":{"type":"string"}},"removeCollectionIds":{"type":"array","items":{"type":"string"}},"stockAdjustment":{"type":"object","required":["warehouseId","mode","quantity"],"properties":{"warehouseId":{"type":"string"},"mode":{"type":"string","enum":["set","delta"]},"quantity":{"type":"integer"}}}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

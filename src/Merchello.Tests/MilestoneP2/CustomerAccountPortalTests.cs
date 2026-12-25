@@ -346,9 +346,9 @@ public class CustomerAccountPortalTests : IClassFixture<ServiceTestFixture>
         var unauthRes = await CreateController(null).DownloadInvoicePdf(aliceLegacyInvoice.Id);
         unauthRes.ShouldBeOfType<UnauthorizedObjectResult>();
 
-        // 2. Anonymized member -> 401
+        // 2. Signed-in member whose customer was erased -> 404 like a member without a customer, never the order
         var anonRes = await CreateController(anonMemberKey).DownloadInvoicePdf(aliceLegacyInvoice.Id);
-        anonRes.ShouldBeOfType<UnauthorizedObjectResult>();
+        anonRes.ShouldBeOfType<NotFoundObjectResult>().Value!.ToString()!.ShouldContain("no_customer");
 
         // 3. Cross-customer IDOR (Bob requesting Alice's invoice) -> 404
         var idorRes = await CreateController(bobMemberKey).DownloadInvoicePdf(aliceLegacyInvoice.Id);
@@ -429,6 +429,9 @@ public class CustomerAccountPortalTests : IClassFixture<ServiceTestFixture>
         signOutRes.ShouldBeOfType<OkObjectResult>();
         checkoutMemberMock.Verify(m => m.SignOutAsync(It.IsAny<CancellationToken>()), Times.Once);
         httpContext.Items.ContainsKey("merchello:Basket").ShouldBeFalse();
+        var deletedCookies = httpContext.Response.Headers.SetCookie.ToString();
+        deletedCookies.ShouldContain("MerchBasketId=;");
+        deletedCookies.ShouldContain("MerchOwnBasketId=;", customMessage: "a cart put aside for a quote must not stay with the next shopper");
 
         // ChangePassword rejects blank & mismatched inputs WITHOUT consuming rate-limit quota
         var blankRes = await controller.ChangePassword(new ChangePasswordRequestDto

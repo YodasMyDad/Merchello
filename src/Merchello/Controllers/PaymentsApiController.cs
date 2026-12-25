@@ -10,6 +10,7 @@ using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
@@ -36,7 +37,8 @@ public class PaymentsApiController(
     IPaymentProviderManager paymentProviderManager,
     IRefundAuthorizationService? refundAuthorizationService = null,
     IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IUnconfirmedRefundService? unconfirmedRefundService = null) : MerchelloApiControllerBase
 {
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IPaymentProviderManager _paymentProviderManager = paymentProviderManager;
@@ -73,10 +75,15 @@ public class PaymentsApiController(
         var topLevelPayments = payments.Where(p =>
             p.PaymentType == PaymentType.Payment ||
             (p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback && !p.ParentPaymentId.HasValue));
+        var toAnswer = unconfirmedRefundService == null
+            ? null
+            : await unconfirmedRefundService.GetPaymentsToAnswerAsync(invoiceId, cancellationToken);
         var result = new List<PaymentDto>();
         foreach (var payment in topLevelPayments)
         {
-            result.Add(await MapToPaymentDtoAsync(payment, cancellationToken));
+            var dto = await MapToPaymentDtoAsync(payment, cancellationToken);
+            dto.HasUnconfirmedRefund = toAnswer?.Contains(payment.Id) == true;
+            result.Add(dto);
         }
 
         return Ok(result);
@@ -130,38 +137,7 @@ public class PaymentsApiController(
         });
 
         // Calculate balance status (backend-provided to avoid frontend logic duplication)
-        // Refunded/charged-back invoices are closed even though net payment is 0; cancelled invoices cannot be paid.
-        var isSettledOrInactive = details.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
-        var balanceStatus = isSettledOrInactive
-            ? (invoice.IsCancelled
-                ? "Cancelled"
-                : details.Status == InvoicePaymentStatus.ChargedBack
-                    ? Constants.StatusLabels.Payment.ChargedBack
-                    : "Refunded")
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            };
-
-        var balanceStatusCssClass = isSettledOrInactive
-            ? "balanced"
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            };
-
-        var balanceStatusLabel = isSettledOrInactive
-            ? ""
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            };
+        var (balanceStatus, balanceStatusCssClass, balanceStatusLabel) = InvoiceBalanceRule.Describe(invoice, details);
 
         return Ok(new PaymentStatusDto
         {
@@ -196,7 +172,8 @@ public class PaymentsApiController(
             MaxRiskScore = details.MaxRiskScore,
             MaxRiskScoreSource = details.MaxRiskScoreSource,
             RiskLevel = details.RiskLevel,
-            IsCancelled = invoice.IsCancelled
+            IsCancelled = invoice.IsCancelled,
+            CanRecordPayment = ManualPaymentRule.IsOffered(invoice, payments.ToList(), paymentService)
         });
     }
 
@@ -396,19 +373,60 @@ public class PaymentsApiController(
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
             if (IsRefundAuthorizationError(errorMessage))
             {
-                var problem = new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Refund limit exceeded",
-                    Detail = errorMessage ?? "You are not authorized to issue a refund of this amount."
-                };
-                return StatusCode(StatusCodes.Status403Forbidden, problem);
+                return RefundLimitExceeded(errorMessage);
             }
 
             if (CrudError(result) is { } error) return error;
         }
 
         return Ok(await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken));
+    }
+
+    /// <summary>
+    /// Record what became of a refund that got no clear answer from the payment gateway, or send it again.
+    /// </summary>
+    [HttpPost("payments/{id:guid}/unconfirmed-refunds/{refundId:guid}/resolve")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.PaymentsRefund)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResolveUnconfirmedRefund(
+        Guid id,
+        Guid refundId,
+        [FromBody] ResolveUnconfirmedRefundDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+        if (scopeError != null)
+        {
+            return scopeError;
+        }
+
+        if (unconfirmedRefundService == null || refundAuthorizationService == null)
+        {
+            return Forbid();
+        }
+
+        if (currentUserPermissionService?.GetCurrentUser() is not { } currentUser)
+        {
+            return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+        }
+
+        var result = await unconfirmedRefundService.ResolveAsync(new ResolveUnconfirmedRefundParameters
+        {
+            PaymentId = id,
+            RefundId = refundId,
+            Action = request.Action,
+            AuthorizingUser = currentUser
+        }, cancellationToken);
+        var errorMessage = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+        if (IsRefundAuthorizationError(errorMessage))
+        {
+            return RefundLimitExceeded(errorMessage);
+        }
+
+        return CrudError(result) ?? NoContent();
     }
 
     /// <summary>
@@ -438,7 +456,8 @@ public class PaymentsApiController(
         {
             PaymentId = id,
             Amount = request?.Amount,
-            Percentage = request?.Percentage
+            Percentage = request?.Percentage,
+            ViewingUser = currentUserPermissionService?.GetCurrentUser()
         }, cancellationToken);
 
         if (CrudError(result) is { } error) return error;
@@ -637,7 +656,7 @@ public class PaymentsApiController(
         if (string.IsNullOrEmpty(payment.PaymentProviderAlias) ||
             string.Equals(payment.PaymentProviderAlias, "manual", StringComparison.OrdinalIgnoreCase))
         {
-            return (false, "Use manual capture to mark this payment as captured.");
+            return (false, "Use Mark Captured for this payment.");
         }
 
         var provider = await _paymentProviderManager.GetProviderAsync(
@@ -647,12 +666,12 @@ public class PaymentsApiController(
 
         if (provider == null)
         {
-            return (false, $"The payment provider '{payment.PaymentProviderAlias}' is no longer installed. Use manual capture instead.");
+            return (false, $"The payment provider '{payment.PaymentProviderAlias}' is no longer installed. Use Mark Captured instead.");
         }
 
         if (!provider.Metadata.SupportsAuthAndCapture)
         {
-            return (false, $"The '{provider.Metadata.DisplayName}' provider does not support auth-and-capture via API. Use manual capture instead.");
+            return (false, $"The '{provider.Metadata.DisplayName}' provider does not support auth-and-capture via API. Use Mark Captured instead.");
         }
 
         return (true, null);
@@ -705,6 +724,14 @@ public class PaymentsApiController(
         // Provider can refund
         return (true, null, provider.Metadata.SupportsPartialRefunds);
     }
+
+    private ObjectResult RefundLimitExceeded(string? message) =>
+        StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Title = "Refund limit exceeded",
+            Detail = message ?? "You are not authorized to issue a refund of this amount."
+        });
 
     private static bool IsRefundAuthorizationError(string? message) =>
         !string.IsNullOrWhiteSpace(message) &&

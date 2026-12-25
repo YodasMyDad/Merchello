@@ -102,6 +102,50 @@ public interface ICheckoutSessionService
         CancellationToken ct = default) => Task.CompletedTask;
 
     /// <summary>
+    /// Remembers the total of a quote that this browser was shown, see <see cref="CheckoutSession.QuoteTotalShown"/>.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveQuoteTotalShownAsync(Guid basketId, decimal total, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Remembers the total of a quote that an express wallet was given and the destination it is for, see
+    /// <see cref="CheckoutSession.QuoteTotalInWallet"/>.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveQuoteTotalInWalletAsync(Guid basketId, decimal total, string destination, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Remembers that this browser loaded a page of its quote, see <see cref="CheckoutSession.IsQuotePageShown"/>.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveQuotePageShownAsync(Guid basketId, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Remembers that a payment of a quote was refused and named this total. It counts as shown for the payments that
+    /// arrive a moment after that, see <see cref="CheckoutSession.QuoteTotalReadFromUtc"/>.
+    /// </summary>
+    /// <param name="basketId">The basket of the session.</param>
+    /// <param name="total">The total that the refusal names.</param>
+    /// <param name="walletDestination">The destination in the express wallet, or null for a payment of the page.</param>
+    /// <param name="ct">Cancellation token.</param>
+    async Task SaveQuoteTotalRefusedAsync(Guid basketId, decimal total, string? walletDestination, CancellationToken ct = default)
+    {
+        if (walletDestination != null)
+        {
+            await SaveQuoteTotalInWalletAsync(basketId, total, walletDestination, ct);
+            return;
+        }
+
+        await SaveQuoteTotalShownAsync(basketId, total, ct);
+        await SaveQuotePageShownAsync(basketId, ct);
+    }
+
+    /// <summary>
+    /// When the payment request that is running now arrived, before its body was read, or null when that is not known.
+    /// </summary>
+    DateTime? PaymentArrivedAtUtc => null;
+
+    /// <summary>
     /// Persists or clears the active express checkout provider order ID bound to this checkout session.
     /// Default interface implementation preserves backward compatibility for existing mocks.
     /// </summary>

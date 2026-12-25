@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Varsayılan Gönderim Ülkesi",
     "storeMode": "Mağaza Modu",
     "cloneSettingsFrom": "Ayarları Şuradan Klonla",
-    "cloneSettingsHint": "Siparişler, müşteriler ve sağlayıcı gizli anahtarları hariç tutulur.",
+    "cloneSettingsHint": "Bir kopyayı, asıl mağazayı açabilen kullanıcı grupları açabilir. Siparişler, müşteriler ve sağlayıcı gizli anahtarları kopyalanmaz.",
     "initialRoutingHeading": "Başlangıç Mağaza Vitrini Yönlendirmesi (İsteğe Bağlı)",
     "hostname": "Ana Bilgisayar Adı",
     "initialHostname": "Başlangıç Ana Bilgisayar Adı",

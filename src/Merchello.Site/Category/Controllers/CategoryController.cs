@@ -1,9 +1,10 @@
-﻿using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Products.Models;
+﻿using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Site.Category.Models;
+using Merchello.Site.Category.Services;
 using Merchello.Site.Shared.Controllers;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Core.Cache;
@@ -12,7 +13,6 @@ using Umbraco.Cms.Core.Routing;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Web;
 using Umbraco.Cms.Infrastructure.Persistence;
-using Umbraco.Extensions;
 
 namespace Merchello.Site.Category.Controllers;
 
@@ -26,11 +26,14 @@ public class CategoryController(
     IProductService productService,
     IProductFilterService productFilterService,
     IStorefrontContextService storefrontContext,
-    ITaxService taxService)
+    CategoryPriceService categoryPrices)
     : BaseController(umbracoContextAccessor, databaseFactory, services, appCaches, profilingLogger,
         publishedUrlProvider)
 {
     private const int PageSize = 12;
+
+    // Beyond this the number of products to skip no longer fits in an int
+    private const int MaxPage = int.MaxValue / PageSize;
 
     public async Task<IActionResult> Category(
         Umbraco.Cms.Web.Common.PublishedModels.Category model,
@@ -42,8 +45,7 @@ public class CategoryController(
         [FromQuery] int page = 1,
         CancellationToken cancellationToken = default)
     {
-        var collections = model.Value<IEnumerable<ProductCollection>>("collection");
-        var collection = collections?.FirstOrDefault();
+        var collection = model.Collection?.FirstOrDefault();
 
         if (collection == null)
         {
@@ -54,7 +56,7 @@ public class CategoryController(
             return CurrentTemplate(model);
         }
 
-        var normalizedPage = Math.Max(1, page);
+        var normalizedPage = Math.Clamp(page, 1, MaxPage);
         var normalizedSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
 
         // Load relevant filter groups for this collection
@@ -91,10 +93,25 @@ public class CategoryController(
             }
         }
 
+        var query = new ProductQueryParameters
+        {
+            CollectionIds = [collection.Id],
+            FilterKeyGroups = filterKeyGroups.Count > 0 ? filterKeyGroups : null,
+            Search = normalizedSearch,
+            OrderBy = orderBy,
+            CurrentPage = normalizedPage,
+            AmountPerPage = PageSize,
+            NoTracking = true,
+            AvailabilityFilter = ProductAvailabilityFilter.Available,
+            PublishedOnly = true
+        };
+
         // Get price bounds for the collection and normalize to clean whole-unit slider bounds
-        var priceRange = await productService.GetPriceRangeForCollection(collection.Id, cancellationToken);
-        var sliderMin = Math.Floor(priceRange.MinPrice);
-        var sliderMax = Math.Ceiling(priceRange.MaxPrice);
+        var displayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
+        query.GetShownPricesAsync = (products, ct) => categoryPrices.GetShownPricesAsync(products, displayContext, ct);
+        var priceScale = await categoryPrices.GetScaleAsync(query, displayContext, cancellationToken);
+        var sliderMin = Math.Floor(priceScale.Min);
+        var sliderMax = Math.Ceiling(priceScale.Max);
 
         // Normalize and clamp incoming price filters
         decimal? normalizedMinPrice = minPrice;
@@ -123,92 +140,46 @@ public class CategoryController(
             normalizedMaxPrice = sliderMin;
         }
 
+        var hasPriceFilter = normalizedMinPrice.HasValue || normalizedMaxPrice.HasValue;
         var hasActiveFilters = validSelectedFilterKeys.Count > 0
-            || normalizedMinPrice.HasValue
-            || normalizedMaxPrice.HasValue
+            || hasPriceFilter
             || !string.IsNullOrEmpty(normalizedSearch);
 
-        var queryParameters = new ProductQueryParameters
+        PaginatedList<Product> products;
+        if (hasPriceFilter)
         {
-            CollectionIds = [collection.Id],
-            FilterKeyGroups = filterKeyGroups.Count > 0 ? filterKeyGroups : null,
-            MinPrice = normalizedMinPrice,
-            MaxPrice = normalizedMaxPrice,
-            Search = normalizedSearch,
-            OrderBy = orderBy,
-            CurrentPage = normalizedPage,
-            AmountPerPage = PageSize,
-            NoTracking = true,
-            AvailabilityFilter = ProductAvailabilityFilter.Available
-        };
-
-        var products = await productService.QueryProducts(queryParameters, cancellationToken);
-
-        // Clamp out-of-range page numbers cleanly when items exist
-        if (normalizedPage > 1 && products.TotalPages > 0 && normalizedPage > products.TotalPages)
+            // Shoppers choose from the prices on the cards, and the database does not know those: tax, currency
+            // and price lists come on top. So find the matching products first, then load the ones of this page.
+            var matches = await categoryPrices.FindByShownPriceAsync(
+                query, priceScale, normalizedMinPrice, normalizedMaxPrice, displayContext, cancellationToken);
+            normalizedPage = Math.Min(normalizedPage, Math.Max(1, (int)Math.Ceiling(matches.Count / (double)PageSize)));
+            var pageIds = matches.Skip((normalizedPage - 1) * PageSize).Take(PageSize).ToList();
+            var pageItems = pageIds.Count > 0
+                ? (await productService.QueryProducts(new ProductQueryParameters
+                {
+                    ProductIds = pageIds,
+                    AllVariants = true,
+                    AmountPerPage = PageSize,
+                    NoTracking = true
+                }, cancellationToken)).Items
+                : [];
+            products = new PaginatedList<Product>(
+                pageItems.OrderBy(p => pageIds.IndexOf(p.Id)).ToList(), matches.Count, normalizedPage, PageSize);
+        }
+        else
         {
-            normalizedPage = products.TotalPages;
-            queryParameters.CurrentPage = normalizedPage;
-            products = await productService.QueryProducts(queryParameters, cancellationToken);
+            products = await productService.QueryProducts(query, cancellationToken);
+
+            // Clamp out-of-range page numbers cleanly when items exist
+            if (normalizedPage > 1 && products.TotalPages > 0 && normalizedPage > products.TotalPages)
+            {
+                normalizedPage = query.CurrentPage = products.TotalPages;
+                products = await productService.QueryProducts(query, cancellationToken);
+            }
         }
 
         // Avoid showing a phantom default (0-1000) slider when the collection has no products at all
         var hasProductsInCollection = products.TotalItems > 0 || hasActiveFilters;
-
-        var displayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
-
-        // Resolve applicable tax rate for tax-inclusive price slider display so slider labels match product cards
-        var priceFilterTaxRate = 0m;
-        var priceFilterHasMixedTax = false;
-        if (displayContext.DisplayPricesIncTax && hasProductsInCollection)
-        {
-            var taxGroupIds = products.Items
-                .Select(p => p.ProductRoot?.TaxGroupId ?? Guid.Empty)
-                .Where(id => id != Guid.Empty)
-                .Distinct()
-                .ToList();
-
-            // If filters currently yield 0 items, sample one product from the collection for tax-rate consistency
-            if (taxGroupIds.Count == 0 && hasActiveFilters)
-            {
-                var samplePage = await productService.QueryProducts(new ProductQueryParameters
-                {
-                    CollectionIds = [collection.Id],
-                    AmountPerPage = 5,
-                    NoTracking = true,
-                    AvailabilityFilter = ProductAvailabilityFilter.Available
-                }, cancellationToken);
-
-                taxGroupIds = samplePage.Items
-                    .Select(p => p.ProductRoot?.TaxGroupId ?? Guid.Empty)
-                    .Where(id => id != Guid.Empty)
-                    .Distinct()
-                    .ToList();
-            }
-
-            if (taxGroupIds.Count > 0)
-            {
-                HashSet<decimal> applicableRates = [];
-                foreach (var taxGroupId in taxGroupIds)
-                {
-                    var rate = await taxService.GetApplicableRateAsync(
-                        taxGroupId,
-                        displayContext.TaxCountryCode,
-                        displayContext.TaxRegionCode,
-                        cancellationToken);
-                    applicableRates.Add(rate);
-                }
-
-                if (applicableRates.Count == 1)
-                {
-                    priceFilterTaxRate = applicableRates.First();
-                }
-                else if (applicableRates.Count > 1)
-                {
-                    priceFilterHasMixedTax = true;
-                }
-            }
-        }
 
         var productImages = products.Items.Any()
             ? await productService.GetProductImagesAsync(products.Items.Select(p => p.Id), cancellationToken)
@@ -228,12 +199,12 @@ public class CategoryController(
             HasActiveFilters = hasActiveFilters,
             MinPrice = normalizedMinPrice,
             MaxPrice = normalizedMaxPrice,
-            PriceRangeMin = priceRange.MinPrice,
-            PriceRangeMax = priceRange.MaxPrice,
+            PriceRangeMin = priceScale.Min,
+            PriceRangeMax = priceScale.Max,
             SliderMin = sliderMin,
             SliderMax = sliderMax,
-            PriceFilterTaxRate = priceFilterTaxRate,
-            PriceFilterHasMixedTax = priceFilterHasMixedTax,
+            PriceFilterTaxRate = priceScale.TaxRate,
+            PriceFilterHomeTaxRate = priceScale.HomeTaxRate,
             OrderBy = orderBy,
             CurrentPage = normalizedPage,
             PageSize = PageSize,

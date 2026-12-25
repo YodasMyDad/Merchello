@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Authorization;
@@ -6,7 +7,6 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -15,12 +15,6 @@ public class AddOrderNoteProposalHandler(
     IInvoiceService invoiceService,
     IStoreContext? storeContext = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.AddOrderNote;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -36,77 +30,69 @@ public class AddOrderNoteProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        OrderNotePayload? payload;
-        try
+        if (!McpProposalArguments<OrderNotePayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<OrderNotePayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid order note arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || payload.InvoiceId == Guid.Empty || string.IsNullOrWhiteSpace(payload.Text))
+        var payload = args.Value;
+        if (payload.InvoiceId == Guid.Empty || string.IsNullOrWhiteSpace(payload.Text))
         {
-            result.AddErrorMessage("invoiceId and non-empty text are required.");
-            return result;
+            return McpProposalResult.Rejected("invoiceId and non-empty text are required.");
         }
 
-        payload.Text = payload.Text.Trim();
         if (payload.Text.Length > 2000)
         {
-            result.AddErrorMessage("Order note text cannot exceed 2000 characters.");
-            return result;
+            return McpProposalResult.Rejected("Order note text cannot exceed 2000 characters.");
         }
 
         var invoice = await invoiceService.GetInvoiceAsync(payload.InvoiceId, ct);
         if (invoice == null || invoice.IsDeleted || !invoice.StoreId.MatchesStoreScope(storeContext))
         {
-            result.AddErrorMessage($"Invoice '{payload.InvoiceId}' was not found.");
-            return result;
+            return McpProposalResult.Rejected($"Invoice '{payload.InvoiceId}' was not found.");
         }
 
-        var targetIds = new List<string> { $"invoice:{invoice.Id:D}" };
-        var warnings = new List<string>();
-        if (payload.VisibleToCustomer)
-        {
-            warnings.Add("This note is marked visibleToCustomer=true and may be displayed to the customer.");
-        }
+        IReadOnlyList<string> targetIds = [$"invoice:{invoice.Id:D}"];
+        var payloadJson = McpProposalJson.Serialize(args.ToCreatePayload());
+        using var payloadDoc = JsonDocument.Parse(payloadJson);
 
-        var changes = new List<McpProposalChangeItem>
+        return new CrudResult<McpStagedProposalData>
         {
-            new()
+            ResultObject = new McpStagedProposalData
             {
-                Entity = $"Invoice:{invoice.InvoiceNumber}",
-                Field = payload.VisibleToCustomer ? "CustomerNote" : "InternalNote",
-                Operation = "create",
-                NewValue = payload.Text
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Add Order Note on {invoice.InvoiceNumber}",
+                Summary = $"Add {(payload.VisibleToCustomer ? "customer-visible" : "internal")} note to invoice {invoice.InvoiceNumber}.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview
+                {
+                    Warnings = payload.VisibleToCustomer
+                        ? ["This note is marked visibleToCustomer=true and may be displayed to the customer."]
+                        : [],
+                    Skipped = args.Ignored,
+                    AffectedCount = 1
+                },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
             }
         };
+    }
 
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-        using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
-
-        result.ResultObject = new McpStagedProposalData
-        {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Add Order Note on {invoice.InvoiceNumber}",
-            Summary = $"Add {(payload.VisibleToCustomer ? "customer-visible" : "internal")} note to invoice {invoice.InvoiceNumber}.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, Warnings = warnings, AffectedCount = 1 },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
-
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<OrderNotePayload>(McpProposalJson.Options)!;
+        var invoice = await invoiceService.GetInvoiceAsync(change.InvoiceId, ct);
+        return invoice == null || invoice.IsDeleted || !invoice.StoreId.MatchesStoreScope(storeContext)
+            ? null
+            : new McpProposalState
+            {
+                IsNew = true,
+                Current = new JsonObject { ["invoiceId"] = invoice.Id.ToString("D") },
+                EntityLabels = new Dictionary<string, string> { [string.Empty] = $"Note on invoice {invoice.InvoiceNumber}" }
+            };
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -125,7 +111,7 @@ public class AddOrderNoteProposalHandler(
         object snap = invoice == null
             ? new { missing = true, invoiceId }
             : new { missing = false, invoice.Id, invoice.IsDeleted, invoice.IsCancelled };
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap, JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -133,14 +119,7 @@ public class AddOrderNoteProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<OrderNotePayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid order note payload.");
-            return result;
-        }
-
+        var payload = McpProposalJson.Read<OrderNotePayload>(JsonNode.Parse(proposal.PayloadJson ?? "{}")!);
         var addResult = await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
         {
             InvoiceId = payload.InvoiceId,
@@ -150,20 +129,14 @@ public class AddOrderNoteProposalHandler(
             AuthorName = context.UserName
         }, ct);
 
-        if (!addResult.Success || addResult.ResultObject == null)
-        {
-            foreach (var msg in addResult.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Failed to add order note.");
-            return result;
-        }
-
-        result.ResultObject = new
-        {
-            invoiceId = payload.InvoiceId,
-            visibleToCustomer = addResult.ResultObject.VisibleToCustomer,
-            dateCreated = addResult.ResultObject.DateCreated
-        };
-        return result;
+        return addResult.Success && addResult.ResultObject != null
+            ? McpProposalResult.Applied(new
+            {
+                invoiceId = payload.InvoiceId,
+                visibleToCustomer = addResult.ResultObject.VisibleToCustomer,
+                dateCreated = addResult.ResultObject.DateCreated
+            })
+            : McpProposalResult.NotApplied(addResult, "Failed to add order note.");
     }
 
     private sealed class OrderNotePayload

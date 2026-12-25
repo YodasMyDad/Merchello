@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Standard leveringsland",
     "storeMode": "Butikstilstand",
     "cloneSettingsFrom": "Klon indstillinger fra",
-    "cloneSettingsHint": "Udelader ordrer, kunder og udbyderhemmeligheder.",
+    "cloneSettingsHint": "En kopi kan åbnes af de samme brugergrupper som den oprindelige butik. Ordrer, kunder og udbyderhemmeligheder kopieres ikke.",
     "initialRoutingHeading": "Indledende butiksrouting (valgfrit)",
     "hostname": "Værtsnavn",
     "initialHostname": "Indledende værtsnavn",

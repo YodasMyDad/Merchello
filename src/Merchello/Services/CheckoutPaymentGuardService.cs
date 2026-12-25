@@ -7,13 +7,16 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -56,7 +59,8 @@ public class CheckoutPaymentGuardService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    IProductService? productService = null) : ICheckoutPaymentGuardService
+    IProductService? productService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ICheckoutPaymentGuardService
 {
     private static readonly TimeSpan ReturnProofLifetime = TimeSpan.FromHours(2);
     private const int MaxReturnProofEntries = 4096;
@@ -106,21 +110,9 @@ public class CheckoutPaymentGuardService(
 
         // Defense in depth: internal-only providers ("manual", "zero", "giftcard") cannot be submitted directly
         // via raw storefront payment endpoints even if a setting flag is manually flipped.
-        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(methodDef.Alias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
-            methodDef.IntegrationType == PaymentIntegrationType.DirectForm)
+        if (InternalPaymentMethod.GetRefusal(provider.Metadata.Alias, methodDef.Alias, methodDef.IntegrationType) is { } refusal)
         {
-            return (null, "Manual offline payments cannot be submitted from storefront checkout.");
-        }
-
-        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Zero, StringComparison.OrdinalIgnoreCase))
-        {
-            return (null, "Zero-value orders must be completed via the zero-total checkout flow.");
-        }
-
-        if (string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase))
-        {
-            return (null, "Gift cards must be applied via the gift card checkout endpoint.");
+            return (null, refusal);
         }
 
         if (!IsMethodEnabledForStorefront(provider, methodDef, requireExpress, requireDirectForm))
@@ -257,7 +249,8 @@ public class CheckoutPaymentGuardService(
             return "This invoice has been charged back and cannot accept new payments.";
         }
 
-        if (statusDetails.Status == InvoicePaymentStatus.Paid &&
+        if (PaymentService.WasPaidInFull(statusDetails, invoice.Total) ||
+            statusDetails.Status == InvoicePaymentStatus.Paid &&
             (invoice.Total > 0m || (invoice.Payments?.Any(p => p.PaymentSuccess) == true)))
         {
             return "This invoice has already been paid.";
@@ -335,10 +328,8 @@ public class CheckoutPaymentGuardService(
             return true;
         }
 
-        var activeStoreId = storeContext.GetStampStoreId();
-        return activeStoreId == null
-            ? !invoice.StoreId.HasValue
-            : invoice.StoreId == activeStoreId;
+        // The default store also owns the orders without a store: from before 2.5.0, or before its own row existed.
+        return invoice.StoreId.MatchesStoreScope(storeContext);
     }
 
     /// <inheritdoc />
@@ -387,7 +378,9 @@ public class CheckoutPaymentGuardService(
             }
         }
 
-        var hasCustomerOwnership = resolvedCustomerId.HasValue && invoice.CustomerId == resolvedCustomerId.Value;
+        var hasCustomerOwnership = resolvedCustomerId.HasValue &&
+                                   invoice.CustomerId == resolvedCustomerId.Value &&
+                                   !await IsHiddenFromAccountAsync(invoice, cancellationToken);
         if (hasSessionInvoiceMatch || hasBasketInvoiceMatch || hasCustomerOwnership)
         {
             return (true, string.Empty);
@@ -529,7 +522,9 @@ public class CheckoutPaymentGuardService(
         {
             var customer = await customerService.GetByMemberKeyAsync(
                 member.Key, cancellationToken);
-            if (customer != null && invoice.CustomerId == customer.Id)
+            if (customer != null &&
+                invoice.CustomerId == customer.Id &&
+                !await IsHiddenFromAccountAsync(invoice, cancellationToken))
             {
                 return true;
             }
@@ -552,6 +547,12 @@ public class CheckoutPaymentGuardService(
 
         return false;
     }
+
+    /// <summary>
+    /// The account gives no right to an order that only matches it by an address its holder has not confirmed.
+    /// </summary>
+    private async Task<bool> IsHiddenFromAccountAsync(Invoice invoice, CancellationToken cancellationToken) =>
+        orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken);
 
     private async Task<bool> TryValidateStripeReturnProofAsync(
         HttpContext httpContext,
@@ -633,11 +634,7 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session)
     {
-        var cachedCheckout = storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
-        return ValidateCheckoutSessionCore(
-            session,
-            cachedCheckout?.BillingPhoneRequired ?? false,
-            cachedCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+        return ValidateCheckoutSessionCore(session, storeSettingsService?.GetCachedOrReadRuntimeSettings().Checkout);
     }
 
     /// <inheritdoc />
@@ -645,71 +642,26 @@ public class CheckoutPaymentGuardService(
         CheckoutSession session,
         CancellationToken cancellationToken = default)
     {
-        var runtimeCheckout = storeSettingsService != null
-            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
-            : null;
         return ValidateCheckoutSessionCore(
             session,
-            runtimeCheckout?.BillingPhoneRequired ?? false,
-            runtimeCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+            storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
+                : null);
     }
 
     private static (bool IsValid, string? ErrorMessage) ValidateCheckoutSessionCore(
         CheckoutSession session,
-        bool billingPhoneRequired,
-        CheckoutFieldRequirement companyFieldMode)
+        CheckoutSettings? checkoutSettings)
     {
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.Email))
-            return (false, "Email is required. Please complete the checkout information step first.");
-
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.Name))
-            return (false, "Billing name is required. Please complete the checkout information step first.");
-
-        if (companyFieldMode == CheckoutFieldRequirement.Required &&
-            string.IsNullOrWhiteSpace(session.BillingAddress.Company))
-            return (false, "Company name is required. Please complete the checkout information step first.");
-
-        if (billingPhoneRequired && string.IsNullOrWhiteSpace(session.BillingAddress.Phone))
-            return (false, "Phone number is required. Please complete the checkout information step first.");
-
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.AddressOne))
-            return (false, "Billing address is required. Please complete the checkout information step first.");
-
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.TownCity))
-            return (false, "Billing city is required. Please complete the checkout information step first.");
-
-        if (string.IsNullOrWhiteSpace(session.BillingAddress.CountryCode))
-            return (false, "Billing country is required. Please complete the checkout information step first.");
-
-        if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.BillingAddress.CountryCode) &&
-            string.IsNullOrWhiteSpace(session.BillingAddress.PostalCode))
-            return (false, "Billing postal code is required. Please complete the checkout information step first.");
-
         var isLocalPickup = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
-        if (!session.ShippingSameAsBilling && !isLocalPickup)
-        {
-            if (string.IsNullOrWhiteSpace(session.ShippingAddress.Name))
-                return (false, "Shipping name is required. Please complete the checkout information step first.");
+        var missing = CheckoutRequiredField.FindMissing(
+            session.BillingAddress,
+            session.ShippingSameAsBilling || isLocalPickup ? null : session.ShippingAddress,
+            checkoutSettings).FirstOrDefault();
 
-            if (companyFieldMode == CheckoutFieldRequirement.Required &&
-                string.IsNullOrWhiteSpace(session.ShippingAddress.Company))
-                return (false, "Shipping company name is required. Please complete the checkout information step first.");
-
-            if (string.IsNullOrWhiteSpace(session.ShippingAddress.AddressOne))
-                return (false, "Shipping address is required. Please complete the checkout information step first.");
-
-            if (string.IsNullOrWhiteSpace(session.ShippingAddress.TownCity))
-                return (false, "Shipping city is required. Please complete the checkout information step first.");
-
-            if (string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
-                return (false, "Shipping country is required. Please complete the checkout information step first.");
-
-            if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.ShippingAddress.CountryCode) &&
-                string.IsNullOrWhiteSpace(session.ShippingAddress.PostalCode))
-                return (false, "Shipping postal code is required. Please complete the checkout information step first.");
-        }
-
-        return (true, null);
+        return missing == null
+            ? (true, null)
+            : (false, $"{missing.Message} Please complete the checkout information step first.");
     }
 
     /// <inheritdoc />
@@ -760,35 +712,22 @@ public class CheckoutPaymentGuardService(
         CancellationToken cancellationToken = default)
     {
         var hasSubscriptions = BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice);
-        if (hasSubscriptions)
+        var checkoutSettings = storeSettingsService == null
+            ? null
+            : (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout;
+
+        // The callers check digital products themselves.
+        foreach (var requirement in CheckoutBuyerRequirement.FindUnmet(checkoutSettings, hasSubscriptions, hasDigitalProducts: false))
         {
-            if (!await IsAuthenticatedCustomerAsync(cancellationToken))
+            var hasAgreed = requirement == CheckoutBuyerRequirement.OrderTerms
+                ? acceptedTerms == true
+                : acceptedRecurringBilling == true;
+            var isMet = requirement.NeedsAccount
+                ? await IsAuthenticatedCustomerAsync(cancellationToken)
+                : !requireConsent || hasAgreed;
+            if (!isMet)
             {
-                return "An account is required to purchase subscription products. Please sign in or create an account.";
-            }
-
-            if (requireConsent && acceptedRecurringBilling != true)
-            {
-                return "You must authorize recurring subscription billing to place this order.";
-            }
-        }
-
-        if (storeSettingsService != null)
-        {
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            if (runtime.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.RequireAccount &&
-                !await IsAuthenticatedCustomerAsync(cancellationToken))
-            {
-                return "An account is required to place an order. Please sign in or create an account.";
-            }
-
-            if (requireConsent)
-            {
-                var orderTerms = runtime.Checkout.OrderTerms;
-                if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
-                {
-                    return "You must agree to the terms and conditions to place your order.";
-                }
+                return requirement.Message;
             }
         }
 
@@ -823,7 +762,7 @@ public class CheckoutPaymentGuardService(
             return !precomputedHasDigitalProducts.Value;
         }
 
-        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsDigitalLineItem) == true)
+        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li => li.IncludesDownload()) == true)
         {
             return false;
         }
@@ -1069,5 +1008,20 @@ public class CheckoutPaymentGuardService(
                 CurrentHttpContext,
                 httpOnly: true));
         CurrentHttpContext.Items.Remove("merchello:Basket");
+    }
+
+    /// <inheritdoc />
+    public void ClearBasketCookieAndSession(Guid? orderedBasketId)
+    {
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
+        if (orderedBasketId.HasValue &&
+            Guid.TryParse(CurrentHttpContext.Request.Cookies[cookieName], out var cookieBasketId) &&
+            cookieBasketId != orderedBasketId)
+        {
+            CurrentHttpContext.Items.Remove("merchello:Basket");
+            return;
+        }
+
+        ClearBasketCookieAndSession();
     }
 }

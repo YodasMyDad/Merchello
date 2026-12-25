@@ -65,7 +65,8 @@ public class PaymentStatusDto
 
     /// <summary>
     /// Balance status classification based on BalanceDue and CreditDue.
-    /// Values: "Underpaid" (BalanceDue > 0), "Overpaid" (CreditDue > 0), "Balanced" (neither).
+    /// Values: "Underpaid" (BalanceDue > 0), "Overpaid" (CreditDue > 0), "Balanced" (neither, or a refund on a paid
+    /// invoice leaves a BalanceDue: that is not asked for again).
     /// Calculated by backend to ensure consistency - frontend should use this instead of local amount comparisons.
     /// </summary>
     public string BalanceStatus { get; set; } = "Balanced";
@@ -86,4 +87,9 @@ public class PaymentStatusDto
     /// Whether the invoice is cancelled.
     /// </summary>
     public bool IsCancelled { get; set; }
+
+    /// <summary>
+    /// Whether staff can record a payment for the order now, and it still owes money.
+    /// </summary>
+    public bool CanRecordPayment { get; set; }
 }

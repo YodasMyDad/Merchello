@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Dtos;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Models;
@@ -31,6 +32,17 @@ public interface IStatementService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Generates a PDF statement for a customer, and tells how many invoices were left out of it.
+    /// </summary>
+    /// <param name="parameters">Statement generation parameters.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The document and the number of invoices that are not on it.</returns>
+    async Task<CustomerStatementPdf> GenerateStatementAsync(
+        GenerateStatementParameters parameters,
+        CancellationToken ct = default) =>
+        new(await GenerateStatementPdfAsync(parameters, ct), OmittedInvoiceCount: 0);
+
+    /// <summary>
     /// Gets all outstanding (unpaid) invoices for a customer, sorted by due date.
     /// Uses CalculatePaymentStatus to determine outstanding balance.
     /// </summary>
@@ -51,6 +63,21 @@ public interface IStatementService
     Task<OutstandingBalanceDto> GetOutstandingBalanceAsync(
         Guid customerId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What a customer owes while they are paying for a basket. An unpaid invoice of that basket is an earlier try at the same
+    /// purchase and no debt: the order that is placed replaces it.
+    /// </summary>
+    /// <param name="customerId">The customer ID.</param>
+    /// <param name="basketId">The basket that is being paid.</param>
+    /// <param name="invoiceToPayId">The invoice of the basket that is about to be paid, which counts like any other.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Outstanding balance summary in store currency.</returns>
+    Task<OutstandingBalanceDto> GetOutstandingBalanceDuringCheckoutAsync(
+        Guid customerId,
+        Guid basketId,
+        Guid? invoiceToPayId = null,
+        CancellationToken cancellationToken = default) => GetOutstandingBalanceAsync(customerId, cancellationToken);
 
     /// <summary>
     /// Gets outstanding balance summaries for multiple customers in a single batch query.

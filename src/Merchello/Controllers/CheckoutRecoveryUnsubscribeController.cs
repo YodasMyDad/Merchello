@@ -219,15 +219,8 @@ public class CheckoutRecoveryUnsubscribeController(
     {
         if (storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                return (runtime.Checkout, runtime.Merchello.Store ?? new StoreSettings());
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store settings for recovery unsubscribe view.");
-            }
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return (runtime.Checkout, runtime.Merchello.Store ?? new StoreSettings());
         }
 
         return (checkoutSettings.Value, merchelloSettings.Value.Store ?? new StoreSettings());

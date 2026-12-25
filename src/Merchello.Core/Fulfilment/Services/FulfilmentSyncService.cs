@@ -3,6 +3,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
@@ -15,6 +16,9 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -32,11 +36,13 @@ public class FulfilmentSyncService(
     IOptions<FulfilmentSettings> settings,
     ILogger<FulfilmentSyncService> logger,
     InventoryMovementFactory? inventoryMovementFactory = null,
-    IStoreContext? storeContext = null) : IFulfilmentSyncService
+    IStoreContext? storeContext = null,
+    IProviderSettingsProtector? providerSettingsProtector = null) : IFulfilmentSyncService
 {
     private const int MaxInventoryRetryAttempts = 5;
     private readonly FulfilmentSettings _settings = settings.Value;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
+    private readonly IProviderSettingsProtector _settingsProtector = providerSettingsProtector ?? new PassthroughProviderSettingsProtector();
 
     /// <inheritdoc />
     public async Task<FulfilmentSyncLog> SyncProductsAsync(Guid providerConfigId, CancellationToken cancellationToken = default)
@@ -214,6 +220,9 @@ public class FulfilmentSyncService(
                 return syncLog;
             }
 
+            // Which orders the provider certainly knows is only clear before its list is read.
+            var providerReservations = await StartReservationsAsync(providerConfigId, registeredProvider, cancellationToken);
+
             // Get inventory levels from provider
             logger.LogInformation("Fetching inventory levels from provider {ProviderKey}", registeredProvider.Metadata.Key);
 
@@ -388,6 +397,8 @@ public class FulfilmentSyncService(
             // Apply each SKU update under InventoryService's striped StockLock with per-row optimistic concurrency retry
             if (hasLinkedWarehouses)
             {
+                var reservedStock = await LoadReservedStockAsync(
+                    providerReservations, productWarehousesByProductId.Keys, onlyProductId: null, cancellationToken);
                 foreach (var level in inventoryLevels)
                 {
                     try
@@ -409,6 +420,8 @@ public class FulfilmentSyncService(
                             level,
                             syncMode,
                             syncLog.Id,
+                            providerReservations,
+                            reservedStock,
                             providerKey,
                             cancellationToken);
 
@@ -794,12 +807,52 @@ public class FulfilmentSyncService(
         return null;
     }
 
+    private async Task<ProviderReservations> StartReservationsAsync(
+        Guid providerConfigId,
+        RegisteredFulfilmentProvider registeredProvider,
+        CancellationToken cancellationToken)
+    {
+        var provider = registeredProvider.Provider;
+        var providerKey = registeredProvider.Configuration?.ProviderKey ?? registeredProvider.Metadata.Key;
+        var rowWriter = await ProviderRowWriter.CreateAsync(
+            Guid.Empty,
+            () => Task.FromResult<IEnumerable<(string, bool, Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)>>(
+                [(providerKey, ProviderCredentialResolver.IsBuiltIn(provider), provider.GetConfigurationFieldsAsync)]),
+            _settingsProtector.Protect,
+            json => _settingsProtector.IsProtected(json) ? _settingsProtector.Unprotect(json) : json,
+            cancellationToken);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var reservations = await scope.ExecuteWithContextAsync(async db =>
+            await ProviderReservations.StartAsync(
+                db,
+                await ProviderReservations.GetConfigurationIdsAsync(db, providerConfigId, providerKey, rowWriter, cancellationToken),
+                cancellationToken));
+        scope.Complete();
+        return reservations;
+    }
+
+    private async Task<ProviderReservedStock> LoadReservedStockAsync(
+        ProviderReservations providerReservations,
+        IReadOnlyCollection<Guid> productIds,
+        Guid? onlyProductId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var reservedStock = await scope.ExecuteWithContextAsync(db =>
+            providerReservations.LoadAsync(db, productIds, onlyProductId, cancellationToken));
+        scope.Complete();
+        return reservedStock;
+    }
+
     private async Task<bool> ApplySingleInventoryLevelWithRetryAsync(
         Guid productId,
         Guid warehouseId,
         FulfilmentInventoryLevel level,
         InventorySyncMode syncMode,
         Guid syncLogId,
+        ProviderReservations providerReservations,
+        ProviderReservedStock reservedStock,
         string providerKey,
         CancellationToken cancellationToken)
     {
@@ -816,6 +869,12 @@ public class FulfilmentSyncService(
             for (var attempt = 1; attempt <= MaxInventoryRetryAttempts; attempt++)
             {
                 stockAdjusted = false;
+                var mayReadAgain = attempt < MaxInventoryRetryAttempts;
+                if (attempt > 1)
+                {
+                    reservedStock = await LoadReservedStockAsync(providerReservations, [productId], productId, cancellationToken);
+                }
+
                 try
                 {
                     using (var scope = efCoreScopeProvider.CreateScope())
@@ -839,64 +898,26 @@ public class FulfilmentSyncService(
                                 return true;
                             }
 
-                            // Apply update based on sync mode.
-                            // Providers report absolute available quantities. Only preserve local in-flight
-                            // reservations that are backed by physical stock and NOT on unsubmitted AwaitingStock
-                            // backorders; never add unbacked backorder deficits onto Stock or floor Stock at ReservedStock.
-                            var awaitingOrderLines = await db.LineItems
-                                .AsNoTracking()
-                                .Where(li =>
-                                    li.LineItemType == LineItemType.Product &&
-                                    li.ProductId.HasValue &&
-                                    li.Quantity > 0 &&
-                                    li.Order != null &&
-                                    li.Order.WarehouseId == warehouseId &&
-                                    li.Order.Status == OrderStatus.AwaitingStock &&
-                                    li.Order.Invoice != null &&
-                                    !li.Order.Invoice.IsCancelled &&
-                                    !li.Order.Invoice.IsDeleted)
-                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
-                                .ToListAsync(cancellationToken);
-
-                            var awaitingReserved = 0;
-                            Dictionary<Guid, List<ProductBundleComponent>>? bundleCache = null;
-                            foreach (var line in awaitingOrderLines)
+                            if (mayReadAgain && !reservedStock.IsCurrent(productWarehouse))
                             {
-                                if (line.ProductId == productId)
-                                {
-                                    awaitingReserved += line.Quantity;
-                                }
-                                else
-                                {
-                                    bundleCache ??= [];
-                                    if (!bundleCache.TryGetValue(line.ProductId, out var comps))
-                                    {
-                                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
-                                        bundleCache[line.ProductId] = comps;
-                                    }
-
-                                    foreach (var comp in comps)
-                                    {
-                                        if (comp.ComponentProductId == productId)
-                                        {
-                                            awaitingReserved += comp.Quantity * line.Quantity;
-                                        }
-                                    }
-                                }
+                                throw new DbUpdateConcurrencyException("The stock changed after the reservations were read.");
                             }
 
+                            // Apply update based on sync mode.
+                            // The provider reports what is available after the orders it knows. Only what those have reserved
+                            // is added back, and only as far as it is really there: an order that waits for stock, or that the
+                            // provider never got, is not in its number.
                             var stockBefore = productWarehouse.Stock;
                             var reportedAvailable = Math.Max(0, level.AvailableQuantity);
-                            var nonAwaitingReserved = Math.Max(0, productWarehouse.ReservedStock - awaitingReserved);
-                            var physicalInFlightReserved = Math.Min(Math.Max(0, stockBefore), nonAwaitingReserved);
+                            var physicalInFlightReserved = reservedStock.GetLeftOut(productWarehouse, reportedAvailable);
 
                             switch (syncMode)
                             {
                                 case InventorySyncMode.Full:
                                     productWarehouse.Stock = Math.Max(0, reportedAvailable + physicalInFlightReserved);
                                     logger.LogDebug(
-                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, physicalReserved {PhysicalReserved}, awaitingReserved {AwaitingReserved}, totalReserved {Reserved})",
-                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, awaitingReserved, productWarehouse.ReservedStock);
+                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, reserved at the provider {PhysicalReserved}, totalReserved {Reserved})",
+                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, productWarehouse.ReservedStock);
                                     break;
 
                                 case InventorySyncMode.Delta:
@@ -969,14 +990,22 @@ public class FulfilmentSyncService(
 
         if (handled && stockAdjusted)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(
-                    productId,
-                    warehouseId,
-                    stockBeforeAdjustment,
-                    stockAfterAdjustment,
-                    $"Fulfilment {syncMode} inventory sync ({providerKey})"),
-                cancellationToken);
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new StockAdjustedNotification(
+                        productId,
+                        warehouseId,
+                        stockBeforeAdjustment,
+                        stockAfterAdjustment,
+                        $"Fulfilment {syncMode} inventory sync ({providerKey})"),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // The stock is saved, so the sync must not count it as failed
+                logger.LogError(ex, "The stock of product {ProductId} was synchronized, but announcing it failed.", productId);
+            }
         }
 
         return handled;

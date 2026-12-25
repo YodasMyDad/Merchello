@@ -30,6 +30,12 @@ public static class MerchelloAutomateConstants
         public const string MemberPicker = "Umb.PropertyEditorUi.MemberPicker";
         public const string DatePicker = "Umb.PropertyEditorUi.DatePicker";
 
+        /// <summary>
+        /// A number field. For a text setting that supports bindings, Umbraco Automate adds a switch for a binding. Unlike
+        /// the text box, it saves no value when it is cleared.
+        /// </summary>
+        public const string Decimal = "Umb.PropertyEditorUi.Decimal";
+
         public const string WarehousePicker = "Merchello.PropertyEditorUi.WarehousePicker";
         public const string CustomerSegmentPicker = "Merchello.PropertyEditorUi.CustomerSegmentPicker";
         public const string ProductFeedPicker = "Merchello.PropertyEditorUi.ProductFeedPicker";

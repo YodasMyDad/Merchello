@@ -135,6 +135,14 @@ public class MerchelloAutomateSettingsUxAuditTests
                     violations.Add($"{settingsType.Name}.{prop.Name}: [Field] Description is empty.");
                 }
 
+                // Umbraco Automate resolves ${...} only in text and text lists. On any other type it would offer nothing.
+                if (fieldAttr.SupportsBindings &&
+                    prop.PropertyType != typeof(string) &&
+                    !typeof(IList<string>).IsAssignableFrom(prop.PropertyType))
+                {
+                    violations.Add($"{settingsType.Name}.{prop.Name}: SupportsBindings has no effect on {prop.PropertyType.Name}.");
+                }
+
                 var requiresPicker =
                     PickerRequiredExactNames.Contains(prop.Name) ||
                     PickerRequiredPropertySuffixes.Any(s => prop.Name.EndsWith(s, StringComparison.Ordinal));

@@ -137,7 +137,7 @@ Follow the 5-minute copy-paste walkthrough in **[Add a Store to an Existing Site
 
 You have **two headless flavors**—and can combine them:
 
-1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**15** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
+1. **Pure API Headless:** Disable Razor rendering (`EnableCheckout: false`, `EnableProductRendering: false`), generate a typed TypeScript client from the `merchello-storefront` OpenAPI spec (**16** public controllers), and consume `/api/merchello/storefront/catalog/*`, `/api/merchello/storefront/*`, `/api/merchello/account/*`, and `/api/merchello/checkout/*` alongside Umbraco's Content Delivery API.
 2. **Hybrid Web-Component Headless:** Load `/App_Plugins/Merchello/js/storefront/widgets.js` inside Next.js, Nuxt, Astro, or static HTML and drop in `<merchello-mini-cart credentials="include">`, `<merchello-account-portal credentials="include">`, `<merchello-product-search>`, `<merchello-product-reviews>`, and `<merchello-gift-card-balance>`—skipping months of cart/account UI engineering.
 
 **Continue here:** [Headless & SPA Guide](./headless-spa-guide.md) → [Headless Catalog & Search API](../products/product-search.md) → [Web Components Reference](../widgets/web-components.md)

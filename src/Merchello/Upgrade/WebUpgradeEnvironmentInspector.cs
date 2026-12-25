@@ -285,6 +285,7 @@ public sealed partial class WebUpgradeEnvironmentInspector(
                 MerchelloPermissions.Orders.Fulfil,
                 MerchelloPermissions.Discounts.Read,
                 MerchelloPermissions.Discounts.Write,
+                MerchelloPermissions.GiftCards.Manage,
                 MerchelloPermissions.Customers.Read,
                 MerchelloPermissions.Customers.Write,
                 MerchelloPermissions.Reports.Read,

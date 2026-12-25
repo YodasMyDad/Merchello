@@ -68,6 +68,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `DefaultRounding` | `MidpointRounding` | `AwayFromZero` | Monetary rounding (`AwayFromZero` vs `ToEven`). |
 | `OrderGroupingStrategy` | `string?` | `null` | Custom strategy key (e.g. `"vendor-grouping"`) or type name; `null` uses `"default-warehouse"`. |
 | `ShippingAutoSelectStrategy` | `string` | `"cheapest"` | Auto-select on checkout init: `"cheapest"`, `"fastest"`, or `"cheapest-then-fastest"`. |
+| `CarrierQuoteTimeoutSeconds` | `int` | `10` | How long checkout waits for one live-rate carrier, or for its delivery date check (1 to 30 seconds). A carrier that does not answer in time is left out, and the other options are shown. |
 | `MaxProductOptions` / `MaxOptionValuesPerOption` | `int` | `5` / `20` | Option and option-value caps per product. |
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | TipTap DataType GUID for product descriptions (auto-created when `null`). |
 | `DefaultMemberGroup` / `DefaultMemberTypeAlias` | `string` | `"MerchelloCustomer"` / `"Member"` | Member group (auto-created if missing) and type alias for checkout account creation. |
@@ -85,7 +86,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | Setting | Default | Description |
 | --- | --- | --- |
 | `EnforcementMode` | `"Enforce"` | `"Enforce"` (`403`), `"AuditOnly"` (logs warnings, allows), or `"LegacySectionOnly"` (`Merchello.Section` only; note M2M API keys always enforce their granted scopes). See [Permissions & Roles](../store-configuration/permissions-and-rbac.md). |
-| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 20 verbs and unlimited refund cap. |
+| `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 22 verbs and unlimited refund cap. |
 
 ### `Merchello:AuditTrail` (`AuditTrailOptions`)
 
@@ -113,7 +114,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
+| `SameSite` | `null` | Overrides `SameSite` across `MerchBasketId`, `MerchOwnBasketId`, `Merchello.SetAsideBaskets`, `Merchello.ShippingCountry`, `Merchello.ShippingRegion`, `Merchello.Currency`, `Merchello.ConfirmationToken`, `merchello_gad`, and ASP.NET Core session cookie (`"None"` enforces `Secure = true`). |
 | `Domain` / `Path` | `null` / `"/"` | Optional shared subdomain cookie domain (e.g. `".example.com"`) and path. |
 
 ## Checkout, Abandoned Cart, Cache & Exchange Rates
@@ -155,13 +156,13 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `ProductFeeds:AutoRefreshEnabled` / `RefreshIntervalHours` | `true` / `3` | Scheduled Google Shopping & OpenAI feed rebuilds (`ProductFeedSettings`). |
 | `ProductFeeds:ArtifactStoragePath` | `"App_Data/ProductFeeds"` | Atomic feed artifact directory (`xml`, `jsonl`, `json`, `csv`, `tsv`). |
 | `ProductFeeds:GoogleAutoDiscountPublicKeyUrl` | `"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"` | Google ES256 public key URL for PV2 auto-discount JWTs. |
-| `ProductSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `60` | Legacy Shopify CSV worker interval and stale run timeout (`ProductSyncSettings`). |
+| `ProductSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `10` | Legacy Shopify CSV worker interval, and minutes without a sign of life after which a running import or export counts as interrupted (minimum `5`), as for `DataSync` (`ProductSyncSettings`). |
 | `ProductSync:RunRetentionDays` / `ArtifactRetentionDays` | `90` / `30` | Legacy sync run and CSV artifact retention. |
 | `ProductSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `15728640` (15 MB) / `1000` | Legacy CSV byte cap and max returned validation issues. |
 | `ProductSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | Legacy remote image import limits. |
 | `ProductSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/ProductSync"` / `"Products"` | Legacy CSV artifact path and Umbraco Media folder. |
-| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `120` | Universal `DataSyncSettings` worker fallback interval and stale timeout. |
-| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | DataSync session, run, and artifact retention. |
+| `DataSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `10` | Universal `DataSyncSettings` worker fallback interval, and minutes without a sign of life after which a running import or export counts as interrupted (minimum `5`). A running one reports every 15 seconds, so this does not limit how long it may take. |
+| `DataSync:SessionRetentionHours` / `RunRetentionDays` / `ArtifactRetentionDays` | `48` / `90` / `30` | Hours to keep sessions and uploaded files, days to keep the run history, and days to keep export, error report and redirect files. |
 | `DataSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `52428800` (50 MB) / `2000` | DataSync CSV byte cap and max validation issues returned. |
 | `DataSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | DataSync remote image download limits. |
 | `DataSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/DataSync"` / `"Products"` | DataSync artifact directory and Umbraco Media root folder. |
@@ -192,7 +193,8 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `Merchello:Automate:Enabled` | `true` | Bridges Merchello notifications into Umbraco Automate triggers (`MerchelloAutomateOptions`). |
 | `Merchello:Automate:AllowFinancialMutations` | `false` | Host safety switch required to enable automated `capturePayment`, `voidAuthorization`, and `processRefund` actions. |
 | `Merchello:Automate:MaxSearchResults` | `50` | Max items returned by search/list actions (clamped `1`–`100`). |
-| `Merchello:uSync:Enabled` | `true` | Hooks uSync Export/Import lifecycle notifications automatically (`MerchelloUSyncOptions`). |
+| `Merchello:uSync:Enabled` | `true` | Includes Merchello's store configuration in uSync's export, report and import (`MerchelloUSyncOptions`). |
+| `Merchello:uSync:ImportAtStartup` | `false` | When `true`, uSync's own `ImportAtStartup` also imports Merchello's files. They then overwrite changes made in the Backoffice at every start. See [Config Sync](../extending/config-sync-and-devops.md). |
 | `Merchello:uSync:FolderPath` | `"uSync/v17/Merchello"` (`2.x`) / `"uSync/v18/Merchello"` (`3.x`) / `"uSync/v19/Merchello"` (`4.x`) | Relative folder under content root for exported Merchello config files. |
 | `Umbraco.Community.Merchello.Search` (`MerchelloSearchOptions` via `builder.AddMerchelloSearch(...)`) | `IndexAlias = "Merchello_Products"`, `AutoRegisterContentIndex = true` | Auto-registered via `MerchelloSearchComposer`; customize in `Program.cs` with `builder.AddMerchelloSearch(o => { ... })`. `IndexAlias` can also be overridden per deployment under **Merchello → Configuration → Providers → Search**. |
 
@@ -200,4 +202,4 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 
 - [Headless & SPA Guide](./headless-spa-guide.md) | [Store Settings & Modes](../store-configuration/store-settings.md)
 - [Built-In MCP Server](../ai/mcp-server.md) | [Go-Live Checklist](./go-live-checklist.md) | [Seed Data](./seed-data.md)
-- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 29 hosted workers
+- [Background Jobs](../background-jobs/background-jobs.md): schedules, clustered guards, and tuning for all 31 hosted workers

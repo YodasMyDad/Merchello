@@ -23,7 +23,7 @@ public sealed class CancelSubscriptionActionSettings
 
     [Field(
         Label = "Reason",
-        Description = "Optional cancellation reason.",
+        Description = "Optional cancellation reason. The customer and the payment provider can receive this text.",
         SupportsBindings = true,
         SortOrder = 3)]
     public string? Reason { get; set; }

@@ -43,6 +43,14 @@ public class OrderDetailDto
     public decimal ShippingCost { get; set; }
     public decimal? PaymentFee { get; set; }
     public decimal Tax { get; set; }
+    /// <summary>
+    /// True when the tax is already part of the prices, so it does not come on top of the subtotal.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
     public decimal Total { get; set; }
 
     public decimal? SubTotalInStoreCurrency { get; set; }
@@ -50,6 +58,7 @@ public class OrderDetailDto
     public decimal? ShippingCostInStoreCurrency { get; set; }
     public decimal? PaymentFeeInStoreCurrency { get; set; }
     public decimal? TaxInStoreCurrency { get; set; }
+    public decimal? AdjustmentsAfterTaxInStoreCurrency { get; set; }
     public decimal? TotalInStoreCurrency { get; set; }
 
     public decimal AmountPaid { get; set; }
@@ -73,7 +82,8 @@ public class OrderDetailDto
     public decimal? CreditDueInStoreCurrency { get; set; }
 
     /// <summary>
-    /// Balance status classification: "Balanced", "Underpaid", "Overpaid".
+    /// Balance status classification: "Balanced", "Underpaid", "Overpaid". "Balanced" also when a refund on a paid
+    /// invoice leaves a <see cref="BalanceDue"/>: that is not asked for again.
     /// Calculated by backend to avoid frontend logic duplication from comparing balanceDue values.
     /// </summary>
     public string BalanceStatus { get; set; } = "Balanced";
@@ -93,6 +103,12 @@ public class OrderDetailDto
     public InvoicePaymentStatus PaymentStatus { get; set; }
     public string PaymentStatusDisplay { get; set; } = string.Empty;
     public string PaymentStatusCssClass { get; set; } = "unpaid";
+
+    /// <summary>
+    /// Whether staff can record a payment for the order now, and it still owes money.
+    /// </summary>
+    public bool CanRecordPayment { get; set; }
+
     public string FulfillmentStatus { get; set; } = string.Empty;
 
     /// <summary>
@@ -115,6 +131,12 @@ public class OrderDetailDto
     /// Risk level classification ("high", "medium", "low", "minimal") calculated by backend.
     /// </summary>
     public string? RiskLevel { get; set; }
+
+    /// <summary>
+    /// The gateway's references of successful payments that were taken while the gateway was in test mode, so staff can
+    /// check for real money before they ship.
+    /// </summary>
+    public List<string> TestModePaymentReferences { get; set; } = [];
 
     /// <summary>
     /// Whether the invoice has been cancelled
@@ -181,7 +203,7 @@ public class OrderDetailDto
     public DateTime? DueDate { get; set; }
 
     /// <summary>
-    /// Whether the invoice is overdue (DueDate has passed and balance is outstanding).
+    /// Whether the invoice is overdue (DueDate has passed and money is still asked for).
     /// Computed at mapping time.
     /// </summary>
     public bool IsOverdue { get; set; }

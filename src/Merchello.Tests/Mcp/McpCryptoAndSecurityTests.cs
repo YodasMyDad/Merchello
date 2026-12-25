@@ -357,7 +357,7 @@ public class McpCryptoAndSecurityTests : IClassFixture<ServiceTestFixture>
             Action = AuditAction.Viewed,
             ActionDescription = "mcp.tool.call with leaked sk_live_secret1234567890",
             UserName = "admin",
-            IpHash = McpCryptoHelper.HashIpAddress("127.0.0.1"),
+            IpHash = new McpIpHasher().Hash("127.0.0.1"),
             ExtendedData = new Dictionary<string, object>
             {
                 ["toolName"] = "get_setup_status",

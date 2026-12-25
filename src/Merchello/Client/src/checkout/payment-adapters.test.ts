@@ -912,6 +912,11 @@ describe("Payment & Express Adapters", () => {
     directContainer.id = "direct-form-container";
     document.body.appendChild(directContainer);
     const host = new PaymentHost();
+    const customer = host.getCustomerContext();
+    host.setCallbacks({
+      getVaultSettings: () => ({ savePaymentMethod: false, setAsDefaultMethod: false }),
+      getCustomerContext: () => ({ ...customer, quoteTotal: 112 }),
+    });
     await host.handlePaymentFlow({
       success: true,
       providerAlias: "manual",
@@ -923,6 +928,7 @@ describe("Payment & Express Adapters", () => {
     expect(directSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         idempotencyKey: "pay-direct-5",
+        quoteTotalShown: 112,
       }),
     );
 
@@ -1356,6 +1362,30 @@ describe("Payment & Express Adapters", () => {
     expect(window.MerchelloExpressAdapters?.["stripe:amazonpay"]).toBeUndefined();
     expect(window.MerchelloExpressAdapters?.["stripe:paypal"]).toBeUndefined();
     expect(window.MerchelloExpressAdapters?.["stripe:klarna"]).toBeUndefined();
+  });
+
+  it("PayPal tells the shopper why the server made no order, in the words of the checkout", async () => {
+    let buttons: Record<string, unknown> = {};
+    vi.stubGlobal("paypal", {
+      FUNDING: { PAYPAL: "paypal", PAYLATER: "paylater" },
+      Buttons: vi.fn((config: Record<string, unknown>) => {
+        buttons = config;
+        return { render: vi.fn().mockResolvedValue(undefined), close: vi.fn().mockResolvedValue(undefined) };
+      }),
+    });
+    const refusal = { success: false, errorMessage: "Your order total is now $112.00.", errorMessageKey: "checkout.totalChangedPayAgain", formattedTotal: "$112.00" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(refusal), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const describe = vi.fn().mockResolvedValue("Gesamtbetrag jetzt $112.00");
+    window.MerchelloPayment = { describeWidgetRefusal: describe } as never;
+    await paypalUnifiedAdapter.render(document.body.appendChild(document.createElement("div")), {
+      success: true, providerAlias: "paypal", methodAlias: "paypal", integrationType: IntegrationType.Widget,
+    });
+
+    await expect((buttons.createOrder as () => Promise<string>)()).rejects.toThrow("Gesamtbetrag jetzt $112.00");
+
+    expect(describe).toHaveBeenCalledWith(expect.objectContaining(refusal));
+    await paypalUnifiedAdapter.teardown?.();
+    delete window.MerchelloPayment;
   });
 
   it("PayPal adapter omits style.label for Pay Later in both standard and express flows while keeping label for PayPal", async () => {

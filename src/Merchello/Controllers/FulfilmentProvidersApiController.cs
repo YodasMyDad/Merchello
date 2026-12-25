@@ -173,12 +173,15 @@ public class FulfilmentProvidersApiController(
         var allProviders = await providerManager.GetProvidersAsync(cancellationToken);
         var configuredProviders = allProviders.Where(p => p.Configuration != null).ToList();
 
-        string? settingsJson = null;
-        if (request.Configuration != null)
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            var createFields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-            var filteredCreateConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, createFields);
-            settingsJson = JsonSerializer.Serialize(filteredCreateConfig);
+            Submitted = request.Configuration,
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList(),
+            StoreContext = storeContext
+        });
+        if (change.Error != null)
+        {
+            return BadRequest(change.Error);
         }
 
         var configuration = new FulfilmentProviderConfiguration
@@ -187,11 +190,19 @@ public class FulfilmentProvidersApiController(
             DisplayName = request.DisplayName ?? provider.Metadata.DisplayName,
             IsEnabled = request.IsEnabled,
             InventorySyncMode = request.InventorySyncMode,
-            SettingsJson = settingsJson,
+            SettingsJson = change.KeepsStored || change.UsesGlobal ? null : JsonSerializer.Serialize(change.Values),
+            UsesGlobalConfiguration = change.UsesGlobal,
             SortOrder = configuredProviders.GetNextSortOrder(p => p.Configuration!.SortOrder)
         };
 
-        var result = await providerManager.SaveConfigurationAsync(configuration, cancellationToken);
+        try
+        {
+            await providerManager.SaveConfigurationAsync(configuration, cancellationToken);
+        }
+        catch (FulfilmentAccountInUseException ex)
+        {
+            return BadRequest(ex.Message);
+        }
 
         var updatedProvider = await providerManager.GetProviderAsync(request.ProviderKey, requireEnabled: false, cancellationToken);
         return Ok(MapToProviderDto(updatedProvider!));
@@ -224,53 +235,18 @@ public class FulfilmentProvidersApiController(
         }
 
         var existingConfiguration = provider.Configuration;
-        var updatedSettingsJson = existingConfiguration.SettingsJson;
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            existingConfiguration.StoreId,
-            storeContext);
-
-        if (request.Configuration != null || crossingGlobalToStore)
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            var fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            var existingConfig = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson);
-
-            if (request.Configuration == null)
-            {
-                if (crossingGlobalToStore &&
-                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingConfig, sensitiveKeys))
-                {
-                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-                }
-            }
-            else
-            {
-                var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
-                var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                    filteredSubmitted,
-                    existingConfig,
-                    fields);
-
-                if (crossingGlobalToStore &&
-                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
-                {
-                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-                }
-
-                if (targetChanged &&
-                    (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                     ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingConfig, sensitiveKeys)))
-                {
-                    return BadRequest("Credentials must be re-entered when changing the provider target host or endpoint URL.");
-                }
-
-                var mergedConfig = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                    filteredSubmitted,
-                    (crossingGlobalToStore || targetChanged) ? null : existingConfig,
-                    sensitiveKeys);
-                updatedSettingsJson = JsonSerializer.Serialize(mergedConfig);
-            }
+            Submitted = request.Configuration,
+            UseGlobalConfiguration = request.UseGlobalConfiguration,
+            Setting = existingConfiguration,
+            Stored = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(existingConfiguration.SettingsJson),
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList(),
+            StoreContext = storeContext
+        });
+        if (change.Error != null)
+        {
+            return BadRequest(change.Error);
         }
 
         var updatedConfiguration = new FulfilmentProviderConfiguration
@@ -280,13 +256,25 @@ public class FulfilmentProvidersApiController(
             DisplayName = request.DisplayName ?? existingConfiguration.DisplayName,
             IsEnabled = request.IsEnabled ?? existingConfiguration.IsEnabled,
             InventorySyncMode = request.InventorySyncMode ?? existingConfiguration.InventorySyncMode,
-            SettingsJson = updatedSettingsJson,
+            SettingsJson = change.UsesGlobal
+                ? null
+                : change.KeepsStored ? existingConfiguration.SettingsJson : JsonSerializer.Serialize(change.Values),
+            UsesGlobalConfiguration = change.UsesGlobal,
+            HasUnreadableConfiguration = change.KeepsStored && existingConfiguration.HasUnreadableConfiguration,
+            KeepsSettingsInUse = change.KeepsSettingsInUse,
             SortOrder = existingConfiguration.SortOrder,
             CreateDate = existingConfiguration.CreateDate,
             UpdateDate = existingConfiguration.UpdateDate
         };
 
-        await providerManager.SaveConfigurationAsync(updatedConfiguration, cancellationToken);
+        try
+        {
+            await providerManager.SaveConfigurationAsync(updatedConfiguration, cancellationToken);
+        }
+        catch (FulfilmentAccountInUseException ex)
+        {
+            return BadRequest(ex.Message);
+        }
 
         var updatedProvider = await providerManager.GetProviderAsync(provider.Metadata.Key, requireEnabled: false, cancellationToken);
         return Ok(MapToProviderDto(updatedProvider!));
@@ -298,6 +286,7 @@ public class FulfilmentProvidersApiController(
     [HttpDelete("fulfilment-providers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProviderConfiguration(Guid id, CancellationToken cancellationToken = default)
@@ -307,7 +296,16 @@ public class FulfilmentProvidersApiController(
             return forbidden;
         }
 
-        var success = await providerManager.DeleteConfigurationAsync(id, cancellationToken);
+        bool success;
+        try
+        {
+            success = await providerManager.DeleteConfigurationAsync(id, cancellationToken);
+        }
+        catch (FulfilmentAccountInUseException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+
         if (!success)
         {
             return NotFound();
@@ -373,7 +371,7 @@ public class FulfilmentProvidersApiController(
             return NotFound("Provider configuration not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -410,7 +408,7 @@ public class FulfilmentProvidersApiController(
             return NotFound("Provider configuration not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -548,7 +546,7 @@ public class FulfilmentProvidersApiController(
             return NotFound("Provider configuration not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -751,7 +749,7 @@ public class FulfilmentProvidersApiController(
             return NotFound("Provider configuration not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -784,7 +782,7 @@ public class FulfilmentProvidersApiController(
             return NotFound("Provider configuration not found.");
         }
 
-        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.StoreId, cancellationToken) is { } forbidden)
+        if (await EnsureProviderScopeAllowedAsync(provider.Configuration.CredentialsStoreId, cancellationToken) is { } forbidden)
         {
             return forbidden;
         }
@@ -809,18 +807,11 @@ public class FulfilmentProvidersApiController(
     {
         var configuration = registered.Configuration!;
 
-        Dictionary<string, string>? config = null;
-        if (!string.IsNullOrEmpty(configuration.SettingsJson))
-        {
-            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(configuration.SettingsJson);
-            var fields = await registered.Provider.GetConfigurationFieldsAsync(cancellationToken);
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
-        }
-
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var isStoreOverride = targetStoreId.HasValue && configuration.StoreId == targetStoreId.Value;
-        var inheritsGlobal = targetStoreId.HasValue && !configuration.StoreId.HasValue;
+        var view = ProviderConfigurationView.Create(
+            configuration,
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(configuration.SettingsJson),
+            await registered.Provider.GetConfigurationFieldsAsync(cancellationToken),
+            storeContext);
 
         return new FulfilmentProviderConfigurationDto
         {
@@ -828,10 +819,16 @@ public class FulfilmentProvidersApiController(
             ProviderKey = configuration.ProviderKey,
             DisplayName = configuration.DisplayName ?? registered.Metadata.DisplayName,
             IsEnabled = configuration.IsEnabled,
-            IsStoreOverride = isStoreOverride,
-            InheritsGlobal = inheritsGlobal,
+            IsStoreOverride = view.IsStoreOverride,
+            InheritsGlobal = view.InheritsGlobal,
+            UsesGlobalConfiguration = view.UsesGlobalConfiguration,
+            HasUnreadableConfiguration = view.HasUnreadableConfiguration,
+            NeedsSettingsChoice = view.NeedsSettingsChoice,
+            HasGlobalConfiguration = view.HasGlobalConfiguration,
+            GlobalConfigurationKeys = view.GlobalConfigurationKeys,
+            MissingConfigurationFields = view.MissingConfigurationFields,
             InventorySyncMode = configuration.InventorySyncMode,
-            Configuration = config,
+            Configuration = view.Configuration,
             SortOrder = configuration.SortOrder,
             DateCreated = configuration.CreateDate,
             DateUpdated = configuration.UpdateDate,

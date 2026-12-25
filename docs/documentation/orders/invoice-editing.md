@@ -46,11 +46,23 @@ On `AddProductToOrderDto`, `SelectionKey` (`"so:{guid}"` or `"dyn:{provider}:{se
 
 1. **Order grouping (`IOrderGroupingStrategyResolver`):** Virtual basket assigns warehouse/shipping groups for added products.
 2. **Shipping (`IShippingService`, `IShippingProviderManager`):** Resolves options and applies `OrderShippingUpdates`.
-3. **Discounts (`IDiscountEngine`, `IDiscountService`):** Evaluates `OrderDiscountCodes` and manual line/order discounts.
+3. **Discounts (`IDiscountEngine`, `IDiscountService`):** Works out the order's promotions again for the edited lines (see [Promotions](#promotions)). Evaluates new `OrderDiscountCodes` and manual line/order discounts. When an added or removed product changes whether the invoice counts with tax, a fixed order discount is converted so it is worth the same. The entered amount is kept, so undoing the edit gives the first total again.
 4. **Tax (`ITaxOrchestrationService`, `ITaxService`, `ITaxProviderManager`):** Preserves `ProductRoot.TaxGroupId`, resolves product/shipping tax config, calls external tax providers with `AllowEstimate = false` (fails closed if unavailable).
 5. **Totals (`ILineItemService`, `ICurrencyService`):** Recalculates `SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, and `Total`.
 6. **Stock (`IInventoryService`):** Increases/additions verify `GetAvailableStockAsync()` and reserve units; decreases/removals release reserved stock unless `ShouldReturnToStock = false`.
 7. **Locked FX invariant:** `PricingExchangeRate`, `PricingExchangeRateSource`, and `PricingExchangeRateTimestampUtc` are **never refetched** on edit; all `*InStoreCurrency` totals reuse the original locked rate ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
+
+## Promotions
+
+When you add, remove or change the quantity of a line, the order's promotions follow. A 10% code on an order that drops from 100 to 60 gives 6 instead of 10. The preview shows exactly what is saved.
+
+- **Ended promotions still count.** The customer has already earned the promotion, so its end date, status and usage limit do not matter.
+- **Minimums still count.** If the edited order no longer reaches the promotion's minimum spend or quantity, the promotion is removed. The preview warns you, and the timeline says so.
+- **Changed or deleted promotions** keep the value the customer got, in proportion to the lines that are left.
+- **Discounts you typed yourself** stay as you typed them.
+- **Other edits**, such as an address or a note, do not touch promotions.
+
+If the order was paid already and becomes cheaper, refund the difference.
 
 ## Related Guides
 

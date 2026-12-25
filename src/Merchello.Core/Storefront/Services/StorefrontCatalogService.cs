@@ -22,6 +22,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Services.Interfaces;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -30,9 +31,11 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Tax.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -63,7 +66,8 @@ public class StorefrontCatalogService(
     IExchangeRateCache? exchangeRateCache = null,
     IMarketService? marketService = null,
     ISellingPlanService? sellingPlanService = null,
-    ILogger<StorefrontCatalogService>? logger = null) : IStorefrontCatalogService
+    ILogger<StorefrontCatalogService>? logger = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : IStorefrontCatalogService
 {
     private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromSeconds(60);
 
@@ -294,7 +298,6 @@ public class StorefrontCatalogService(
         List<LightweightVariantRow> variantRows;
         Dictionary<Guid, string> localizedNamesByRoot = [];
         Dictionary<Guid, List<Guid>> bundleWarehousesByRoot = [];
-        Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
         Dictionary<Guid, int> featuredOrderByRoot = [];
         Dictionary<Guid, int> salesQtyByRoot = [];
         Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratingsByRoot = [];
@@ -304,7 +307,7 @@ public class StorefrontCatalogService(
 
         using (var candidateScope = efCoreScopeProvider.CreateScope())
         {
-            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant, featuredOrderByRoot, salesQtyByRoot, ratingsByRoot) =
+            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, featuredOrderByRoot, salesQtyByRoot, ratingsByRoot) =
                 await candidateScope.ExecuteWithContextAsync(async db =>
                 {
                     var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
@@ -321,6 +324,7 @@ public class StorefrontCatalogService(
                         }
                     }
 
+                    var canSell = SellableStockRule.CanSell(allowedWarehouseList, countsBackorders: true);
                     var rows = await query
                         .SelectMany(pr => pr.Products, (pr, p) => new LightweightVariantRow
                         {
@@ -341,28 +345,14 @@ public class StorefrontCatalogService(
                             CanPurchase = p.CanPurchase,
                             IsBundle = p.IsBundle,
                             BundleFulfilmentMode = p.BundleFulfilmentMode,
-                            HasRegularStock = allowedWarehouseList == null
-                                ? (!p.ProductWarehouses.Any() ||
-                                   p.ProductWarehouses.Any(pw => !pw.TrackStock) ||
-                                   p.ProductWarehouses.Any(pw =>
-                                       pw.TrackStock &&
-                                       (pw.Stock > pw.ReservedStock ||
-                                        (pw.AllowBackorder &&
-                                         (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))
-                                : (p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && !pw.TrackStock) ||
-                                   p.ProductWarehouses.Any(pw =>
-                                       allowedWarehouseList.Contains(pw.WarehouseId) &&
-                                       pw.TrackStock &&
-                                       (pw.Stock > pw.ReservedStock ||
-                                        (pw.AllowBackorder &&
-                                         (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))
+                            HasRegularStock = p.ProductWarehouses.AsQueryable().Any(canSell)
                         })
                         .ToListAsync(ct);
 
                     if (rows.Count == 0)
                     {
                         return (rows, new Dictionary<Guid, string>(), false,
-                            new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>(),
+                            new Dictionary<Guid, List<Guid>>(),
                             new Dictionary<Guid, int>(), new Dictionary<Guid, int>(),
                             new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>());
                     }
@@ -412,14 +402,8 @@ public class StorefrontCatalogService(
                         : new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>();
 
                     var rootWhMap = new Dictionary<Guid, List<Guid>>();
-                    var varWhMap = new Dictionary<Guid, List<Guid>>();
                     if (hasExplodeBundles)
                     {
-                        var explodeVariantIds = rows
-                            .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                            .Select(r => r.VariantId)
-                            .Distinct()
-                            .ToList();
                         var explodeRootIds = rows
                             .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                             .Select(r => r.RootId)
@@ -430,29 +414,17 @@ public class StorefrontCatalogService(
                         {
                             var rootWhRows = await db.ProductRootWarehouses
                                 .AsNoTracking()
-                                .Where(prw => explodeRootIds.Contains(prw.ProductRootId) &&
-                                              (allowedWarehouseList == null || allowedWarehouseList.Contains(prw.WarehouseId)))
+                                .Where(prw => explodeRootIds.Contains(prw.ProductRootId))
                                 .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
                                 .ToListAsync(ct);
                             foreach (var grp in rootWhRows.GroupBy(x => x.ProductRootId))
                             {
                                 rootWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
                             }
-
-                            var varWhRows = await db.ProductWarehouses
-                                .AsNoTracking()
-                                .Where(pw => explodeVariantIds.Contains(pw.ProductId) &&
-                                             (allowedWarehouseList == null || allowedWarehouseList.Contains(pw.WarehouseId)))
-                                .Select(pw => new { pw.ProductId, pw.WarehouseId })
-                                .ToListAsync(ct);
-                            foreach (var grp in varWhRows.GroupBy(x => x.ProductId))
-                            {
-                                varWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
-                            }
                         }
                     }
 
-                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap, featuredMap, salesMap, ratingsMap);
+                    return (rows, locNames, hasExplodeBundles, rootWhMap, featuredMap, salesMap, ratingsMap);
                 });
             candidateScope.Complete();
         }
@@ -494,20 +466,13 @@ public class StorefrontCatalogService(
                             v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
                             productBundleService != null)
                         {
-                            var warehouseIds = new HashSet<Guid>();
-                            if (bundleWarehousesByRoot.TryGetValue(rootId, out var rWh))
+                            var bundleWarehouseIds = bundleWarehousesByRoot.GetValueOrDefault(rootId) ?? [];
+                            foreach (var whId in bundleWarehouseIds.Where(id => allowedWarehouseIds == null || allowedWarehouseIds.Contains(id)))
                             {
-                                warehouseIds.UnionWith(rWh);
-                            }
-                            if (bundleWarehousesByVariant.TryGetValue(v.VariantId, out var vWh))
-                            {
-                                warehouseIds.UnionWith(vWh);
-                            }
-
-                            foreach (var whId in warehouseIds)
-                            {
-                                var avail = await productBundleService.CalculateBundleAvailableStockAsync(v.VariantId, whId, ct);
-                                if (avail > 0)
+                                // Backorders count here, as they do for other products.
+                                var capacity = await productBundleService.CalculateBundleStockCapacityAsync(v.VariantId, whId, ct: ct);
+                                if (capacity.ImmediateAvailable > 0 ||
+                                    (capacity.AllowsBackorder && capacity.MaxOrderableQuantity is null or > 0))
                                 {
                                     inStock = true;
                                     break;
@@ -713,37 +678,12 @@ public class StorefrontCatalogService(
         IQueryable<ProductRoot> query,
         List<Guid>? allowedWarehouseList)
     {
-        if (allowedWarehouseList == null)
-        {
-            return query.Where(pr =>
-                pr.IsDigitalProduct ||
-                pr.Products.Any(p =>
-                    p.AvailableForPurchase && p.CanPurchase &&
-                    (!p.ProductWarehouses.Any() ||
-                     p.ProductWarehouses.Any(pw => !pw.TrackStock) ||
-                     p.ProductWarehouses.Any(pw =>
-                         pw.TrackStock &&
-                         (pw.Stock > pw.ReservedStock ||
-                          (pw.AllowBackorder &&
-                           (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
-        }
-
-        if (allowedWarehouseList.Count == 0)
-        {
-            return query.Where(pr => pr.IsDigitalProduct);
-        }
-
+        var canSell = SellableStockRule.CanSell(allowedWarehouseList, countsBackorders: true);
         return query.Where(pr =>
             pr.IsDigitalProduct ||
             pr.Products.Any(p =>
                 p.AvailableForPurchase && p.CanPurchase &&
-                (p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && !pw.TrackStock) ||
-                 p.ProductWarehouses.Any(pw =>
-                     allowedWarehouseList.Contains(pw.WarehouseId) &&
-                     pw.TrackStock &&
-                     (pw.Stock > pw.ReservedStock ||
-                      (pw.AllowBackorder &&
-                       (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
+                p.ProductWarehouses.AsQueryable().Any(canSell)));
     }
 
     private static async Task<(
@@ -1016,6 +956,9 @@ public class StorefrontCatalogService(
         var activeSellingPlans = activeSellingPlanGroups
             .SelectMany(g => g.SellingPlans)
             .ToList();
+        var subscriptionProviders = renewalQuoteService != null && activeSellingPlans.Count > 0
+            ? await renewalQuoteService.GetSubscriptionProvidersAsync(ct)
+            : [];
         var fxRateCacheByCurrency = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
 
         var variants = new List<CatalogProductVariantDto>();
@@ -1032,7 +975,7 @@ public class StorefrontCatalogService(
             variantIncludesTax.Add(resolved.IncludesTax);
             detailCurrencyCode ??= resolved.CurrencyCode;
             var variantCurrency = ResolveCurrencyMetadata(resolved.CurrencyCode, pricingCtx);
-            var (inStock, availableStock, allowBackorder, isBackorderAvailable) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+            var (inStock, availableStock, allowBackorder, isBackorderAvailable) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, productBundleService, ct);
             var priceTiers = preResolved != null
                 ? await MapResolvedPriceTiersAsync(preResolved.PriceTiers, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct)
                 : await ResolvePriceTiersAsync(variant, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct);
@@ -1082,6 +1025,14 @@ public class StorefrontCatalogService(
                         destinationTaxRate: destTaxRate,
                         homeTaxRate: homeTaxRate)
                     : 0m;
+                if (resolved.IncludesTax &&
+                    pricingCtx.BaseStorePricesIncludeTax &&
+                    await GetReplacedHomeTaxRateAsync(root.TaxGroupId, pricingCtx, ct) is { } replacedHomeTaxRate)
+                {
+                    var planTaxRate = await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
+                    effectiveSellingPlanExchangeRate *= (1m + (planTaxRate / 100m)) / (1m + (replacedHomeTaxRate / 100m));
+                }
+
                 foreach (var plan in activeSellingPlans)
                 {
                     var requiresStoreCurrencyFx =
@@ -1205,6 +1156,7 @@ public class StorefrontCatalogService(
         }
 
         var optionTaxRate = await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
+        var optionHomeTaxRate = await GetReplacedHomeTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
 
         return new CatalogProductDetailDto
         {
@@ -1243,6 +1195,7 @@ public class StorefrontCatalogService(
                     PricingAdjustmentValue = p.PricingAdjustmentValue,
                     TrialDays = p.TrialDays,
                     IsZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0,
+                    RenewalShipping = root.GetRenewalShippingMode(p.FreeRenewalShipping, p.StripePriceId, p.PayPalPlanId, subscriptionProviders)?.ToString(),
                     SortOrder = p.SortOrder
                 }).ToList()
             }).ToList(),
@@ -1288,6 +1241,7 @@ public class StorefrontCatalogService(
                             v.PriceAdjustment,
                             optionFxRate ?? 1m,
                             optionTaxRate,
+                            optionHomeTaxRate,
                             pricingCtx.StorePricesIncludeTax,
                             pricingCtx.DisplayPricesIncTax,
                             detailCurrency.Code);
@@ -2119,7 +2073,7 @@ public class StorefrontCatalogService(
         foreach (var variant in root.Products)
         {
             var (variantInStock, _, variantAllowsBackorder, variantBackorderAvailable) =
-                await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+                await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, productBundleService, ct);
             if (variantInStock)
             {
                 inStock = true;
@@ -2230,10 +2184,14 @@ public class StorefrontCatalogService(
         options is { Count: > 0 } &&
         options.Any(o => !o.IsVariant && (o.IsRequired || o.InputType != OptionInputType.Select));
 
-    private async Task<(bool InStock, int? AvailableStock, bool AllowBackorder, bool IsBackorderAvailable)> ComputeVariantStockAsync(
+    /// <summary>
+    /// Whether shoppers can buy a variant now. The catalogue for agents asks this too, so that both say the same.
+    /// </summary>
+    internal static async Task<(bool InStock, int? AvailableStock, bool AllowBackorder, bool IsBackorderAvailable)> ComputeVariantStockAsync(
         ProductRoot root,
         Product variant,
         HashSet<Guid>? allowedWarehouseIds,
+        IProductBundleService? productBundleService,
         CancellationToken ct)
     {
         if (root.IsDigitalProduct)
@@ -2250,9 +2208,8 @@ public class StorefrontCatalogService(
             variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
             productBundleService != null)
         {
-            var warehouseIds = root.ProductRootWarehouses
-                .Select(prw => prw.WarehouseId)
-                .Concat(variant.ProductWarehouses.Select(pw => pw.WarehouseId))
+            var bundleWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId);
+            var warehouseIds = bundleWarehouseIds
                 .Where(whId => allowedWarehouseIds == null || allowedWarehouseIds.Contains(whId))
                 .Distinct()
                 .ToList();
@@ -2295,11 +2252,13 @@ public class StorefrontCatalogService(
             return (bundleInStock, totalBundleStock, bundleAllowsBackorder, !bundleInStock && bundleBackorderHasCapacity);
         }
 
-        var scopedWarehouses = allowedWarehouseIds == null
-            ? variant.ProductWarehouses.ToList()
-            : variant.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList();
+        var productWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var scopedWarehouses = variant.ProductWarehouses
+            .Where(pw => (allowedWarehouseIds == null || allowedWarehouseIds.Contains(pw.WarehouseId)) &&
+                         SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, productWarehouseIds))
+            .ToList();
 
-        if (allowedWarehouseIds != null && scopedWarehouses.Count == 0)
+        if (scopedWarehouses.Count == 0)
         {
             return (false, 0, false, false);
         }
@@ -2325,6 +2284,7 @@ public class StorefrontCatalogService(
         decimal priceAdjustment,
         decimal fxRate,
         decimal taxRate,
+        decimal? homeTaxRate,
         bool sourcePricesIncludeTax,
         bool displayPricesIncTax,
         string targetCurrency)
@@ -2332,6 +2292,12 @@ public class StorefrontCatalogService(
         if (priceAdjustment == 0m)
         {
             return 0m;
+        }
+
+        if (sourcePricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            return ReplaceHomeTax(
+                currencyService.Round(priceAdjustment * fxRate, targetCurrency), displayPricesIncTax, homeTaxRate.Value, taxRate, targetCurrency);
         }
 
         decimal taxAdjusted;
@@ -2413,6 +2379,7 @@ public class StorefrontCatalogService(
         }
 
         var taxRate = await GetApplicableTaxRateAsync(taxGroupId, pricingCtx, ct);
+        var homeTaxRate = await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct);
         var result = new List<CatalogProductPriceTierDto>(resolvedTiers.Count);
         string? firstTierCurrencyCode = null;
 
@@ -2429,6 +2396,7 @@ public class StorefrontCatalogService(
                 tier.PricesIncludeTax,
                 pricingCtx.DisplayPricesIncTax,
                 taxRate,
+                homeTaxRate,
                 effectiveCurrencyCode);
 
             var referenceUnitPrice = result.Count > 0
@@ -2471,8 +2439,19 @@ public class StorefrontCatalogService(
         bool sourcePricesIncludeTax,
         bool displayPricesIncTax,
         decimal taxRate,
+        decimal? homeTaxRate,
         string currencyCode)
     {
+        if (sourcePricesIncludeTax && CrossBorderTax.Applies(homeTaxRate, taxRate))
+        {
+            return (
+                ReplaceHomeTax(resolvedPrice, displayPricesIncTax, homeTaxRate.Value, taxRate, currencyCode),
+                resolvedCompareAt.HasValue
+                    ? ReplaceHomeTax(resolvedCompareAt.Value, displayPricesIncTax, homeTaxRate.Value, taxRate, currencyCode)
+                    : null,
+                displayPricesIncTax && taxRate > 0m);
+        }
+
         if (sourcePricesIncludeTax)
         {
             if (displayPricesIncTax || taxRate <= 0m)
@@ -2549,6 +2528,7 @@ public class StorefrontCatalogService(
             resolved.PricesIncludeTax,
             pricingCtx.DisplayPricesIncTax,
             taxRate,
+            await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct),
             effectiveCurrencyCode);
         return (price, compareAt, includesTax, effectiveCurrencyCode, resolved.PriceListId.HasValue);
     }
@@ -2608,6 +2588,7 @@ public class StorefrontCatalogService(
             resolvedPricesIncludeTax,
             pricingCtx.DisplayPricesIncTax,
             taxRate,
+            await GetReplacedHomeTaxRateAsync(taxGroupId, pricingCtx, ct),
             effectiveCurrencyCode);
         return (price, compareAt, includesTax, effectiveCurrencyCode, hasPriceListOverride);
     }
@@ -2683,6 +2664,26 @@ public class StorefrontCatalogService(
         return rate;
     }
 
+    /// <summary>
+    /// The home tax rate inside prices with tax, when checkout replaces it by the destination's. Null otherwise.
+    /// </summary>
+    private async Task<decimal?> GetReplacedHomeTaxRateAsync(
+        Guid? taxGroupId,
+        PricingContext pricingCtx,
+        CancellationToken ct) =>
+        pricingCtx.ReplacesHomeTax &&
+        taxService != null &&
+        taxGroupId is { } id &&
+        id != Guid.Empty
+            ? await GetHomeTaxRateAsync(id, pricingCtx, ct)
+            : null;
+
+    private decimal ReplaceHomeTax(decimal price, bool displayPricesIncTax, decimal homeTaxRate, decimal taxRate, string currencyCode)
+    {
+        var (net, _, gross) = CrossBorderTax.Convert(price, homeTaxRate, taxRate, currencyService, currencyCode);
+        return displayPricesIncTax ? gross : net;
+    }
+
     private async Task<PricingContext> ResolvePricingContextAsync(
         string? requestedCurrencyCode,
         string? requestedCountryCode,
@@ -2694,6 +2695,7 @@ public class StorefrontCatalogService(
         var storePricesIncludeTax = false;
         var baseStorePricesIncludeTax = false;
         var homeTaxCountryCode = Constants.FallbackCountryCode;
+        string? replacedHomeTaxCountryCode = null;
         var showStockLevels = false;
 
         if (storeSettingsService != null)
@@ -2707,6 +2709,7 @@ public class StorefrontCatalogService(
             homeTaxCountryCode = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
                 ? runtime.Merchello.HomeTaxCountryCode
                 : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+            replacedHomeTaxCountryCode = runtime.Merchello.GetCrossBorderHomeTaxCountryCode();
             showStockLevels = runtime.Merchello.ShowStockLevels;
         }
 
@@ -2837,6 +2840,7 @@ public class StorefrontCatalogService(
             storePricesIncludeTax,
             baseStorePricesIncludeTax,
             homeTaxCountryCode,
+            CrossBorderTax.ReplacesHomeTax(replacedHomeTaxCountryCode, effectiveCountryCode),
             showStockLevels,
             segmentIds,
             memberGroupKeys,
@@ -2889,6 +2893,7 @@ public class StorefrontCatalogService(
         bool StorePricesIncludeTax,
         bool BaseStorePricesIncludeTax,
         string HomeTaxCountryCode,
+        bool ReplacesHomeTax,
         bool ShowStockLevels,
         IReadOnlyList<Guid>? CustomerSegmentIds,
         IReadOnlyList<Guid>? MemberGroupKeys,

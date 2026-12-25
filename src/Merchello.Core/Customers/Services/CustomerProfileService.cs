@@ -12,6 +12,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -148,6 +149,11 @@ public class CustomerProfileService(
                     .OrderByDescending(g => g.DateCreated)
                     .Take(100)
                     .ToListAsync(ct);
+                giftCardEntities = giftCardEntities
+                    .Where(g => g.IssuedToCustomerId == customerId ||
+                                g.PurchasedByCustomerId == customerId ||
+                                EmailAddressMatch.IsSame(g.RecipientEmail, normalizedEmail))
+                    .ToList();
 
                 var giftCardIds = giftCardEntities.Select(g => g.Id).ToList();
                 var mappedGiftCards = giftCardEntities.Select(gc =>
@@ -158,7 +164,7 @@ public class CustomerProfileService(
                             ? "Purchased"
                             : "Recipient";
                     var (statusLabel, statusCss) = MapGiftCardStatus(gc.Status);
-                    var maskedCode = giftCardService?.MaskCode(gc.Code) ?? MaskCodeFallback(gc.Code);
+                    var maskedCode = giftCardService?.MaskCode(gc.Code) ?? GiftCardCodeMask.Mask(gc.Code);
 
                     return new CustomerGiftCardItemDto
                     {
@@ -186,11 +192,12 @@ public class CustomerProfileService(
                                  (gc.ExpirationDate == null || gc.ExpirationDate > nowUtc) &&
                                  (gc.IssuedToCustomerId == customerId ||
                                   (gc.IssuedToCustomerId == null && normalizedEmail != null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)))
-                    .Select(gc => new { gc.CardType, gc.CurrentBalance, gc.CurrencyCode })
+                    .Select(gc => new { gc.CardType, gc.CurrentBalance, gc.CurrencyCode, gc.IssuedToCustomerId, gc.RecipientEmail })
                     .ToListAsync(ct);
 
                 var ownedActiveBalanceRows = rawOwnedActiveBalances
-                    .Where(gc => gc.CurrentBalance > 0m)
+                    .Where(gc => gc.CurrentBalance > 0m &&
+                                 (gc.IssuedToCustomerId == customerId || EmailAddressMatch.IsSame(gc.RecipientEmail, normalizedEmail)))
                     .Select(gc => (gc.CardType, gc.CurrentBalance, (string?)gc.CurrencyCode))
                     .ToList();
 
@@ -1455,11 +1462,4 @@ public class CustomerProfileService(
         OutboundDeliveryStatus.Abandoned => ("Abandoned", "danger"),
         _ => (status.ToString(), "default")
     };
-
-    private static string MaskCodeFallback(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code)) return "****";
-        var trimmed = code.Trim();
-        return trimmed.Length <= 4 ? "****" : $"****-{trimmed[^4..]}";
-    }
 }

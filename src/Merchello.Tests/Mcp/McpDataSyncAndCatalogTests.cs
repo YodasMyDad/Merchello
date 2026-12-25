@@ -445,6 +445,8 @@ public class McpDataSyncAndCatalogTests : IClassFixture<ServiceTestFixture>
             }
         }, CamelCaseJson)));
         manualOrderStage.IsError.ShouldBeFalse();
+        // Erasure finds a proposal by the email address in its payload, and the payload is cleared after 90 days
+        (await _fixture.DbContext.McpActionProposals.AsNoTracking().SingleAsync(p => p.Id == ExtractProposalId(manualOrderStage))).Summary.ShouldNotContain("Taylor");
         var manualOrderExec = await proposalService.ExecuteAsync(ExtractProposalId(manualOrderStage), "CREATE ORDER", admin, "https://shop.example.com");
         manualOrderExec.Succeeded.ShouldBeTrue(manualOrderExec.ErrorMessage);
 

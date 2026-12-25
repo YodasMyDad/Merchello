@@ -14,9 +14,14 @@ All triggers share the following guarantees:
 - **Seed Data Safe:** Silently skipped while `ISeedDataInstallationState.IsInstalling` is `true`.
 - **Native Pickers Everywhere:** Store, warehouse, discount, custom order status, payment/fulfilment/exchange-rate provider, currency, and customer tag filters all render native searchable Backoffice pickers or live dropdowns (zero raw GUID or alias memorization).
 - **Native Loop Protection:** Every trigger exposes `Advanced → When triggered by another automation` (`Skip if this would loop` by default via `SkipOnCycle`, `Skip always`, or `Run always`).
+- **One Run per Event:** An event that is delivered twice starts your automation once. When the same thing really happens again (stock is low again, the exchange rate fetch fails again, an order returns to an earlier status), it starts again.
+- **Empty configuration references:** a filter that you leave blank matches everything. A filter that refers to a value in `appsettings.json` that is empty matches nothing.
 - **Dual-Currency Safe:** Monetary triggers expose both presentment totals (`total`, `currencyCode`) and canonical store-currency totals (`totalInStoreCurrency`, `storeCurrencyCode`), and threshold filters evaluate against **store currency** so rules behave consistently across international checkouts.
 
 ## Orders & Invoices (7 Triggers)
+
+!!! warning "Order Status Changed also runs for shipments, expired checkouts, and imports"
+    `merchello.orderStatusChanged` runs for every change of status. If your automation emails the customer, filter on `ToStatus` and check `${trigger.reason}`: it is `Expired unpaid checkout invoice` or `Replaced by a newer checkout attempt` for checkouts that were never paid. All reasons are listed under [Webhooks](../webhooks/webhooks-overview.md#orderstatus_changed-reasons).
 
 | Alias | Display Name | Source Notification(s) | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |
 | --- | --- | --- | --- | --- | --- |

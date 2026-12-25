@@ -227,7 +227,7 @@ public class FulfilmentWebhookControllerTests
         var result = await controller.HandleWebhook("shipbob", CancellationToken.None);
 
         // Assert
-        result.ShouldBeOfType<BadRequestObjectResult>();
+        result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
         fulfilmentServiceMock.Verify(
             x => x.RemoveWebhookLogAsync(config.Id, "msg-789", It.IsAny<CancellationToken>()),
             Times.Once);

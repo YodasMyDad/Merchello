@@ -41,20 +41,26 @@ public sealed class SubmitOrderToFulfilmentAction(
             return err!;
         }
 
+        if (!TryParseChoice(settings.Mode, nameof(settings.Mode), "Submit", "Retry", out var isRetry, out var isRetryErr))
+        {
+            return isRetryErr!;
+        }
+
         using var scope = ServiceScopeFactory.CreateScope();
         return await RunInOrderStoreScopeAsync(scope.ServiceProvider, context, orderId, async () =>
         {
             var submissionService = scope.ServiceProvider.GetRequiredService<IFulfilmentSubmissionService>();
 
-            var isRetry = string.Equals(settings.Mode, "Retry", StringComparison.OrdinalIgnoreCase);
             var result = isRetry
-                ? await submissionService.RetryOrderAsync(orderId, cancellationToken)
+                ? await submissionService.RetryOrderAsync(
+                    new RetryFulfilmentOrderParameters { OrderId = orderId, IsAutomatic = true }, cancellationToken)
                 : await submissionService.SubmitOrderAsync(
                     new SubmitFulfilmentOrderParameters
                     {
                         OrderId = orderId,
                         Source = FulfilmentSubmissionSource.ExplicitRelease,
-                        RequirePaidInvoice = settings.RequirePaidInvoice
+                        RequirePaidInvoice = settings.RequirePaidInvoice,
+                        IsAutomatic = true
                     },
                     cancellationToken);
 

@@ -2,7 +2,7 @@ import { html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type { ProductVariantDto, UpdateVariantDto } from "@products/types/product.types.js";
+import type { ProductVariantDto, UpdateVariantDto, UpdateWarehouseStockDto } from "@products/types/product.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
@@ -18,6 +18,7 @@ import {
   isVariantBatchBulkFieldSupported,
   parseVariantBatchBulkValue,
 } from "@products/utils/variant-batch-bulk.js";
+import { acceptLiveStock } from "@products/utils/product-save-requests.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface BatchFieldOption {
@@ -29,6 +30,13 @@ interface BatchFieldOption {
 interface WarehouseOption {
   id: string;
   name: string;
+}
+
+interface VariantSaveResult {
+  variant: ProductVariantDto;
+  /** Undefined when the user edited nothing on this variant */
+  request?: UpdateVariantDto;
+  error?: Error;
 }
 
 const MAX_UPDATE_RETRY_ATTEMPTS = 3;
@@ -49,6 +57,12 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
   @state() private _savedCount = 0;
   @state() private _errorMessage: string | null = null;
   @state() private _rowErrors: Record<string, string> = {};
+
+  /** Values as loaded; an edited stock figure is sent together with the figure it replaces */
+  #loadedVariants = new Map<string, ProductVariantDto>();
+  /** Cells the user edited, directly or with "Apply to all". Nothing else is sent. */
+  #editedCells = new Set<string>();
+  #updatedVariantIds = new Set<string>();
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -95,13 +109,20 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
           availableStock: 0,
           reorderPoint: null,
           reorderQuantity: null,
-          trackStock: false,
-          stockStatus: "Untracked",
-          stockStatusLabel: "Untracked",
-          stockStatusCssClass: "badge-default",
+          trackStock: true,
+          stockStatus: "OutOfStock",
+          stockStatusLabel: "Out of Stock",
+          stockStatusCssClass: "badge-danger",
         };
       }),
     }));
+    this.#loadedVariants = new Map(this._variants.map((variant) => [variant.id, variant]));
+    this.#editedCells.clear();
+    this.#updatedVariantIds.clear();
+  }
+
+  private _cellKey(variantId: string, field: string, warehouseId = ""): string {
+    return `${variantId}|${field}|${warehouseId}`;
   }
 
   private _getAllFieldOptions(): BatchFieldOption[] {
@@ -258,6 +279,7 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     field: K,
     value: ProductVariantDto[K],
   ): void {
+    this.#editedCells.add(this._cellKey(variantId, field));
     this._variants = this._variants.map((variant) =>
       variant.id === variantId ? { ...variant, [field]: value } : variant,
     );
@@ -274,6 +296,9 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     warehouseId: string,
     patch: Partial<{ trackStock: boolean; stock: number; reorderPoint: number | null }>,
   ): void {
+    for (const field of Object.keys(patch)) {
+      this.#editedCells.add(this._cellKey(variantId, field, warehouseId));
+    }
     this._variants = this._variants.map((variant) => {
       if (variant.id !== variantId) return variant;
 
@@ -396,6 +421,15 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     }
 
     this._variants = applyVariantBatchBulkValue(this._variants, field, parseResult.value);
+    for (const variant of this._variants) {
+      if (field === "stock" || field === "reorderPoint") {
+        for (const ws of variant.warehouseStock) {
+          this.#editedCells.add(this._cellKey(variant.id, field, ws.warehouseId));
+        }
+      } else {
+        this.#editedCells.add(this._cellKey(variant.id, field));
+      }
+    }
     this._rowErrors = {};
     this._errorMessage = null;
   }
@@ -490,41 +524,61 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
     return true;
   }
 
-  private _buildUpdateRequest(variant: ProductVariantDto): UpdateVariantDto {
+  /** Builds a request holding only the cells the user edited, or undefined when there are none. */
+  private _buildUpdateRequest(variant: ProductVariantDto): UpdateVariantDto | undefined {
+    const isEdited = (field: VariantBatchEditableField, warehouseId?: string): boolean =>
+      this._selectedFields.includes(field) && this.#editedCells.has(this._cellKey(variant.id, field, warehouseId));
     const request: UpdateVariantDto = {};
 
-    if (this._selectedFields.includes("sku")) request.sku = variant.sku ?? "";
-    if (this._selectedFields.includes("gtin")) request.gtin = variant.gtin ?? "";
-    if (this._selectedFields.includes("supplierSku")) request.supplierSku = variant.supplierSku ?? "";
-    if (this._selectedFields.includes("hsCode")) request.hsCode = variant.hsCode ?? "";
-    if (this._selectedFields.includes("price")) request.price = variant.price;
-    if (this._selectedFields.includes("previousPrice")) {
+    if (isEdited("sku")) request.sku = variant.sku ?? "";
+    if (isEdited("gtin")) request.gtin = variant.gtin ?? "";
+    if (isEdited("supplierSku")) request.supplierSku = variant.supplierSku ?? "";
+    if (isEdited("hsCode")) request.hsCode = variant.hsCode ?? "";
+    if (isEdited("price")) request.price = variant.price;
+    if (isEdited("previousPrice")) {
       if (variant.previousPrice == null) {
         request.clearPreviousPrice = true;
       } else {
         request.previousPrice = variant.previousPrice;
       }
     }
-    if (this._selectedFields.includes("onSale")) request.onSale = variant.onSale;
-    if (this._selectedFields.includes("costOfGoods")) request.costOfGoods = variant.costOfGoods;
-    if (this._selectedFields.includes("availableForPurchase")) {
-      request.availableForPurchase = variant.availableForPurchase;
-    }
-    if (this._selectedFields.includes("canPurchase")) request.canPurchase = variant.canPurchase;
-    if (
-      this._selectedFields.includes("trackStock") ||
-      this._selectedFields.includes("stock") ||
-      this._selectedFields.includes("reorderPoint")
-    ) {
-      request.warehouseStock = variant.warehouseStock.map((warehouseStock) => ({
-        warehouseId: warehouseStock.warehouseId,
-        stock: warehouseStock.stock,
-        reorderPoint: warehouseStock.reorderPoint,
-        trackStock: warehouseStock.trackStock,
-      }));
-    }
+    if (isEdited("onSale")) request.onSale = variant.onSale;
+    if (isEdited("costOfGoods")) request.costOfGoods = variant.costOfGoods;
+    if (isEdited("availableForPurchase")) request.availableForPurchase = variant.availableForPurchase;
+    if (isEdited("canPurchase")) request.canPurchase = variant.canPurchase;
 
-    return request;
+    const loadedStock = this.#loadedVariants.get(variant.id)?.warehouseStock ?? [];
+    const warehouseStock = variant.warehouseStock.flatMap((ws): UpdateWarehouseStockDto[] => {
+      const change: UpdateWarehouseStockDto = { warehouseId: ws.warehouseId };
+      if (isEdited("stock", ws.warehouseId)) {
+        change.stock = ws.stock;
+        change.expectedStock = loadedStock.find((loaded) => loaded.warehouseId === ws.warehouseId)?.stock ?? 0;
+      }
+      if (isEdited("reorderPoint", ws.warehouseId)) change.reorderPoint = ws.reorderPoint;
+      if (isEdited("trackStock", ws.warehouseId)) change.trackStock = ws.trackStock;
+      return Object.keys(change).length > 1 ? [change] : [];
+    });
+    if (warehouseStock.length > 0) request.warehouseStock = warehouseStock;
+
+    return Object.keys(request).length > 0 ? request : undefined;
+  }
+
+  /** After a partly failed save, saved variants have nothing left to send; the others keep the user's edits. */
+  private _reconcileAfterSave(results: VariantSaveResult[]): void {
+    for (const { variant, request, error } of results) {
+      if (!request) continue;
+      if (error) {
+        // Saving again confirms the live stock figures that the error showed
+        const loaded = this.#loadedVariants.get(variant.id);
+        if (loaded) this.#loadedVariants.set(variant.id, acceptLiveStock(loaded, error));
+        continue;
+      }
+
+      this.#loadedVariants.set(variant.id, variant);
+      for (const key of [...this.#editedCells]) {
+        if (key.startsWith(`${variant.id}|`)) this.#editedCells.delete(key);
+      }
+    }
   }
 
   private _isRetryableUpdateError(error: Error): boolean {
@@ -570,8 +624,8 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
   private async _saveVariantsWithLimitedConcurrency(
     productRootId: string,
-  ): Promise<Array<{ variant: ProductVariantDto; error?: Error }>> {
-    const results: Array<{ variant: ProductVariantDto; error?: Error }> = new Array(this._variants.length);
+  ): Promise<VariantSaveResult[]> {
+    const results: VariantSaveResult[] = new Array(this._variants.length);
     let nextIndex = 0;
 
     const worker = async (): Promise<void> => {
@@ -581,8 +635,11 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
 
         const variant = this._variants[index];
         const request = this._buildUpdateRequest(variant);
-        const updateResult = await this._updateVariantWithRetry(productRootId, variant.id, request);
-        results[index] = { variant, error: updateResult.error };
+        const updateResult = request
+          ? await this._updateVariantWithRetry(productRootId, variant.id, request)
+          : {};
+        results[index] = { variant, request, error: updateResult.error };
+        if (request && !updateResult.error) this.#updatedVariantIds.add(variant.id);
         this._savedCount += 1;
       }
     };
@@ -619,8 +676,9 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
             localizeTerm(this, "merchelloProducts_failedToUpdateVariant", "Failed to update variant.");
         }
         this._rowErrors = nextRowErrors;
+        this._reconcileAfterSave(results);
 
-        const successCount = this._variants.length - failed.length;
+        const successCount = results.filter((result) => result.request && !result.error).length;
         this._errorMessage =
           successCount > 0
             ? successCount === 1
@@ -649,9 +707,14 @@ export class MerchelloVariantBatchUpdateModalElement extends UmbModalBaseElement
         return;
       }
 
+      if (this.#updatedVariantIds.size === 0) {
+        this.modalContext?.reject();
+        return;
+      }
+
       this.value = {
         isSaved: true,
-        updatedCount: this._variants.length,
+        updatedCount: this.#updatedVariantIds.size,
       };
       this.modalContext?.submit();
     } catch (error) {

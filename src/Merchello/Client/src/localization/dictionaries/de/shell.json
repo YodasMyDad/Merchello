@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Standard-Versandland",
     "storeMode": "Store-Modus",
     "cloneSettingsFrom": "Einstellungen klonen von",
-    "cloneSettingsHint": "Schließt Bestellungen, Kunden und Anbieter-Geheimnisse aus.",
+    "cloneSettingsHint": "Eine Kopie kann von denselben Benutzergruppen geöffnet werden wie der ursprüngliche Store. Bestellungen, Kunden und Anbieter-Geheimnisse werden nicht kopiert.",
     "initialRoutingHeading": "Anfängliches Storefront-Routing (Optional)",
     "hostname": "Hostname",
     "initialHostname": "Anfänglicher Hostname",

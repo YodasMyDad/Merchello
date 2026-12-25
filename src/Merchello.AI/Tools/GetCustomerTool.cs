@@ -86,7 +86,7 @@ public sealed class GetCustomerTool(
         var limit = Math.Clamp(args.RecentOrdersLimit, 0, 20);
         Core.Shared.Models.PaginatedList<Core.Accounting.Models.Invoice>? invoices = null;
         IPaymentService? paymentService = null;
-        if (canReadOrders && limit > 0)
+        if (canReadOrders)
         {
             var invoiceService = scope.ServiceProvider.GetRequiredService<IInvoiceService>();
             paymentService = scope.ServiceProvider.GetRequiredService<IPaymentService>();
@@ -95,7 +95,7 @@ public sealed class GetCustomerTool(
                 {
                     CustomerId = customer.Id,
                     CurrentPage = 1,
-                    AmountPerPage = limit
+                    AmountPerPage = Math.Max(1, limit)
                 },
                 cancellationToken);
         }
@@ -120,9 +120,10 @@ public sealed class GetCustomerTool(
             creditLimitCurrencyCode = storeCurrencyCode,
             storeCurrencyCode,
             dateCreatedUtc = customer.DateCreated,
-            totalOrders = canReadOrders ? invoices?.TotalItems ?? 0 : 0,
-            recentOrders = canReadOrders && paymentService != null
-                ? invoices?.Items.Select(inv =>
+            withheld = MerchelloAIToolResults.GetWithheldNote("Orders are", canReadOrders, MerchelloPermissions.Orders.Read),
+            totalOrders = invoices?.TotalItems,
+            recentOrders = paymentService != null
+                ? invoices?.Items.Take(limit).Select(inv =>
                 {
                     var payment = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
                     {

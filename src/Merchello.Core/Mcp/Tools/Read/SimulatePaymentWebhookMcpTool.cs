@@ -34,6 +34,17 @@ public class SimulatePaymentWebhookMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var amount = McpToolJsonHelper.GetOptionalDecimal(arguments, "amount") ?? 10.00m;
+        if (amount <= 0m)
+        {
+            return McpToolResult.Error("invalid_params", "amount must be greater than 0.");
+        }
+
         var alias = McpToolJsonHelper.GetOptionalString(arguments, "alias");
         var eventType = McpToolJsonHelper.GetOptionalString(arguments, "eventType");
         if (string.IsNullOrWhiteSpace(alias) || string.IsNullOrWhiteSpace(eventType))
@@ -48,7 +59,7 @@ public class SimulatePaymentWebhookMcpTool(
         }
 
         if (await McpGlobalProviderScopeGuard.EnsureAllowedAsync(
-                provider.Setting.StoreId,
+                provider.Setting.CredentialsStoreId,
                 context,
                 storeContext,
                 multiStoreService,
@@ -66,7 +77,6 @@ public class SimulatePaymentWebhookMcpTool(
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var currency = runtime.Merchello.StoreCurrencyCode ?? "USD";
-        var amount = McpToolJsonHelper.GetOptionalDecimal(arguments, "amount") ?? 10.00m;
 
         try
         {
@@ -75,7 +85,7 @@ public class SimulatePaymentWebhookMcpTool(
                 EventType = eventType,
                 TransactionId = $"mcp_test_{Guid.NewGuid():N}",
                 InvoiceId = Guid.NewGuid(),
-                Amount = amount > 0 ? amount : 10.00m,
+                Amount = amount,
                 Currency = currency
             }, ct);
 

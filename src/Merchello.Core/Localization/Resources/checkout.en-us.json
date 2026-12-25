@@ -1,5 +1,7 @@
 {
   "checkout.step.PaymentCancelled": "Payment Canceled",
+  "checkout.paymentLinkInactiveMessage": "The order has been paid or canceled, or the link has expired. Contact us if you still want to pay.",
+  "checkout.paymentLinkNotFoundMessage": "Check that you opened the complete link from your email. The order may also have been paid or canceled already. Contact us if you need help.",
   "checkout.emptyBasketTitle": "Your cart is empty",
   "checkout.emptyBasketMessage": "Add items to your cart before checking out.",
   "checkout.emptyCart": "Your cart is empty",
@@ -23,6 +25,9 @@
   "checkout.recoveryNotFoundMessage": "We couldn't find a saved cart matching this link. Please check the link in your email or return to the store.",
   "checkout.recoveryRestoredGuestNotice": "Your saved cart has been restored. Sign in to use your saved shipping and billing details.",
   "checkout.recoveryRestoredNotice": "Welcome back! Your saved cart has been restored.",
+  "checkout.recoveryContinueHeading": "Your cart is waiting for you",
+  "checkout.recoveryBasketKeptSeparate": "One of your carts has a payment that isn't finished yet, so we kept your other items in a separate cart.",
+  "checkout.recoveryContinueMessage": "We saved your cart. Continue to the checkout to complete your order.",
   "checkout.recoveryUnavailableItemSingle": "1 item in your cart is currently out of stock or unavailable for your region.",
   "checkout.recoveryUnavailableItemsPlural": "{0} items in your cart are currently out of stock or unavailable for your region.",
   "checkout.recoveryUnsubscribeHeading": "Unsubscribe from cart reminders",

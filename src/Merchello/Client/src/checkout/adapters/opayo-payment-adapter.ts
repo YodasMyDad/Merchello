@@ -8,7 +8,7 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
-  fetchWithTimeout,
+  postCharge,
   getCustomerContext,
   loadScript,
   renderAdapterError,
@@ -442,29 +442,22 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
         if (billing.phone) formData.customerPhone = billing.phone;
       }
 
-      const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          invoiceId: resolvedInvoiceId,
-          providerAlias: "opayo",
-          methodAlias,
-          sessionId: currentMerchantSessionKey,
-          paymentMethodToken: cardIdentifier,
-          idempotencyKey: options.idempotencyKey,
-          customerEmail: options.customerEmail || options.email || ctx?.email,
-          customerName: options.customerName || billing?.name,
-          acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
-          acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
-          formData,
-          metadata: formData,
-        }),
-      });
+      const charge = {
+        invoiceId: resolvedInvoiceId,
+        providerAlias: "opayo",
+        methodAlias,
+        sessionId: currentMerchantSessionKey,
+        paymentMethodToken: cardIdentifier,
+        customerEmail: options.customerEmail || options.email || ctx?.email,
+        customerName: options.customerName || billing?.name,
+        acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
+        acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
+      };
 
-      let result = (await response.json().catch(() => ({
-        success: false,
-        errorMessage: `Payment failed (${response.status}).`,
-      }))) as ProcessPaymentResultDto;
+      let result = await postCharge(
+        { ...charge, idempotencyKey: options.idempotencyKey, formData, metadata: formData },
+        options,
+      );
 
       if (result.status === "requiresAction" && result.actionRequired) {
         const challengeData = result.actionRequired.challengeData ?? {};
@@ -489,39 +482,16 @@ const opayoPaymentAdapter: IMerchelloPaymentAdapter = {
         }
 
         const cRes = await showThreeDsChallengeModal(acsUrl, creq);
-        const challengeResponse = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            invoiceId: resolvedInvoiceId,
-            providerAlias: "opayo",
-            methodAlias,
-            sessionId: currentMerchantSessionKey,
-            paymentMethodToken: cardIdentifier,
+        const challengeData3ds = { ...formData, cRes, transactionId: threeDsTransactionId, threeDsTransactionId };
+        result = await postCharge(
+          {
+            ...charge,
             idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}-3ds` : undefined,
-            customerEmail: options.customerEmail || options.email || ctx?.email,
-            customerName: options.customerName || billing?.name,
-            acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
-            acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
-            formData: {
-              ...formData,
-              cRes,
-              transactionId: threeDsTransactionId,
-              threeDsTransactionId,
-            },
-            metadata: {
-              ...formData,
-              cRes,
-              transactionId: threeDsTransactionId,
-              threeDsTransactionId,
-            },
-          }),
-        });
-
-        result = (await challengeResponse.json().catch(() => ({
-          success: false,
-          errorMessage: "3D Secure verification failed.",
-        }))) as ProcessPaymentResultDto;
+            formData: challengeData3ds,
+            metadata: challengeData3ds,
+          },
+          options,
+        );
       }
 
       if (!result.success) {

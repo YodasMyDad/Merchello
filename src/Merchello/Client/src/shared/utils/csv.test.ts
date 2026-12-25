@@ -118,6 +118,15 @@ describe("csv utilities", () => {
       expect(result).toContain(`"'\r=1+1"`);
     });
 
+    it("keeps an amount below zero a number", () => {
+      const columns: CsvColumn<{ value: string | number }>[] = [{ header: "Value", accessor: (item) => item.value }];
+      const values = ["-1.25", -3, "-1.25+A1", "-1e5", "--1", "-1.25\n"];
+
+      const result = generateCsv(values.map((value) => ({ value })), columns);
+
+      expect(result).toBe(`Value\n-1.25\n-3\n'-1.25+A1\n'-1e5\n'--1\n"'-1.25\n"`);
+    });
+
     it("neutralizes spreadsheet formula injection with leading whitespace or newlines (S13-04)", () => {
       const columns: CsvColumn<{ value: string }>[] = [
         { header: "Value", accessor: (item) => item.value },

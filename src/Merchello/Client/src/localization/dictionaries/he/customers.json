@@ -171,6 +171,8 @@
     "openOrdersWarning": "חשבוניות: %0%. ניקוי פרטי משלוח לפני השלמת האספקה עלול למנוע את המסירה.",
     "acknowledgeOpenOrdersLabel": "אשר מודעות להזמנות פתוחות והמשך במחיקה",
     "acknowledgeOpenOrdersText": "אני מבין שקיימות הזמנות פתוחות בתהליך ומאשר במפורש מחיקת PII כעת",
+    "unansweredPaymentsWarning": "חשבוניות: %0%. ספק התשלומים לא מסר מה עלה בגורל תשלום, חיוב או החזר. הסדירו זאת תחילה: לאחר המחיקה לא תוכלו לראות למי הוא שייך.",
+    "acknowledgeUnansweredPayments": "הבנתי, ואני מאשר/ת למחוק את הנתונים האישיים כעת",
     "deleteLinkedMemberLabel": "מחק לצמיתות גם את חשבון החבר המקושר של Umbraco",
     "deleteLinkedMemberText": "מחק לצמיתות גם את חשבון החבר המקושר של Umbraco (%0%)",
     "deleteLinkedMemberHint": "השאר לא מסומן אם החבר של Umbraco משותף עם אזורים שאינם למסחר באתר. קישור ה-MemberKey של הלקוח מנוקה תמיד.",

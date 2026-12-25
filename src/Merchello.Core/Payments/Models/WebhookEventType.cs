@@ -45,6 +45,12 @@ public enum WebhookEventType
     /// </summary>
     RefundFailed,
 
+    /// <summary>
+    /// A previously accepted refund ended without saying whether the money went back, for example after a communication
+    /// error with the bank. It keeps counting as refunded, and staff are asked to check it.
+    /// </summary>
+    RefundUnclear,
+
     // Subscription lifecycle webhook events (Milestone P5.1 — explicit numbered values >= 100 preserve all legacy integers)
     SubscriptionCreated = 100,
     SubscriptionRenewed = 101,

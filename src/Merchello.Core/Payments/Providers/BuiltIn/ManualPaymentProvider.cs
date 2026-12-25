@@ -289,13 +289,13 @@ public class ManualPaymentProvider(IInvoiceService invoiceService) : PaymentProv
     {
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return Task.FromResult(RefundResult.Failure("Transaction ID is required for refund."));
+            return Task.FromResult(RefundResult.Refused("Transaction ID is required for refund."));
         }
 
         var refundAmount = request.Amount ?? request.OriginalAmount;
         if (refundAmount is not > 0m)
         {
-            return Task.FromResult(RefundResult.Failure("Refund amount must be greater than zero."));
+            return Task.FromResult(RefundResult.Refused("Refund amount must be greater than zero."));
         }
 
         var refundTransactionId = $"manual_refund_{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid():N}";

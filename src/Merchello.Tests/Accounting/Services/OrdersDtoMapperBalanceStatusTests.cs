@@ -74,6 +74,7 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceStatusLabel.ShouldBe("Balance Due");
         dto.BalanceDue.ShouldBe(60m);
         dto.CreditDue.ShouldBe(0m);
+        dto.CanRecordPayment.ShouldBeTrue();
     }
 
     [Fact]
@@ -94,6 +95,7 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceStatusLabel.ShouldBe("Credit Due");
         dto.BalanceDue.ShouldBe(0m);
         dto.CreditDue.ShouldBe(40m);
+        dto.CanRecordPayment.ShouldBeFalse();
     }
 
     [Fact]
@@ -157,6 +159,27 @@ public class OrdersDtoMapperBalanceStatusTests : IClassFixture<ServiceTestFixtur
         dto.BalanceStatusCssClass.ShouldBe("balanced");
         dto.CreditDue.ShouldBe(0m);
         dto.BalanceDue.ShouldBe(0m);
+    }
+
+    /// <summary>The order page asks for what the statement asks for. The amount itself stays: staff can record it.</summary>
+    [Theory]
+    [InlineData(80, 30, 30, "Balanced", "", false)]
+    [InlineData(100, 50, 30, "Balanced", "", false)]
+    [InlineData(80, 0, 0, "Balanced", "", false)]
+    [InlineData(50, 0, 30, "Underpaid", "Balance Due", true)]
+    [InlineData(50, 20, 50, "Underpaid", "Balance Due", true)]
+    public async Task RefundOnAPaidInvoice_IsNotAskedForAgain(int paid, int refunded, int balanceDue, string status, string label, bool isOverdue)
+    {
+        var invoice = CreateInvoiceWithPayments(80m, [paid], refunded > 0 ? [refunded] : null);
+        invoice.DueDate = DateTime.UtcNow.AddDays(-3);
+
+        var dto = await _mapper.MapToDetailAsync(invoice, new Dictionary<Guid, string>(), new Dictionary<Guid, string?>());
+        var row = _mapper.MapToListItem(invoice);
+
+        (dto.BalanceStatus, dto.BalanceStatusCssClass, dto.BalanceStatusLabel).ShouldBe((status, status.ToLowerInvariant(), label));
+        (dto.IsOverdue, row.IsOverdue).ShouldBe((isOverdue, isOverdue));
+        (dto.BalanceDue, row.BalanceDue).ShouldBe((balanceDue, balanceDue));
+        dto.CanRecordPayment.ShouldBe(balanceDue > 0);
     }
 
     [Fact]

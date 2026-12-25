@@ -5,6 +5,7 @@ import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout
 import { formatCurrency, formatCustomPropertyValue, getEffectiveDiscount } from "../utils/formatting.js";
 import { buildUpsellElementStyle } from "../utils/security.js";
 import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
+import { describeCheckoutRenewal } from "../utils/subscription-renewal.js";
 import { selectChevronIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -399,7 +400,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   `
                 : nothing}
 
-              ${s.requiresShipping
+              ${s.requiresShipping || b.displayShipping > 0
                 ? html`
                     <div class="flex justify-between">
                       <span class="text-gray-600">
@@ -495,11 +496,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             sub.subscriptionBillingIntervalCount,
                             (k, fb, ...args) => this.engine.t(k, fb, ...args),
                           );
-                          const recurringDisplay =
-                            sub.formattedDisplayRecurringLineTotal ||
-                            sub.formattedDisplayLineTotal ||
-                            sub.formattedLineTotal ||
-                            formatCurrency(sub.displayLineTotal, symbol, decimals, locale);
+                          const renewal = describeCheckoutRenewal(
+                            sub,
+                            (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                            this.engine.selectedProviderAlias,
+                          );
                           return html`
                             <div class="flex justify-between gap-2">
                               <span>
@@ -507,9 +508,12 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                 (${cadence}${(sub.subscriptionTrialDays ?? 0) > 0
                                   ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", sub.subscriptionTrialDays!)}`
                                   : ""})
+                                ${renewal.shippingNote
+                                  ? html`<span class="block text-gray-500" data-testid="renewal-shipping-note">${renewal.shippingNote}</span>`
+                                  : nothing}
                               </span>
                               <span class="font-medium">
-                                ${recurringDisplay}
+                                ${renewal.amount || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
                               </span>
                             </div>
                           `;
@@ -595,6 +599,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 </span>`
               : nothing}
           </div>
+          ${item.isAutoAdded && item.autoAddedForProductName
+            ? html`<p class="text-xs text-gray-500 mt-0.5">
+                ${this.engine.t("checkout.autoAddedWith", "1 added automatically with {0}", item.autoAddedForProductName)}
+              </p>`
+            : nothing}
           ${item.isZeroUpfrontTrial &&
           (item.subscriptionTrialDays ?? 0) > 0 &&
           (item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice)

@@ -305,6 +305,21 @@ echo "{}" > "${fake_repo}/umbraco-marketplace.json"
 expect_exit 1 "root umbraco-marketplace.json fails marketplace parity" bash "${script_dir}/assert-marketplace-parity.sh" "${fake_repo}"
 rm -f "${fake_repo}/umbraco-marketplace.json"
 
+echo "run-sql-server-tests.sh"
+expect_exit 64 "a part that does not exist fails" bash "${script_dir}/run-sql-server-tests.sh" 3
+# Without this setting `dotnet test` exits 0 when its filter matches no test. The stand-in for dotnet behaves the same.
+no_tests_setting="-- RunConfiguration.TreatNoTestsAsError=true"
+mkdir -p "${work_dir}/bin"
+printf '#!/usr/bin/env bash\n[[ "$*" != *" %s" ]]\n' "${no_tests_setting}" > "${work_dir}/bin/dotnet"
+chmod +x "${work_dir}/bin/dotnet"
+for part in 1 2; do
+  expect_exit 1 "part ${part} fails when no test matches" env "PATH=${work_dir}/bin:${PATH}" bash "${script_dir}/run-sql-server-tests.sh" "${part}" --logger trx
+done
+workflows_dir="${script_dir}/../../.github/workflows"
+expect_exit 0 "the workflows run dotnet test" grep -rqE "dotnet test .*\.csproj" "${workflows_dir}"
+expect_exit 1 "every dotnet test in the workflows fails when no test matches" \
+  bash -c 'grep -rhE "dotnet test .*\.csproj" "$1" | grep -vE -- "$2\$"' _ "${workflows_dir}" "${no_tests_setting}"
+
 if (( failures > 0 )); then
   echo "${failures} self-test case(s) failed."
   exit 1

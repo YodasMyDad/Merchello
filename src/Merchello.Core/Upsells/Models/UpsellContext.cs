@@ -28,6 +28,18 @@ public class UpsellContext
     public List<Guid>? CustomerSegmentIds { get; set; }
 
     /// <summary>
+    /// The market of the basket or order, so offers are priced from the same price lists as the charge.
+    /// When null, the market follows from the country.
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// True when the offer belongs to an order that has been placed. Member group prices then follow the member linked
+    /// to <see cref="CustomerId"/>, as the charge does, and not the visitor who is signed in.
+    /// </summary>
+    public bool IsForPlacedOrder { get; set; }
+
+    /// <summary>
     /// The display location being requested.
     /// </summary>
     public UpsellDisplayLocation? Location { get; set; }

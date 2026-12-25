@@ -1,5 +1,6 @@
-using System.Globalization;
 using System.Text;
+using Merchello.Core.DataSync.Adapters;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Microsoft.Extensions.Options;
@@ -48,7 +49,7 @@ public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : I
 
                 if (headers == null)
                 {
-                    headers = record.Select(x => x.Trim()).ToList();
+                    headers = ShopifyProductHeaders.ToOlderNames(record.Select(x => x.Trim()).ToList());
                     rawRecordIndex = 1;
                     continue;
                 }
@@ -292,9 +293,7 @@ public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : I
             return string.Empty;
         }
 
-        var output = ShouldNeutralizeFormula(value)
-            ? "'" + value
-            : value;
+        var output = DataSyncCellEscaping.Escape(value);
 
         if (output.Contains(',') || output.Contains('"') || output.Contains('\n') || output.Contains('\r'))
         {
@@ -302,38 +301,6 @@ public class ShopifyCsvMapper(IOptions<ProductSyncSettings>? options = null) : I
         }
 
         return output;
-    }
-
-    private static bool ShouldNeutralizeFormula(string value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return false;
-        }
-
-        var first = value[0];
-        if (first is '=' or '@' or '\t' or '\r' or '\n')
-        {
-            return true;
-        }
-
-        var trimmedStart = value.TrimStart();
-        if (trimmedStart.Length > 0)
-        {
-            var trimmedFirst = trimmedStart[0];
-            if (trimmedFirst is '=' or '@')
-            {
-                return true;
-            }
-
-            if (trimmedFirst is '+' or '-')
-            {
-                // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns.
-                return !decimal.TryParse(trimmedStart, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
-            }
-        }
-
-        return false;
     }
 
     private sealed class ByteCountingStream(Stream inner, int maxBytes) : Stream

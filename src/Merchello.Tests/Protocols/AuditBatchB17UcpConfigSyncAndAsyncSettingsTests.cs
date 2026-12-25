@@ -36,6 +36,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services;
+using Merchello.Core.Webhooks.Models;
 using Merchello.Deploy;
 using Merchello.Deploy.Connectors;
 using Merchello.Deploy.Models;
@@ -331,12 +332,22 @@ public class AuditBatchB17UcpConfigSyncAndAsyncSettingsTests : IClassFixture<Ser
         var signerMock = new Mock<IUcpHttpMessageSigner>();
         var pubMock = new Mock<IMerchelloNotificationPublisher>();
 
+        using var host = new InMemoryMerchelloTestHost();
         var handler = new UcpOrderWebhookHandler(
             invoiceServiceMock.Object,
             new UcpOrderMapper(currencyService),
-            signerMock.Object,
-            signingKeyStoreMock.Object,
-            httpClientFactoryMock.Object,
+            new UcpWebhookDeliveryService(
+                host.ScopeProvider,
+                signerMock.Object,
+                signingKeyStoreMock.Object,
+                httpClientFactoryMock.Object,
+                pubMock.Object,
+                Options.Create(new ProtocolSettings()),
+                Options.Create(new MerchelloSettings()),
+                Options.Create(new WebhookSettings()),
+                NullLogger<UcpWebhookDeliveryService>.Instance,
+                storeSettingsMock.Object,
+                storeContext),
             pubMock.Object,
             Options.Create(new ProtocolSettings()),
             NullLogger<UcpOrderWebhookHandler>.Instance,

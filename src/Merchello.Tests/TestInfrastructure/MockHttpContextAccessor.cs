@@ -1,3 +1,4 @@
+using Merchello.Core.Webhooks.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -15,14 +16,34 @@ public class MockHttpContextAccessor : IHttpContextAccessor
     public MockHttpContextAccessor()
     {
         _session = new MockSession();
-        _httpContext = new DefaultHttpContext();
+        _httpContext = new DefaultHttpContext { Items = new MockRequestItems() };
         _httpContext.Features.Set<ISessionFeature>(new MockSessionFeature(_session));
+
+        // ASP.NET Core makes these on first use, which is not safe when several threads do that at the same moment.
+        _ = (_httpContext.Request.Cookies, _httpContext.Request.Query, _httpContext.User);
     }
+
+    /// <summary>
+    /// False for work that no request waits for. The fixture has one request for a whole test, so calls that run side by
+    /// side otherwise share what belongs to one request, such as its time limit for sending emails and webhooks.
+    /// </summary>
+    public bool HasRequest { get; set; } = true;
 
     public HttpContext? HttpContext
     {
-        get => _httpContext;
+        get => HasRequest ? _httpContext : null;
         set { }
+    }
+
+    /// <summary>
+    /// Sets how long the current request may wait in total for emails and webhooks, instead of the five seconds of a shop.
+    /// Give a test that is not about this limit plenty of time: on a busy computer five seconds can be too short.
+    /// </summary>
+    internal InlineDeliveryBudget SetDeliveryLimit(TimeSpan limit)
+    {
+        var budget = new InlineDeliveryBudget(limit);
+        _httpContext.Items[InlineDeliveryBudget.RequestItemKey] = budget;
+        return budget;
     }
 
     /// <summary>
@@ -32,6 +53,7 @@ public class MockHttpContextAccessor : IHttpContextAccessor
     {
         _session.Clear();
         _httpContext.Items.Clear();
+        HasRequest = true;
     }
 
     /// <summary>

@@ -19,6 +19,7 @@ public class TestFulfilmentProvider : FulfilmentProviderBase
         Description = "Provider for testing purposes",
         Icon = "icon-lab",
         SupportsOrderSubmission = true,
+        RecognisesRepeatedOrders = RecognisesRepeatedOrders,
         SupportsOrderCancellation = true,
         SupportsWebhooks = true,
         SupportsPolling = true,
@@ -28,6 +29,7 @@ public class TestFulfilmentProvider : FulfilmentProviderBase
     };
 
     // Configurable responses for testing
+    public bool RecognisesRepeatedOrders { get; set; }
     public FulfilmentOrderResult? NextSubmitOrderResult { get; set; }
     public FulfilmentCancelResult? NextCancelResult { get; set; }
     public FulfilmentConnectionTestResult? NextConnectionTestResult { get; set; }

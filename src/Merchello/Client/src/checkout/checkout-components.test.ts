@@ -377,6 +377,7 @@ describe("Light-DOM Lit Checkout Components", () => {
       },
     });
     payload.state.basket.lineItems[0].isAutoAdded = true;
+    payload.state.basket.lineItems[0].autoAddedForProductName = "Camera";
 
     const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
     const summaryEl = document.createElement("merchello-order-summary") as MerchelloOrderSummaryElement;
@@ -386,6 +387,7 @@ describe("Light-DOM Lit Checkout Components", () => {
 
     expect(summaryEl.textContent).toContain("-$5.00");
     expect(summaryEl.textContent).toContain("Optional add-on");
+    expect(summaryEl.textContent).toContain("1 added automatically with Camera");
     expect(summaryEl.querySelector('button[aria-label*="Remove optional add-on"]')).not.toBeNull();
 
     const paymentEl = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
@@ -689,6 +691,25 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(unselectedEngine.allShippingSelected).toBe(false);
     expect(el.querySelectorAll('.checkout-choice-group input[type="radio"]').length).toBe(1);
     expect(el.querySelector(".checkout-choice--static")).toBeNull();
+  });
+
+  it.each([
+    [{ isShippingError: true }, "cannot be shipped to your selected address"],
+    [{ isStockError: true }, "out of stock or unavailable"],
+    [null, "Complete your contact email and"],
+  ])("the payment box says why its form is not there yet (%o)", async (problem, expected) => {
+    const payload = makePayload({ isLoggedIn: false, savedPaymentMethods: [] });
+    if (problem) {
+      payload.state.basket.errors = [{ message: "Rug", isShippingError: false, isStockError: false, ...problem }];
+    } else {
+      payload.state.email = "";
+    }
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.querySelector("[data-payment-details-prompt]")?.textContent).toContain(expected);
   });
 
   it("states a lone payment method instead of offering it as a radio, with its form panel still attached", async () => {

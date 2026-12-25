@@ -171,6 +171,8 @@
     "openOrdersWarning": "Računi: %0%. Uklanjanje podataka za dostavu prije završetka isporuke može onemogućiti dostavu.",
     "acknowledgeOpenOrdersLabel": "Potvrdi otvorene narudžbe i nastavi s brisanjem",
     "acknowledgeOpenOrdersText": "Razumijem da su otvorene narudžbe u tijeku i izričito odobravam brisanje osobnih podataka sada",
+    "unansweredPaymentsWarning": "Računi: %0%. Pružatelj plaćanja nije javio što je bilo s uplatom, naplatom ili povratom. Prvo to riješite: nakon brisanja ne možete vidjeti čije je bilo.",
+    "acknowledgeUnansweredPayments": "Razumijem i odobravam brisanje osobnih podataka sada",
     "deleteLinkedMemberLabel": "Također trajno izbriši povezani račun Umbraco člana",
     "deleteLinkedMemberText": "Također trajno izbriši povezani račun Umbraco člana (%0%)",
     "deleteLinkedMemberHint": "Ostavite neoznačeno ako se Umbraco član dijeli s dijelovima web-mjesta izvan trgovine. Veza MemberKey kupca uvijek se uklanja.",

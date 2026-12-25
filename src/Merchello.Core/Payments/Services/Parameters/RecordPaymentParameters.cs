@@ -31,6 +31,12 @@ public class RecordPaymentParameters
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional reference the gateway's webhooks use for this payment, when that is not <see cref="TransactionId"/>.
+    /// Two charges with different references are always recorded as two payments.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
     /// Optional idempotency key to deduplicate payment records.
     /// </summary>
     public string? IdempotencyKey { get; init; }
@@ -109,16 +115,35 @@ public class RecordPaymentParameters
     public PaymentCaptureStatus CaptureStatus { get; init; } = PaymentCaptureStatus.Captured;
 
     /// <summary>
+    /// See <see cref="WebhookProcessingResult.IsCapturedTotal"/>.
+    /// </summary>
+    public bool IsCapturedTotal { get; init; }
+
+    /// <summary>
+    /// See <see cref="WebhookProcessingResult.IsCapturedAmountUnknown"/>.
+    /// </summary>
+    public bool IsCapturedAmountUnknown { get; init; }
+
+    /// <summary>
     /// Optional non-persisted provider <see cref="PaymentResult"/> carried onto the created <see cref="Payment"/>
     /// before notifications fire (e.g., so subscription provisioning can read first-time vaulted payment tokens).
     /// </summary>
     public PaymentResult? PaymentResult { get; init; }
 
     /// <summary>
-    /// When true (intended for verified payment settlement webhooks), allows recording a settled payment
-    /// against an invoice cancelled by the automatic unpaid-invoice expiration job, reinstating the invoice
-    /// and flagging it for merchant stock/fulfilment review. Never permits recording on deleted or manually
-    /// cancelled invoices.
+    /// Refunds of this payment that already exist at the gateway. They are recorded right after it.
+    /// </summary>
+    public IReadOnlyList<WebhookRefundEntry>? Refunds { get; init; }
+
+    /// <summary>
+    /// Money a gateway took is always recorded, even when the invoice was cancelled in the meantime, so most callers
+    /// can leave this false. Set it to true to also record a manual payment on a cancelled invoice. A gift card
+    /// payment, a zero amount and a deleted invoice are refused either way.
+    /// <para>
+    /// If checkout or the unpaid invoice job cancelled the invoice, it is opened again with its orders on hold. If a
+    /// person cancelled it, or another invoice for the same basket is already paid, it stays cancelled. Staff get an
+    /// invoice note in every case.
+    /// </para>
     /// </summary>
     public bool AllowRecordOnExpiredInvoice { get; init; }
 

@@ -15,4 +15,7 @@ public class AddPostPurchaseUpsellDto
     public Guid SavedPaymentMethodId { get; set; }
     public string? IdempotencyKey { get; set; }
     public List<OrderAddonDto>? Addons { get; set; }
+
+    /// <summary>The total the shopper saw (<see cref="PostPurchasePreviewDto.Total"/>). When the item costs more by now, nothing is charged.</summary>
+    public decimal? ShownTotal { get; set; }
 }

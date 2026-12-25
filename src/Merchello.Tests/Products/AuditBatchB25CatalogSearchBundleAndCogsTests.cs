@@ -57,10 +57,10 @@ public class AuditBatchB25CatalogSearchBundleAndCogsTests(ServiceTestFixture fix
         _fixture.ResetDatabase();
         var dataBuilder = _fixture.CreateDataBuilder();
 
-        // Create a colliding product whose SKU matches the generated SKU for "Jacket - Red" ("JACKET-RED")
+        // The existing variant goes on as "Red" with its own SKU, so the collision is on the new "Blue" variant
         var otherRoot = dataBuilder.CreateProductRoot("Other Product");
         var otherVariant = dataBuilder.CreateProduct("Other Variant", otherRoot, price: 50m);
-        otherVariant.Sku = "JACKET-RED";
+        otherVariant.Sku = "JACKET-BLUE";
 
         var targetRoot = dataBuilder.CreateProductRoot("Jacket");
         var originalVariant = dataBuilder.CreateProduct("Jacket Default", targetRoot, price: 80m);

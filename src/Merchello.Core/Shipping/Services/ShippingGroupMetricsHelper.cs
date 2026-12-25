@@ -246,7 +246,7 @@ internal static class ShippingGroupMetricsHelper
 
         var destRate = Math.Max(0m, lineItem.TaxRate);
 
-        if (!pricesIncludeTax)
+        if (!lineItem.GetPricesIncludeTax(pricesIncludeTax))
         {
             var exclusiveTax = !isTaxExemptBasket && destRate > 0m
                 ? RoundCurrency(roundedGross * (destRate / 100m), storeCurrencyCode, currencyService)
@@ -269,7 +269,7 @@ internal static class ShippingGroupMetricsHelper
             return (strippedNet, 0m);
         }
 
-        if (enableCrossBorderDynamicVat && homeRate > 0m && homeRate != destRate)
+        if (enableCrossBorderDynamicVat && homeRate != destRate)
         {
             var baseNet = RoundCurrency(roundedGross / (1m + (homeRate / 100m)), storeCurrencyCode, currencyService);
             var dynamicTax = destRate > 0m

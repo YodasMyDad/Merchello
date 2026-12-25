@@ -1,5 +1,8 @@
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.ApiKeys.Models;
 using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Checkout.Models;
@@ -16,6 +19,7 @@ using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Webhooks.Models;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Suppliers.Models;
@@ -227,14 +231,118 @@ public class MerchelloDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        await KeepEntriesOfOthersAsync(cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Extended data and invoice notes are each saved as one value. On SQL Server another server can save its own entries
+    /// after this one read the row, and writing the old value back would lose them: a payment that was sent to the gateway,
+    /// what a fulfilment provider was sent, or a staff note. So the row is locked, read again, and only the changes made
+    /// here are saved. On SQLite a write scope keeps every other writer out.
+    /// </summary>
+    private async Task KeepEntriesOfOthersAsync(CancellationToken cancellationToken)
+    {
+        if (!OrderRowLock.IsSqlServer(this))
+        {
+            return;
+        }
+
+        // Everybody locks invoices before orders, and each of them in this order
+        foreach (var entry in ChangeTracker.Entries<Invoice>().Where(entry => entry.State == EntityState.Modified).OrderBy(entry => entry.Entity.Id).ToList())
+        {
+            var extendedData = entry.Property(i => i.ExtendedData);
+            var notes = entry.Property(i => i.Notes);
+            if (!IsChanged(extendedData) && !IsChanged(notes))
+            {
+                continue;
+            }
+
+            await OrderRowLock.AcquireInvoiceAsync(this, entry.Entity.Id, cancellationToken);
+            var saved = await Invoices
+                .AsNoTracking()
+                .Where(i => i.Id == entry.Entity.Id)
+                .Select(i => new { i.ExtendedData, i.Notes })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (saved != null)
+            {
+                KeepSaved(extendedData, saved.ExtendedData, ExtendedDataMerger.Merge);
+                KeepSaved(notes, saved.Notes, InvoiceNoteMerger.Merge);
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Order>().Where(entry => entry.State == EntityState.Modified).OrderBy(entry => entry.Entity.Id).ToList())
+        {
+            var extendedData = entry.Property(o => o.ExtendedData);
+            if (!IsChanged(extendedData))
+            {
+                continue;
+            }
+
+            await OrderRowLock.AcquireOrderAsync(this, entry.Entity.Id, cancellationToken);
+            var saved = await Orders
+                .AsNoTracking()
+                .Where(o => o.Id == entry.Entity.Id)
+                .Select(o => o.ExtendedData)
+                .FirstOrDefaultAsync(cancellationToken);
+            KeepSaved(extendedData, saved, ExtendedDataMerger.Merge);
+        }
+
+        static bool IsChanged<TEntity, TValue>(PropertyEntry<TEntity, TValue> property)
+            where TEntity : class
+            where TValue : class =>
+            property.OriginalValue is { } before &&
+            property.CurrentValue is { } after &&
+            !property.Metadata.GetValueComparer().Equals(before, after);
+
+        static void KeepSaved<TEntity, TValue>(PropertyEntry<TEntity, TValue> property, TValue? saved, Func<TValue, TValue, TValue, TValue> merge)
+            where TEntity : class
+            where TValue : class
+        {
+            if (saved == null || !IsChanged(property))
+            {
+                return;
+            }
+
+            property.CurrentValue = merge(saved, property.OriginalValue, property.CurrentValue);
+
+            // When this save is repeated, the entries of others must not look like changes made here
+            property.OriginalValue = saved;
+        }
+    }
+
+    /// <summary>
+    /// Every route that sends or closes an order (staff, the API, bulk actions, imports, automations, shipments) saves it
+    /// here. Only orders that go to a fulfilment provider need the mark.
+    /// </summary>
+    private void MarkOrdersSeenBeforeSent()
+    {
+        foreach (var entry in ChangeTracker.Entries<Order>().Where(entry => entry.State == EntityState.Modified).ToList())
+        {
+            if (entry.Entity.Status is OrderStatus.Cancelled or OrderStatus.Shipped or OrderStatus.Completed)
+            {
+                UnsentOrder.Close(entry.Entity);
+            }
+
+            if (entry.Entity.Status is OrderStatus.Shipped or OrderStatus.Completed &&
+                (entry.Entity.FulfilmentProviderConfigurationId.HasValue ||
+                 !string.IsNullOrEmpty(entry.Entity.FulfilmentProviderReference)))
+            {
+                OrderSeenBeforeSent.Mark(
+                    entry.Entity,
+                    entry.Property(x => x.Status).OriginalValue,
+                    entry.Property(x => x.ShippedDate).OriginalValue);
+            }
+        }
     }
 
     private void UpdateConcurrencyTokens()

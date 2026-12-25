@@ -1,5 +1,5 @@
 ---
-description: Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
+description: Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, READ_COMMITTED_SNAPSHOT on SQL Server, SQLite projection limits, and JsonElement unwrapping.
 ---
 
 # Umbraco EF Core Integration Notes
@@ -83,6 +83,45 @@ public class MyBackgroundJob(
     }
 }
 ```
+
+## SQL Server: Turn On `READ_COMMITTED_SNAPSHOT` { #read-committed-snapshot }
+
+We recommend this database setting for every shop on SQL Server. Without it, a request that reads an order waits while another request saves that order, and two such requests can end up waiting for each other. SQL Server then stops one of them with error `1205` (deadlock). With the setting on, a read gets the last saved version of a row and doesn't wait.
+
+**Merchello never changes this setting.** It belongs to your database, which Umbraco and your own code use as well. Merchello also works without it: its own payment, order and stock changes lock the rows they need, whether the setting is on or off.
+
+Azure SQL Database has it on by default. SQL Server and Azure SQL Managed Instance have it off by default. To check the current database:
+
+```sql
+SELECT name, is_read_committed_snapshot_on
+FROM sys.databases
+WHERE name = DB_NAME();
+```
+
+To turn it on:
+
+1. Back up the database and try the change on a staging copy first.
+2. Choose a quiet moment and stop the website on every server. SQL Server makes the change only when no other connection to the database is open; otherwise the command waits.
+3. Run this with your own database name, from a login that may alter the database:
+
+    ```sql
+    ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;
+    ```
+
+4. Run the check above again, then start the website.
+
+If the command keeps waiting, another connection is still open, for example a query window or a scheduled job. Close it. Adding `WITH ROLLBACK IMMEDIATE` to the command disconnects everyone and undoes what they had not saved yet, so don't use that while the shop is taking orders.
+
+What it costs:
+
+- **Space in `tempdb`:** SQL Server keeps the older row versions there (or in the database itself when accelerated database recovery is on). Long transactions keep versions for longer. If `tempdb` runs full, reads that need an old version can fail, so watch its size.
+- **Up to 14 bytes per row**, added when a row is inserted or next changed. This can split index pages.
+- **Some extra processor and disk work** for keeping and reading versions.
+- **Other code on the same database** also reads the last saved version instead of waiting. Code that reads a value, decides, and then writes must lock the row itself, for example with `UPDLOCK`.
+
+It doesn't remove every wait: two requests that change the same row still wait for each other, and can still deadlock. To go back, run the same command with `OFF`, again with no other connections open.
+
+Microsoft's reference: [ALTER DATABASE SET options](https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options) and the [locking and row versioning guide](https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide).
 
 ## SQLite, `.NET 11` Runtime-Async, Startup & Migration Pitfalls { #sqlite-serialization-pitfalls }
 

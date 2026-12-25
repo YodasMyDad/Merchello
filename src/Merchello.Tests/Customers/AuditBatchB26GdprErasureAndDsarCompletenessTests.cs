@@ -391,8 +391,8 @@ public class AuditBatchB26GdprErasureAndDsarCompletenessTests(ServiceTestFixture
                 issue.Message.ShouldNotContain(fullName);
 
                 var dsSession = await db.DataSyncSessions.AsNoTracking().SingleAsync(s => s.Id == dataSyncSessionId);
-                dsSession.DryRunPreviewJson!.ShouldNotContain("alice");
-                dsSession.DryRunPreviewJson!.ShouldNotContain("Connor");
+                (dsSession.DryRunPreviewJson ?? string.Empty).ShouldNotContain("alice");
+                (dsSession.DryRunPreviewJson ?? string.Empty).ShouldNotContain("Connor");
                 dsSession.ArtifactFilePath.ShouldBeNull();
 
                 var dsRun = await db.DataSyncRuns.AsNoTracking().SingleAsync(r => r.Id == dataSyncRunId);

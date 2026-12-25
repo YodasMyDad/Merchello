@@ -23,20 +23,23 @@ public class SearchSubscriptionsMcpTool(ISubscriptionService subscriptionService
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         SubscriptionStatus? status = null;
         var statusRaw = McpToolJsonHelper.GetOptionalString(arguments, "status");
         if (!string.IsNullOrWhiteSpace(statusRaw))
         {
-            if (!Enum.TryParse<SubscriptionStatus>(statusRaw, ignoreCase: true, out var parsed))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown subscription status '{statusRaw}'.");
-            }
-            status = parsed;
+            status = Enum.Parse<SubscriptionStatus>(statusRaw, ignoreCase: true);
         }
 
         var result = await subscriptionService.QueryAsync(new SubscriptionQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
+            CanSearchCustomerEmail = canReadCustomers,
             Status = status,
             PaymentProviderAlias = McpToolJsonHelper.GetOptionalString(arguments, "paymentProviderAlias"),
             CustomerId = McpToolJsonHelper.GetOptionalGuid(arguments, "customerId"),
@@ -49,11 +52,12 @@ public class SearchSubscriptionsMcpTool(ISubscriptionService subscriptionService
             page = result.PageIndex,
             totalItems = result.TotalItems,
             totalPages = result.TotalPages,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             items = result.Items.Select(s => new
             {
                 s.Id,
                 s.CustomerId,
-                customerName = s.CustomerName,
+                customerName = canReadCustomers ? s.CustomerName : null,
                 maskedEmail = SearchCustomersMcpTool.MaskEmail(s.CustomerEmail),
                 s.ProductId,
                 s.PlanName,

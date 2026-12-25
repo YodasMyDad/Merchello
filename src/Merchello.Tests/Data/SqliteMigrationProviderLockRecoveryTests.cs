@@ -160,6 +160,70 @@ public class SqliteMigrationProviderLockRecoveryTests : IDisposable
         (await CountMigrationLockRowsAsync(connectionString)).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task MigrateAsync_WhileAnotherProcessStillMigrates_LeavesItsLockAlone()
+    {
+        var connectionString = $"Data Source={Path.Combine(_tempDir, "live-lock.sqlite")}";
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.fffffff+00:00");
+        await SeedMigrationLockRowAsync(connectionString, timestamp);
+        var provider = CreateProvider(
+            connectionString,
+            staleLockAge: TimeSpan.FromMinutes(2),
+            recentLockGracePeriod: TimeSpan.FromSeconds(3),
+            lockPollInterval: TimeSpan.FromMilliseconds(25));
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        // One transaction for each migration, with a short pause in between: longer than the grace period altogether.
+        var second = Task.Run(() => provider.MigrateAsync(timeoutCts.Token));
+        await WriteInTransactionsAsync(connectionString, TimeSpan.FromSeconds(1), () => Task.FromResult(false), count: 5);
+
+        // Not only a row: the second process adds its own after it clears this one.
+        (await ReadMigrationLockTimestampAsync(connectionString)).ShouldBe(timestamp);
+
+        await ClearMigrationLockRowsAsync(connectionString);
+        await second;
+        (await provider.GetAppliedMigrationsAsync(timeoutCts.Token)).ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task MigrateAsync_WhenAnAbandonedLockIsOnABusyDatabase_StillClearsIt()
+    {
+        var connectionString = $"Data Source={Path.Combine(_tempDir, "busy-database.sqlite")}";
+        await SeedMigrationLockRowAsync(connectionString, DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.fffffff+00:00"));
+        var provider = CreateProvider(
+            connectionString,
+            staleLockAge: TimeSpan.FromSeconds(3),
+            recentLockGracePeriod: TimeSpan.FromSeconds(1),
+            lockPollInterval: TimeSpan.FromMilliseconds(25));
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+        var migration = Task.Run(() => provider.MigrateAsync(timeoutCts.Token));
+        await WriteInTransactionsAsync(
+            connectionString,
+            TimeSpan.FromMilliseconds(100),
+            async () => migration.IsCompleted || await CountMigrationLockRowsAsync(connectionString) == 0,
+            count: int.MaxValue);
+
+        await migration;
+        (await provider.GetAppliedMigrationsAsync(timeoutCts.Token)).ShouldNotBeEmpty();
+    }
+
+    private static async Task WriteInTransactionsAsync(string connectionString, TimeSpan duration, Func<Task<bool>> isDone, int count)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        for (var i = 0; i < count && !await isDone(); i++)
+        {
+            await using (var transaction = connection.BeginTransaction())
+            {
+                await Task.Delay(duration);
+                await transaction.CommitAsync();
+            }
+
+            await Task.Delay(200);
+        }
+    }
+
     private static SqliteMigrationProvider CreateProvider(
         string connectionString,
         TimeSpan staleLockAge,
@@ -206,6 +270,15 @@ public class SqliteMigrationProviderLockRecoveryTests : IDisposable
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"DELETE FROM \"{SqliteMigrationProvider.MigrationsLockTableName}\";";
         await cmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string?> ReadMigrationLockTimestampAsync(string connectionString)
+    {
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT \"Timestamp\" FROM \"{SqliteMigrationProvider.MigrationsLockTableName}\";";
+        return await cmd.ExecuteScalarAsync() as string;
     }
 
     private static async Task<long> CountMigrationLockRowsAsync(string connectionString)

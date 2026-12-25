@@ -3,10 +3,13 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -21,8 +24,8 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.DigitalProducts.Handlers;
 
 /// <summary>
-/// Handles payment notifications for digital products.
-/// Creates download links and auto-completes digital-only orders.
+/// Creates download links and auto-completes digital-only orders once the invoice is paid. An order on hold is left
+/// alone and handled when its hold ends.
 /// Runs after payment is recorded but before external sync handlers.
 /// </summary>
 [NotificationHandlerPriority(1500)]
@@ -36,7 +39,9 @@ public class DigitalProductPaymentHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
@@ -44,19 +49,34 @@ public class DigitalProductPaymentHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
 
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => HandlePaidInvoiceAsync(notification.Invoice.Id, notification.Invoice.StoreId, ct);
+
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+        => HandleHoldEndedAsync(notification, ct);
+
     private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
     {
         // Only process successful payment transactions (ignore failed payments and refunds)
-        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment)
         {
-            return;
+            await HandlePaidInvoiceAsync(payment.InvoiceId, payment.Invoice?.StoreId, ct);
         }
+    }
 
+    private async Task HandleHoldEndedAsync(OrderStatusChangedNotification notification, CancellationToken ct)
+    {
+        if (notification.OldStatus == OrderStatus.OnHold &&
+            notification.NewStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled))
+        {
+            await HandlePaidInvoiceAsync(notification.Order.InvoiceId, notification.Order.StoreId, ct);
+        }
+    }
+
+    private async Task HandlePaidInvoiceAsync(Guid invoiceId, Guid? invoiceStoreId, CancellationToken ct)
+    {
         try
         {
-            var invoiceId = payment.InvoiceId;
-
-            var invoiceStoreId = payment.Invoice?.StoreId;
             if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
             {
                 var preloadedInvoice = await invoiceService.GetInvoiceAsync(invoiceId, ct);
@@ -129,10 +149,10 @@ public class DigitalProductPaymentHandler(
         }
         catch (Exception ex)
         {
-            // Don't let digital product handling break the payment flow
+            // Don't let digital product handling break the payment or the release of a hold
             logger.LogError(ex,
-                "Error handling digital products for payment {PaymentId}",
-                payment.Id);
+                "Error handling digital products for invoice {InvoiceId}",
+                invoiceId);
         }
     }
 
@@ -142,7 +162,7 @@ public class DigitalProductPaymentHandler(
     private async Task AutoCompleteOrdersAsync(Invoice invoice, CancellationToken ct)
     {
         var orders = invoice.Orders?
-            .Where(o => o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled)
+            .Where(o => o.Status is not (OrderStatus.Completed or OrderStatus.Cancelled or OrderStatus.OnHold))
             .ToList() ?? [];
 
         var completedCount = 0;
@@ -152,10 +172,11 @@ public class DigitalProductPaymentHandler(
             {
                 OrderId = order.Id,
                 NewStatus = OrderStatus.Completed,
-                Reason = "Digital-only order auto-completed upon payment"
+                ExpectedCurrentStatus = order.Status,
+                InternalReason = "Digital-only order auto-completed upon payment"
             }, ct);
 
-            if (updateResult.Success)
+            if (updateResult.Success && updateResult.ResultObject)
             {
                 completedCount++;
             }
@@ -184,7 +205,10 @@ public class DigitalProductPaymentHandler(
     private async Task<bool> ShouldSendDeliveryNotificationAsync(Invoice invoice, CancellationToken ct)
     {
         // Check if any digital product has files
-        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []) ?? [];
+        var lineItems = invoice.Orders?.SelectMany(o => o.LineItems ?? []).ToList() ?? [];
+        if (lineItems.Any(li => BundleDigitalParts.GetRecordedIds(li) is { Count: > 0 }))
+            return true;
+
         var productIds = lineItems
             .Where(li => li.ProductId.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -195,14 +219,14 @@ public class DigitalProductPaymentHandler(
             return false;
 
         // Load products (variants) with their ProductRoot - EFCore scopes are not thread-safe
-        var productRoots = new List<ProductRoot?>();
+        var products = new List<Product?>();
         foreach (var id in productIds)
         {
-            var product = await productService.GetProduct(
-                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct);
-            productRoots.Add(product?.ProductRoot);
+            products.Add(await productService.GetProduct(
+                new GetProductParameters { ProductId = id, IncludeProductRoot = true }, ct));
         }
 
-        return productRoots.Any(p => p != null && p.IsDigitalProduct && p.HasDigitalFiles());
+        // New links on an order with a bundle can be those of its digital parts
+        return products.Any(p => p != null && (p.IsBundle || p.ProductRoot is { IsDigitalProduct: true } root && root.HasDigitalFiles()));
     }
 }

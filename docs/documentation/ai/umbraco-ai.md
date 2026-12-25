@@ -110,7 +110,8 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 
 1. Verifies `Merchello.Section` access and per-store User Group access.
 2. Verifies the exact required `Merchello.*` capability verb.
-3. Prunes cross-entity and PII fields when secondary permissions are absent: `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`, and order, return, draft-order, subscription, and gift-card tools check `Merchello.Customers.Read` before returning unmasked customer emails/names or allowing email-based searches (masking emails and omitting names when absent).
+3. Prunes cross-entity and PII fields when secondary permissions are absent: `merchello_get_customer` checks `Merchello.Orders.Read` before returning `recentOrders`, `merchello_search_customers` checks it before returning order counts, and order, return, draft-order, subscription, and gift-card tools check `Merchello.Customers.Read` before returning unmasked customer emails/names or allowing email-based searches (masking emails and omitting names when absent). Numbers of another area, such as the order count of a customer or the customer count in the store and DataSync overviews, are left empty and never shown as `0`. Tools that leave something out say so in `withheld`, so that Copilot does not report it as missing. `Merchello.Customers.Read` covers customer records. Notes that staff wrote on orders, draft orders, and returns are shown as they are, also when they contain a name.
+4. Refuses filter values it does not know and lists the valid ones, so that an unfiltered list is never presented as the answer.
 
 ### Read-Only Commerce Scopes (6 Scopes / 25 Tools)
 
@@ -128,7 +129,7 @@ All **28 tools** (25 read-only + 3 guarded staging) across **7 scopes** work fro
 Separated from read scopes so admins explicitly control which agents can propose changes. Delegates to `IMcpProposalService` / `IDataSyncService` with `CredentialKind = "copilot"`, inheriting all **[10 MCP write guardrails](mcp-server.md#security-architecture-10-write-guardrails)**:
 
 !!! important "Host Opt-In Required When External MCP HTTP Is Disabled (`AllowCopilotWriteProposals`)"
-    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals or provider handoffs **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
+    By default, `Merchello:Mcp:AllowCopilotWriteProposals` is **`false`**, so Copilot staging tools follow the store's **Store Settings → Integrations → AI & MCP** `Enabled` and `AllowWriteProposals` policy. If you want Backoffice Copilot to stage setup proposals, provider handoffs and product imports **while keeping external `/merchello/mcp` HTTP endpoints turned off**, explicitly opt in via `appsettings.json` (provided the master kill switch `Merchello:Mcp:AllowEnable` remains `true`):
 
     ```json
     {
@@ -143,7 +144,7 @@ Separated from read scopes so admins explicitly control which agents can propose
 | Tool ID | Required Permission | Guarded Workflow |
 | --- | --- | --- |
 | `merchello_stage_store_setup` | `Merchello.Settings.Write` | Stages settings, tax groups, warehouses, or flat-rate shipping as a `Pending` Backoffice Proposal with diff preview and typed confirmation (`APPLY SETUP`). |
-| `merchello_stage_product_import` | `Merchello.Catalog.Write` | Stages structured products or CSV rows into an uncommitted `DataSyncSession` for review and Commit/Revert in **Merchello > Import & Export**. |
+| `merchello_stage_product_import` | `Merchello.Catalog.Write` | Stages structured products or CSV rows into an uncommitted `DataSyncSession` for review and import in **Merchello > Import & Export**. |
 | `merchello_stage_provider_handoff` | `Merchello.Providers.Manage` | Hard-rejects any secret/API key in tool input; stages non-sensitive provider fields and returns a Backoffice Handoff link where the merchant enters secrets into encrypted storage. |
 
 !!! warning "Secrets are hard-rejected in Copilot chat"

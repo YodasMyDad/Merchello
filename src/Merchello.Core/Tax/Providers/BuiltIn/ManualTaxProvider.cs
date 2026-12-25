@@ -24,7 +24,10 @@ public class ManualTaxProvider(
         SupportsRealTimeCalculation: false,
         RequiresApiCredentials: false,
         SetupInstructions: "Configure tax rates by editing Tax Groups in the Merchello section."
-    );
+    )
+    {
+        SupportsMixedTaxInclusion = true
+    };
 
     public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurationFieldsAsync(
         CancellationToken cancellationToken = default)
@@ -92,7 +95,7 @@ public class ManualTaxProvider(
                 var lineTotal = currencyService.Round(item.Amount * item.Quantity, request.CurrencyCode);
                 if (taxRate > 0m && lineTotal > 0m)
                 {
-                    if (request.PricesIncludeTax)
+                    if (item.PricesIncludeTax ?? request.PricesIncludeTax)
                     {
                         var netTotal = currencyService.Round(lineTotal / (1m + (taxRate / 100m)), request.CurrencyCode);
                         taxAmount = currencyService.Round(lineTotal - netTotal, request.CurrencyCode);
@@ -262,9 +265,10 @@ public class ManualTaxProvider(
             .Sum(li => currencyService.Round(li.Amount * li.Quantity, request.CurrencyCode));
 
         var lineItemTax = lineResults.Sum(r => r.TaxAmount);
-        var goodsNetSubtotal = request.PricesIncludeTax
-            ? Math.Max(0m, goodsGrossTotal - lineItemTax)
-            : goodsGrossTotal;
+        var includedTax = request.LineItems
+            .Zip(lineResults, (item, result) => item.PricesIncludeTax ?? request.PricesIncludeTax ? result.TaxAmount : 0m)
+            .Sum();
+        var goodsNetSubtotal = Math.Max(0m, goodsGrossTotal - includedTax);
 
         if (request.ShippingPricesIncludeTax)
         {

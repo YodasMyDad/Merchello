@@ -849,7 +849,7 @@ public class ShippingService(
                         productsById,
                         storeCurrencyCode,
                         currencyService,
-                        effectiveSettings.EnableCrossBorderDynamicVat,
+                        effectiveSettings.ReplacesHomeTax(shippingAddress.CountryCode),
                         homeTaxRatesByGroup);
                     var groupWeightKg = groupMetrics.WeightKg;
                     var groupSubTotal = groupMetrics.NetSubTotal;

@@ -19,4 +19,9 @@ public class OrderCustomStatusChangedNotification(
     public CustomOrderStatus? NewStatus { get; } = newStatus;
 
     public string? Reason { get; } = reason;
+
+    /// <summary>
+    /// Why, for the timeline only. It is internal, so that emails, webhooks and automations cannot send it on.
+    /// </summary>
+    internal string? StaffReason { get; init; }
 }

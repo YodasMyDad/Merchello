@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Controllers;
@@ -11,6 +10,7 @@ using Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services;
+using Merchello.Tests.Fulfilment.Providers.ShipBob;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -74,7 +74,10 @@ public class AuditBatchB13FulfilmentAllocationAndBindingTests : IClassFixture<Se
         lineItem.Sku = "SKU-A";
         await builder.SaveChangesAsync();
 
-        var shipBobProvider = new ShipBobFulfilmentProvider(NullLogger<ShipBobFulfilmentProvider>.Instance);
+        var api = new FakeShipBobApi();
+        api.SetOrder(1001, order.Id, "Fulfilled", [("SKU-A", 5)],
+            FakeShipBobApi.Parcel(9001, "Completed", [("SKU-A", 5)], trackingNumber: "1Z999AA10123456784"));
+        var shipBobProvider = new ShipBobFulfilmentProvider(NullLogger<ShipBobFulfilmentProvider>.Instance, api);
         await shipBobProvider.ConfigureAsync(config);
 
         var payload = """
@@ -155,7 +158,11 @@ public class AuditBatchB13FulfilmentAllocationAndBindingTests : IClassFixture<Se
         lineItem.Sku = "SKU-P";
         await builder.SaveChangesAsync();
 
-        var shipBobProvider = new ShipBobFulfilmentProvider(NullLogger<ShipBobFulfilmentProvider>.Instance);
+        var api = new FakeShipBobApi();
+        api.SetOrder(1002, order.Id, "PartiallyFulfilled", [("SKU-P", 5)],
+            FakeShipBobApi.Parcel(9002, "Completed", [("SKU-P", 2)], trackingNumber: "794644790138"),
+            FakeShipBobApi.Parcel(9003, "Processing", [("SKU-P", 3)]));
+        var shipBobProvider = new ShipBobFulfilmentProvider(NullLogger<ShipBobFulfilmentProvider>.Instance, api);
         await shipBobProvider.ConfigureAsync(config);
 
         // Partial shipment: only 2 of 5 units shipped
@@ -385,13 +392,7 @@ public class AuditBatchB13FulfilmentAllocationAndBindingTests : IClassFixture<Se
     [Fact]
     public void S08_07_ShipBobMapStatusUpdate_AggregatesMultipleShipmentsInsteadOfUsingLatestAlone()
     {
-        var mapMethod = typeof(ShipBobFulfilmentProvider).GetMethod(
-            "MapStatusUpdate",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        mapMethod.ShouldNotBeNull();
-
-        FulfilmentStatusUpdate Invoke(ShipBobOrderResponse order) =>
-            (FulfilmentStatusUpdate)mapMethod.Invoke(null, [order, "SB-MULTI-1"])!;
+        FulfilmentStatusUpdate Invoke(ShipBobOrderResponse order) => ShipBobOrderMapper.MapStatus(order, "SB-MULTI-1");
 
         var t1 = new DateTime(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc);
         var t2 = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -408,17 +409,18 @@ public class AuditBatchB13FulfilmentAllocationAndBindingTests : IClassFixture<Se
         });
         deliveredAndProcessing.MappedStatus.ShouldBe(OrderStatus.PartiallyShipped);
 
-        // Shipment 1 Delivered (newer), Shipment 2 Exception (older) -> OnHold (NOT Completed!)
+        // Shipment 1 Delivered (newer), Shipment 2 Exception (older) -> PartiallyShipped, as in ShipBob's own order status
+        // table (https://developer.shipbob.com/2026-01/status-reference), and never Completed
         var deliveredAndException = Invoke(new ShipBobOrderResponse
         {
-            Status = "Exception",
+            Status = "PartiallyFulfilled",
             Shipments =
             [
                 new ShipBobShipment { Id = 1, Status = "Delivered", LastUpdatedAt = t2 },
                 new ShipBobShipment { Id = 2, Status = "Exception", LastUpdatedAt = t1 }
             ]
         });
-        deliveredAndException.MappedStatus.ShouldBe(OrderStatus.OnHold);
+        deliveredAndException.MappedStatus.ShouldBe(OrderStatus.PartiallyShipped);
 
         // All active shipments Delivered (ignoring a cancelled shipment) -> Completed
         var allDelivered = Invoke(new ShipBobOrderResponse

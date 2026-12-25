@@ -2,6 +2,7 @@ using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Parameters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -103,6 +104,32 @@ public class SellingPlansApiController(
         var result = await sellingPlanService.SetProductSellingPlanGroupsAsync(
             productRootId,
             dto?.SellingPlanGroupIds ?? [],
+            ct);
+        if (CrudError(result) is { } err) return err;
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Adds or removes single selling plan groups of a product. Groups that are not named stay as they are.
+    /// </summary>
+    [HttpPatch("products/{productRootId:guid}/selling-plans")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductSellingPlansDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ChangeProductSellingPlans(
+        Guid productRootId,
+        [FromBody] ChangeProductSellingPlansDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await sellingPlanService.ChangeProductSellingPlanGroupsAsync(
+            new ChangeProductSellingPlansParameters
+            {
+                ProductRootId = productRootId,
+                AddSellingPlanGroupIds = dto.AddSellingPlanGroupIds ?? [],
+                RemoveSellingPlanGroupIds = dto.RemoveSellingPlanGroupIds ?? []
+            },
             ct);
         if (CrudError(result) is { } err) return err;
 

@@ -36,6 +36,7 @@ import type { ShippingOptionDto } from "@shipping/types/shipping.types.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import { navigateToDiscountsList, getDiscountsListHref, replaceToDiscountDetail } from "@shared/utils/navigation.js";
+import { ChangedSinceLoadedError } from "@shared/types/changed-since-loaded-error.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
@@ -912,6 +913,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     } else {
       const updateDto: UpdateDiscountDto = {
         id: this._discount.id,
+        dateUpdated: this._discount.dateUpdated,
         name: this._discount.name,
         description: this._discount.description,
         showInFeed: this._discount.showInFeed,
@@ -972,6 +974,11 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       if (!this.isConnected) return null;
       this.#workspaceContext?.setIsSaving(false);
 
+      if (error instanceof ChangedSinceLoadedError) {
+        void this._offerToLoadAgain();
+        return error.message;
+      }
+
       if (error) {
         this.#notificationContext?.peek("danger", {
           data: { headline: localizeTerm(this, "merchelloDiscounts_updateFailed", "Failed to update discount"), message: error.message },
@@ -991,6 +998,32 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       }
       return null;
     }
+  }
+
+  /** Somebody else saved this discount in the meantime. Their changes stay; the user decides what happens to these. */
+  private async _offerToLoadAgain(): Promise<void> {
+    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloDiscounts_changedHeadline", "This discount was changed"),
+        content: localizeTerm(
+          this,
+          "merchelloDiscounts_changedContent",
+          "Somebody else changed this discount after you opened it, so your changes were not saved. Load it again? The changes you made here will be lost.",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloDiscounts_changedLoadAgain", "Load again"),
+        color: "warning",
+      },
+    });
+    if (!modalContext) return;
+    try {
+      await modalContext.onSubmit();
+    } catch {
+      return; // Keep the form open, so nothing that was typed is lost
+    }
+    if (!this.isConnected) return;
+    await this.#workspaceContext?.reload();
+    this._isDirty = false;
+    this._validationErrors = new Map();
   }
 
   private async _handleBackClick(e: Event): Promise<void> {

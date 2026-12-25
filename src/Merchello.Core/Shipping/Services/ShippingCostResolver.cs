@@ -1,3 +1,4 @@
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
@@ -518,17 +519,10 @@ public class ShippingCostResolver(
         if (httpContextAccessor?.HttpContext?.RequestServices?.GetService(typeof(IMerchelloStoreSettingsService))
             is IMerchelloStoreSettingsService storeSettingsService)
         {
-            try
+            var runtimeCurrency = storeSettingsService.GetCachedOrReadRuntimeSettings().Merchello.StoreCurrencyCode;
+            if (!string.IsNullOrWhiteSpace(runtimeCurrency))
             {
-                var runtimeCurrency = storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello?.StoreCurrencyCode;
-                if (!string.IsNullOrWhiteSpace(runtimeCurrency))
-                {
-                    return runtimeCurrency;
-                }
-            }
-            catch
-            {
-                // Fall back to configured MerchelloSettings below.
+                return runtimeCurrency;
             }
         }
 

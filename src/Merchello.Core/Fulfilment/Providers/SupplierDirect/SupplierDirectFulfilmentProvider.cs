@@ -33,7 +33,6 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
     private const bool FtpPassiveMode = true;
     private const bool FtpUseTls = true;
     private const int TimeoutSeconds = SupplierDirectProviderDefaults.DefaultTimeoutSeconds;
-    private const bool OverwriteExistingFiles = false;
 
     public SupplierDirectFulfilmentProvider(
         IEmailConfigurationService emailConfigurationService,
@@ -61,6 +60,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         IconSvg = SupplierDirectIcon.Svg,
         SetupInstructions = SupplierDirectProviderDefaults.SetupInstructions,
         SupportsOrderSubmission = true,
+        RecognisesRepeatedOrders = true, // Checks the queued emails, or the files on the supplier's server.
         SupportsOrderCancellation = false, // Can't "unsend" deliveries.
         SupportsWebhooks = false,
         SupportsPolling = false,
@@ -103,7 +103,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
 
         if (profile == null)
         {
-            return FulfilmentOrderResult.Failed(
+            return FulfilmentOrderResult.Refused(
                 $"Supplier '{supplierName}' is missing a Supplier Direct delivery profile. Configure Email/FTP/SFTP on the supplier before submitting orders.",
                 ErrorClassification.ConfigurationError.ToString());
         }
@@ -145,7 +145,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
 
         if (string.IsNullOrWhiteSpace(targetEmail))
         {
-            return FulfilmentOrderResult.Failed(
+            return FulfilmentOrderResult.Refused(
                 "No supplier email address configured. Set Supplier Direct email recipient or supplier contact email.",
                 ErrorClassification.ConfigurationError.ToString());
         }
@@ -156,7 +156,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
 
         if (!SupplierDirectTemplateResolver.TryValidateTemplate(subjectTemplate, out var subjectValidationError))
         {
-            return FulfilmentOrderResult.Failed(
+            return FulfilmentOrderResult.Refused(
                 $"Invalid email subject template: {subjectValidationError}",
                 ErrorClassification.ConfigurationError.ToString());
         }
@@ -172,7 +172,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         }
         catch (ArgumentException ex)
         {
-            return FulfilmentOrderResult.Failed(
+            return FulfilmentOrderResult.Refused(
                 $"Invalid email subject: {ex.Message}",
                 ErrorClassification.ConfigurationError.ToString());
         }
@@ -181,9 +181,15 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             Constants.EmailTopics.FulfilmentSupplierOrder,
             cancellationToken);
 
-        if (emailConfigs.Count == 0)
+        // An email that was queued by an earlier attempt goes out by itself.
+        var queuedDeliveries = request.MayHaveArrivedBefore
+            ? await _emailService.GetActiveDeliveriesAsync(
+                Constants.EmailTopics.FulfilmentSupplierOrder, request.OrderId, cancellationToken)
+            : new Dictionary<Guid, Guid>();
+
+        if (emailConfigs.Count == 0 && queuedDeliveries.Count == 0)
         {
-            return FulfilmentOrderResult.Failed(
+            return FulfilmentOrderResult.Refused(
                 $"No enabled email configuration found for topic '{Constants.EmailTopics.FulfilmentSupplierOrder}'.",
                 ErrorClassification.ConfigurationError.ToString());
         }
@@ -218,7 +224,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                     ex,
                     "Failed to generate CSV attachment for supplier order {OrderNumber}.",
                     request.OrderNumber);
-                return FulfilmentOrderResult.Failed(
+                return FulfilmentOrderResult.Refused(
                     $"Failed to generate supplier order CSV attachment: {safeError}",
                     classification.ToString());
             }
@@ -231,10 +237,11 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             resolvedSubject);
         var profileCcAddresses = profile.EmailSettings?.CcAddresses;
 
-        Guid? firstQueuedDeliveryId = null;
+        Guid? firstQueuedDeliveryId = queuedDeliveries.Count > 0 ? queuedDeliveries.Values.First() : null;
+        var isRefused = true;
         List<string> queueErrors = [];
 
-        foreach (var config in emailConfigs)
+        foreach (var config in emailConfigs.Where(c => !queuedDeliveries.ContainsKey(c.Id)))
         {
             try
             {
@@ -282,6 +289,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             {
                 var safeError = SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
                 queueErrors.Add($"{config.Name}: {safeError}");
+                isRefused = false;
             }
         }
 
@@ -290,7 +298,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             var error = queueErrors.Count > 0
                 ? string.Join("; ", queueErrors)
                 : "Failed to queue supplier order email.";
-            return FulfilmentOrderResult.Failed(error, ErrorClassification.Unknown.ToString());
+            return FulfilmentOrderResult.Failed(error, ErrorClassification.Unknown.ToString()) with { IsRefused = isRefused };
         }
 
         var providerReference = $"email:{firstQueuedDeliveryId.Value}";
@@ -334,47 +342,30 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                 ErrorClassification.ConfigurationError.ToString());
         }
 
+        var isContacted = false;
         try
         {
             var csvMapping = ResolveCsvMapping(profile);
             var csvBytes = _csvGenerator.Generate(request, csvMapping);
             var fileName = ResolveFileName(request, csvMapping);
-            var remoteFilePath = BuildRemoteFilePath(resolvedTransfer.ConnectionSettings.RemotePath, fileName);
+            var remoteFolder = BuildRemoteFilePath(resolvedTransfer.ConnectionSettings.RemotePath, string.Empty);
             var uploadMode = resolvedTransfer.ConnectionSettings.UseSftp ? "SFTP" : "FTP";
 
             await using var client = await _ftpClientFactory.CreateClientAsync(resolvedTransfer.ConnectionSettings, cancellationToken);
-            var uploaded = await client.UploadFileAsync(
-                remoteFilePath,
+            isContacted = true;
+            var remoteFilePath = await SupplierOrderFile.DeliverAsync(
+                client,
+                $"{resolvedTransfer.ConnectionSettings.Host}:{resolvedTransfer.ConnectionSettings.Port}",
+                remoteFolder,
+                CsvSanitizer.SanitizeFileName(fileName),
+                request,
                 csvBytes,
-                resolvedTransfer.OverwriteExistingFiles,
                 cancellationToken);
-
-            if (!uploaded)
+            if (remoteFilePath == null)
             {
-                if (!resolvedTransfer.OverwriteExistingFiles)
-                {
-                    // Deterministic filename + existing file is considered idempotent success on retry.
-                    var alreadyExists = await client.FileExistsAsync(remoteFilePath, cancellationToken);
-                    if (alreadyExists)
-                    {
-                        _logger.LogInformation(
-                            "Supplier order {OrderNumber} treated as idempotent success because file already exists at {RemotePath}.",
-                            request.OrderNumber,
-                            remoteFilePath);
-                    }
-                    else
-                    {
-                        return FulfilmentOrderResult.Failed(
-                            $"Failed to upload supplier order file to {remoteFilePath}.",
-                            ErrorClassification.Unknown.ToString());
-                    }
-                }
-                else
-                {
-                    return FulfilmentOrderResult.Failed(
-                        $"Failed to upload supplier order file to {remoteFilePath}.",
-                        ErrorClassification.Unknown.ToString());
-                }
+                return FulfilmentOrderResult.Unclear(
+                    $"An earlier attempt was interrupted, and the file {remoteFolder}{fileName} is not on the server now. The supplier may have collected it.",
+                    ErrorClassification.Unknown.ToString());
             }
 
             var referencePrefix = resolvedTransfer.ConnectionSettings.UseSftp ? "sftp" : "ftp";
@@ -397,13 +388,14 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                         ? SupplierDirectDeliveryMethod.Sftp.ToString()
                         : SupplierDirectDeliveryMethod.Ftp.ToString(),
                     ["RemotePath"] = remoteFilePath,
-                    ["FileName"] = fileName
+                    ["FileName"] = remoteFilePath[remoteFolder.Length..]
                 }
             };
         }
         catch (Exception ex)
         {
-            var classification = SupplierDirectErrorClassifier.Classify(ex);
+            var classification = SupplierDirectErrorClassifier.Classify(
+                ex is FileNotDeliveredException { InnerException: { } reason } ? reason : ex);
             var safeError = SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
 
             _logger.LogError(
@@ -414,7 +406,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
 
             return FulfilmentOrderResult.Failed(
                 $"Supplier order file transfer failed: {safeError}",
-                classification.ToString());
+                classification.ToString()) with { IsRefused = !isContacted || ex is FileNotDeliveredException };
         }
     }
 
@@ -582,8 +574,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                 UsePassiveMode = FtpPassiveMode,
                 UseTls = !useSftp && FtpUseTls,
                 TimeoutSeconds = TimeoutSeconds
-            },
-            OverwriteExistingFiles = OverwriteExistingFiles
+            }
         };
     }
 

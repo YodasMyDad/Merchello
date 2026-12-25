@@ -10,6 +10,7 @@ import { COUNTRY_GROUP_PRESETS, getMatchingPresetCodes } from "@shared/utils/cou
 import type { CreateShippingCostDto, ShippingCostDto } from "@shipping/types/shipping.types.js";
 import type { ShippingCostModalData, ShippingCostModalValue } from "@shipping/modals/shipping-cost-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -29,6 +30,8 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
+  @state() private _regionsLoadError: string | null = null;
   @state() private _isLoadingRegions = false;
 
   // Single-item edit state
@@ -102,12 +105,14 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
 
     // Use warehouse-filtered destinations if warehouseId is provided
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      const { data, error } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
     } else {
-      const { data } = await MerchelloApi.getCountries();
+      const { data, error } = await MerchelloApi.getCountries();
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
@@ -119,20 +124,24 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
   private async _loadRegions(countryCode: string): Promise<void> {
     if (!countryCode || countryCode === "*") {
       this._regions = [];
+      this._regionsLoadError = null;
       this._isLoadingRegions = false;
       return;
     }
 
     this._isLoadingRegions = true;
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      const { data, error } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
     } else {
-      const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+      const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
@@ -166,6 +175,7 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
     this._countryCode = value;
     this._regionCode = "";
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (value && value !== "*") {
       this._loadRegions(value);
@@ -190,6 +200,7 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
       this._countryCode = nextCodes.length === 1 ? nextCodes[0] : "";
       this._regionCode = "";
       this._regions = [];
+      this._regionsLoadError = null;
     }
   }
 
@@ -292,7 +303,20 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
     return options;
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError ?? this._regionsLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+      this._regionsLoadError !== null ? this._loadRegions(this._countryCode) : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     const parsedCost = Number.parseFloat(this._costInput.trim());
     if (!Number.isFinite(parsedCost) || parsedCost < 0) {
       this.#notificationContext?.peek("warning", {
@@ -619,6 +643,10 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
             <span>${localizeTerm(this, "merchelloShipping_costModalInfo", 'Set the shipping cost for a specific destination. Use "All Destinations" as a default rate that applies when no specific rate is configured.')}</span>
@@ -703,7 +731,7 @@ export class MerchelloShippingCostModalElement extends UmbModalBaseElement<
           look="primary"
           color="positive"
           label=${submitLabel}
-          ?disabled=${this._isSaving || !canSubmit}
+          ?disabled=${this._isSaving || this._loadError !== null || !canSubmit}
           @click=${this._save}>
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
           ${submitLabel}

@@ -3,6 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { FilterModalData, FilterModalValue } from "@filters/modals/filter-modal.token.js";
+import { buildFilterChanges } from "@filters/utils/filter-changes.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@umbraco-cms/backoffice/media";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -85,8 +86,8 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
     const trimmedName = this._name.trim();
 
     if (this._isEditMode) {
-      const filterId = this.data?.filter?.id;
-      if (!filterId) {
+      const filter = this.data?.filter;
+      if (!filter?.id) {
         this._errors = {
           general: localizeTerm(this, "merchelloFilters_filterIdMissing", "Filter ID is missing"),
         };
@@ -94,11 +95,10 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
         return;
       }
 
-      const { data, error } = await MerchelloApi.updateFilter(filterId, {
-        name: trimmedName,
-        hexColour: this._hexColour || null,
-        image: this._image || null,
-      });
+      const { data, error } = await MerchelloApi.updateFilter(
+        filter.id,
+        buildFilterChanges(filter, { name: trimmedName, hexColour: this._hexColour, image: this._image }),
+      );
 
       this._isSaving = false;
       if (error) {

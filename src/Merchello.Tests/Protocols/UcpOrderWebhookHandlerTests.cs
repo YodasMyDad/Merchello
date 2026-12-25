@@ -12,17 +12,23 @@ using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Notifications;
 using Merchello.Core.Protocols.UCP.Handlers;
 using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
+using Merchello.Core.Webhooks.Models;
+using Merchello.Testing.Host;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -33,8 +39,9 @@ namespace Merchello.Tests.Protocols;
 /// <summary>
 /// Tests for UcpOrderWebhookHandler - sending RFC 9421 signed v2026-08-25 order webhooks to UCP platforms.
 /// </summary>
-public class UcpOrderWebhookHandlerTests
+public class UcpOrderWebhookHandlerTests : IDisposable
 {
+    private readonly InMemoryMerchelloTestHost _host = new();
     private readonly Mock<IInvoiceService> _invoiceServiceMock;
     private readonly UcpOrderMapper _orderMapper;
     private readonly Mock<IUcpHttpMessageSigner> _httpMessageSignerMock;
@@ -110,14 +117,23 @@ public class UcpOrderWebhookHandlerTests
         _handler = new UcpOrderWebhookHandler(
             _invoiceServiceMock.Object,
             _orderMapper,
-            _httpMessageSignerMock.Object,
-            _signingKeyStoreMock.Object,
-            _httpClientFactoryMock.Object,
+            new UcpWebhookDeliveryService(
+                _host.ScopeProvider,
+                _httpMessageSignerMock.Object,
+                _signingKeyStoreMock.Object,
+                _httpClientFactoryMock.Object,
+                _notificationPublisherMock.Object,
+                Options.Create(_settings),
+                Options.Create(new MerchelloSettings()),
+                Options.Create(new WebhookSettings()),
+                NullLogger<UcpWebhookDeliveryService>.Instance),
             _notificationPublisherMock.Object,
             Options.Create(_settings),
             _loggerMock.Object,
             Options.Create(new MerchelloSettings()));
     }
+
+    public void Dispose() => _host.Dispose();
 
     [Fact]
     public async Task HandleAsync_OrderStatusChanged_SendsRfc9421SignedWebhookForUcpOrder()
@@ -170,7 +186,7 @@ public class UcpOrderWebhookHandlerTests
     }
 
     [Fact]
-    public async Task HandleAsync_OrderStatusChanged_RetriesTransient500WithoutThrowing()
+    public async Task HandleAsync_OrderStatusChanged_LeavesTransient500ForTheBackgroundJob()
     {
         var order = CreateOrder(Guid.NewGuid());
         var invoice = CreateUcpInvoiceWithWebhookUrl(order, "https://agent.example.com/webhooks/orders");
@@ -181,8 +197,9 @@ public class UcpOrderWebhookHandlerTests
 
         await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Pending, OrderStatus.Shipped), CancellationToken.None);
 
-        // 3 bounded retry attempts on transient 500
-        _mockHandler.ReceivedRequests.Count.ShouldBe(3);
+        // One attempt in the request; the background job makes the others.
+        _mockHandler.ReceivedRequests.Count.ShouldBe(1);
+        await ShouldBeStoredAsync(OutboundDeliveryStatus.Retrying);
     }
 
     [Fact]
@@ -198,6 +215,7 @@ public class UcpOrderWebhookHandlerTests
         await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Pending, OrderStatus.Shipped), CancellationToken.None);
 
         _mockHandler.ReceivedRequests.Count.ShouldBe(1);
+        await ShouldBeStoredAsync(OutboundDeliveryStatus.Abandoned);
     }
 
     [Fact]
@@ -212,7 +230,8 @@ public class UcpOrderWebhookHandlerTests
 
         await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Pending, OrderStatus.Shipped), CancellationToken.None);
 
-        _mockHandler.ReceivedRequests.Count.ShouldBe(3);
+        _mockHandler.ReceivedRequests.Count.ShouldBe(1);
+        await ShouldBeStoredAsync(OutboundDeliveryStatus.Retrying);
     }
 
     [Fact]
@@ -388,6 +407,37 @@ public class UcpOrderWebhookHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_OrderChangesWhileItIsRead_LastEventHasTheNewestState()
+    {
+        var order = CreateOrder(Guid.NewGuid());
+        var invoice = CreateUcpInvoiceWithWebhookUrl(order, "https://agent.example.com/webhooks/orders");
+        _invoiceServiceMock.Setup(x => x.GetInvoiceAsync(order.InvoiceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(invoice);
+
+        // Another server stores its event after this one has read the order: the tax is 20 by then.
+        var isFirst = true;
+        _notificationPublisherMock
+            .Setup(x => x.PublishCancelableAsync(It.IsAny<ProtocolWebhookSendingNotification>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (isFirst)
+                {
+                    isFirst = false;
+                    invoice.Tax = 20m;
+                    await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Pending, OrderStatus.Processing), CancellationToken.None);
+                }
+
+                return false;
+            });
+
+        await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Processing, OrderStatus.Shipped), CancellationToken.None);
+
+        _mockHandler.CapturedRequestBodies.Count.ShouldBe(2);
+        _mockHandler.CapturedRequestBodies.ShouldAllBe(body => body.Contains("""{"type":"tax","amount":2000}"""));
+        _mockHandler.CapturedRequestBodies[1].ShouldContain("order.shipped");
+    }
+
+    [Fact]
     public async Task HandleAsync_PayloadContainsV20260825OrderFields()
     {
         var order = CreateOrder(Guid.NewGuid());
@@ -433,6 +483,14 @@ public class UcpOrderWebhookHandlerTests
         Guid.TryParse(eventId.GetString(), out _).ShouldBeTrue();
         payload.RootElement.TryGetProperty("created_time", out var createdTime).ShouldBeTrue();
         DateTimeOffset.TryParse(createdTime.GetString(), out _).ShouldBeTrue();
+    }
+
+    private async Task ShouldBeStoredAsync(OutboundDeliveryStatus status)
+    {
+        await using var db = _host.CreateDbContext();
+        var stored = await db.OutboundDeliveries.SingleAsync();
+        stored.DeliveryType.ShouldBe(OutboundDeliveryType.UcpWebhook);
+        stored.Status.ShouldBe(status);
     }
 
     private Order CreateOrder(Guid orderId)

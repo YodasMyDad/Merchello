@@ -90,6 +90,19 @@ export function formatNumber(value: number, decimals: number = 0, locale?: strin
 }
 
 /**
+ * Format a tax rate with all the decimals it has, at most four (e.g. New York City's 8.875).
+ * @param rate - The rate as a percentage
+ * @param minDecimals - Number of decimal places to show at least (default: 0)
+ * @returns Formatted rate, without the percent sign
+ */
+export function formatTaxRate(rate: number, minDecimals: number = 0, locale?: string): string {
+  return new Intl.NumberFormat(resolveLocale(locale), {
+    minimumFractionDigits: minDecimals,
+    maximumFractionDigits: 4,
+  }).format(rate);
+}
+
+/**
  * Format a date string in a human-readable relative format.
  * Shows "Today", "Yesterday", weekday names for recent dates, or full date for older dates.
  * Respects Umbraco's active Backoffice UI culture and localization dictionary.

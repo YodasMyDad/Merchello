@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Gwlad Gludo Ddiofyn",
     "storeMode": "Modd y Siop",
     "cloneSettingsFrom": "Clonio Gosodiadau O",
-    "cloneSettingsHint": "Yn eithrio archebion, cwsmeriaid a chyfrinachau darparwyr.",
+    "cloneSettingsHint": "Gall yr un grwpiau defnyddwyr â'r siop wreiddiol agor y copi. Ni chaiff archebion, cwsmeriaid na chyfrinachau darparwyr eu copïo.",
     "initialRoutingHeading": "Llwybro Blaen Siop Cychwynnol (Dewisol)",
     "hostname": "Enw gwesteiwr",
     "initialHostname": "Enw Gwesteiwr Cychwynnol",

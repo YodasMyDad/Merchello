@@ -2,7 +2,7 @@ using Merchello.Core.Accounting.Models;
 
 namespace Merchello.Core.ConfigSync.Dtos;
 
-public class ConfigSyncDocumentTemplateDto
+public class ConfigSyncDocumentTemplateDto : ConfigSyncSectionDto
 {
     public Guid Id { get; set; }
     public string Alias { get; set; } = string.Empty;

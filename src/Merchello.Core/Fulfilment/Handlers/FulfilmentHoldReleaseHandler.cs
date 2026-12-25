@@ -40,7 +40,8 @@ public class FulfilmentHoldReleaseHandler(
         try
         {
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(order.InvoiceId, ct);
-            if (paymentStatus != InvoicePaymentStatus.Paid)
+            // After a partial refund it depends on the amounts, and the submission checks those.
+            if (paymentStatus is not (InvoicePaymentStatus.Paid or InvoicePaymentStatus.PartiallyRefunded))
             {
                 logger.LogDebug(
                     "Skipping fulfilment submission on hold release for order {OrderId}. Payment status: {Status}.",

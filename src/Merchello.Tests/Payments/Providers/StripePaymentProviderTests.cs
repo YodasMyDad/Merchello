@@ -394,6 +394,51 @@ public class StripePaymentProviderTests
         form["metadata[invoiceId]"].ShouldBe(invoiceId.ToString());
     }
 
+    /// <summary>
+    /// The shopper's wallet payment was refunded in the meantime. The settlement details are only extra, so when that look-up
+    /// fails the refund must still be seen.
+    /// </summary>
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_RefundedAndSettlementLookupFails_IsNotPaid()
+    {
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (Uri.UnescapeDataString(req.RequestUri!.Query).Contains("balance_transaction", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.BadRequest, """{ "error": { "type": "invalid_request_error", "message": "No." } }"""));
+            }
+
+            var charge = Uri.UnescapeDataString(req.RequestUri.Query).Contains("expand[0]=latest_charge", StringComparison.Ordinal)
+                ? """{ "id": "ch_1", "object": "charge", "amount": 4500, "amount_refunded": 4500, "refunded": true }"""
+                : "\"ch_1\"";
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+            {
+              "id": "pi_express_1",
+              "object": "payment_intent",
+              "amount": 4500,
+              "amount_received": 4500,
+              "currency": "usd",
+              "status": "succeeded",
+              "metadata": {},
+              "latest_charge": {{charge}}
+            }
+            """));
+        });
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.ProcessExpressCheckoutAsync(new ExpressCheckoutRequest
+        {
+            BasketId = Guid.NewGuid(),
+            MethodAlias = "applepay",
+            PaymentToken = "pi_express_1",
+            Amount = 45m,
+            Currency = "USD",
+            CustomerData = new ExpressCheckoutCustomerData { Email = "buyer@example.com" }
+        });
+
+        result.Success.ShouldBeFalse();
+    }
+
     [Fact]
     public async Task UpdatePaymentSessionVaultAsync_Save_SetsOffSessionUsageAndCustomerOnTheExistingPaymentIntent()
     {

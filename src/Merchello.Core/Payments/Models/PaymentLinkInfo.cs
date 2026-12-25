@@ -63,6 +63,12 @@ public class PaymentLinkInfo
     public bool IsRefunded { get; init; }
 
     /// <summary>
+    /// The only money that was refunded is money that staff could not match to a payment and gave back, so the customer
+    /// can still pay.
+    /// </summary>
+    public bool CanBePaidAgain { get; init; }
+
+    /// <summary>
     /// Whether the invoice has a lost chargeback.
     /// </summary>
     public bool IsChargedBack { get; init; }
@@ -71,6 +77,16 @@ public class PaymentLinkInfo
     /// Whether the current invoice balance differs from the amount locked into this payment link.
     /// </summary>
     public bool IsAmountStale { get; init; }
+
+    /// <summary>
+    /// Why no link can be made now, or null.
+    /// </summary>
+    public PaymentLinkHold? PaymentHold { get; init; }
+
+    /// <summary>
+    /// The links that Merchello could not close at the gateway. The customer can still pay with them.
+    /// </summary>
+    public IReadOnlyList<LivePaymentLink> StillLiveLinks { get; init; } = [];
 
     /// <summary>
     /// Whether there is an active payment link.

@@ -7,6 +7,7 @@ using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
@@ -605,6 +606,9 @@ public class CustomerAccountActivationService(
                 isApproved: true,
                 name: displayName);
 
+            // The invitation was sent to this address, so only somebody who reads its mail has the link.
+            identityUser.EmailConfirmed = true;
+
             var createMemberResult = await memberManager.CreateAsync(identityUser, parameters.NewPassword);
             if (!createMemberResult.Succeeded)
             {
@@ -652,7 +656,7 @@ public class CustomerAccountActivationService(
                             return false;
                         }
 
-                        if (!string.Equals(tracked.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
+                        if (!EmailAddressMatch.IsSame(tracked.Email, payload.Email))
                         {
                             failureStatus = CustomerAccountActivationStatus.Invalid;
                             failureMessage = "Invalid or expired activation link.";
@@ -804,7 +808,7 @@ public class CustomerAccountActivationService(
             return (false, CustomerAccountActivationStatus.Invalid, "Invalid or expired activation link.", null);
         }
 
-        if (!string.Equals(customer.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
+        if (!EmailAddressMatch.IsSame(customer.Email, payload.Email))
         {
             return (false, CustomerAccountActivationStatus.Invalid, "Invalid or expired activation link.", null);
         }
@@ -916,15 +920,8 @@ public class CustomerAccountActivationService(
         var websiteUrl = _settings.Store?.WebsiteUrl;
         if (storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                websiteUrl = runtime.Merchello.Store?.WebsiteUrl ?? websiteUrl;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store settings for customer account activation.");
-            }
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            websiteUrl = runtime.Merchello.Store?.WebsiteUrl ?? websiteUrl;
         }
 
         var hasEnabledTemplate = false;

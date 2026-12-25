@@ -32,4 +32,10 @@ public class ShipmentStatusChangedNotification(
     /// Gets the status after the change.
     /// </summary>
     public ShipmentStatus NewStatus { get; } = newStatus;
+
+    /// <summary>
+    /// Whether handlers must not send the customer a message about this shipment. False by default. Merchello sets it when
+    /// a fulfilment provider cancels a parcel, or reports one that is no longer news for the customer.
+    /// </summary>
+    public bool SuppressCustomerMessages { get; init; }
 }

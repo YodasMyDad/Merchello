@@ -7,6 +7,9 @@ namespace Merchello.Core.Fulfilment.Providers.ShipBob.Models;
 /// </summary>
 public sealed record ShipBobWebhookSubscriptionsResponse
 {
-    [JsonPropertyName("webhooks")]
+    [JsonPropertyName("items")]
     public IReadOnlyList<ShipBobWebhookSubscription>? Webhooks { get; init; }
+
+    [JsonPropertyName("next")]
+    public string? NextPage { get; init; }
 }

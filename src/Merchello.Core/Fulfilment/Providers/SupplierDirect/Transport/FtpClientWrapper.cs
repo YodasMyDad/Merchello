@@ -96,35 +96,40 @@ public sealed class FtpClientWrapper : IFtpClient
         bool overwrite = false,
         CancellationToken ct = default)
     {
-        if (!_client.IsConnected)
+        await ConnectAsync(ct);
+        if (!await RemoteFileUpload.UploadAsync(new FtpRemoteFiles(_client), remotePath, content, overwrite, ct))
+        {
+            _logger.LogDebug("FTP file already exists and overwrite=false: {RemotePath}", remotePath);
+            return false;
+        }
+
+        _logger.LogInformation("FTP upload successful: {RemotePath} ({Size} bytes)", remotePath, content.Length);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<RemoteFileState> CompareFileAsync(string remotePath, byte[] content, CancellationToken ct = default)
+    {
+        await ConnectAsync(ct);
+        return await RemoteFileUpload.CompareAsync(new FtpRemoteFiles(_client), remotePath, content, ct);
+    }
+
+    private async Task ConnectAsync(CancellationToken ct)
+    {
+        if (_client.IsConnected)
+        {
+            return;
+        }
+
+        try
         {
             await EnsureHostAllowedAsync(ct);
             await _client.Connect(ct);
         }
-
-        // Check if file exists when not overwriting
-        if (!overwrite)
+        catch (Exception ex)
         {
-            var exists = await _client.FileExists(remotePath, ct);
-            if (exists)
-            {
-                _logger.LogDebug("FTP file already exists and overwrite=false: {RemotePath}", remotePath);
-                return false;
-            }
+            throw new FileNotDeliveredException(ex);
         }
-
-        using var stream = new MemoryStream(content);
-        var mode = overwrite ? FtpRemoteExists.Overwrite : FtpRemoteExists.Skip;
-        var result = await _client.UploadStream(stream, remotePath, mode, createRemoteDir: true, token: ct);
-
-        if (result == FtpStatus.Success)
-        {
-            _logger.LogInformation("FTP upload successful: {RemotePath} ({Size} bytes)", remotePath, content.Length);
-            return true;
-        }
-
-        _logger.LogWarning("FTP upload returned status {Status}: {RemotePath}", result, remotePath);
-        return false;
     }
 
     /// <inheritdoc />

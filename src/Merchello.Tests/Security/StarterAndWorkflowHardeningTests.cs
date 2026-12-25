@@ -278,13 +278,52 @@ public class StarterAndWorkflowHardeningTests
 
         // Publish must be gated behind a protected deployment environment.
         releaseYml.ShouldContain("environment: nuget-release");
-        releaseYml.ShouldContain("needs: [validate-and-test, approve-release]");
+        releaseYml.ShouldContain("needs: [validate-and-test, build-packages]");
 
         // Release validation must run marketplace parity, EF pending-model-changes, and JSON NuGet vulnerability checks.
         releaseYml.ShouldContain("scripts/ci/assert-marketplace-parity.sh");
         releaseYml.ShouldContain("scripts/ci/assert-symbol-packages.sh");
         releaseYml.ShouldContain("scripts/ci/assert-no-high-vulnerabilities.sh");
         releaseYml.ShouldContain("dotnet ef migrations has-pending-model-changes");
+    }
+
+    [Fact]
+    public void GitHubWorkflows_JobsThatCanRequestAnOidcTokenAreBoundToAnEnvironmentAndBuildNothing()
+    {
+        var privilegedJobs = new List<string>();
+        foreach (var file in Directory.GetFiles(Path.Combine(GetRepoRoot(), ".github", "workflows"), "*.yml"))
+        {
+            var content = File.ReadAllText(file).ReplaceLineEndings("\n");
+            foreach (var job in Regex.Split(content[content.IndexOf("\njobs:\n", StringComparison.Ordinal)..], @"(?m)^  (?=[\w-]+:$)").Skip(1))
+            {
+                if (!job.Contains("id-token: write", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var name = $"{Path.GetFileName(file)}/{job[..job.IndexOf(':')]}";
+                privilegedJobs.Add(name);
+                Regex.IsMatch(job, @"(?m)^    environment:").ShouldBeTrue($"{name} must wait for a deployment environment.");
+                Regex.IsMatch(job, @"\b(npm|npx|node|python3?)\s|\bdotnet\s+(build|pack|restore|test|run|tool|new)\b|setup-node")
+                    .ShouldBeFalse($"{name} can request an OIDC token, so it must not run package scripts or a build.");
+            }
+        }
+
+        privilegedJobs.ShouldContain("release.yml/publish-nuget");
+    }
+
+    [Theory]
+    [InlineData("ci.yml")]
+    [InlineData("release.yml")]
+    public void GitHubWorkflows_EveryJobHasATimeLimitAndNoJobNamesADotNetVersion(string file)
+    {
+        var content = File.ReadAllText(Path.Combine(GetRepoRoot(), ".github", "workflows", file)).ReplaceLineEndings("\n");
+        var jobs = Regex.Split(content[content.IndexOf("\njobs:\n", StringComparison.Ordinal)..], @"(?m)^  (?=[\w-]+:$)").Skip(1).ToList();
+
+        jobs.Count.ShouldBeGreaterThanOrEqualTo(3);
+        jobs.Where(job => !Regex.IsMatch(job, @"(?m)^    timeout-minutes: \d+$")).ShouldBeEmpty();
+        // The same file runs on v17/main, v18/main and v19/main, which need different SDKs (see global.json).
+        content.ShouldNotMatch(@"(dotnet-version|dotnet-ef --version)[: ]+""?\d");
     }
 
     [Fact]

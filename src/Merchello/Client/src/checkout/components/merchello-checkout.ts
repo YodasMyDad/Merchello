@@ -5,6 +5,7 @@ import type { CheckoutInitialPayload, CheckoutShippingOptionDto, UpsellSuggestio
 import { findMatchingSavedAddressId } from "../utils/saved-addresses.js";
 import { buildUpsellElementStyle, isValidRedirectUrl } from "../utils/security.js";
 import { noticeIcons, renderSelectField, selectChevronIcon } from "./form-fields.js";
+import { renderStopWaitingNotice } from "./stop-waiting-notice.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
@@ -30,6 +31,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
   private _unsubscribe: (() => void) | null = null;
   private _ownsEngine = false;
+  private _isLocked = false;
+  private _focusBeforeLock: HTMLElement | null = null;
   private _customSlots: Record<string, HTMLElement[]> = {};
   private _slotsCaptured = false;
 
@@ -119,10 +122,66 @@ export class MerchelloCheckoutElement extends LightDomElement {
     });
   }
 
+  protected override willUpdate(): void {
+    const isLocked = Boolean(this.engine?.isPaying);
+    if (isLocked && !this._isLocked) {
+      this._keepFocusWhileLocked();
+    }
+  }
+
   public override updated(): void {
     if (this.engine && this.engine.showInterstitial) {
       this.engine.markUpsellSurfaceVisible("interstitial");
     }
+    const wasLocked = this._isLocked;
+    this._isLocked = Boolean(this.engine?.isPaying);
+    if (wasLocked && !this._isLocked) {
+      void this._restoreFocusAfterPayment();
+    }
+  }
+
+  /** A locked section or a disabled Pay button drops keyboard focus to the top of the page, so move it first. */
+  private _keepFocusWhileLocked(): void {
+    const active = document.activeElement;
+    this._focusBeforeLock = active instanceof HTMLElement && this.contains(active) ? active : null;
+    if (this._focusBeforeLock?.closest("[data-payment-lock], button[type=submit], .checkout-choice")) {
+      this._focusPaymentHeading();
+    }
+  }
+
+  private _focusPaymentHeading(): void {
+    const heading = this.querySelector<HTMLElement>("#checkout-payment-heading");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus({ preventScroll: true });
+  }
+
+  /** After a payment ended without leaving the page: to the reason, or back to where the shopper was. */
+  private async _restoreFocusAfterPayment(): Promise<void> {
+    await Promise.allSettled(Array.from(this.querySelectorAll<LightDomElement>("merchello-payment-section")).map((c) => c.updateComplete));
+    const active = document.activeElement;
+    const isFocusLost = !active || active === document.body || active.id === "checkout-payment-heading";
+    if (!this.engine || this.engine.isPaying || !isFocusLost) {
+      return;
+    }
+    if (this.engine.isPaymentGivenUp) {
+      this.querySelector("[data-pay-another-way]")?.scrollIntoView({ behavior: this._scrollBehavior, block: "center" });
+      this._focusPaymentHeading(); // The warning and its button come next
+      return;
+    }
+    if (this.engine.state.paymentError || this.engine.state.generalError) {
+      const reason = this.querySelector<HTMLElement>("[data-checkout-error-anchor]");
+      reason?.scrollIntoView({ behavior: this._scrollBehavior, block: "center" });
+      reason?.focus({ preventScroll: true });
+      return;
+    }
+    this._focusBeforeLock?.focus({ preventScroll: true });
+    if (!this._focusBeforeLock || document.activeElement !== this._focusBeforeLock) {
+      this._focusPaymentHeading(); // Gone, or a Pay button that is still disabled while the form reloads
+    }
+  }
+
+  private get _scrollBehavior(): ScrollBehavior {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   }
 
   private async _onFormSubmit(event: Event): Promise<void> {
@@ -139,7 +198,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
     const s = this.engine?.state;
     if (!s) return;
-    const behavior: ScrollBehavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    const behavior = this._scrollBehavior;
 
     // 1. First invalid field (document order) — focus it so the shopper can fix it immediately.
     // Scoped to the form: the order summary (discount / gift card inputs) precedes it in the DOM and
@@ -210,6 +269,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     });
     const savedShippingAddressId = findMatchingSavedAddressId(shippableSavedAddresses, s.shippingAddress);
     if (s.basket.isEmpty || s.basket.lineItems.length === 0) {
+      const isPaymentUnclear = this.engine.isPaymentGivenUp || s.phase === "redirecting";
       return html`
         <div role="status" class="w-full max-w-md mx-auto my-16 px-4 text-center">
           <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-500">
@@ -218,10 +278,14 @@ export class MerchelloCheckoutElement extends LightDomElement {
             </svg>
           </div>
           <h2 class="font-heading text-2xl font-semibold text-gray-900">
-            ${this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
+            ${isPaymentUnclear
+              ? this.engine.t("checkout.paymentProcessing", "Payment Processing")
+              : this.engine.t("checkout.emptyBasketTitle", "Your basket is empty")}
           </h2>
           <p class="mt-2 text-[0.9375rem] text-gray-600">
-            ${this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
+            ${isPaymentUnclear
+              ? s.paymentError || this.engine.t("checkout.waitConfirmPayment", "Please wait while we confirm your payment...")
+              : this.engine.t("checkout.emptyBasketMessage", "Add items to your basket before checking out.")}
           </p>
           <a href=${storeHomeUrl} class="mt-6 inline-flex checkout-button-primary px-6 py-3 text-[0.9375rem]">
             ${this.engine.t("checkout.returnToStore", "Return to store")}
@@ -230,6 +294,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
       `;
     }
 
+    // An edit made while a payment runs could not be part of that order
+    const isLocked = this.engine.isPaying;
+    const lockClass = `transition-opacity${isLocked ? " opacity-50" : ""}`;
     const showInterstitial = this.engine.showInterstitial;
     // Errors that belong to a section (shipping / payment selection) render inside that section,
     // next to the control that fixes them. Only unscoped errors use the banner at the top.
@@ -254,7 +321,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
             aria-hidden="true"
           ></div>
           <div class="lg:ps-8 lg:pt-8 lg:pb-10 lg:pe-2 lg:sticky lg:top-6">
-            <merchello-order-summary .engine=${this.engine}></merchello-order-summary>
+            <merchello-order-summary .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-order-summary>
             ${this._renderSlot("summary-footer")}
           </div>
         </aside>
@@ -331,11 +398,13 @@ export class MerchelloCheckoutElement extends LightDomElement {
               `
             : nothing}
 
+          ${s.phase !== "submitting" && s.phase !== "redirecting" ? renderStopWaitingNotice(this.engine) : nothing}
+
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
                 <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total or local pickup orders) -->
-                ${!this.engine.isZeroTotalOrder && !this.engine.isLocalPickup
+                ${!this.engine.isZeroTotalOrder && !this.engine.isLocalPickup && !this.engine.isPaymentGivenUp
                   ? html`<merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>`
                   : nothing}
 
@@ -344,12 +413,18 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   ${this._renderSlot("before-contact")}
 
                   <!-- 2. Contact & Account -->
-                  <merchello-contact-section .engine=${this.engine}></merchello-contact-section>
+                  <merchello-contact-section .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-contact-section>
 
                   <!-- 3. Delivery (Ship vs Pick up in store when pickup locations exist) -->
                   ${s.requiresShipping
                     ? html`
-                        <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
+                        <section
+                          class="checkout-section ${lockClass}"
+                          aria-labelledby="checkout-delivery-heading"
+                          data-payment-lock
+                          ?inert=${isLocked}
+                          aria-busy=${isLocked ? "true" : "false"}
+                        >
                           <div class="checkout-section-header">
                             <h2 id="checkout-delivery-heading" class="checkout-section-title">
                               ${this.engine.t("checkout.delivery", "Delivery")}
@@ -447,22 +522,22 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               `}
                         </section>
                       `
-                    : html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`}
+                    : html`<merchello-billing-section .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-billing-section>`}
 
                   ${this._renderSlot("after-delivery")}
 
                   <!-- 4. Shipping Method (multi-warehouse + delivery date picker, or instant digital callout) -->
-                  <merchello-shipping-section .engine=${this.engine}></merchello-shipping-section>
+                  <merchello-shipping-section .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-shipping-section>
 
                   ${this._renderSlot("after-shipping")}
 
                   <!-- 5. Billing Address: asked before payment, because the payment form is built from it -->
                   ${s.requiresShipping
-                    ? html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`
+                    ? html`<merchello-billing-section .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-billing-section>`
                     : nothing}
 
                   <!-- 5.5. Optional Order Notes, Delivery Instructions & Gift Mode -->
-                  <merchello-order-notes-section .engine=${this.engine}></merchello-order-notes-section>
+                  <merchello-order-notes-section .engine=${this.engine} data-payment-lock ?inert=${isLocked} aria-busy=${isLocked ? "true" : "false"} class=${lockClass}></merchello-order-notes-section>
 
                   <!-- 6. Payment, Saved Methods, Order Bumps & Terms -->
                   <merchello-payment-section .engine=${this.engine}></merchello-payment-section>

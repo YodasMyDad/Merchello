@@ -6,6 +6,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { UMB_MEDIA_PICKER_MODAL } from "@umbraco-cms/backoffice/media";
 import "@umbraco-cms/backoffice/imaging";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import {
   DocumentEntityType,
   DocumentOutputFormat,
@@ -20,6 +21,7 @@ import type {
   DocumentTemplateModalValue,
 } from "@settings/modals/document-template-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 const DEFAULT_CSV_EXPORT_COLUMNS = [
@@ -41,6 +43,8 @@ const DEFAULT_CSV_EXPORT_COLUMNS = [
   "TrackingNumbers",
   "BillingCountry",
   "ShippingCountry",
+  "PricesIncludeTax",
+  "AdjustmentsAfterTax",
 ];
 
 const CSV_PRESET_ACCOUNTING =
@@ -104,6 +108,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #missingChoices = new MerchelloMissingChoicesController(this);
   #previewRequestId = 0;
 
   @state() private _activeTab: DocumentTemplateModalTab = "settings";
@@ -262,9 +267,10 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
       MerchelloApi.getDocumentTemplateTokens(),
       typeof MerchelloApi.getDocumentTemplateCsvColumns === "function"
         ? MerchelloApi.getDocumentTemplateCsvColumns()
-        : Promise.resolve({ data: undefined }),
+        : Promise.resolve({ data: undefined, error: undefined }),
     ]);
     if (!this.#isConnected) return;
+    this.#missingChoices.report("tokens", tokensResult.error ?? csvColumnsResult.error, () => this._loadTokens());
     if (tokensResult.data) {
       this._tokens = tokensResult.data;
     }
@@ -1432,6 +1438,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
 
     return html`
       <umb-body-layout headline=${headline}>
+        ${this.#missingChoices.render()}
         <div class="modal-tabs">
           <uui-tab-group>
             <uui-tab
@@ -1514,6 +1521,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;

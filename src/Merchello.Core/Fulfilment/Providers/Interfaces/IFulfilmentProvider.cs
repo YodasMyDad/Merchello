@@ -81,7 +81,8 @@ public interface IFulfilmentProvider
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Gets inventory levels from the fulfilment provider.
+    /// Gets inventory levels from the fulfilment provider. Throw when they cannot be read: the sync log then shows the
+    /// message. An empty list means that the provider has no products.
     /// </summary>
     Task<IReadOnlyList<FulfilmentInventoryLevel>> GetInventoryLevelsAsync(
         CancellationToken cancellationToken = default);

@@ -18,4 +18,10 @@ public class PaymentVoidedNotification(
     /// Gets the optional void reason.
     /// </summary>
     public string? Reason { get; } = reason;
+
+    /// <summary>
+    /// Whether the payment counted as captured until now, because the gateway took back its confirmation. The store does not
+    /// have this money.
+    /// </summary>
+    public bool WasCaptured { get; init; }
 }

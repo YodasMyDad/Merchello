@@ -265,4 +265,11 @@ public interface ICheckoutPaymentGuardService
     /// Clears the basket cookie and per-request basket cache after successful payment.
     /// </summary>
     void ClearBasketCookieAndSession();
+
+    /// <summary>
+    /// Clears the basket cookie and per-request basket cache after an order was paid. The cookie stays when it names another
+    /// basket than the order was made from, because the shopper can have filled that one while the payment was on its way.
+    /// </summary>
+    /// <param name="orderedBasketId">The basket of the order, or null when it is not known.</param>
+    void ClearBasketCookieAndSession(Guid? orderedBasketId) => ClearBasketCookieAndSession();
 }

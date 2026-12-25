@@ -6,6 +6,7 @@ using Merchello.Automate.Actions.Inventory;
 using Merchello.Automate.Actions.Orders;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -217,6 +218,47 @@ public class MerchelloAutomatePhase1ActionsTests
             Times.Never);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateOrderStatusAction_OnHoldDuringATemporaryHold_PlacesTheHold(bool heldByPostPurchaseWindow)
+    {
+        var order = new Order { Id = Guid.NewGuid(), Status = OrderStatus.OnHold, Invoice = new Invoice() };
+        if (heldByPostPurchaseWindow)
+        {
+            order.Invoice.ExtendedData["PostPurchaseOriginalOrderStatus"] = $"{{\"{order.Id}\":20}}";
+        }
+        else
+        {
+            order.SetProtectedExtendedData(new Dictionary<string, string> { ["HoldPlacedBy"] = "FulfilmentProvider" });
+        }
+
+        var invoiceService = new Mock<IInvoiceService>();
+        invoiceService.Setup(s => s.GetOrderWithDetailsAsync(order.Id, It.IsAny<CancellationToken>())).ReturnsAsync(order);
+        var holdService = new Mock<IOrderHoldService>();
+        holdService.Setup(s => s.PlaceAsync(It.IsAny<PlaceOrderHoldParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<OrderStatus?> { ResultObject = OrderStatus.OnHold });
+
+        var result = await ActionTestHarness.For<UpdateOrderStatusAction>()
+            .WithService(invoiceService.Object)
+            .WithService(holdService.Object)
+            .WithSettings(new UpdateOrderStatusActionSettings
+            {
+                OrderId = order.Id.ToString(),
+                NewStatus = nameof(OrderStatus.OnHold),
+                Reason = "Fraud check"
+            })
+            .ExecuteAsync();
+
+        result.Status.ShouldBe(ActionResultStatus.Success);
+        result.OutputData.ShouldBeOfType<UpdateOrderStatusActionOutput>().Changed.ShouldBeTrue();
+        holdService.Verify(
+            s => s.PlaceAsync(
+                It.Is<PlaceOrderHoldParameters>(p => p.OrderId == order.Id && p.Reason == "Fraud check"),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     [Fact]
     public async Task AddCustomerTagAction_IsIdempotent_AndDeduplicatesCaseInsensitively()
     {
@@ -296,7 +338,7 @@ public class MerchelloAutomatePhase1ActionsTests
                 Name = "Abandoned Cart Win-Back",
                 CodePrefix = "winback-",
                 ValueType = "Percentage",
-                Value = 15m,
+                Value = "15",
                 ExpiresInHours = 48
             })
             .ExecuteAsync();
@@ -334,6 +376,8 @@ public class MerchelloAutomatePhase1ActionsTests
         var output = routed.Result.OutputData.ShouldBeOfType<SubmitOrderToFulfilmentActionOutput>();
         output.Submitted.ShouldBeFalse();
         output.ErrorMessage.ShouldNotBeNull().ShouldContain("Invoice is not paid");
+        submissionService.Verify(s => s.SubmitOrderAsync(
+            It.Is<SubmitFulfilmentOrderParameters>(p => p.IsAutomatic), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -358,7 +402,7 @@ public class MerchelloAutomatePhase1ActionsTests
                 ProductId = productId.ToString(),
                 WarehouseId = warehouseId.ToString(),
                 Mode = "AdjustDelta",
-                Quantity = 10,
+                Quantity = "10",
                 Reason = "Restock received"
             })
             .ExecuteAsync();

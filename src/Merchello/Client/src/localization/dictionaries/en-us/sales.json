@@ -1,5 +1,9 @@
 {
   "merchelloOrders": {
+    "holdSourceFulfilmentProvider": "The fulfillment provider put it on hold. The hold normally ends when they report progress.",
+    "putOnHoldInfo": "The order waits until somebody releases it. Until then it is not sent to a fulfillment provider, no shipment can be created and its downloads are blocked.",
+    "customStatusChangeInfo": "If you change it, stock, emails, webhooks and fulfillment follow the new order status.",
+    "customStatusCancelInfo": "If you change it, the order is canceled and its stock is released. No money is paid back.",
     "statusFulfilmentFailed": "Fulfillment Failed",
     "searchPlaceholder": "Search orders by invoice #, name, ZIP / postal code, or email...",
     "invoiceCancelledHeadline": "Invoice Canceled",
@@ -19,6 +23,9 @@
     "invoiceHasBeenCancelledPeriod": "Invoice has been canceled.",
     "cannotEditCancelledTooltip": "Canceled invoices cannot be edited",
     "paymentLinkUnavailableCancelled": "Payment links are unavailable for canceled invoices.",
+    "voidManuallyConfirm": "Does your payment provider show that nothing was captured and that the money is released? Then you can mark the authorization as voided here.",
+    "captureAmountHint": "This order owes %0%. What you do not capture is released to the customer, now or when the authorization expires.",
+    "paymentLinkHoldPaidElsewhere": "The same basket was already paid on order %0%, which is canceled. Refund that payment first, or the customer pays twice.",
     "voidAuthorisationHeadline": "Void Payment Authorization",
     "voidAuthorisationConfirm": "Release the authorized hold of %0%? Funds will not be captured and this cannot be undone.",
     "voidAuthorisationConfirmButton": "Void Authorization",

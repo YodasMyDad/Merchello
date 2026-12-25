@@ -68,7 +68,7 @@ public class PaymentProvidersApiController(
         PaymentProviderSetting setting,
         CancellationToken cancellationToken)
     {
-        if (GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(setting.StoreId, storeContext))
+        if (GlobalResourceAuthorizationHelper.RequiresGlobalProviderAuthorization(setting.CredentialsStoreId, storeContext))
         {
             var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
                 permissionEvaluator,
@@ -276,12 +276,15 @@ public class PaymentProvidersApiController(
             return BadRequest($"Provider '{request.ProviderAlias}' is already configured.");
         }
 
-        string? serializedConfig = null;
-        if (request.Configuration != null)
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            var createFields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList();
-            var filteredCreateConfig = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, createFields);
-            serializedConfig = JsonSerializer.Serialize(filteredCreateConfig);
+            Submitted = request.Configuration,
+            Fields = (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList(),
+            StoreContext = storeContext
+        });
+        if (change.Error != null)
+        {
+            return BadRequest(change.Error);
         }
 
         var setting = new PaymentProviderSetting
@@ -291,7 +294,8 @@ public class PaymentProvidersApiController(
             IsEnabled = request.IsEnabled,
             IsTestMode = request.IsTestMode,
             IsVaultingEnabled = provider.Metadata.SupportsVaultedPayments && request.IsVaultingEnabled,
-            Configuration = serializedConfig,
+            Configuration = change.KeepsStored || change.UsesGlobal ? null : JsonSerializer.Serialize(change.Values),
+            UsesGlobalConfiguration = change.UsesGlobal,
             SortOrder = existingSettings.GetNextSortOrder(s => s.SortOrder)
         };
 
@@ -301,7 +305,7 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to create provider setting.");
         }
 
-        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
+        return await ReloadSettingAsync(result.ResultObject!, cancellationToken);
     }
 
     /// <summary>
@@ -331,114 +335,31 @@ public class PaymentProvidersApiController(
 
         var provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
         var nextIsTestMode = request.IsTestMode ?? setting.IsTestMode;
-        var crossingGlobalToStore = ProviderSettingsMaskingHelper.IsCrossingGlobalToStoreOverride(
-            setting.StoreId,
-            storeContext);
-        var testModeChanged = setting.IsTestMode != nextIsTestMode;
-        string? nextConfiguration = null;
-
-        if (request.Configuration == null)
+        var change = ProviderConfigurationChange.Resolve(new ProviderConfigurationChangeRequest
         {
-            if (setting.HasUnreadableConfiguration)
-            {
-                if (crossingGlobalToStore)
-                {
-                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-                }
-
-                if (testModeChanged)
-                {
-                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
-                }
-            }
-
-            if (crossingGlobalToStore || testModeChanged)
-            {
-                var fields = provider != null
-                    ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
-                    : [];
-                var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-                var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-
-                if (crossingGlobalToStore &&
-                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
-                {
-                    return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-                }
-
-                if (testModeChanged &&
-                    ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(null, existingValues, sensitiveKeys))
-                {
-                    return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
-                }
-            }
-
-            setting.PreserveExistingConfiguration = true;
-        }
-        else
-        {
-            var fields = provider != null
+            Submitted = request.Configuration,
+            UseGlobalConfiguration = request.UseGlobalConfiguration,
+            Setting = setting,
+            Stored = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration),
+            Fields = provider != null
                 ? (await provider.Provider.GetConfigurationFieldsAsync(cancellationToken)).ToList()
-                : [];
-            var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-            var existingValues = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-            var filteredSubmitted = ProviderSettingsMaskingHelper.FilterToDeclaredKeys(request.Configuration, fields);
+                : [],
+            StoreContext = storeContext,
+            IsTestModeChanged = setting.IsTestMode != nextIsTestMode,
+            IsStoredUnreadable = setting.HasUnreadableConfiguration
+        });
+        if (change.Error != null)
+        {
+            return BadRequest(change.Error);
+        }
 
-            if (setting.HasUnreadableConfiguration)
-            {
-                var missingRequiredSensitive = fields
-                    .Where(f => f.IsRequired && f.IsSensitive && !string.IsNullOrWhiteSpace(f.Key))
-                    .Where(f => !filteredSubmitted.TryGetValue(f.Key, out var submittedVal) ||
-                                string.IsNullOrWhiteSpace(submittedVal) ||
-                                ProviderSettingsMaskingHelper.IsMaskedValue(submittedVal))
-                    .Select(f => f.Label)
-                    .ToList();
-                var hasAnyReenteredSecret = sensitiveKeys.Any(k =>
-                    filteredSubmitted.TryGetValue(k, out var val) &&
-                    !string.IsNullOrWhiteSpace(val) &&
-                    !ProviderSettingsMaskingHelper.IsMaskedValue(val));
-
-                if (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                    missingRequiredSensitive.Count > 0 ||
-                    (sensitiveKeys.Count > 0 && !hasAnyReenteredSecret))
-                {
-                    return BadRequest("Stored provider credentials could not be decrypted. Please re-enter credentials before saving configuration changes.");
-                }
-            }
-
-            var targetChanged = ProviderSettingsMaskingHelper.HasConnectionTargetChanged(
-                filteredSubmitted,
-                existingValues,
-                fields);
-
-            if (crossingGlobalToStore &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-            {
-                return BadRequest("Cannot inherit global provider credentials into a store override. Please enter credentials for this store.");
-            }
-
-            if (testModeChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-            {
-                return BadRequest("Credentials must be re-entered when switching between Live and Test mode.");
-            }
-
-            if (targetChanged &&
-                (ProviderSettingsMaskingHelper.HasMaskedSensitiveValues(filteredSubmitted, sensitiveKeys) ||
-                 ProviderSettingsMaskingHelper.HasStoredSensitiveValuesNotReentered(filteredSubmitted, existingValues, sensitiveKeys)))
-            {
-                return BadRequest("Credentials must be re-entered when changing the provider target host or domain.");
-            }
-
-            var mergedValues = ProviderSettingsMaskingHelper.MergeWithExistingSecrets(
-                filteredSubmitted,
-                (crossingGlobalToStore || targetChanged || testModeChanged || setting.HasUnreadableConfiguration) ? null : existingValues,
-                sensitiveKeys);
-
-            nextConfiguration = JsonSerializer.Serialize(mergedValues);
-            setting.PreserveExistingConfiguration = false;
+        setting.KeepsSettingsInUse = change.KeepsSettingsInUse;
+        setting.PreserveExistingConfiguration = change.KeepsStored;
+        if (!change.KeepsStored)
+        {
+            setting.HasUnreadableConfiguration = false;
+            setting.UsesGlobalConfiguration = change.UsesGlobal;
+            setting.Configuration = change.UsesGlobal ? null : JsonSerializer.Serialize(change.Values);
         }
 
         if (request.DisplayName != null)
@@ -461,11 +382,6 @@ public class PaymentProvidersApiController(
             setting.IsVaultingEnabled = request.IsVaultingEnabled.Value;
         }
 
-        if (nextConfiguration != null)
-        {
-            setting.Configuration = nextConfiguration;
-        }
-
         setting.DateUpdated = DateTime.UtcNow;
 
         var result = await providerManager.SaveProviderSettingAsync(setting, cancellationToken);
@@ -474,8 +390,7 @@ public class PaymentProvidersApiController(
             return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update provider setting.");
         }
 
-        provider = await providerManager.GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
-        return Ok(await MapToSettingDtoAsync(result.ResultObject!, provider, cancellationToken));
+        return await ReloadSettingAsync(result.ResultObject!, cancellationToken);
     }
 
     /// <summary>
@@ -1574,35 +1489,27 @@ public class PaymentProvidersApiController(
         };
     }
 
+    /// <summary>
+    /// Loads a saved setting again, so that the response says whether the store uses the global settings now.
+    /// </summary>
+    private async Task<IActionResult> ReloadSettingAsync(PaymentProviderSetting saved, CancellationToken cancellationToken)
+    {
+        var provider = await providerManager.GetProviderAsync(saved.ProviderAlias, requireEnabled: false, cancellationToken);
+        var setting = await providerManager.GetProviderSettingAsync(saved.Id, cancellationToken) ?? saved;
+        return Ok(await MapToSettingDtoAsync(setting, provider, cancellationToken));
+    }
+
     private async Task<PaymentProviderSettingDto> MapToSettingDtoAsync(
         PaymentProviderSetting setting,
         RegisteredPaymentProvider? provider,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, string>? config = null;
-        if (!string.IsNullOrEmpty(setting.Configuration))
-        {
-            var parsed = ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration);
-            if (parsed.Count > 0)
-            {
-                if (provider != null)
-                {
-                    var fields = await provider.Provider.GetConfigurationFieldsAsync(cancellationToken);
-                    var sensitiveKeys = ProviderSettingsMaskingHelper.GetSensitiveKeys(fields);
-                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, sensitiveKeys);
-                }
-                else
-                {
-                    // Unknown/unloaded provider: fail closed by masking all non-empty settings
-                    var allKeys = parsed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    config = ProviderSettingsMaskingHelper.MaskSensitiveValues(parsed, allKeys);
-                }
-            }
-        }
-
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var isStoreOverride = targetStoreId.HasValue && setting.StoreId == targetStoreId.Value;
-        var inheritsGlobal = targetStoreId.HasValue && !setting.StoreId.HasValue;
+        var fields = provider != null ? await provider.Provider.GetConfigurationFieldsAsync(cancellationToken) : null;
+        var view = ProviderConfigurationView.Create(
+            setting,
+            ProviderSettingsMaskingHelper.ParseSettingsAsStrings(setting.Configuration),
+            fields,
+            storeContext);
 
         return new PaymentProviderSettingDto
         {
@@ -1612,9 +1519,15 @@ public class PaymentProvidersApiController(
             IsEnabled = setting.IsEnabled,
             IsTestMode = setting.IsTestMode,
             IsVaultingEnabled = setting.IsVaultingEnabled,
-            IsStoreOverride = isStoreOverride,
-            InheritsGlobal = inheritsGlobal,
-            Configuration = config,
+            IsStoreOverride = view.IsStoreOverride,
+            InheritsGlobal = view.InheritsGlobal,
+            UsesGlobalConfiguration = view.UsesGlobalConfiguration,
+            HasUnreadableConfiguration = view.HasUnreadableConfiguration,
+            NeedsSettingsChoice = view.NeedsSettingsChoice,
+            HasGlobalConfiguration = view.HasGlobalConfiguration,
+            GlobalConfigurationKeys = view.GlobalConfigurationKeys,
+            MissingConfigurationFields = view.MissingConfigurationFields,
+            Configuration = view.Configuration,
             SortOrder = setting.SortOrder,
             DateCreated = setting.DateCreated,
             DateUpdated = setting.DateUpdated,

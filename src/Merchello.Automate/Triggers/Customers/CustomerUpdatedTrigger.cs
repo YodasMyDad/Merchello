@@ -39,7 +39,7 @@ public sealed class CustomerUpdatedTrigger(TriggerInfrastructure infrastructure)
             DateUpdatedUtc = notification.DateUpdatedUtc
         };
 
-        yield return CreateTriggerEvent(notification, output, notification.CustomerId, notification.DateUpdatedUtc);
+        yield return CreateTriggerEvent(notification, output, notification.CustomerId, notification.EventId);
     }
 
     protected override bool CanHandle(CustomerUpdatedTriggerOutput output, CustomerUpdatedTriggerSettings? settings)

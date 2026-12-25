@@ -34,6 +34,17 @@ public class TestPaymentProviderMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var amount = McpToolJsonHelper.GetOptionalDecimal(arguments, "amount") ?? 10.00m;
+        if (amount <= 0m)
+        {
+            return McpToolResult.Error("invalid_params", "amount must be greater than 0.");
+        }
+
         var alias = McpToolJsonHelper.GetOptionalString(arguments, "alias");
         if (string.IsNullOrWhiteSpace(alias))
         {
@@ -52,7 +63,7 @@ public class TestPaymentProviderMcpTool(
         }
 
         if (await McpGlobalProviderScopeGuard.EnsureAllowedAsync(
-                provider.Setting.StoreId,
+                provider.Setting.CredentialsStoreId,
                 context,
                 storeContext,
                 multiStoreService,
@@ -70,11 +81,6 @@ public class TestPaymentProviderMcpTool(
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var currencyCode = (McpToolJsonHelper.GetOptionalString(arguments, "currencyCode") ?? runtime.Merchello.StoreCurrencyCode ?? "USD").ToUpperInvariant();
-        var amount = McpToolJsonHelper.GetOptionalDecimal(arguments, "amount") ?? 10.00m;
-        if (amount <= 0m)
-        {
-            amount = 10.00m;
-        }
 
         var testInvoiceId = Guid.NewGuid();
         var cleanBase = context.BaseUrl.TrimEnd('/');

@@ -24,6 +24,7 @@ export enum OutboundDeliveryStatus {
 export enum OutboundDeliveryType {
   Webhook = 0,
   Email = 1,
+  UcpWebhook = 2,
 }
 
 // Webhook Subscription DTOs

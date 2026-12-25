@@ -171,6 +171,8 @@
     "openOrdersWarning": "Facturas: %0%. Depurar los datos de envío antes de completar el cumplimiento puede impedir la entrega.",
     "acknowledgeOpenOrdersLabel": "Reconocer pedidos abiertos y continuar con el borrado",
     "acknowledgeOpenOrdersText": "Entiendo que hay pedidos abiertos en curso y autorizo explícitamente el borrado de los datos personales ahora",
+    "unansweredPaymentsWarning": "Facturas: %0%. El proveedor de pagos no ha indicado qué ocurrió con un pago, una captura o un reembolso. Resuélvalo primero: tras el borrado no podrá ver de quién era.",
+    "acknowledgeUnansweredPayments": "Lo entiendo y autorizo borrar los datos personales ahora",
     "deleteLinkedMemberLabel": "Eliminar también permanentemente la cuenta de miembro de Umbraco vinculada",
     "deleteLinkedMemberText": "Eliminar también permanentemente la cuenta de miembro de Umbraco vinculada (%0%)",
     "deleteLinkedMemberHint": "Déjalo sin marcar si el miembro de Umbraco se comparte con áreas no comerciales del sitio. El vínculo MemberKey del cliente siempre se borra.",

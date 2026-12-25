@@ -171,6 +171,8 @@
     "openOrdersWarning": "Facturi: %0%. Ștergerea detaliilor de livrare înainte de finalizarea procesării poate împiedica livrarea.",
     "acknowledgeOpenOrdersLabel": "Confirmă comenzile deschise și continuă ștergerea",
     "acknowledgeOpenOrdersText": "Înțeleg că există comenzi deschise în curs și autorizez explicit ștergerea datelor personale acum",
+    "unansweredPaymentsWarning": "Facturi: %0%. Furnizorul de plăți nu a comunicat ce s-a întâmplat cu o plată, o încasare sau o rambursare. Clarificați mai întâi: după ștergere nu mai puteți vedea cui aparținea.",
+    "acknowledgeUnansweredPayments": "Înțeleg și autorizez ștergerea datelor personale acum",
     "deleteLinkedMemberLabel": "Șterge definitiv și contul de membru Umbraco asociat",
     "deleteLinkedMemberText": "Șterge definitiv și contul de membru Umbraco asociat (%0%)",
     "deleteLinkedMemberHint": "Lasă debifat dacă membrul Umbraco este partajat cu zone necomerciale ale site-ului. Legătura MemberKey a clientului este ștearsă întotdeauna.",

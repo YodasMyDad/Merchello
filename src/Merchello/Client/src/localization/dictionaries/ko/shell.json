@@ -381,7 +381,7 @@
     "defaultShippingCountry": "기본 배송 국가",
     "storeMode": "스토어 모드",
     "cloneSettingsFrom": "설정 복제 원본",
-    "cloneSettingsHint": "주문, 고객 및 공급자 보안 키는 제외됩니다.",
+    "cloneSettingsHint": "복사본은 원래 스토어와 같은 사용자 그룹이 열 수 있습니다. 주문, 고객 및 공급자 보안 키는 복사되지 않습니다.",
     "initialRoutingHeading": "초기 스토어프론트 라우팅(선택 사항)",
     "hostname": "호스트 이름",
     "initialHostname": "초기 호스트 이름",

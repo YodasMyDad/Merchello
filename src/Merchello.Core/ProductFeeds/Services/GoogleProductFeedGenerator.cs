@@ -8,6 +8,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
@@ -42,7 +43,9 @@ public class GoogleProductFeedGenerator(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IShippingCostResolver? shippingCostResolver = null,
     ITaxProviderManager? taxProviderManager = null,
-    IStoreContext? storeContext = null) : IGoogleProductFeedGenerator
+    IStoreContext? storeContext = null,
+    IPriceResolutionService? priceResolutionService = null,
+    IMarketService? marketService = null) : IGoogleProductFeedGenerator
 {
     private const string GoogleNamespace = "http://base.google.com/ns/1.0";
     private const int MaxAdditionalImageLinks = 10;
@@ -61,7 +64,9 @@ public class GoogleProductFeedGenerator(
         logger,
         storeSettingsService,
         shippingCostResolver,
-        taxProviderManager);
+        taxProviderManager,
+        priceResolutionService,
+        marketService);
 
     internal int BatchSize { get; set; } = 500;
 
@@ -128,6 +133,7 @@ public class GoogleProductFeedGenerator(
             }
 
             _pipeline.PreloadBatchMediaUrls(run, batch);
+            await _pipeline.PreloadBatchPricesAsync(run, batch, cancellationToken);
 
             foreach (var product in batch)
             {

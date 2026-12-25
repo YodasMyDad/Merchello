@@ -1,6 +1,6 @@
 namespace Merchello.Core.ConfigSync.Dtos;
 
-public class ConfigSyncEmailTemplateDto
+public class ConfigSyncEmailTemplateDto : ConfigSyncSectionDto
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
@@ -21,4 +21,10 @@ public class ConfigSyncEmailTemplateDto
     public string? CtaUrlExpression { get; set; }
     public string? FooterCopyExpression { get; set; }
     public bool IncludeOrderSummary { get; set; } = true;
+
+    /// <summary>
+    /// Aliases of the files that are attached to the email. An empty list means none. A file without the list (Merchello
+    /// 2.14.2 or older) leaves the target alone.
+    /// </summary>
+    public List<string>? AttachmentAliases { get; set; }
 }

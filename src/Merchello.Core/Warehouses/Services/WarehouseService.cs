@@ -8,11 +8,13 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Factories;
@@ -563,11 +565,12 @@ public class WarehouseService(
             var allowed = await multiStoreService.GetAllowedWarehouseIdsAsync(storeContext.CurrentStoreId, cancellationToken);
             if (allowed != null && !allowed.Contains(warehouse.Id))
             {
-                var updatedIds = new List<Guid>(allowed) { warehouse.Id };
-                await multiStoreService.SetStoreWarehousesAsync(
-                    storeContext.CurrentStoreId,
-                    true,
-                    updatedIds,
+                await multiStoreService.ChangeStoreWarehousesAsync(
+                    new ChangeStoreWarehousesParameters
+                    {
+                        StoreId = storeContext.CurrentStoreId,
+                        AddWarehouseIds = [warehouse.Id]
+                    },
                     cancellationToken);
             }
         }
@@ -1661,6 +1664,7 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var appliedBefore = false;
         var stockLock = InventoryService.GetStockLock(productId, warehouseId);
         await stockLock.WaitAsync(cancellationToken);
         try
@@ -1682,6 +1686,12 @@ public class WarehouseService(
                 {
                     await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
+                        if (await IsMovementRecordedAsync(db, parameters.MovementId, cancellationToken))
+                        {
+                            appliedBefore = true;
+                            return false;
+                        }
+
                         // Validate product exists and get default status
                         var product = await db.Products
                             .FirstOrDefaultAsync(p => p.Id == productId, cancellationToken);
@@ -1741,6 +1751,7 @@ public class WarehouseService(
                             effectiveReorderPoint = productWarehouse.ReorderPoint;
 
                             db.InventoryMovements.Add(_movementFactory.Create(
+                                parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                                 productId,
                                 warehouseId,
                                 InventoryMovementType.ManualSet,
@@ -1783,10 +1794,13 @@ public class WarehouseService(
                             isTracked = productWarehouse.TrackStock;
                             effectiveReorderPoint = productWarehouse.ReorderPoint;
 
-                            if (oldStock != stock)
+                            // A request with its own ID is recorded even when it changes nothing: a repeat of it, after a
+                            // sale, would otherwise set the stock again.
+                            stockChanged = oldStock != stock;
+                            if (stockChanged || parameters.MovementId.HasValue)
                             {
-                                stockChanged = true;
                                 db.InventoryMovements.Add(_movementFactory.Create(
+                                    parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                                     productId,
                                     warehouseId,
                                     InventoryMovementType.ManualSet,
@@ -1856,26 +1870,37 @@ public class WarehouseService(
             stockLock.Release();
         }
 
+        if (appliedBefore)
+        {
+            result.ResultObject = true;
+            result.AddWarningMessage("The stock was already changed by an earlier attempt.");
+            return result;
+        }
+
         if (result.Success && stockChanged)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, warehouseId, previousStock, stock, parameters.Reason ?? "Stock set manually"),
-                cancellationToken);
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, warehouseId, previousStock, stock, parameters.Reason ?? "Stock set manually"));
 
             if (isTracked && stock < previousStock)
             {
-                await PublishLowStockIfThresholdMetAsync(productId, warehouseId, productName, stock, effectiveReorderPoint, cancellationToken);
+                await PublishLowStockIfThresholdMetAsync(productId, warehouseId, productName, stock, effectiveReorderPoint);
             }
         }
 
         // After scope completes, check if we need to reassign default
         if (shouldCheckDefaultReassignment && productRootId.HasValue)
         {
-            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+            await ChooseAvailableDefaultVariantAsync(productRootId.Value);
         }
 
         return result;
     }
+
+    private static Task<bool> IsMovementRecordedAsync(MerchelloDbContext db, Guid? movementId, CancellationToken cancellationToken) =>
+        movementId is { } id
+            ? db.InventoryMovements.AnyAsync(m => m.Id == id, cancellationToken)
+            : Task.FromResult(false);
 
     /// <summary>
     /// Adjusts stock level by a positive or negative amount.
@@ -1918,6 +1943,7 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var appliedBefore = false;
         var adjustStockLock = InventoryService.GetStockLock(parameters.ProductId, parameters.WarehouseId);
         await adjustStockLock.WaitAsync(cancellationToken);
         try
@@ -1939,6 +1965,12 @@ public class WarehouseService(
                 {
                     await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
+                        if (await IsMovementRecordedAsync(db, parameters.MovementId, cancellationToken))
+                        {
+                            appliedBefore = true;
+                            return false;
+                        }
+
                         var productWarehouse = await db.ProductWarehouses
                             .Include(pw => pw.Product)
                             .FirstOrDefaultAsync(
@@ -1979,6 +2011,7 @@ public class WarehouseService(
                         productName = productWarehouse.Product?.Name;
 
                         db.InventoryMovements.Add(_movementFactory.Create(
+                            parameters.MovementId ?? GuidExtensions.NewSequentialGuid,
                             parameters.ProductId,
                             parameters.WarehouseId,
                             InventoryMovementType.ManualAdjustment,
@@ -2055,16 +2088,21 @@ public class WarehouseService(
             adjustStockLock.Release();
         }
 
+        if (appliedBefore)
+        {
+            result.ResultObject = true;
+            result.AddWarningMessage("The stock was already changed by an earlier attempt.");
+            return result;
+        }
+
         if (result.Success && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(
-                    parameters.ProductId,
-                    parameters.WarehouseId,
-                    previousStock,
-                    updatedStock,
-                    parameters.Reason ?? "Manual stock adjustment"),
-                cancellationToken);
+            await PublishStockAdjustedAsync(new StockAdjustedNotification(
+                parameters.ProductId,
+                parameters.WarehouseId,
+                previousStock,
+                updatedStock,
+                parameters.Reason ?? "Manual stock adjustment"));
 
             if (isTracked && updatedStock < previousStock)
             {
@@ -2073,15 +2111,14 @@ public class WarehouseService(
                     parameters.WarehouseId,
                     productName,
                     updatedStock,
-                    effectiveReorderPoint,
-                    cancellationToken);
+                    effectiveReorderPoint);
             }
         }
 
         // After scope completes, check if we need to reassign default
         if (shouldCheckDefaultReassignment && productRootId.HasValue)
         {
-            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+            await ChooseAvailableDefaultVariantAsync(productRootId.Value);
         }
 
         return result;
@@ -2345,12 +2382,10 @@ public class WarehouseService(
         if (result.Success && result.ResultObject)
         {
             var reason = string.IsNullOrWhiteSpace(parameters.Reason) ? "Warehouse stock transfer" : parameters.Reason.Trim();
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, fromWarehouseId, fromStockBefore, fromStockAfter, reason),
-                cancellationToken);
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, toWarehouseId, toStockBefore, toStockAfter, reason),
-                cancellationToken);
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, fromWarehouseId, fromStockBefore, fromStockAfter, reason));
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, toWarehouseId, toStockBefore, toStockAfter, reason));
 
             if (fromTracked)
             {
@@ -2359,8 +2394,7 @@ public class WarehouseService(
                     fromWarehouseId,
                     productName,
                     fromStockAfter,
-                    fromReorderPoint,
-                    cancellationToken);
+                    fromReorderPoint);
             }
         }
 
@@ -2597,20 +2631,31 @@ public class WarehouseService(
             }
         }
 
-        return await query
+        var records = await query
             .Include(pw => pw.Product)
-            .Select(pw => new WarehouseInventoryItem
+            .Select(pw => new
             {
-                ProductId = pw.ProductId,
-                ProductName = pw.Product.Name,
-                Sku = pw.Product.Sku,
-                Stock = pw.Stock,
-                ReservedStock = pw.ReservedStock,
-                TrackStock = pw.TrackStock,
-                ReorderPoint = pw.ReorderPoint ?? (pw.TrackStock ? fallbackLowStockThreshold : null),
-                ReorderQuantity = pw.ReorderQuantity
+                pw.WarehouseId,
+                Item = new WarehouseInventoryItem
+                {
+                    ProductId = pw.ProductId,
+                    ProductName = pw.Product.Name,
+                    Sku = pw.Product.Sku,
+                    Stock = pw.Stock,
+                    ReservedStock = pw.ReservedStock,
+                    TrackStock = pw.TrackStock,
+                    ReorderPoint = pw.ReorderPoint ?? (pw.TrackStock ? fallbackLowStockThreshold : null),
+                    ReorderQuantity = pw.ReorderQuantity
+                }
             })
             .ToListAsync(cancellationToken);
+        if (lowStockOnly && records.Count > 0)
+        {
+            var watched = await LowStockRule.LoadWatchedAsync(db, query, cancellationToken);
+            records.RemoveAll(r => !watched.Contains((r.Item.ProductId, r.WarehouseId)));
+        }
+
+        return records.ConvertAll(r => r.Item);
     }
 
     #endregion
@@ -3440,11 +3485,7 @@ public class WarehouseService(
                 var effectiveThreshold = r.ReorderPoint ?? effectiveFallback;
                 var isLowStock = r.TrackStock && available > 0 && available <= effectiveThreshold;
                 var isOutOfStock = r.TrackStock && available <= 0;
-                var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
-                                  !string.IsNullOrWhiteSpace(r.ProductName) &&
-                                  !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
-                    ? $"{r.ProductRootName} — {r.ProductName}"
-                    : r.ProductName ?? r.ProductRootName;
+                var displayName = ProductDisplayName.Combine(r.ProductRootName, r.ProductName);
 
                 string stockStatus;
                 string stockStatusLabel;
@@ -3593,6 +3634,7 @@ public class WarehouseService(
                 var term = parameters.Search.Trim().ToLower();
                 query = query.Where(m =>
                     (m.Product != null && m.Product.Name != null && m.Product.Name.ToLower().Contains(term)) ||
+                    (m.Product != null && m.Product.ProductRoot.RootName != null && m.Product.ProductRoot.RootName.ToLower().Contains(term)) ||
                     (m.Product != null && m.Product.Sku != null && m.Product.Sku.ToLower().Contains(term)) ||
                     (m.Reason != null && m.Reason.ToLower().Contains(term)) ||
                     (m.ActorName != null && m.ActorName.ToLower().Contains(term)));
@@ -3606,38 +3648,43 @@ public class WarehouseService(
                 .ThenByDescending(m => m.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .Select(m => new InventoryMovementDto
+                .Select(m => new
                 {
-                    Id = m.Id,
-                    ProductId = m.ProductId,
-                    ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
-                    ProductName = m.Product != null ? m.Product.Name : null,
-                    Sku = m.Product != null ? m.Product.Sku : null,
-                    WarehouseId = m.WarehouseId,
-                    WarehouseName = m.Warehouse != null ? m.Warehouse.Name : null,
-                    MovementType = m.MovementType,
-                    QuantityDelta = m.QuantityDelta,
-                    ReservedDelta = m.ReservedDelta,
-                    StockBefore = m.StockBefore,
-                    StockAfter = m.StockAfter,
-                    ReservedBefore = m.ReservedBefore,
-                    ReservedAfter = m.ReservedAfter,
-                    Reason = m.Reason,
-                    ReferenceId = m.ReferenceId,
-                    ReferenceType = m.ReferenceType,
-                    ActorName = m.ActorName,
-                    DateCreatedUtc = m.DateCreatedUtc
+                    RootName = m.Product != null ? m.Product.ProductRoot.RootName : null,
+                    Movement = new InventoryMovementDto
+                    {
+                        Id = m.Id,
+                        ProductId = m.ProductId,
+                        ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
+                        ProductName = m.Product != null ? m.Product.Name : null,
+                        Sku = m.Product != null ? m.Product.Sku : null,
+                        WarehouseId = m.WarehouseId,
+                        WarehouseName = m.Warehouse != null ? m.Warehouse.Name : null,
+                        MovementType = m.MovementType,
+                        QuantityDelta = m.QuantityDelta,
+                        ReservedDelta = m.ReservedDelta,
+                        StockBefore = m.StockBefore,
+                        StockAfter = m.StockAfter,
+                        ReservedBefore = m.ReservedBefore,
+                        ReservedAfter = m.ReservedAfter,
+                        Reason = m.Reason,
+                        ReferenceId = m.ReferenceId,
+                        ReferenceType = m.ReferenceType,
+                        ActorName = m.ActorName,
+                        DateCreatedUtc = m.DateCreatedUtc
+                    }
                 })
                 .ToListAsync(cancellationToken);
 
             foreach (var row in rows)
             {
-                row.MovementTypeLabel = GetMovementTypeLabel(row.MovementType);
+                row.Movement.ProductName = ProductDisplayName.Combine(row.RootName, row.Movement.ProductName);
+                row.Movement.MovementTypeLabel = GetMovementTypeLabel(row.Movement.MovementType);
             }
 
             return new InventoryMovementPageDto
             {
-                Items = rows,
+                Items = rows.ConvertAll(row => row.Movement),
                 Page = page,
                 PageSize = pageSize,
                 TotalItems = totalItems,
@@ -3649,21 +3696,73 @@ public class WarehouseService(
         return result;
     }
 
+    /// <summary>
+    /// Tells the handlers about a saved change. A failure must not reach the caller, who would take the change for not made.
+    /// </summary>
+    private async Task PublishStockAdjustedAsync(StockAdjustedNotification notification)
+    {
+        try
+        {
+            await notificationPublisher.PublishAsync(notification, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock of product {ProductId} was saved, but announcing it failed.", notification.ProductId);
+        }
+    }
+
+    /// <summary>
+    /// Runs after the stock is saved, so a failure must not reach the caller.
+    /// </summary>
+    private async Task ChooseAvailableDefaultVariantAsync(Guid productRootId)
+    {
+        try
+        {
+            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex, "The stock was saved, but choosing an available default variant of product {ProductRootId} failed.", productRootId);
+        }
+    }
+
+    /// <summary>
+    /// Warns when little is left. The change is already saved, so a failure must not reach the caller: it would take the
+    /// change for not made, and the work that follows would be skipped.
+    /// </summary>
     private async Task PublishLowStockIfThresholdMetAsync(
         Guid productId,
         Guid warehouseId,
         string? productName,
         int currentStock,
-        int? reorderPoint,
-        CancellationToken cancellationToken)
+        int? reorderPoint)
     {
-        var effectiveThreshold = reorderPoint ?? await ResolveFallbackLowStockThresholdAsync(cancellationToken);
-        if (effectiveThreshold.HasValue && currentStock <= effectiveThreshold.Value)
+        try
         {
-            await notificationPublisher.PublishAsync(
-                new LowStockNotification(productId, warehouseId, productName, currentStock, effectiveThreshold.Value),
-                cancellationToken);
+            var effectiveThreshold = reorderPoint ?? await ResolveFallbackLowStockThresholdAsync(CancellationToken.None);
+            if (effectiveThreshold.HasValue &&
+                currentStock <= effectiveThreshold.Value &&
+                await IsWatchedForLowStockAsync(productId, warehouseId))
+            {
+                await notificationPublisher.PublishAsync(
+                    new LowStockNotification(productId, warehouseId, productName, currentStock, effectiveThreshold.Value),
+                    CancellationToken.None);
+            }
         }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock of product {ProductId} was saved, but the low stock warning failed.", productId);
+        }
+    }
+
+    private async Task<bool> IsWatchedForLowStockAsync(Guid productId, Guid warehouseId)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isWatched = await scope.ExecuteWithContextAsync(db =>
+            LowStockRule.IsWatchedAsync(db, productId, warehouseId, CancellationToken.None));
+        scope.Complete();
+        return isWatched;
     }
 
     private static string GetMovementTypeLabel(InventoryMovementType movementType) => movementType switch

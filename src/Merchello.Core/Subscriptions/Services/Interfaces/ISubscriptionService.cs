@@ -32,6 +32,18 @@ public interface ISubscriptionService
 
     Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default);
 
+    /// <summary>
+    /// Updates the quantity. With <see cref="UpdateSubscriptionQuantityParameters.ConfirmedRenewalTotal"/>, nothing changes
+    /// unless that is what each renewal will cost: see <see cref="SubscriptionRenewalChangeResult.RequiredConfirmation"/>.
+    /// </summary>
+    async Task<SubscriptionRenewalChangeResult> UpdateQuantityAsync(
+        UpdateSubscriptionQuantityParameters parameters,
+        CancellationToken ct = default)
+    {
+        var updated = await UpdateQuantityAsync(parameters.SubscriptionId, parameters.Quantity, ct);
+        return new SubscriptionRenewalChangeResult { ResultObject = updated.ResultObject, Messages = updated.Messages };
+    }
+
     Task<CrudResult<string>> CreateCustomerPortalUrlAsync(Guid subscriptionId, string returnUrl, CancellationToken ct = default);
 
     Task<CrudResult<Subscription>> ProcessRenewalWebhookAsync(
@@ -110,7 +122,8 @@ public interface ISubscriptionService
 
     /// <summary>
     /// Updates the shipping address used for future physical subscription renewals, validating shipping eligibility
-    /// and recalculating estimated renewal shipping cost.
+    /// and recalculating estimated renewal shipping cost. It cannot carry an agreement to a higher price, so it refuses
+    /// an address that makes the delivery of each renewal cost more.
     /// </summary>
     Task<CrudResult<Subscription>> UpdateShippingAddressAsync(
         Guid subscriptionId,
@@ -120,6 +133,18 @@ public interface ISubscriptionService
         var result = new CrudResult<Subscription>();
         result.AddErrorMessage("Updating subscription shipping address is not supported by this implementation.");
         return Task.FromResult(result);
+    }
+
+    /// <summary>
+    /// Updates the shipping address of future renewals. When they would cost more, nothing changes until the same request
+    /// comes with the new total that was agreed to: see <see cref="SubscriptionRenewalChangeResult.RequiredConfirmation"/>.
+    /// </summary>
+    async Task<SubscriptionRenewalChangeResult> UpdateShippingAddressAsync(
+        UpdateSubscriptionShippingAddressParameters parameters,
+        CancellationToken ct = default)
+    {
+        var updated = await UpdateShippingAddressAsync(parameters.SubscriptionId, parameters.ShippingAddress, ct);
+        return new SubscriptionRenewalChangeResult { ResultObject = updated.ResultObject, Messages = updated.Messages };
     }
 
     /// <summary>

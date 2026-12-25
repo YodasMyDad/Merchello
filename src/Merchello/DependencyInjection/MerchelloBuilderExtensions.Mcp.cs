@@ -27,6 +27,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<McpActionProposalFactory>();
 
         // Core Services & Protocol Dispatcher
+        builder.Services.AddSingleton<IMcpIpHasher, McpIpHasher>();
         builder.Services.AddScoped<IMcpAuditService, McpAuditService>();
         builder.Services.AddScoped<IMcpApiKeyService, McpApiKeyService>();
         builder.Services.AddScoped<IMcpOAuthService, McpOAuthService>();

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -17,8 +18,10 @@ public sealed class RegenerateDownloadLinksActionSettings
 
     [Field(
         Label = "New Expiry Days (Optional)",
-        Description = "Optional override for download link expiry in days. Leave blank to use each product's default expiry setting.",
+        Description = "Optional override for download link expiry in days: a whole number or a ${...} binding. Leave blank to use each product's default expiry setting.",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
-    public int? NewExpiryDays { get; set; }
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string? NewExpiryDays { get; set; }
 }

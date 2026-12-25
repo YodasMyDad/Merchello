@@ -39,6 +39,11 @@ export interface DraftOrderListItemDto {
   dateUpdated: string;
 }
 
+export interface DraftTaxEstimateDto {
+  message: string;
+  rates?: string | null;
+}
+
 export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   billingAddress?: AddressDto | null;
   shippingAddress?: AddressDto | null;
@@ -51,6 +56,7 @@ export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   discountDescription?: string | null;
   subTotal: number;
   tax: number;
+  taxEstimate?: DraftTaxEstimateDto | null;
   reserveInventoryUntilUtc?: string | null;
   paymentLinkToken?: string | null;
   paymentLinkUrl?: string | null;
@@ -59,6 +65,7 @@ export interface DraftOrderDetailDto extends DraftOrderListItemDto {
   notes?: string | null;
   createdBy?: string | null;
   lineItems: DraftOrderLineItemDto[];
+  warnings?: string[];
 }
 
 export interface DraftOrderPageDto {
@@ -71,6 +78,7 @@ export interface DraftOrderPageDto {
 }
 
 export interface CreateDraftOrderLineItemDto {
+  id?: string | null;
   productId?: string | null;
   warehouseId?: string | null;
   sku?: string | null;
@@ -113,6 +121,14 @@ export interface DraftPaymentLinkResultDto {
   token: string;
   paymentLinkUrl: string;
   expiresAtUtc?: string | null;
+  warnings?: string[];
+}
+
+export interface ConvertDraftOrderResultDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  total: number;
+  warnings?: string[];
 }
 
 export interface ConvertDraftOrderDto {

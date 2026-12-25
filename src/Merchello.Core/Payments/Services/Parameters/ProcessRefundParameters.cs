@@ -35,4 +35,9 @@ public class ProcessRefundParameters
     /// invoking the payment provider.
     /// </summary>
     public IUser? AuthorizingUser { get; init; }
+
+    /// <summary>
+    /// The user who asked for the refund, when their limit was checked before and <see cref="AuthorizingUser"/> is empty.
+    /// </summary>
+    internal Guid? StartedBy { get; init; }
 }

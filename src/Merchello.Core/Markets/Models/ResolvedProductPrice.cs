@@ -19,6 +19,12 @@ public class ResolvedProductPrice
 
     public Guid? PriceListId { get; init; }
 
+    /// <summary>
+    /// The smallest quantity that gets this price: the price list's quantity break, or 1. Null when the resolver does not
+    /// say, then a frozen price holds for the quantity it was given for, and more.
+    /// </summary>
+    public int? MinQuantity { get; init; }
+
     public Guid? MarketId { get; init; }
 
     public bool PricesIncludeTax { get; init; }

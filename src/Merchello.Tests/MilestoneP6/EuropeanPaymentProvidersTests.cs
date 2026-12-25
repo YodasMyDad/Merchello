@@ -424,8 +424,11 @@ public class EuropeanPaymentProvidersTests
                 amount = new { amount = "19900", currency = "DKK" }
             }
         });
+        // The payment is still reserved, so only the attempt failed. "Notification sent when a charge attempt has failed":
+        // https://developer.nexigroup.com/nexi-checkout/en-EU/api/webhooks/ (read 2026-12-24)
         var failedParsed = await provider.ProcessWebhookAsync(failedPayload, authHeaders);
-        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentFailed);
+        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        failedParsed.IsAuthorizedOnly.ShouldBeTrue();
 
         var refundHookPayload = JsonSerializer.Serialize(new
         {
@@ -749,7 +752,7 @@ public class EuropeanPaymentProvidersTests
 
         var httpFactory = CreateMockHttpClientFactory((req, body) =>
         {
-            var idem = req.Headers.TryGetValues("Klarna-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
+            var idem = req.Headers.TryGetValues("Kustom-Idempotency-Key", out var vals) ? vals.FirstOrDefault() : null;
             seenRequests.Add((req.Method.Method, req.RequestUri!.AbsoluteUri, body, idem));
 
             var path = req.RequestUri.AbsolutePath;
@@ -890,15 +893,19 @@ public class EuropeanPaymentProvidersTests
         };
         (await kustom.ValidateWebhookAsync(kPayload, legacyHeaders)).ShouldBeFalse();
 
-        // 4. ProcessWebhookAsync fetches order, calls mandatory /acknowledge, and marks AUTHORIZED as IsAuthorizedOnly = true
+        // 4. ProcessWebhookAsync fetches order and marks AUTHORIZED as IsAuthorizedOnly = true. It does not acknowledge yet:
+        // "acknowledge it, which tells Kustom you have the order and ends the retry schedule", so it must be on record by then.
+        // https://docs.kustom.co/checkout/integrate/confirmation-and-push.md (read 2026-12-24)
         var webhookResult = await kustom.ProcessWebhookAsync(kPayload, kHeaders);
         webhookResult.Success.ShouldBeTrue();
         webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
         webhookResult.IsAuthorizedOnly.ShouldBeTrue();
         webhookResult.Amount.ShouldBe(120.00m);
+        seenRequests.ShouldNotContain(r => r.Uri.EndsWith("/acknowledge", StringComparison.Ordinal));
+        await kustom.AcknowledgePaymentAsync("kustom_ord_1");
         seenRequests.ShouldContain(r => r.Uri.EndsWith("/ordermanagement/v1/orders/kustom_ord_1/acknowledge", StringComparison.Ordinal));
 
-        // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Klarna-Idempotency-Key, preserves order_id
+        // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Kustom-Idempotency-Key, preserves order_id
         var capture = await kustom.CapturePaymentAsync("kustom_ord_1", amount: null);
         capture.Success.ShouldBeTrue();
         capture.AmountCaptured.ShouldBe(120.00m);
@@ -907,13 +914,13 @@ public class EuropeanPaymentProvidersTests
         capReq.Body!.ShouldContain("\"captured_amount\":12000");
         capReq.IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
-        // 6. VoidPaymentAsync posts to /cancel with Klarna-Idempotency-Key
+        // 6. VoidPaymentAsync posts to /cancel with Kustom-Idempotency-Key
         var voidResult = await kustom.VoidPaymentAsync("kustom_ord_1");
         voidResult.Success.ShouldBeTrue();
         seenRequests.Last().Uri.ShouldEndWith("/ordermanagement/v1/orders/kustom_ord_1/cancel");
         seenRequests.Last().IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
 
-        // 7. Refund sends Klarna-Idempotency-Key
+        // 7. Refund sends Kustom-Idempotency-Key
         var refund = await kustom.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),

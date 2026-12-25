@@ -196,7 +196,7 @@ public class EasyPostApiClient : IDisposable
 
                     if (messages.Count > 0)
                     {
-                        return new EasyPostRateResponse { Errors = messages };
+                        return new EasyPostRateResponse { Errors = messages, Outage = CarrierFailure.ReadOutage(statusCode) };
                     }
                 }
             }
@@ -212,7 +212,8 @@ public class EasyPostApiClient : IDisposable
 
         return new EasyPostRateResponse
         {
-            Errors = [fallbackMessage]
+            Errors = [fallbackMessage],
+            Outage = CarrierFailure.ReadOutage(statusCode)
         };
     }
 

@@ -66,7 +66,7 @@ public class AuditBatchB39bAnalyzerHardeningTests
             "MERCH008", "MERCH011", "MERCH012", "MERCH013", "MERCH019", "MERCH020", "MERCH021",
             "MERCH031", "MERCH033", "MERCH034", "MERCH035", "MERCH036", "MERCH037", "MERCH038",
             "MERCH039", "MERCH040", "MERCH041", "MERCH042", "MERCH043", "MERCH044", "MERCH045",
-            "MERCH046", "MERCH047"
+            "MERCH046", "MERCH047", "MERCH048"
         ];
 
         foreach (var id in requiredErrors)

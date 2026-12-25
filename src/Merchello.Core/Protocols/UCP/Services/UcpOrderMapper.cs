@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
@@ -39,6 +40,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
             .Where(li => li.LineItemType == LineItemType.Product)
             .ToList();
 
+        var prices = ShownLinePrices.For(invoice, currencyService, currency);
         var mappedLineItems = productLineItems.Select(li =>
         {
             var fulfilledQty = GetFulfilledQuantity(li, orders);
@@ -47,6 +49,9 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
 
             var unitPriceMinor = currencyService.ToMinorUnits(li.Amount, currency);
             var subtotalMinor = currencyService.ToMinorUnits(li.Amount * activeQty, currency);
+            // Only sent when the stored prices do not all add up the way the totals do.
+            long? displayPriceMinor = prices.NeedsDisplayPrices ? currencyService.ToMinorUnits(prices.UnitPrice(li), currency) : null;
+            long? displaySubtotalMinor = prices.NeedsDisplayPrices && activeQty > 0 ? currencyService.ToMinorUnits(prices.LineTotal(li), currency) : null;
 
             var imageUrl = li.ExtendedData.TryGetValue("ImageUrl", out var imgObj)
                 ? imgObj.UnwrapJsonElement()?.ToString()
@@ -60,6 +65,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
                     id = (li.ProductId ?? li.Id).ToString(),
                     title = li.Name ?? li.Sku ?? "Item",
                     price = unitPriceMinor,
+                    display_price = displayPriceMinor,
                     image_url = string.IsNullOrWhiteSpace(imageUrl) ? null : imageUrl
                 },
                 quantity = new
@@ -73,6 +79,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
                     new { type = "subtotal", amount = subtotalMinor },
                     new { type = "total", amount = subtotalMinor }
                 },
+                display_subtotal = displaySubtotalMinor,
                 status
             };
         }).ToList();
@@ -395,7 +402,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         };
     }
 
-    private static bool IsDigitalLineItem(LineItem li)
+    internal static bool IsDigitalLineItem(LineItem li)
     {
         if (!li.ExtendedData.TryGetValue("IsDigital", out var val))
         {

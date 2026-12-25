@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
@@ -11,9 +13,11 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -63,7 +67,8 @@ public class CheckoutStateService(
     ICustomerService? customerService = null,
     IGiftCardService? giftCardService = null,
     IPendingDiscountCodeService? pendingDiscountCodeService = null,
-    IHttpContextAccessor? httpContextAccessor = null) : ICheckoutStateService
+    IHttpContextAccessor? httpContextAccessor = null,
+    ITaxService? taxService = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -214,9 +219,7 @@ public class CheckoutStateService(
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
-        var isDraftLockedBasket = basket.GetProtectedExtendedData()
-            .TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
-            !string.IsNullOrWhiteSpace(draftLockVal);
+        var isDraftLockedBasket = QuotedBasket.IsQuote(basket);
 
         List<ShippingGroupDto> shippingGroups = [];
         List<CheckoutShippingOptionDto> pickupLocations = [];
@@ -258,7 +261,7 @@ public class CheckoutStateService(
                 shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                     groupingResult,
                     session.SelectedShippingOptions,
-                    displayContext,
+                    displayContext.ForQuote(basket),
                     basket.EffectiveShippingTaxRate,
                     session.SelectedDeliveryDates);
             }
@@ -284,6 +287,11 @@ public class CheckoutStateService(
         }
 
         var basketDto = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct);
+        if (isDraftLockedBasket)
+        {
+            await checkoutSessionService.SaveQuotePageShownAsync(basket.Id, ct);
+        }
+
         var billingAddress = checkoutDtoMapper.MapAddressToDto(
             HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress);
         var shippingAddress = checkoutDtoMapper.MapAddressToDto(
@@ -306,7 +314,11 @@ public class CheckoutStateService(
             if (paymentOptionsResult.Payload is CheckoutPaymentOptionsDto paymentOptions)
             {
                 paymentMethods = paymentOptions.Providers;
-                PopulatePaymentMethodFeeLabels(paymentMethods, basket, displayContext);
+                var feeTaxRates = basketDto.DisplayPricesIncTax
+                    ? await GetPaymentFeeTaxRatesAsync(
+                        paymentMethods, basket, effectiveMerchelloSettings.TaxCalculationSource, resolvedCountryCode, resolvedRegionCode, ct)
+                    : [];
+                PopulatePaymentMethodFeeLabels(paymentMethods, basket, displayContext, feeTaxRates);
                 savedPaymentMethods = isGuestOnly ? [] : paymentOptions.SavedPaymentMethods;
                 canSavePaymentMethods = !isGuestOnly && paymentOptions.CanSavePaymentMethods;
             }
@@ -446,6 +458,7 @@ public class CheckoutStateService(
             HasDigitalProducts = hasDigitalProducts,
             RequiresShipping = requiresShipping,
             IsDigitalOnly = isDigitalOnly,
+            IsAgentCheckout = AgentBasket.IsAgentBasket(basket),
             IsLoggedIn = isLoggedIn,
             MemberEmail = currentMember?.Email,
             HasActiveCodeDiscounts = hasActiveCodeDiscounts,
@@ -510,12 +523,53 @@ public class CheckoutStateService(
         return trimmed;
     }
 
+    /// <summary>
+    /// The tax rate of each tax group used by a payment method fee. Empty for a tax-exempt buyer.
+    /// </summary>
+    private async Task<Dictionary<Guid, decimal>> GetPaymentFeeTaxRatesAsync(
+        IReadOnlyCollection<PaymentMethodDto> methods,
+        Basket basket,
+        TaxCalculationSource taxSource,
+        string? countryCode,
+        string? regionCode,
+        CancellationToken ct)
+    {
+        Dictionary<Guid, decimal> rates = [];
+        var isTaxExempt = basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+                          bool.TryParse(rawExempt, out var parsedExempt)
+            ? parsedExempt
+            : basket.IsTaxExempt;
+        if (isTaxExempt)
+        {
+            return rates;
+        }
+
+        foreach (var taxGroupId in methods
+                     .Where(m => m.FeeType != PaymentFeeType.None && m.FeeTaxGroupId is { } id && id != Guid.Empty)
+                     .Select(m => m.FeeTaxGroupId!.Value)
+                     .Distinct())
+        {
+            if (taxSource == TaxCalculationSource.Origin)
+            {
+                // The basket's lines already hold the rates of the warehouse's country
+                rates[taxGroupId] = basket.LineItems.FirstOrDefault(li => li.IsTaxable && li.TaxGroupId == taxGroupId)?.TaxRate ?? 0m;
+            }
+            else if (taxService != null && !string.IsNullOrWhiteSpace(countryCode))
+            {
+                rates[taxGroupId] = await taxService.GetApplicableRateAsync(taxGroupId, countryCode, regionCode, ct);
+            }
+        }
+
+        return rates;
+    }
+
     private void PopulatePaymentMethodFeeLabels(
         IReadOnlyCollection<PaymentMethodDto> methods,
         Basket basket,
-        StorefrontDisplayContext displayContext)
+        StorefrontDisplayContext displayContext,
+        Dictionary<Guid, decimal> feeTaxRates)
     {
-        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m) - basket.PaymentFeeTax);
+        var baseStoreTotal = Math.Max(0m, basket.Total - (basket.PaymentFee ?? 0m) - basket.ResolvePaymentFeeTax());
         foreach (var method in methods)
         {
             if (method.FeeType == PaymentFeeType.None || !method.FeeAmount.HasValue || method.FeeAmount.Value <= 0m)
@@ -525,11 +579,12 @@ public class CheckoutStateService(
                 continue;
             }
 
+            // The same amount as the fee row in the summary once the method is chosen
+            var taxRate = feeTaxRates.GetValueOrDefault(method.FeeTaxGroupId ?? Guid.Empty);
             if (method.FeeType == PaymentFeeType.FixedAmount)
             {
-                var displayFee = currencyService.Round(
-                    method.FeeAmount.Value * displayContext.ExchangeRate,
-                    displayContext.CurrencyCode);
+                var displayFee = PaymentFeeDisplayExtensions.GetDisplayPaymentFee(
+                    method.FeeAmount.Value, taxRate, displayContext, currencyService);
                 method.DisplayFeeAmount = displayFee;
                 var formatted = currencyService.FormatWithSymbol(
                     displayFee,
@@ -542,9 +597,8 @@ public class CheckoutStateService(
                 var estimatedStoreFee = baseStoreTotal > 0m
                     ? baseStoreTotal * (method.FeeAmount.Value / 100m)
                     : 0m;
-                var displayFee = currencyService.Round(
-                    estimatedStoreFee * displayContext.ExchangeRate,
-                    displayContext.CurrencyCode);
+                var displayFee = PaymentFeeDisplayExtensions.GetDisplayPaymentFee(
+                    estimatedStoreFee, taxRate, displayContext, currencyService);
                 method.DisplayFeeAmount = displayFee;
                 var pct = method.FeeAmount.Value.ToString("0.##", CultureInfo.InvariantCulture);
                 method.FormattedFeeLabel = displayFee > 0m
@@ -630,6 +684,7 @@ public class CheckoutStateService(
             {
                 CustomerId = basket.CustomerId,
                 BasketId = basket.Id,
+                MarketId = basket.MarketId,
                 Location = UpsellDisplayLocation.Checkout,
                 CountryCode = countryCode,
                 RegionCode = regionCode,

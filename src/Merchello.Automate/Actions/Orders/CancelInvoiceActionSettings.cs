@@ -18,7 +18,7 @@ public sealed class CancelInvoiceActionSettings
     [Required]
     [Field(
         Label = "Cancellation Reason",
-        Description = "Reason recorded on the cancelled invoice and timeline (supports ${...} bindings).",
+        Description = "Reason recorded on the cancelled invoice and timeline. The customer can receive this text by email. Supports ${...} bindings.",
         SupportsBindings = true,
         SortOrder = 2)]
     public string Reason { get; set; } = string.Empty;

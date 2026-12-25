@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Standaard verzendland",
     "storeMode": "Winkelmodus",
     "cloneSettingsFrom": "Instellingen klonen van",
-    "cloneSettingsHint": "Sluit bestellingen, klanten en providergeheimen uit.",
+    "cloneSettingsHint": "Een kopie kan worden geopend door dezelfde gebruikersgroepen als de oorspronkelijke winkel. Bestellingen, klanten en providergeheimen worden niet gekopieerd.",
     "initialRoutingHeading": "Eerste winkelroutering (optioneel)",
     "hostname": "Hostnaam",
     "initialHostname": "Eerste hostnaam",

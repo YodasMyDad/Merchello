@@ -63,6 +63,12 @@ public class StorefrontLineItemDto
     public Guid? AutoAddedByUpsellRuleId { get; set; }
 
     /// <summary>
+    /// The product in the basket that made the rule add one unit of this item. Null when the rule looks at the basket's
+    /// value, or when that product is no longer in the basket.
+    /// </summary>
+    public string? AutoAddedForProductName { get; set; }
+
+    /// <summary>
     /// Customer-supplied personalization properties (P5.3). Never includes server-only ProtectedExtendedData.
     /// </summary>
     public Dictionary<string, string>? CustomProperties { get; set; }
@@ -99,6 +105,12 @@ public class StorefrontLineItemDto
 
     /// <summary>Formatted recurring line total in display currency.</summary>
     public string? FormattedDisplayRecurringLineTotal { get; set; }
+
+    /// <summary>
+    /// How renewals of a physical product are delivered: <c>"Free"</c>, <c>"Charged"</c> on top of the recurring price, or
+    /// <c>"InPlanPrice"</c>. Null for a digital product.
+    /// </summary>
+    public string? RenewalShipping { get; set; }
 
     /// <summary>Optional resolved thumbnail image URL for the product line item.</summary>
     public string? ImageUrl { get; set; }

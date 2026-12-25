@@ -58,6 +58,11 @@ public class VaultConfirmResult
     public string? DisplayLabel { get; init; }
 
     /// <summary>
+    /// True when the method may only pay for the renewals of its order. It must never be saved in a customer's account.
+    /// </summary>
+    public bool IsForOrderOnly { get; init; }
+
+    /// <summary>
     /// Additional provider-specific data.
     /// </summary>
     public Dictionary<string, object>? ExtendedData { get; init; }

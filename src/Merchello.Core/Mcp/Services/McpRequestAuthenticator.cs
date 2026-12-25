@@ -22,8 +22,11 @@ public class McpRequestAuthenticator(
     IRateLimiter rateLimiter,
     IOptionsMonitor<McpOptions> mcpOptions,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpRequestAuthenticator
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMcpIpHasher? ipHasher = null) : IMcpRequestAuthenticator
 {
+    private readonly IMcpIpHasher _ipHasher = ipHasher ?? new McpIpHasher();
+
     public async Task<McpAuthenticationOutcome> AuthenticateAsync(
         string? authorizationHeader,
         string? clientIpAddress,
@@ -46,7 +49,7 @@ public class McpRequestAuthenticator(
             return McpAuthenticationOutcome.Unauthorized("invalid_token", "Missing or malformed Bearer token.");
         }
 
-        var ipHash = McpCryptoHelper.HashIpAddress(clientIpAddress);
+        var ipHash = _ipHasher.Hash(clientIpAddress);
         string credentialKind;
         string credentialId;
         string credentialPrefix;

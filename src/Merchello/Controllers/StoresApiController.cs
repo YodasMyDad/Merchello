@@ -3,9 +3,11 @@ using Merchello.Authorization;
 using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -73,6 +75,26 @@ public class StoresApiController(
         }
 
         return (store, null);
+    }
+
+    private async Task<IActionResult?> RequireAdministratorAsync(Guid storeId, CancellationToken ct)
+    {
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser == null || !permissionEvaluator.IsAdministrator(currentUser))
+        {
+            return Forbid();
+        }
+
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        return denied;
+    }
+
+    private ConflictObjectResult? GetConflict<T>(CrudResult<T> result)
+    {
+        var conflicts = result.Messages.OfType<StoreSettingConflictMessage>().ToList();
+        return conflicts.Count == 0
+            ? null
+            : Conflict(new { errors = conflicts.Select(m => m.Message), settingConflicts = conflicts.Select(m => m.Conflict) });
     }
 
     /// <summary>
@@ -308,6 +330,48 @@ public class StoresApiController(
         return Ok(MapSummary(result.ResultObject!));
     }
 
+    /// <summary>
+    /// Changes the given store details and leaves all others alone.
+    /// </summary>
+    /// <remarks>
+    /// When a field no longer has its <c>expectedValue</c>, nothing is saved. The answer is then 409, with the current
+    /// values in <c>settingConflicts</c>.
+    /// </remarks>
+    [HttpPatch("stores/{storeId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<StoreSummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ChangeStoreMetadata(
+        Guid storeId,
+        [FromBody] ChangeStoreMetadataDto dto,
+        CancellationToken ct = default)
+    {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        if (denied != null)
+        {
+            return denied;
+        }
+
+        var currentUser = GetCurrentBackOfficeUser();
+        var result = await multiStoreService.ChangeStoreMetadataAsync(new ChangeStoreMetadataParameters
+        {
+            StoreId = storeId,
+            Changes = dto.Changes ?? [],
+            AddAllowedUserGroupKeys = dto.AddAllowedUserGroupKeys ?? [],
+            RemoveAllowedUserGroupKeys = dto.RemoveAllowedUserGroupKeys ?? [],
+            CanChangeAdministratorFields = currentUser != null && permissionEvaluator.IsAdministrator(currentUser)
+        }, ct);
+
+        if (result.Messages.OfType<AdministratorRequiredMessage>().Any())
+        {
+            return Forbid();
+        }
+
+        return GetConflict(result) ?? CrudError(result) ?? Ok(MapSummary(result.ResultObject!));
+    }
+
     [HttpDelete("stores/{storeId:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -336,6 +400,9 @@ public class StoresApiController(
         return NoContent();
     }
 
+    /// <summary>
+    /// Replaces all domain bindings of a store. To change single bindings, use the PATCH action.
+    /// </summary>
     [HttpPut("stores/{storeId:guid}/domains")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<List<StoreDomainDto>>(StatusCodes.Status200OK)]
@@ -358,14 +425,7 @@ public class StoresApiController(
             return Forbid();
         }
 
-        var inputs = (domains ?? []).Select(d => new StoreDomainInput
-        {
-            UmbracoRootKey = d.UmbracoRootKey,
-            Hostname = d.Hostname,
-            PathPrefix = d.PathPrefix,
-            Culture = d.Culture,
-            IsPrimary = d.IsPrimary
-        }).ToList();
+        var inputs = (domains ?? []).Select(MapDomainInput).ToList();
 
         var result = await multiStoreService.SetStoreDomainsAsync(storeId, inputs, ct);
         if (CrudError(result) is { } err)
@@ -376,6 +436,45 @@ public class StoresApiController(
         return Ok(result.ResultObject!.Select(MapDomain).ToList());
     }
 
+    /// <summary>
+    /// Adds, edits and removes the given domain bindings and leaves all others alone. Refused with 409 when somebody
+    /// else changed one of them. The current bindings are then in <c>settingConflicts</c>.
+    /// </summary>
+    [HttpPatch("stores/{storeId:guid}/domains")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType<List<StoreDomainDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ChangeStoreDomains(
+        Guid storeId,
+        [FromBody] ChangeStoreDomainsDto dto,
+        CancellationToken ct = default)
+    {
+        if (await RequireAdministratorAsync(storeId, ct) is { } denied)
+        {
+            return denied;
+        }
+
+        var result = await multiStoreService.ChangeStoreDomainsAsync(new ChangeStoreDomainsParameters
+        {
+            StoreId = storeId,
+            Changes = (dto.Changes ?? [])
+                .Select(c => new StoreDomainChange
+                {
+                    Id = c.Id,
+                    Value = c.Value == null ? null : MapDomainInput(c.Value),
+                    ExpectedValue = c.ExpectedValue == null ? null : MapDomainInput(c.ExpectedValue)
+                })
+                .ToList()
+        }, ct);
+
+        return GetConflict(result) ?? CrudError(result) ?? Ok(result.ResultObject!.Select(MapDomain).ToList());
+    }
+
+    /// <summary>
+    /// Replaces all products of a store. To add or remove single products, use the PATCH action.
+    /// </summary>
     [HttpPut("stores/{storeId:guid}/catalog")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -412,6 +511,38 @@ public class StoresApiController(
         return NoContent();
     }
 
+    /// <summary>
+    /// Adds and removes the given products and leaves all others alone.
+    /// </summary>
+    [HttpPatch("stores/{storeId:guid}/catalog")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> ChangeStoreCatalog(
+        Guid storeId,
+        [FromBody] ChangeStoreCatalogDto dto,
+        CancellationToken ct = default)
+    {
+        if (await RequireAdministratorAsync(storeId, ct) is { } denied)
+        {
+            return denied;
+        }
+
+        var result = await multiStoreService.ChangeStoreProductsAsync(new ChangeStoreProductsParameters
+        {
+            StoreId = storeId,
+            RestrictCatalogToAssignedProducts = dto.RestrictCatalogToAssignedProducts,
+            AddProductRootIds = dto.AddProductRootIds ?? [],
+            RemoveProductRootIds = dto.RemoveProductRootIds ?? []
+        }, ct);
+
+        return CrudError(result) ?? NoContent();
+    }
+
+    /// <summary>
+    /// Replaces all warehouses of a store. To add or remove single warehouses, use the PATCH action.
+    /// </summary>
     [HttpPut("stores/{storeId:guid}/warehouses")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -446,6 +577,35 @@ public class StoresApiController(
         }
 
         return NoContent();
+    }
+
+    /// <summary>
+    /// Adds and removes the given warehouses and leaves all others alone.
+    /// </summary>
+    [HttpPatch("stores/{storeId:guid}/warehouses")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> ChangeStoreWarehouses(
+        Guid storeId,
+        [FromBody] ChangeStoreWarehousesDto dto,
+        CancellationToken ct = default)
+    {
+        if (await RequireAdministratorAsync(storeId, ct) is { } denied)
+        {
+            return denied;
+        }
+
+        var result = await multiStoreService.ChangeStoreWarehousesAsync(new ChangeStoreWarehousesParameters
+        {
+            StoreId = storeId,
+            RestrictWarehousesToAssigned = dto.RestrictWarehousesToAssigned,
+            AddWarehouseIds = dto.AddWarehouseIds ?? [],
+            RemoveWarehouseIds = dto.RemoveWarehouseIds ?? []
+        }, ct);
+
+        return CrudError(result) ?? NoContent();
     }
 
     [HttpGet("stores/{storeId:guid}/providers")]
@@ -515,6 +675,10 @@ public class StoresApiController(
         return Ok(ids);
     }
 
+    /// <summary>
+    /// Replaces the stores of a product, except the stores the caller cannot access. To add or remove single stores, use
+    /// the PATCH action.
+    /// </summary>
     [HttpPut("products/{productRootId:guid}/stores")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -532,44 +696,81 @@ public class StoresApiController(
         }
 
         var requestedStoreIds = (dto.StoreIds ?? []).Distinct().ToList();
+        if (permissionEvaluator.IsAdministrator(currentUser))
+        {
+            var replaced = await multiStoreService.SetProductStoreAssignmentsAsync(productRootId, requestedStoreIds, ct);
+            return CrudError(replaced) ?? NoContent();
+        }
 
+        var accessibleIds = await GetStoresForProductAsync(currentUser, productRootId, ct);
+        if (accessibleIds == null || requestedStoreIds.Any(id => !accessibleIds.Contains(id)))
+        {
+            return Forbid();
+        }
+
+        // Names only stores the caller can access, so assignments to other stores stay, also those made at this moment
+        var result = await multiStoreService.ChangeProductStoresAsync(new ChangeProductStoresParameters
+        {
+            ProductRootId = productRootId,
+            AddStoreIds = requestedStoreIds,
+            RemoveStoreIds = accessibleIds.Except(requestedStoreIds).ToList()
+        }, ct);
+
+        return CrudError(result) ?? NoContent();
+    }
+
+    /// <summary>
+    /// Adds the product to the given stores, removes it from others, and leaves its remaining stores alone.
+    /// </summary>
+    [HttpPatch("products/{productRootId:guid}/stores")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> ChangeProductStores(
+        Guid productRootId,
+        [FromBody] ChangeProductStoresDto dto,
+        CancellationToken ct = default)
+    {
+        var currentUser = GetCurrentBackOfficeUser();
+        if (currentUser == null)
+        {
+            return Forbid();
+        }
+
+        var addStoreIds = dto.AddStoreIds ?? [];
+        var removeStoreIds = dto.RemoveStoreIds ?? [];
         if (!permissionEvaluator.IsAdministrator(currentUser))
         {
-            var allStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
-            var accessibleStores = allStores
-                .Where(s => permissionEvaluator.HasStoreAccess(currentUser, s))
-                .ToList();
-            var accessibleIds = accessibleStores
-                .Select(s => s.Id)
-                .ToHashSet();
-
-            var existingIds = (await multiStoreService.GetProductStoreIdsAsync(productRootId, ct)).ToHashSet();
-
-            // Non-admins may only re-assign products already visible in at least one of their accessible stores
-            var isProductAccessible = accessibleStores.Any(s =>
-                !s.RestrictCatalogToAssignedProducts || existingIds.Contains(s.Id));
-            if (!isProductAccessible)
+            var accessibleIds = await GetStoresForProductAsync(currentUser, productRootId, ct);
+            if (accessibleIds == null || addStoreIds.Concat(removeStoreIds).Any(id => !accessibleIds.Contains(id)))
             {
                 return Forbid();
             }
-
-            if (requestedStoreIds.Any(id => !accessibleIds.Contains(id)))
-            {
-                return Forbid();
-            }
-
-            // Preserve store assignments for stores the caller cannot access
-            var inaccessibleExisting = existingIds.Where(id => !accessibleIds.Contains(id));
-            requestedStoreIds = requestedStoreIds.Concat(inaccessibleExisting).Distinct().ToList();
         }
 
-        var result = await multiStoreService.SetProductStoreAssignmentsAsync(productRootId, requestedStoreIds, ct);
-        if (CrudError(result) is { } err)
+        var result = await multiStoreService.ChangeProductStoresAsync(new ChangeProductStoresParameters
         {
-            return err;
-        }
+            ProductRootId = productRootId,
+            AddStoreIds = addStoreIds,
+            RemoveStoreIds = removeStoreIds
+        }, ct);
 
-        return NoContent();
+        return CrudError(result) ?? NoContent();
+    }
+
+    /// <summary>
+    /// Returns the stores the user can access, or null when the product is in none of them.
+    /// </summary>
+    private async Task<HashSet<Guid>?> GetStoresForProductAsync(IUser user, Guid productRootId, CancellationToken ct)
+    {
+        var accessibleStores = (await multiStoreService.GetAllStoresAsync(includeInactive: true, ct))
+            .Where(s => permissionEvaluator.HasStoreAccess(user, s))
+            .ToList();
+        var existingIds = await multiStoreService.GetProductStoreIdsAsync(productRootId, ct);
+        return accessibleStores.Any(s => !s.RestrictCatalogToAssignedProducts || existingIds.Contains(s.Id))
+            ? accessibleStores.Select(s => s.Id).ToHashSet()
+            : null;
     }
 
     private StoreSummaryDto MapSummary(MerchelloStore s)
@@ -580,13 +781,7 @@ public class StoresApiController(
         {
             Id = s.Id,
             StoreKey = s.StoreKey,
-            DisplayName = !string.IsNullOrWhiteSpace(s.DisplayName)
-                ? s.DisplayName
-                : (!string.IsNullOrWhiteSpace(s.StoreName)
-                    ? s.StoreName
-                    : (s.IsDefault || string.Equals(s.StoreKey, Core.Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase)
-                        ? "Default Store"
-                        : s.StoreKey)),
+            DisplayName = s.GetDisplayNameOrFallback(),
             StoreCurrencyCode = currencyCode,
             StoreCurrencySymbol = currencyInfo.Symbol,
             DefaultShippingCountry = s.DefaultShippingCountry,
@@ -689,6 +884,16 @@ public class StoresApiController(
 
         return results;
     }
+
+    private static StoreDomainInput MapDomainInput(StoreDomainInputDto d) =>
+        new()
+        {
+            UmbracoRootKey = d.UmbracoRootKey,
+            Hostname = d.Hostname,
+            PathPrefix = d.PathPrefix,
+            Culture = d.Culture,
+            IsPrimary = d.IsPrimary
+        };
 
     private static StoreDomainDto MapDomain(MerchelloStoreDomain d) =>
         new()

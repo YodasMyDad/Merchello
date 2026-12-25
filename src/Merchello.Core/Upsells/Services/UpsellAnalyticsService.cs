@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Notifications;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
@@ -131,6 +132,18 @@ public class UpsellAnalyticsService(
                 logger.LogWarning(
                     "Skipping upsell conversion event for non-existent rule {UpsellRuleId}",
                     parameters.UpsellRuleId);
+                return false;
+            }
+
+            // The first time can have counted it before the site stopped
+            if (RepeatedNotifications.IsRunning && evt.InvoiceId != null &&
+                await db.UpsellEvents.AnyAsync(
+                    e => e.InvoiceId == evt.InvoiceId &&
+                         e.UpsellRuleId == evt.UpsellRuleId &&
+                         e.ProductId == evt.ProductId &&
+                         e.EventType == UpsellEventType.Conversion,
+                    ct))
+            {
                 return false;
             }
 

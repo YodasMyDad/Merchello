@@ -10,7 +10,7 @@ public sealed record ShipBobInventoryLevelResponse
     [JsonPropertyName("sku")]
     public string? Sku { get; init; }
 
-    [JsonPropertyName("id")]
+    [JsonPropertyName("inventory_id")]
     public int Id { get; init; }
 
     [JsonPropertyName("name")]
@@ -49,6 +49,6 @@ public sealed record ShipBobInventoryLevelResponse
     [JsonPropertyName("total_backordered_quantity")]
     public int TotalBackorderedQuantity { get; init; }
 
-    [JsonPropertyName("fulfillment_center_quantities")]
+    [JsonPropertyName("locations")]
     public IReadOnlyList<ShipBobFulfillmentCenterQuantity>? FulfillmentCenterQuantities { get; init; }
 }

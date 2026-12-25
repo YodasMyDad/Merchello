@@ -4,7 +4,7 @@
 }
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-mini-cart class="@Model.CssClass"
                      api-base="@Model.ApiBase"

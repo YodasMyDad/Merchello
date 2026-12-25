@@ -662,6 +662,11 @@ public class WarehouseServiceTests
         var product2 = _dataBuilder.CreateProduct("OK Stock Product", productRoot2);
         var product3 = _dataBuilder.CreateProduct("Also Low Stock", productRoot3);
 
+        foreach (var productRoot in new[] { productRoot1, productRoot2, productRoot3 })
+        {
+            _dataBuilder.AddWarehouseToProductRoot(productRoot, warehouse);
+        }
+
         _dataBuilder.CreateProductWarehouse(product1, warehouse, stock: 3, reorderPoint: 5); // Low (3 <= 5)
         _dataBuilder.CreateProductWarehouse(product2, warehouse, stock: 50, reorderPoint: 10); // OK (50 > 10)
         _dataBuilder.CreateProductWarehouse(product3, warehouse, stock: 5, reorderPoint: 20); // Low (5 <= 20)
@@ -687,6 +692,8 @@ public class WarehouseServiceTests
         var product1 = _dataBuilder.CreateProduct("Low Stock Product", productRoot1);
         var product2 = _dataBuilder.CreateProduct("Good Stock Product", productRoot2);
 
+        _dataBuilder.AddWarehouseToProductRoot(productRoot1, warehouse);
+        _dataBuilder.AddWarehouseToProductRoot(productRoot2, warehouse);
         _dataBuilder.CreateProductWarehouse(product1, warehouse, stock: 3, reorderPoint: 10);
         _dataBuilder.CreateProductWarehouse(product2, warehouse, stock: 50, reorderPoint: 10);
         await _dataBuilder.SaveChangesAsync();

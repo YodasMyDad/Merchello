@@ -28,6 +28,12 @@ public class SearchOrdersMcpTool(
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         var paymentFilter = McpToolJsonHelper.GetOptionalString(arguments, "paymentStatus")?.ToLowerInvariant() switch
         {
             "paid" => InvoicePaymentStatusFilter.Paid,
@@ -45,6 +51,7 @@ public class SearchOrdersMcpTool(
         var page = await invoiceService.QueryInvoices(new InvoiceQueryParameters
         {
             Search = McpToolJsonHelper.GetOptionalString(arguments, "search"),
+            CanSearchCustomerEmail = canReadCustomers,
             PaymentStatusFilter = paymentFilter,
             FulfillmentStatusFilter = fulfillmentFilter,
             SourceType = McpToolJsonHelper.GetOptionalString(arguments, "sourceType"),
@@ -71,7 +78,7 @@ public class SearchOrdersMcpTool(
                 invoiceNumber = inv.InvoiceNumber,
                 dateCreatedUtc = inv.DateCreated,
                 customerId = inv.CustomerId,
-                customerName = inv.BillingAddress?.Name,
+                customerName = canReadCustomers ? inv.BillingAddress?.Name : null,
                 shippingCountryCode = inv.ShippingAddress?.CountryCode,
                 currencyCode = inv.CurrencyCode,
                 subTotal = inv.SubTotal,
@@ -95,6 +102,7 @@ public class SearchOrdersMcpTool(
             page = page.PageIndex,
             totalPages = page.TotalPages,
             totalItems = page.TotalItems,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             items
         });
     }

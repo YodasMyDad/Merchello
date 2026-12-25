@@ -11,6 +11,7 @@ import {
   getMarketingStatusMeta,
   isPendingMarketingConfirmation,
 } from "@customers/utils/marketing-consent.utils.js";
+import { getCustomerDeleteWarnings, showCustomerDeleteWarnings } from "@customers/utils/customer-delete.utils.js";
 import type { ConfiguredLanguageDto } from "@localization/types/localization.types.js";
 import type { CountryInfo, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type { SelectOption } from "@shared/types/index.js";
@@ -22,6 +23,7 @@ import { MERCHELLO_CUSTOMER_DSAR_MODAL } from "@customers/modals/customer-dsar-m
 import { MERCHELLO_CUSTOMER_ERASE_MODAL } from "@customers/modals/customer-erase-modal.token.js";
 import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { formatDateTime, getCurrencyStep } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -142,6 +144,8 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   #isConnected = false;
   #unsubscribePermissions?: () => void;
   #addressRegionsRequestId = 0;
+  #missingChoices = new MerchelloMissingChoicesController(this);
+  #missingAddressChoices = new MerchelloMissingChoicesController(this);
   #addressesLoadRequestId = 0;
   #initialAddressFormSnapshot = "";
   #regionsCache = new Map<string, SubdivisionInfo[]>();
@@ -239,22 +243,27 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   }
 
   private async _loadAllTags(): Promise<void> {
-    const { data } = await MerchelloApi.getAllCustomerTags();
+    const { data, error } = await MerchelloApi.getAllCustomerTags();
     if (!this.#isConnected) return;
+    this.#missingChoices.report("tags", error, () => this._loadAllTags());
     this._allTags = data ?? [];
   }
 
   private async _loadConfiguredLanguages(): Promise<void> {
     if (typeof MerchelloApi.getConfiguredLanguages !== "function") return;
-    const { data } = await MerchelloApi.getConfiguredLanguages();
-    if (!this.#isConnected || !data) return;
+    const { data, error } = await MerchelloApi.getConfiguredLanguages();
+    if (!this.#isConnected) return;
+    this.#missingChoices.report("languages", error, () => this._loadConfiguredLanguages());
+    if (!data) return;
     this._configuredLanguages = data.languages ?? [];
   }
 
   private async _ensureCountriesLoaded(): Promise<void> {
     if (this._countries.length > 0 || typeof MerchelloApi.getLocalityCountries !== "function") return;
-    const { data } = await MerchelloApi.getLocalityCountries();
-    if (!this.#isConnected || !data) return;
+    const { data, error } = await MerchelloApi.getLocalityCountries();
+    if (!this.#isConnected) return;
+    this.#missingAddressChoices.report("countries", error, () => this._ensureCountriesLoaded());
+    if (!data) return;
     this._countries = data;
   }
 
@@ -272,10 +281,11 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       return;
     }
 
-    const { data } = await MerchelloApi.getLocalityRegions(code);
+    const { data, error } = await MerchelloApi.getLocalityRegions(code);
     if (!this.#isConnected || requestId !== this.#addressRegionsRequestId) return;
+    this.#missingAddressChoices.report("regions", error, () => this._loadAddressRegions(code));
     const regions = data ?? [];
-    this.#regionsCache.set(code, regions);
+    if (data) this.#regionsCache.set(code, data);
     this._addressRegions = regions;
   }
 
@@ -852,14 +862,22 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
     if (!this.#isConnected) return;
     this._isDeleting = true;
-    const { error } = await MerchelloApi.deleteCustomer(customer.id);
+    const { data, error } = await MerchelloApi.deleteCustomer(customer.id);
     if (!this.#isConnected) return;
-    this._isDeleting = false;
 
     if (error) {
+      this._isDeleting = false;
       this._errors = { general: error.message };
       return;
     }
+
+    const warnings = getCustomerDeleteWarnings(data);
+    if (warnings.length > 0) {
+      await showCustomerDeleteWarnings(this, this.#modalManager, warnings);
+      if (!this.#isConnected) return;
+    }
+
+    this._isDeleting = false;
 
     this.value = { isDeleted: true };
     this.modalContext?.submit();
@@ -1377,6 +1395,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                 </div>
               `
             : nothing}
+          ${this.#missingChoices.render()}
 
           <uui-form>
             <form id=${CUSTOMER_EDIT_FORM_ID} @submit=${this._handleSubmit}>
@@ -1790,7 +1809,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                         </div>
                       `
                     : nothing}
-                  ${this._showAddressForm && !isReadOnly ? this._renderAddressEditor() : nothing}
+                  ${this._showAddressForm && !isReadOnly
+                    ? html`${this.#missingAddressChoices.render()}${this._renderAddressEditor()}`
+                    : nothing}
                   ${this._isLoadingAddresses
                     ? html`<uui-loader></uui-loader>`
                     : this._addressesLoadError

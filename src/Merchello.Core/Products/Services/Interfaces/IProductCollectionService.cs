@@ -13,6 +13,13 @@ public interface IProductCollectionService
     Task<CrudResult<bool>> DeleteProductCollection(Guid id, CancellationToken cancellationToken = default);
     Task<List<ProductCollection>> GetProductCollections(CancellationToken cancellationToken = default);
     Task<List<ProductCollectionDto>> GetProductCollectionsWithCounts(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets all collections, and counts only the products a shopper can see and buy: published, and available for purchase.
+    /// Use it on shop pages. <see cref="GetProductCollectionsWithCounts"/> also counts drafts and hidden products.
+    /// </summary>
+    Task<List<ProductCollectionDto>> GetProductCollectionsWithShopCountsAsync(CancellationToken cancellationToken = default) =>
+        GetProductCollectionsWithCounts(cancellationToken);
     Task<ProductCollection?> GetCollection(Guid collectionId, CancellationToken cancellationToken = default);
     Task<List<ProductCollection>> GetCollectionsByIds(IEnumerable<Guid> collectionIds, CancellationToken cancellationToken = default);
 

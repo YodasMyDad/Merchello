@@ -23,8 +23,9 @@ public class ProductAddonSelectorViewComponent(
     /// </summary>
     /// <param name="option">The product add-on option to render.</param>
     /// <param name="taxRate">The applicable tax rate for this product (0-100). Used when DisplayPricesIncTax is enabled.</param>
+    /// <param name="homeTaxRate">The home tax rate that cross-border dynamic VAT takes out of the price, or null.</param>
     /// <returns>The rendered view component result.</returns>
-    public async Task<IViewComponentResult> InvokeAsync(ProductOption option, decimal taxRate = 0)
+    public async Task<IViewComponentResult> InvokeAsync(ProductOption option, decimal taxRate = 0, decimal? homeTaxRate = null)
     {
         ArgumentNullException.ThrowIfNull(option);
 
@@ -64,7 +65,8 @@ public class ProductAddonSelectorViewComponent(
                         v.PriceAdjustment,
                         displayContext,
                         taxRate,
-                        currencyService),
+                        currencyService,
+                        homeTaxRate),
                     HexValue = v.HexValue,
                     MediaUrl = v.MediaKey.HasValue
                         ? mediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 800)

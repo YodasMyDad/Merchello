@@ -1,7 +1,11 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Services;
 
@@ -35,13 +39,42 @@ internal static class CheckoutInvoicePricingParityHelper
             return null;
         }
 
-        var invoiceFeeInStore = invoice.PaymentFeeInStoreCurrency ?? 0m;
-        var basketFeeInStore = pricedBasket.PaymentFee ?? 0m;
-        var invoiceDiscountInStore = invoice.DiscountInStoreCurrency ?? 0m;
-        return Math.Abs(invoiceFeeInStore - basketFeeInStore) > 0.01m ||
-               Math.Abs(invoiceDiscountInStore - pricedBasket.Discount) > 0.02m
-            ? PricingMismatchMessage
-            : null;
+        return BasketInvoiceAmountComparer.FeeAndDiscountMatch(pricedBasket, invoice) ? null : PricingMismatchMessage;
+    }
+
+    /// <summary>
+    /// The unpaid invoice of the basket, unless it is not what this browser is about to pay. Another browser that has the
+    /// same basket or quote open can have made it, for its own address.
+    /// </summary>
+    internal static Invoice? ForThisBuyer(Invoice? invoice, Basket basket, CheckoutSession session)
+    {
+        if (invoice == null)
+        {
+            return null;
+        }
+
+        var isForThisBuyer = QuotedBasket.IsQuote(basket)
+            ? ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket, session) == null &&
+              QuoteBuyer.AreSame(invoice.BillingAddress, session.BillingAddress) &&
+              QuoteBuyer.AreSame(invoice.ShippingAddress, session.ShippingAddress)
+            : IsEntered(session.BillingAddress, invoice.BillingAddress) &&
+              (IsEntered(session.ShippingAddress, invoice.ShippingAddress) || IsPickupAtSameLocation(invoice, session));
+        return isForThisBuyer ? invoice : null;
+
+        // An expired session has no address, and a digital order needs no delivery address
+        static bool IsEntered(Address entered, Address used) => !QuoteBuyer.HasContent(entered) || QuoteBuyer.AreSame(entered, used);
+    }
+
+    /// <summary>
+    /// The delivery address of a pickup order is the shop's, which the invoice and the session do not write the same way.
+    /// </summary>
+    private static bool IsPickupAtSameLocation(Invoice invoice, CheckoutSession session)
+    {
+        var selected = session.SelectedShippingOptions.Values.Distinct().ToList();
+        return selected.Count == 1 &&
+               SelectionKeyExtensions.TryParseLocalPickup(selected[0], out var warehouseId) &&
+               invoice.Orders is { Count: > 0 } orders &&
+               orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup && o.ShippingServiceCode == warehouseId.ToString("N"));
     }
 
     /// <summary>
@@ -102,21 +135,20 @@ internal static class CheckoutInvoicePricingParityHelper
             }
         }
 
-        // If the basket was modified/recalculated after this invoice was created, require store-currency
-        // tax and total parity (allowing small FX rounding tolerance) so stale invoices cannot be charged.
-        var isDraftLocked = currentBasket.GetProtectedExtendedData().ContainsKey(Core.Constants.ExtendedDataKeys.DraftOrderId);
-        if (!isDraftLocked &&
-            currentBasket.DateUpdated > invoice.DateCreated &&
-            currentBasket.LineItems.Count > 0 &&
-            (currentBasket.SubTotal > 0m || currentBasket.Total > 0m))
+        if (QuotedBasket.IsQuote(currentBasket))
         {
-            var invoiceTaxInStore = invoice.TaxInStoreCurrency ?? invoice.Tax;
-            var invoiceTotalInStore = invoice.TotalInStoreCurrency ?? invoice.Total;
-            if (Math.Abs(invoiceTaxInStore - currentBasket.Tax) > 0.02m ||
-                Math.Abs(invoiceTotalInStore - currentBasket.Total) > 0.02m)
-            {
-                return AddressOrTotalsChangedMessage;
-            }
+            // The prices of a quote never change, but its tax follows the destination
+            return QuoteTax.HasTaxOf(currentBasket, invoice) ? null : AddressOrTotalsChangedMessage;
+        }
+
+        // If the basket was modified/recalculated after this invoice was created, require the same amounts
+        // (allowing only currency rounding) so stale invoices cannot be charged.
+        if (currentBasket.DateUpdated > invoice.DateCreated &&
+            currentBasket.LineItems.Count > 0 &&
+            (currentBasket.SubTotal > 0m || currentBasket.Total > 0m) &&
+            !BasketInvoiceAmountComparer.AmountsMatch(currentBasket, invoice))
+        {
+            return AddressOrTotalsChangedMessage;
         }
 
         return null;

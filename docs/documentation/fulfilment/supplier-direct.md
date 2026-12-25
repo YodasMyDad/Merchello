@@ -51,7 +51,13 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 
 ### File Naming & Idempotency (Email CSV, FTP, SFTP)
 
-By default, filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`). You can override this per supplier with `csvSettings.fileNameTemplate` (e.g., `Belts_{OrderNumber}.csv` or `Orders_{Date:yyyy-MM-dd}_{OrderNumber}.csv`) supporting `{OrderNumber}`, `{OrderId}`, `{Date}`, and `{Date:<format>}` (formatted using `CultureInfo.InvariantCulture` against `OrderDateUtc`). All resolved filenames are sanitized by `CsvSanitizer` against path traversal and guaranteed to end with `.csv`. For FTP/SFTP, overwrite is disabled by default; if the file already exists on the remote server during a retry, upload succeeds idempotently.
+By default, filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., `sftp:/orders/incoming/ORD-0001-a1b2c3d4e5f6...csv`). You can override this per supplier with `csvSettings.fileNameTemplate` (e.g., `Belts_{OrderNumber}.csv` or `Orders_{Date:yyyy-MM-dd}_{OrderNumber}.csv`) supporting `{OrderNumber}`, `{OrderId}`, `{Date}`, and `{Date:<format>}` (formatted using `CultureInfo.InvariantCulture` against `OrderDateUtc`). All resolved filenames are sanitized by `CsvSanitizer` against path traversal and guaranteed to end with `.csv`. For FTP/SFTP:
+
+- The file is uploaded under a temporary name (`.{fileName}.{hash}.part`) and gets its real name when it is complete, so a supplier's import never reads half a file. If the server does not allow that, the file is uploaded directly. Let your supplier's import ignore names that start with a dot or end with `.part`.
+- An existing file counts as delivered only when its contents are the same. Merchello never overwrites another file: when the name is taken, for example because a template has only the date, the order gets the name `{fileName}-{OrderId:N}.csv`.
+- Put `{OrderNumber}` or `{OrderId}` in the template. With a name that several orders share, two servers that upload at the same moment can still get in each other's way on FTP.
+
+If a connection breaks and it is not clear whether the order arrived, the order waits as `FulfilmentFailed` with an explanation. Staff see a warning before they release or retry it. An order email that is already queued is not queued a second time.
 
 ## Trigger Policies
 

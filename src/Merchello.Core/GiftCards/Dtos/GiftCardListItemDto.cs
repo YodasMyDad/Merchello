@@ -5,7 +5,16 @@ namespace Merchello.Core.GiftCards.Dtos;
 public class GiftCardListItemDto
 {
     public Guid Id { get; set; }
-    public string Code { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The full code. Only present in the answer to the request that issued the card. Afterwards it takes the permission
+    /// <c>Merchello.GiftCards.ViewCodes</c> and the <c>reveal-code</c> endpoint.
+    /// </summary>
+    public string? Code { get; set; }
+
+    /// <summary>
+    /// The code as staff may see it, such as <c>GC-****-1234</c>. A short code is hidden completely.
+    /// </summary>
     public string MaskedCode { get; set; } = string.Empty;
     public GiftCardType CardType { get; set; }
     public decimal InitialBalance { get; set; }

@@ -4,6 +4,7 @@ using Merchello.Authorization;
 using Merchello.Core.Discounts.Dtos;
 using Merchello.Core.Discounts.Extensions;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -129,6 +130,7 @@ public class DiscountsApiController(
     [ProducesResponseType<DiscountDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateDiscount(Guid id, [FromBody] UpdateDiscountDto dto, CancellationToken ct)
     {
         var parameters = MapToUpdateParameters(dto);
@@ -141,6 +143,11 @@ public class DiscountsApiController(
             .ToList();
         if (errors.Count > 0 || result.ResultObject == null)
         {
+            if (errors.Contains(DiscountService.ChangedSinceLoadedMessage))
+            {
+                return Conflict(new { errors, isChangedSinceLoaded = true });
+            }
+
             if (errors.Any(e => e?.Contains("not found", StringComparison.OrdinalIgnoreCase) == true))
             {
                 return NotFound();
@@ -651,6 +658,7 @@ public class DiscountsApiController(
     {
         return new UpdateDiscountParameters
         {
+            LoadedDateUpdated = dto.DateUpdated,
             Name = dto.Name,
             Description = dto.Description,
             ShowInFeed = dto.ShowInFeed,

@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
@@ -15,6 +16,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
@@ -63,6 +65,8 @@ public class ShipmentService(
         CancellationToken cancellationToken)
     {
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
+        Dictionary<Guid, List<AllocateStockItem>>? neededStock = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         List<Shipment> shipments;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -74,6 +78,7 @@ public class ShipmentService(
                 .ApplyStoreScope(storeContext, o => o.StoreId)
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
+                .Include(o => o.Invoice)
                 .AsSplitQuery()
                 .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken);
 
@@ -189,6 +194,12 @@ public class ShipmentService(
                 }
             }
 
+            if (OrderGoods.HasStockRecords(order))
+            {
+                neededStock = await ShipmentStock.GetNeededAsync(
+                    db, order, allocations.ToDictionary(x => x.LineItemId, x => x.Quantity), cancellationToken);
+            }
+
             // Create shipments
             List<Shipment> newShipments = [];
 
@@ -231,6 +242,7 @@ public class ShipmentService(
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
+                orderChange = (order, readOrderStatus);
             }
 
             logger.LogInformation("Created {ShipmentCount} shipments for order {OrderId}. Order status: {Status}",
@@ -253,6 +265,7 @@ public class ShipmentService(
                 warehouseId,
                 quantity,
                 lineItemId,
+                neededStock,
                 parameters.OrderId);
 
             if (allocationError != null)
@@ -273,6 +286,8 @@ public class ShipmentService(
                 await RecordUnallocatedLineItemsAsync(shipment, failedLineIds, CancellationToken.None);
             }
         }
+
+        await PublishOrderStatusChangeAsync(orderChange);
 
         return shipments;
     }
@@ -315,6 +330,7 @@ public class ShipmentService(
         // Phase 1 (short read scope): Validate order, remaining quantities, stock, and build candidate Shipment
         Shipment? candidateShipment = null;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
+        Dictionary<Guid, List<AllocateStockItem>>? neededStock = null;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -346,8 +362,13 @@ public class ShipmentService(
                     }
                 }
 
+                if (OrderGoods.HasStockRecords(order!))
+                {
+                    neededStock = await ShipmentStock.GetNeededAsync(db, order!, parameters.LineItems, cancellationToken);
+                }
+
                 if (allocations.Count > 0 &&
-                    !await ValidateTrackedStockForAllocationsAsync(db, allocations, result, cancellationToken))
+                    !await ValidateTrackedStockForAllocationsAsync(db, allocations, neededStock, result, cancellationToken))
                 {
                     return false;
                 }
@@ -402,6 +423,7 @@ public class ShipmentService(
         Shipment? createdShipment = null;
         Invoice? invoiceForNotification = null;
 
+        (Order Order, OrderStatus Before)? orderChange = null;
         bool created;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -422,8 +444,11 @@ public class ShipmentService(
 
                 var readOrderStatus = order!.Status;
 
+                neededStock = OrderGoods.HasStockRecords(order)
+                    ? await ShipmentStock.GetNeededAsync(db, order, parameters.LineItems, cancellationToken)
+                    : null;
                 if (allocations.Count > 0 &&
-                    !await ValidateTrackedStockForAllocationsAsync(db, allocations, result, cancellationToken))
+                    !await ValidateTrackedStockForAllocationsAsync(db, allocations, neededStock, result, cancellationToken))
                 {
                     return false;
                 }
@@ -487,6 +512,7 @@ public class ShipmentService(
                     }
                 }
 
+                orderChange = (order, readOrderStatus);
                 result.ResultObject = candidateShipment;
                 createdShipment = candidateShipment;
                 invoiceForNotification = order.Invoice;
@@ -515,6 +541,7 @@ public class ShipmentService(
                 warehouseId,
                 quantity,
                 lineItemId,
+                neededStock,
                 parameters.OrderId);
 
             if (allocationError != null)
@@ -534,6 +561,8 @@ public class ShipmentService(
         }
 
         // Publish notifications AFTER scope completion to avoid nested scope issues
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (createdShipment != null)
         {
             await notificationPublisher.PublishAsync(new ShipmentCreatedNotification(createdShipment), cancellationToken);
@@ -687,6 +716,7 @@ public class ShipmentService(
         // Phase 1 (short read scope): Load detached snapshot & apply proposed updates
         Shipment? candidateShipment = null;
         ShipmentStatus? previousStatus = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -835,6 +865,7 @@ public class ShipmentService(
                     .ToList();
                 if (order != null && activeShipments is { Count: > 0 })
                 {
+                    orderChange = (order, order.Status);
                     var allDelivered = activeShipments.All(s => s.ActualDeliveryDate.HasValue);
 
                     if (allDelivered && order.Status == OrderStatus.Shipped)
@@ -878,6 +909,8 @@ public class ShipmentService(
         }
 
         // Publish "After" notifications
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (result.ResultObject != null)
         {
             await notificationPublisher.PublishAsync(
@@ -938,12 +971,13 @@ public class ShipmentService(
         var lockOrderId = await ResolveOrderIdForShipmentAsync(parameters.ShipmentId, cancellationToken);
         return await OrderShipmentLocks.ExecuteLockedAsync(
             lockOrderId ?? Guid.Empty,
-            () => UpdateShipmentStatusCoreAsync(parameters, cancellationToken),
+            () => UpdateShipmentStatusCoreAsync(parameters, lockOrderId, cancellationToken),
             cancellationToken);
     }
 
     private async Task<CrudResult<Shipment>> UpdateShipmentStatusCoreAsync(
         UpdateShipmentStatusParameters parameters,
+        Guid? orderId,
         CancellationToken cancellationToken)
     {
         var result = new CrudResult<Shipment>();
@@ -962,7 +996,6 @@ public class ShipmentService(
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                     .Include(s => s.Warehouse)
                     .Include(s => s.Order)
-                        .ThenInclude(o => o!.Invoice)
                     .AsSplitQuery()
                     .FirstOrDefaultAsync(s => s.Id == parameters.ShipmentId, cancellationToken);
 
@@ -974,6 +1007,14 @@ public class ShipmentService(
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
+                }
+
+                if (candidateShipment.Order is { } shipmentOrder)
+                {
+                    // Read separately: joined to the order it can deadlock with an invoice edit on SQL Server.
+                    shipmentOrder.Invoice = await db.Invoices
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(i => i.Id == shipmentOrder.InvoiceId, cancellationToken);
                 }
 
                 oldStatus = candidateShipment.Status;
@@ -999,6 +1040,16 @@ public class ShipmentService(
                     result.Messages.Add(new ResultMessage
                     {
                         Message = "Cannot advance shipment status for a cancelled order",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                if (GetHeldOrderDispatchError(candidateShipment.Order, newStatus) is { } heldError)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = heldError,
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
@@ -1041,7 +1092,9 @@ public class ShipmentService(
         ShipmentStatus? oldStatusForNotification = null;
         ShipmentStatus? newStatusForNotification = null;
         Invoice? invoiceForNotification = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore = [];
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToFree = [];
         var restoreToCancelledOrder = false;
 
         bool committed;
@@ -1049,6 +1102,11 @@ public class ShipmentService(
         {
             committed = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                if (orderId.HasValue)
+                {
+                    await OrderRowLock.AcquireAsync(db, orderId.Value, cancellationToken);
+                }
+
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                     .Include(s => s.Warehouse)
@@ -1086,6 +1144,22 @@ public class ShipmentService(
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
+                }
+
+                if (GetHeldOrderDispatchError(shipment.Order, newStatus) is { } heldError)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = heldError,
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                if (newStatus == ShipmentStatus.Cancelled)
+                {
+                    await CollectReturnedStockAsync(db, shipment, shipment.Order, allocationsToRestore, allocationsToFree, cancellationToken);
+                    restoreToCancelledOrder = shipment.Order?.Status == OrderStatus.Cancelled;
                 }
 
                 // For cancellations, atomically claim the state transition in SQL so concurrent cross-node
@@ -1148,18 +1222,12 @@ public class ShipmentService(
                 var order = shipment.Order;
                 if (order != null)
                 {
+                    orderChange = (order, order.Status);
                     await UpdateOrderStatusFromShipmentsAsync(
                         order,
                         db,
                         cancellationToken,
                         allowRevert: newStatus == ShipmentStatus.Cancelled);
-                }
-
-                // If transitioning to Cancelled from an allocated state, collect stock to restore after commit
-                if (currentStatus != ShipmentStatus.Cancelled && newStatus == ShipmentStatus.Cancelled)
-                {
-                    CollectShipmentAllocationsToRestore(shipment, order, allocationsToRestore);
-                    restoreToCancelledOrder = order?.Status == OrderStatus.Cancelled;
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
@@ -1192,8 +1260,11 @@ public class ShipmentService(
             restoreToCancelledOrder,
             parameters.ShipmentId,
             "shipment cancellation");
+        await RestoreShipmentAllocationsAsync(allocationsToFree, true, parameters.ShipmentId, "shipment cancellation");
 
         // Publish notifications AFTER scope completion to avoid nested scope issues
+        await PublishOrderStatusChangeAsync(orderChange);
+
         if (updatedShipment != null && oldStatusForNotification.HasValue && newStatusForNotification.HasValue)
         {
             await notificationPublisher.PublishAsync(
@@ -1212,6 +1283,15 @@ public class ShipmentService(
     }
 
     /// <summary>
+    /// Announces the order status that a committed shipment change led to.
+    /// </summary>
+    private Task PublishOrderStatusChangeAsync((Order Order, OrderStatus Before)? change) =>
+        change is { } c
+            ? OrderStatusChangePublisher.PublishAsync(
+                notificationPublisher, c.Order, c.Before, c.Order.Status, OrderStatusChangeSource.Shipment)
+            : Task.CompletedTask;
+
+    /// <summary>
     /// Updates order status based on the current state of all its shipments.
     /// Called when shipment status changes or shipments are deleted.
     /// </summary>
@@ -1222,6 +1302,12 @@ public class ShipmentService(
         bool allowRevert = false,
         Guid? excludedShipmentId = null)
     {
+        // A hold or a stock wait is not about shipments, so a shipment change must never end it.
+        if (order.Status is OrderStatus.OnHold or OrderStatus.AwaitingStock)
+        {
+            return;
+        }
+
         var shipments = (order.Shipments ?? [])
             .Where(s => !excludedShipmentId.HasValue || s.Id != excludedShipmentId.Value)
             .ToList();
@@ -1327,6 +1413,16 @@ public class ShipmentService(
         }
     }
 
+    /// <summary>
+    /// Why a shipment may not leave while its order is held, or null when it may. Delivered is allowed because
+    /// that parcel had already left.
+    /// </summary>
+    private static string? GetHeldOrderDispatchError(Order? order, ShipmentStatus newStatus) =>
+        order?.Status is OrderStatus.OnHold or OrderStatus.AwaitingStock &&
+        newStatus is ShipmentStatus.Shipped or ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp
+            ? $"Cannot dispatch a shipment while the order is {order.Status.ToLabel()}"
+            : null;
+
     /// <inheritdoc />
     public async Task<bool> DeleteShipmentAsync(
         Guid shipmentId,
@@ -1335,24 +1431,32 @@ public class ShipmentService(
         var lockOrderId = await ResolveOrderIdForShipmentAsync(shipmentId, cancellationToken);
         return await OrderShipmentLocks.ExecuteLockedAsync(
             lockOrderId ?? Guid.Empty,
-            () => DeleteShipmentCoreAsync(shipmentId, cancellationToken),
+            () => DeleteShipmentCoreAsync(shipmentId, lockOrderId, cancellationToken),
             cancellationToken);
     }
 
     private async Task<bool> DeleteShipmentCoreAsync(
         Guid shipmentId,
+        Guid? orderId,
         CancellationToken cancellationToken)
     {
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore = [];
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToFree = [];
         var restoreToCancelledOrder = false;
         Shipment? deletedShipment = null;
         Invoice? invoiceForNotification = null;
+        (Order Order, OrderStatus Before)? orderChange = null;
 
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             success = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                if (orderId.HasValue)
+                {
+                    await OrderRowLock.AcquireAsync(db, orderId.Value, cancellationToken);
+                }
+
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
                     .Include(s => s.Order)
@@ -1372,6 +1476,13 @@ public class ShipmentService(
                 var expectedStatus = shipment.Status;
                 var order = shipment.Order;
 
+                // Capture stock allocations to restore if the deleted shipment was not already Cancelled
+                if (expectedStatus != ShipmentStatus.Cancelled)
+                {
+                    await CollectReturnedStockAsync(db, shipment, order, allocationsToRestore, allocationsToFree, cancellationToken);
+                    restoreToCancelledOrder = order?.Status == OrderStatus.Cancelled;
+                }
+
                 // Atomically claim the row deletion conditioned on expectedStatus so concurrent
                 // cancel + delete or double delete across nodes can never double-restore stock.
                 var deletedRows = await db.Shipments
@@ -1386,15 +1497,9 @@ public class ShipmentService(
                 // Detach deleted shipment so EF does not attempt a redundant DELETE during SaveChangesAsync
                 db.Entry(shipment).State = EntityState.Detached;
 
-                // Capture stock allocations to restore if the deleted shipment was not already Cancelled
-                if (expectedStatus != ShipmentStatus.Cancelled)
-                {
-                    CollectShipmentAllocationsToRestore(shipment, order, allocationsToRestore);
-                    restoreToCancelledOrder = order?.Status == OrderStatus.Cancelled;
-                }
-
                 if (order != null)
                 {
+                    orderChange = (order, order.Status);
                     await UpdateOrderStatusFromShipmentsAsync(
                         order,
                         db,
@@ -1423,6 +1528,9 @@ public class ShipmentService(
                 restoreToCancelledOrder,
                 shipmentId,
                 "shipment deletion");
+            await RestoreShipmentAllocationsAsync(allocationsToFree, true, shipmentId, "shipment deletion");
+
+            await PublishOrderStatusChangeAsync(orderChange);
 
             if (deletedShipment != null && invoiceForNotification != null)
             {
@@ -1496,16 +1604,23 @@ public class ShipmentService(
         Guid warehouseId,
         int quantity,
         Guid lineItemId,
+        Dictionary<Guid, List<AllocateStockItem>>? neededStock,
         Guid orderId)
     {
         const string defaultError = "Stock allocation failed.";
         try
         {
-            var allocationResult = await inventoryService.AllocateStockAsync(
-                productId,
-                warehouseId,
-                quantity,
-                CancellationToken.None);
+            if (neededStock != null && !neededStock.ContainsKey(lineItemId))
+            {
+                // It left stock before this parcel was made.
+                return null;
+            }
+
+            var allocationResult = neededStock == null
+                ? await inventoryService.AllocateStockAsync(productId, warehouseId, quantity, CancellationToken.None)
+                : await inventoryService.AllocateStockAsync(
+                    new AllocateStockParameters { WarehouseId = warehouseId, Items = neededStock[lineItemId] },
+                    CancellationToken.None);
 
             if (allocationResult.ResultObject)
             {
@@ -1560,6 +1675,30 @@ public class ShipmentService(
         {
             logger.LogWarning(ex, "Unable to persist unallocated line item markers on shipment {ShipmentId}", shipment.Id);
         }
+    }
+
+    /// <summary>
+    /// Works out what a parcel that is about to be cancelled or deleted gives back: what the order keeps reserved, and what
+    /// is free for everybody.
+    /// </summary>
+    private static async Task CollectReturnedStockAsync(
+        MerchelloDbContext db,
+        Shipment shipment,
+        Order? order,
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> toReserve,
+        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> toFree,
+        CancellationToken cancellationToken)
+    {
+        var warehouseId = shipment.WarehouseId != Guid.Empty ? shipment.WarehouseId : order?.WarehouseId ?? Guid.Empty;
+        if (order == null || warehouseId == Guid.Empty || !OrderGoods.HasStockRecords(order))
+        {
+            CollectShipmentAllocationsToRestore(shipment, order, toReserve);
+            return;
+        }
+
+        var (reserved, free) = ShipmentStock.TakeBack(await OrderGoods.LoadAsync(db, order, cancellationToken), order, shipment);
+        toReserve.AddRange(reserved.Select(item => (item.ProductId, warehouseId, item.Quantity, item.LineId)));
+        toFree.AddRange(free.Select(item => (item.ProductId, warehouseId, item.Quantity, item.LineId)));
     }
 
     private static void CollectShipmentAllocationsToRestore(
@@ -1660,7 +1799,7 @@ public class ShipmentService(
     /// </summary>
     private async Task RestoreShipmentAllocationsAsync(
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocationsToRestore,
-        bool restoreToCancelledOrder,
+        bool isFreeForEverybody,
         Guid shipmentId,
         string context)
     {
@@ -1668,7 +1807,7 @@ public class ShipmentService(
         {
             try
             {
-                var restoreResult = restoreToCancelledOrder
+                var restoreResult = isFreeForEverybody
                     ? await inventoryService.ReverseAllocationAsync(productId, warehouseId, quantity, CancellationToken.None)
                     : await inventoryService.RestoreAllocationToReservationAsync(productId, warehouseId, quantity, CancellationToken.None);
 
@@ -2030,14 +2169,28 @@ public class ShipmentService(
     private static async Task<bool> ValidateTrackedStockForAllocationsAsync(
         MerchelloDbContext db,
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations,
+        Dictionary<Guid, List<AllocateStockItem>>? neededStock,
         CrudResult<Shipment> result,
         CancellationToken cancellationToken)
     {
         Dictionary<(Guid ProductId, Guid WarehouseId), int> requiredByKey = [];
-        foreach (var (productId, warehouseId, quantity, _) in allocations)
+        Dictionary<(Guid ProductId, Guid WarehouseId), int> unreservedByKey = [];
+        foreach (var (productId, warehouseId, quantity, lineItemId) in allocations)
         {
             if (warehouseId == Guid.Empty || quantity <= 0)
             {
+                continue;
+            }
+
+            if (neededStock != null)
+            {
+                foreach (var item in neededStock.GetValueOrDefault(lineItemId) ?? [])
+                {
+                    var key = (item.ProductId, warehouseId);
+                    requiredByKey[key] = requiredByKey.GetValueOrDefault(key) + item.Quantity;
+                    unreservedByKey[key] = unreservedByKey.GetValueOrDefault(key) + item.UnreservedQuantity;
+                }
+
                 continue;
             }
 
@@ -2068,7 +2221,7 @@ public class ShipmentService(
         var stockRows = await db.ProductWarehouses
             .AsNoTracking()
             .Where(pw => productIds.Contains(pw.ProductId) && warehouseIds.Contains(pw.WarehouseId))
-            .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock })
+            .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock, pw.ReservedStock })
             .ToListAsync(cancellationToken);
 
         var stockRowMap = stockRows.ToDictionary(r => (r.ProductId, r.WarehouseId));
@@ -2097,6 +2250,13 @@ public class ShipmentService(
                     Message = $"Insufficient stock to allocate product {row.ProductId} from warehouse {row.WarehouseId}. Stock: {row.Stock}, Requested: {requiredQty}.",
                     ResultMessageType = ResultMessageType.Error
                 });
+                return false;
+            }
+
+            var unreservedQty = unreservedByKey.GetValueOrDefault(key);
+            if (unreservedQty > 0 && row.Stock - row.ReservedStock < unreservedQty)
+            {
+                result.AddErrorMessage("Not all items of this shipment are reserved for this order, and the rest of the stock is reserved for other orders. Add stock first.");
                 return false;
             }
         }

@@ -27,7 +27,11 @@ public class DataSyncImportOptionsDto
     public DataSyncInventoryStockSource InventoryStockSource { get; set; } = DataSyncInventoryStockSource.Available;
 
     // Shipping options
-    public bool SyncWarehouseServiceRegions { get; set; } = true;
+    /// <summary>
+    /// Adds the imported destinations to warehouses that only ship to a list of places. Off by default: importing a rate
+    /// does not say that a warehouse ships there. Never changes a warehouse that ships everywhere.
+    /// </summary>
+    public bool SyncWarehouseServiceRegions { get; set; }
     public bool CreateMissingWarehouses { get; set; }
 
     // Reviews options

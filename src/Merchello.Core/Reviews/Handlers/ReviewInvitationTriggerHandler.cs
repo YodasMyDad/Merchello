@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
@@ -40,7 +41,8 @@ public class ReviewInvitationTriggerHandler(
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
-      INotificationAsyncHandler<PaymentCreatedNotification>
+      INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -51,7 +53,7 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
-            if (notification.NewStatus != OrderStatus.Completed)
+            if (notification.NewStatus != OrderStatus.Completed || notification.SuppressCustomerMessages)
             {
                 return;
             }
@@ -75,6 +77,11 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
+            if (notification.SuppressCustomerMessages)
+            {
+                return;
+            }
+
             var invoiceId = await ResolveInvoiceIdForOrderAsync(notification.Shipment.OrderId, cancellationToken);
             if (!invoiceId.HasValue)
             {
@@ -100,6 +107,11 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
+            if (notification.SuppressCustomerMessages)
+            {
+                return;
+            }
+
             if (notification.NewStatus is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
             {
                 return;
@@ -126,12 +138,17 @@ public class ReviewInvitationTriggerHandler(
         }
     }
 
-    public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken) =>
+        HandlePaymentSettledAsync(notification.WasPaidBefore ? null : notification.Payment, cancellationToken);
+
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
+        HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    private async Task HandlePaymentSettledAsync(Payment? payment, CancellationToken cancellationToken)
     {
         try
         {
-            var payment = notification.Payment;
-            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+            if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
             {
                 return;
             }
@@ -155,8 +172,8 @@ public class ReviewInvitationTriggerHandler(
         {
             logger.LogWarning(
                 ex,
-                "Failed evaluating review invitation trigger on PaymentCreatedNotification for invoice {InvoiceId}.",
-                notification.Payment.InvoiceId);
+                "Failed evaluating review invitation trigger on payment for invoice {InvoiceId}.",
+                payment?.InvoiceId);
         }
     }
 

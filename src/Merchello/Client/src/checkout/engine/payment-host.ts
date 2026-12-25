@@ -3,16 +3,19 @@ import type {
   PaymentFormFieldDto,
   PaymentMethodDto,
   PaymentSessionResultDto,
-  ProcessPaymentResultDto,
 } from "../types/checkout.types.js";
 import type {
+  ChargeResult,
   IMerchelloPaymentAdapter,
   PaymentCustomerContext,
   PaymentFlowOptions,
   PaymentHostApi,
   PaymentSubmitOptions,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
+import { withAssetVersion } from "../utils/asset-version.js";
+import { runCharge } from "../utils/charge-result.js";
 import { loadScript } from "../utils/script-loader.js";
 import { escapeHtml, isValidRedirectUrl, safeRedirect, sanitizeCssColor, sanitizeIconHtml } from "../utils/security.js";
 import { isValidEmail } from "../utils/validation.js";
@@ -75,6 +78,7 @@ export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
   flushPendingCheckoutData?: () => Promise<boolean>;
+  describeWidgetRefusal?: (refusal: WidgetOrderRefusal) => Promise<string | null>;
   beginExternalSubmit?: () => boolean;
   endExternalSubmit?: () => void;
 }
@@ -89,11 +93,13 @@ export class PaymentHost implements PaymentHostApi {
   public currentAdapter: IMerchelloPaymentAdapter | null = null;
   public invoiceId: string | null = null;
   public isProcessing = false;
+  public externalSubmitId?: number;
   public error: string | null = null;
   /** Localizer supplied by the checkout engine; falls back to the English literal when absent. */
   public translate?: (key: string, fallback: string, ...args: Array<string | number>) => string;
 
   private _renderSequence = 0;
+  private _externalSubmitCount = 0;
   private _callbacks: PaymentHostCallbacks;
 
   constructor(callbacks?: PaymentHostCallbacks) {
@@ -144,22 +150,35 @@ export class PaymentHost implements PaymentHostApi {
     return true;
   }
 
+  public async describeWidgetRefusal(refusal: WidgetOrderRefusal): Promise<string | null> {
+    return this._callbacks.describeWidgetRefusal?.(refusal) ?? null;
+  }
+
   public beginExternalSubmit(): boolean {
     if (typeof this._callbacks.beginExternalSubmit === "function") {
       const acquired = this._callbacks.beginExternalSubmit();
       if (acquired) {
-        this.isProcessing = true;
+        this._markExternalSubmit();
       }
       return acquired;
     }
     if (this.isProcessing) {
       return false;
     }
-    this.isProcessing = true;
+    this._markExternalSubmit();
     return true;
   }
 
-  public endExternalSubmit(): void {
+  private _markExternalSubmit(): void {
+    this.isProcessing = true;
+    this.externalSubmitId = ++this._externalSubmitCount;
+  }
+
+  public endExternalSubmit(id?: number): void {
+    if (id !== undefined && id !== this.externalSubmitId) {
+      return;
+    }
+    this.externalSubmitId = undefined;
     this.isProcessing = false;
     this._callbacks.endExternalSubmit?.();
   }
@@ -169,7 +188,7 @@ export class PaymentHost implements PaymentHostApi {
   }
 
   public loadScript(src: string): Promise<void> {
-    return loadScript(src);
+    return loadScript(withAssetVersion(src));
   }
 
   public async handlePaymentFlow(
@@ -210,7 +229,7 @@ export class PaymentHost implements PaymentHostApi {
   public async submitPayment(
     invoiceId: string,
     options: PaymentSubmitOptions = {},
-  ): Promise<ProcessPaymentResultDto> {
+  ): Promise<ChargeResult> {
     if (!this.currentAdapter) {
       throw new Error("No payment adapter is active. Select a payment method first.");
     }
@@ -234,6 +253,8 @@ export class PaymentHost implements PaymentHostApi {
       setAsDefaultMethod: options.setAsDefaultMethod ?? vaultSettings.setAsDefaultMethod,
       returnUrl: options.returnUrl,
       idempotencyKey: options.idempotencyKey,
+      onChargeSent: options.onChargeSent,
+      onChargeAnswered: options.onChargeAnswered,
       acceptedTerms: options.acceptedTerms ?? customerContext.acceptedTerms,
       acceptedRecurringBilling: options.acceptedRecurringBilling ?? customerContext.acceptedRecurringBilling,
     };
@@ -664,15 +685,22 @@ export class PaymentHost implements PaymentHostApi {
           this.clearErrors();
           const formData = this.collectFormData(fields);
           const ctx = this.getCustomerContext();
-          return checkoutApi.processDirectPayment({
-            invoiceId: invoiceId || session.invoiceId || null,
-            providerAlias: session.providerAlias ?? "",
-            methodAlias: session.methodAlias ?? null,
-            formData,
-            idempotencyKey: submitOptions?.idempotencyKey,
-            acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
-            acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
-          });
+          return runCharge(
+            () =>
+              checkoutApi.processDirectPayment({
+                invoiceId: invoiceId || session.invoiceId || null,
+                providerAlias: session.providerAlias ?? "",
+                methodAlias: session.methodAlias ?? null,
+                formData,
+                idempotencyKey: submitOptions?.idempotencyKey,
+                acceptedTerms: submitOptions?.acceptedTerms ?? ctx.acceptedTerms,
+                acceptedRecurringBilling: submitOptions?.acceptedRecurringBilling ?? ctx.acceptedRecurringBilling,
+                quoteTotalShown: ctx.quoteTotal,
+                orderTotalShown: ctx.orderTotalShown,
+                orderCurrencyShown: ctx.orderCurrencyShown,
+              }),
+            submitOptions,
+          );
         },
         teardown: () => {
           container.replaceChildren();

@@ -42,7 +42,7 @@ public class PatchDataSyncSessionMcpTool(
         """{"type":"object","required":["sessionId"],"properties":{"sessionId":{"type":"string"},"overrides":{"type":"array","description":"Cell value overrides (max 200 per call).","items":{"type":"object","required":["rowNumber","columnName"],"properties":{"rowNumber":{"type":"integer","minimum":1},"columnName":{"type":"string"},"value":{"type":"string"}}}},"columnMappings":{"type":"array","items":{"type":"object","required":["sourceHeader"],"properties":{"sourceHeader":{"type":"string"},"targetField":{"type":"string"}}}},"defaultWarehouseId":{"type":"string"},"defaultTaxGroupId":{"type":"string"}}}""";
 
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(
-        ["message", "sampleMessage", "entityReference", "originalFileName"],
+        ["message", "sampleMessage", "entityReference", "originalFileName", "column", "previewWarnings"],
         StringComparer.OrdinalIgnoreCase);
 
     public async Task<McpToolResult> ExecuteAsync(

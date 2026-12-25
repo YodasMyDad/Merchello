@@ -20,6 +20,16 @@ public record QuotedShippingCost(
 {
     public static readonly TimeSpan DefaultQuoteLifetime = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// The delivery date the shopper chose together with this option.
+    /// </summary>
+    public DateTime? DeliveryDate { get; init; }
+
+    /// <summary>
+    /// What the provider charges for <see cref="DeliveryDate"/>, in the store currency. Not part of <see cref="Cost"/>.
+    /// </summary>
+    public decimal? DeliveryDateSurcharge { get; init; }
+
     public bool IsValidFor(string? selectionKey, string? basketFingerprint, DateTime? utcNow = null)
     {
         var now = utcNow ?? DateTime.UtcNow;
@@ -42,6 +52,15 @@ public record QuotedShippingCost(
 
         return true;
     }
+
+    /// <summary>
+    /// The price the shopper was shown counts for as long as it was promised, so a new quote for the same delivery, address and
+    /// items can only be lower. The price that is kept also keeps its time, or asking again would extend it without end.
+    /// </summary>
+    public QuotedShippingCost KeepLowerPriceOf(QuotedShippingCost? earlier) =>
+        earlier != null && earlier.Cost < Cost && earlier.IsValidFor(SelectionKey, BasketFingerprint)
+            ? this with { Cost = Math.Max(0m, earlier.Cost), QuotedAt = earlier.QuotedAt }
+            : this;
 
     public static string ComputeBasketFingerprint(Basket basket, Address? shippingAddress = null)
     {

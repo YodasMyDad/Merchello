@@ -5,6 +5,8 @@ using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.DraftOrders.Helpers;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -191,9 +193,14 @@ public class PendingDiscountCodeService(
             return null;
         }
 
+        // The checkout of an agent is not the visitor's own cart: their code waits for that.
+        if (AgentBasket.IsAgentBasket(basket))
+        {
+            return null;
+        }
+
         // Draft-locked baskets cannot have discounts modified.
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return null;
         }

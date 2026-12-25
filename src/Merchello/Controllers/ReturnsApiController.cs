@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -16,6 +17,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Umbraco.Cms.Core.Models.Membership;
 
 namespace Merchello.Controllers;
 
@@ -372,7 +374,9 @@ public class ReturnsApiController(
         var effectiveType = dto?.ReturnTypeOverride ?? existing.ReturnType;
         var itemsTotal = existing.GetItemsRefundTotal();
         var restockingFee = dto?.RestockingFee ?? existing.RestockingFee;
+        var progress = await returnService.GetRefundProgressAsync(id, ct);
         var requestedAmount = dto?.OverrideRefundAmount
+            ?? (dto?.RestockingFee is null ? progress?.PlannedAmount : null)
             ?? (effectiveType == ReturnType.Exchange && dto?.PaymentId is null && dto?.GiftCardId is null
                 ? 0m
                 : Math.Max(0m, itemsTotal - restockingFee));
@@ -390,7 +394,8 @@ public class ReturnsApiController(
                 return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
             }
 
-            if (requestedAmount > 0m)
+            // ReturnService checks the limit again, and counts what an earlier attempt of this return refunded
+            if (requestedAmount > 0m && progress is not { RefundedAmount: > 0m })
             {
                 var decision = await refundAuthorizationService.AuthorizeInvoiceSettlementAsync(
                     new AuthorizeInvoiceSettlementParameters
@@ -413,21 +418,13 @@ public class ReturnsApiController(
             }
         }
 
-        var result = await returnService.ProcessRefundAsync(new ProcessReturnRefundParameters
+        var result = await returnService.ProcessRefundAsync(CreateRefundParameters(id, dto, currentUser), ct);
+
+        if (!result.Success && result.ResultObject != null)
         {
-            ReturnId = id,
-            PaymentId = dto?.PaymentId,
-            RestockingFee = dto?.RestockingFee,
-            OverrideRefundAmount = dto?.OverrideRefundAmount,
-            IsManualRefund = dto?.IsManualRefund ?? false,
-            Reason = dto?.Reason,
-            ReturnTypeOverride = dto?.ReturnTypeOverride,
-            GiftCardId = dto?.GiftCardId,
-            ExchangeInvoiceId = dto?.ExchangeInvoiceId,
-            StaffNotes = dto?.StaffNotes,
-            AuthorizingUser = currentUser,
-            PerformedBy = User?.Identity?.Name ?? "Backoffice"
-        }, ct);
+            // Part of the refund was made. The message can quote a gateway, so its words must not decide the status code
+            return BadRequest(result.Messages.First(m => m.ResultMessageType == ResultMessageType.Error).Message);
+        }
 
         if (CrudError(result) is { } error)
         {
@@ -437,6 +434,25 @@ public class ReturnsApiController(
         var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
         detail.Warnings = ExtractWarnings(result);
         return Ok(detail);
+    }
+
+    /// <summary>
+    /// The refunds that <see cref="ProcessRefund"/> would make with the same body. Nothing is sent or saved.
+    /// </summary>
+    [HttpPost("returns/{id:guid}/refund/preview")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.PaymentsRefund)]
+    [ProducesResponseType<ReturnRefundPreviewDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> PreviewRefund(
+        Guid id,
+        [FromBody] ProcessReturnRefundDto? dto = null,
+        CancellationToken ct = default)
+    {
+        var result = await returnService.PreviewRefundAsync(
+            CreateRefundParameters(id, dto, currentUserPermissionService?.GetCurrentUser()),
+            ct);
+        return CrudError(result) ?? Ok(result.ResultObject);
     }
 
     [HttpPost("returns/{id:guid}/restock")]
@@ -475,16 +491,44 @@ public class ReturnsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<ReturnDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CancelReturn(
         Guid id,
         [FromBody] CancelReturnDto dto,
         CancellationToken ct = default)
     {
+        var currentUser = currentUserPermissionService?.GetCurrentUser();
+        if (dto.RefundsNotMade is { Count: > 0 })
+        {
+            // This answer makes money refundable again, so it needs what the same answer on the order needs
+            if (refundAuthorizationService == null)
+            {
+                return Forbid();
+            }
+
+            if (currentUser == null)
+            {
+                return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+            }
+
+            if (!currentUserPermissionService!.HasPermission(MerchelloPermissions.Payments.Refund))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Refund permission required",
+                    Detail = "The refund of this return got no clear answer from the payment gateway. Someone who may refund payments has to state that it was not made, and cancel the return."
+                });
+            }
+        }
+
         var result = await returnService.CancelReturnAsync(new CancelReturnParameters
         {
             ReturnId = id,
             Reason = dto.Reason,
+            RefundsNotMade = dto.RefundsNotMade ?? [],
+            AuthorizingUser = currentUser,
             CancelledBy = User?.Identity?.Name ?? "Backoffice",
             IsCustomerSelfService = false
         }, ct);
@@ -700,4 +744,23 @@ public class ReturnsApiController(
         SortOrder = reason.SortOrder,
         DateCreated = reason.DateCreated
     };
+
+    private ProcessReturnRefundParameters CreateRefundParameters(Guid id, ProcessReturnRefundDto? dto, IUser? currentUser) =>
+        new()
+        {
+            ReturnId = id,
+            PaymentId = dto?.PaymentId,
+            RestockingFee = dto?.RestockingFee,
+            OverrideRefundAmount = dto?.OverrideRefundAmount,
+            IsManualRefund = dto?.IsManualRefund ?? false,
+            ManualAmountPaid = dto?.ManualAmountPaid,
+            Reason = dto?.Reason,
+            ReturnTypeOverride = dto?.ReturnTypeOverride,
+            GiftCardId = dto?.GiftCardId,
+            ExchangeInvoiceId = dto?.ExchangeInvoiceId,
+            StaffNotes = dto?.StaffNotes,
+            UnconfirmedRefunds = (dto?.UnconfirmedRefunds ?? []).Select(d => new UnconfirmedRefundDecision(d.Number, d.Action)).ToList(),
+            AuthorizingUser = currentUser,
+            PerformedBy = User?.Identity?.Name ?? "Backoffice"
+        };
 }

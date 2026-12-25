@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
-using Merchello.Core.Data.Extensions;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Models;
@@ -106,18 +105,36 @@ public class ReviewProviderManager(
                         continue;
                     }
 
-                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                    var (setting, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+                        settings,
+                        metadata.Alias,
+                        cacheKey,
+                        provider.GetConfigurationFieldsAsync,
+                        DecryptSettingsJson,
+                        followsGlobalSwitch: false,
+                        cancellationToken,
+                        isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
 
                     try
                     {
                         ReviewProviderConfiguration? configuration = null;
-                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        if (settingsSource != null && !string.IsNullOrWhiteSpace(settingsSource.SettingsJson))
                         {
-                            var settingsJson = DecryptSettingsJson(setting.SettingsJson);
+                            var settingsJson = DecryptSettingsJson(settingsSource.SettingsJson);
                             configuration = new ReviewProviderConfiguration(settingsJson);
                         }
 
                         await provider.ConfigureAsync(configuration, cancellationToken);
+
+                        if (configuration != null && setting != settingsSource)
+                        {
+                            // Callers merge this into what they save for the store, so it must not hold global secrets.
+                            configuration = new ReviewProviderConfiguration(await ProviderCredentialResolver.WithoutSecretsAsync(
+                                configuration.GetAll(),
+                                provider.GetConfigurationFieldsAsync,
+                                cancellationToken));
+                        }
+
                         registeredProviders.Add(new RegisteredReviewProvider(provider, setting, configuration));
                     }
                     catch (Exception ex)
@@ -165,7 +182,7 @@ public class ReviewProviderManager(
     {
         var providers = await GetProvidersAsync(cancellationToken);
         var active = providers.FirstOrDefault(p => p.IsActive);
-        if (active != null)
+        if (active is { Setting.CannotRun: false })
         {
             return active;
         }
@@ -208,6 +225,7 @@ public class ReviewProviderManager(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -215,7 +233,7 @@ public class ReviewProviderManager(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
                     {
                         var now = DateTime.UtcNow;
 
@@ -233,6 +251,7 @@ public class ReviewProviderManager(
 
                             if (setting.IsEnabled != shouldEnable)
                             {
+                                rowWriter.RecordSettingsInUse(setting);
                                 setting.IsEnabled = shouldEnable;
                                 setting.UpdateDate = now;
                             }
@@ -258,16 +277,17 @@ public class ReviewProviderManager(
 
                                 if (!hasOverride)
                                 {
-                                    db.ProviderConfigurations.Add(new ReviewProviderSetting
+                                    var shadow = new ReviewProviderSetting
                                     {
                                         StoreId = targetStoreId,
                                         ProviderKey = globalSetting.ProviderKey,
                                         DisplayName = globalSetting.DisplayName,
                                         IsEnabled = false,
-                                        SettingsJson = null,
                                         CreateDate = now,
                                         UpdateDate = now
-                                    });
+                                    };
+                                    rowWriter.UseGlobal(shadow);
+                                    db.ProviderConfigurations.Add(shadow);
                                 }
                             }
                         }
@@ -277,19 +297,20 @@ public class ReviewProviderManager(
 
                         if (existingTarget == null)
                         {
-                            db.ProviderConfigurations.Add(new ReviewProviderSetting
+                            var added = new ReviewProviderSetting
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = target.Metadata.Alias,
                                 DisplayName = target.Metadata.DisplayName,
                                 IsEnabled = true,
-                                SettingsJson = null,
                                 CreateDate = now,
                                 UpdateDate = now
-                            });
+                            };
+                            rowWriter.UseGlobal(added);
+                            db.ProviderConfigurations.Add(added);
                         }
 
-                        await db.SaveChangesAsync(cancellationToken);
+                        await ProviderRowWriter.SaveAsync(db, cancellationToken);
                         return true;
                     });
                     scope.Complete();
@@ -305,6 +326,21 @@ public class ReviewProviderManager(
         }
 
         return false;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default)
+    {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        if (string.IsNullOrWhiteSpace(alias) || !targetStoreId.HasValue)
+        {
+            return false;
+        }
+
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        await rowWriter.UseGlobalAsync<ReviewProviderSetting>(efCoreScopeProvider, targetStoreId.Value, alias, cancellationToken);
+        await RefreshCacheAsync(targetStoreId, CancellationToken.None);
+        return true;
     }
 
     public async Task<bool> SaveProviderSettingsAsync(
@@ -328,8 +364,8 @@ public class ReviewProviderManager(
         }
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        var serialized = new ReviewProviderConfiguration(settings).ToJson();
-        var protectedJson = _settingsProtector.Protect(serialized);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        var json = new ReviewProviderConfiguration(settings).ToJson();
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -337,7 +373,7 @@ public class ReviewProviderManager(
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    await ProviderRowWriter.WriteAsync<bool>(scope, async db =>
                     {
                         var now = DateTime.UtcNow;
                         var existing = await db.ProviderConfigurations
@@ -360,25 +396,26 @@ public class ReviewProviderManager(
                                 inheritEnabled = globalRow?.IsEnabled ?? false;
                             }
 
-                            db.ProviderConfigurations.Add(new ReviewProviderSetting
+                            var added = new ReviewProviderSetting
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = target.Metadata.Alias,
                                 DisplayName = target.Metadata.DisplayName,
                                 IsEnabled = inheritEnabled,
-                                SettingsJson = protectedJson,
                                 CreateDate = now,
                                 UpdateDate = now
-                            });
+                            };
+                            rowWriter.SetSettings(added, json, isNewRow: true);
+                            db.ProviderConfigurations.Add(added);
                         }
                         else
                         {
-                            existing.SettingsJson = protectedJson;
+                            rowWriter.SetSettings(existing, json, isNewRow: false);
                             existing.DisplayName = target.Metadata.DisplayName;
                             existing.UpdateDate = now;
                         }
 
-                        await db.SaveChangesAsync(cancellationToken);
+                        await ProviderRowWriter.SaveAsync(db, cancellationToken);
                         return true;
                     });
                     scope.Complete();
@@ -482,6 +519,15 @@ public class ReviewProviderManager(
 
         return false;
     }
+
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Alias, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            _settingsProtector.Protect,
+            DecryptSettingsJson,
+            cancellationToken);
 
     private string DecryptSettingsJson(string settingsJson)
     {

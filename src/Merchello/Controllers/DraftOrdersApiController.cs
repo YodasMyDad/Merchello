@@ -7,6 +7,8 @@ using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -66,7 +68,7 @@ public class DraftOrdersApiController(
             return err;
         }
 
-        var detail = MapDetail(result.ResultObject!);
+        var detail = MapSaved(result);
         return CreatedAtAction(nameof(GetDraftOrder), new { id = detail.Id }, detail);
     }
 
@@ -82,7 +84,7 @@ public class DraftOrdersApiController(
             return err;
         }
 
-        return Ok(MapDetail(result.ResultObject!));
+        return Ok(MapSaved(result));
     }
 
     [HttpPost("draft-orders/{id:guid}/payment-link")]
@@ -137,7 +139,8 @@ public class DraftOrdersApiController(
         {
             invoiceId = result.ResultObject!.Id,
             invoiceNumber = result.ResultObject.InvoiceNumber,
-            total = result.ResultObject.Total
+            total = result.ResultObject.Total,
+            warnings = GetWarnings(result)
         });
     }
 
@@ -186,6 +189,19 @@ public class DraftOrdersApiController(
 
         return File(pdf.Content, pdf.ContentType, pdf.FileName);
     }
+
+    private DraftOrderDetailDto MapSaved(CrudResult<DraftOrder> result)
+    {
+        var detail = MapDetail(result.ResultObject!);
+        detail.Warnings = GetWarnings(result);
+        return detail;
+    }
+
+    private static List<string> GetWarnings<T>(CrudResult<T> result) =>
+        result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => m.Message!)
+            .ToList();
 
     private DraftOrderListItemDto MapListItem(DraftOrder draft) => new()
     {
@@ -240,6 +256,7 @@ public class DraftOrdersApiController(
         DiscountDescription = draft.DiscountDescription,
         SubTotal = draft.SubTotal,
         Tax = draft.Tax,
+        TaxEstimate = draft.GetTaxEstimate(),
         ReserveInventoryUntilUtc = draft.ReserveInventoryUntilUtc,
         PaymentLinkToken = draft.PaymentLinkToken,
         PaymentLinkUrl = draft.PaymentLinkUrl,
