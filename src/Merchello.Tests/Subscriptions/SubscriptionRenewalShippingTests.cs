@@ -117,11 +117,11 @@ public class SubscriptionRenewalShippingTests : IClassFixture<ServiceTestFixture
         bool pricesIncludeTax,
         bool shippingIncludesTax,
         bool isTaxExempt,
-        double? exchangeRate,
-        double price,
-        double deliveryCost,
-        double expectedTotal,
-        double expectedTax)
+        decimal? exchangeRate,
+        decimal price,
+        decimal deliveryCost,
+        decimal expectedTotal,
+        decimal expectedTax)
     {
         SetShippingTax(ShippingTaxConfigurationResult.FixedRate(20m));
         var site = new SubscriptionRenewalTestHost(_fixture, new MerchelloSettings
@@ -131,26 +131,26 @@ public class SubscriptionRenewalShippingTests : IClassFixture<ServiceTestFixture
         });
         if (exchangeRate.HasValue)
         {
-            _fixture.SetExchangeRate("EUR", "GBP", (decimal)exchangeRate.Value);
+            _fixture.SetExchangeRate("EUR", "GBP", exchangeRate.Value);
         }
 
         var invoice = await site.CreateOrderAsync(
-            price: (decimal)price,
-            deliveryCost: (decimal)deliveryCost,
+            price: price,
+            deliveryCost: deliveryCost,
             taxRate: 20m,
             isTaxExempt: isTaxExempt,
             currency: exchangeRate.HasValue ? "EUR" : "GBP",
-            pricingExchangeRate: (decimal?)exchangeRate);
+            pricingExchangeRate: exchangeRate);
         var subscription = await site.SubscribeAsync(invoice);
 
         var detail = await site.Subscriptions.GetDetailByIdAsync(subscription.Id);
-        detail!.RenewalTotal.ShouldBe((decimal)expectedTotal);
-        site.BilledAtProvider.ShouldBe((decimal)expectedTotal);
+        detail!.RenewalTotal.ShouldBe(expectedTotal);
+        site.BilledAtProvider.ShouldBe(expectedTotal);
         foreach (var charged in new[] { site.BilledAtProvider, (decimal?)null })
         {
             var renewal = await site.RenewAsync(subscription, charged, quantity: 1);
-            renewal.Total.ShouldBe((decimal)expectedTotal);
-            renewal.Tax.ShouldBe((decimal)expectedTax);
+            renewal.Total.ShouldBe(expectedTotal);
+            renewal.Tax.ShouldBe(expectedTax);
             var order = renewal.Orders!.Single();
             var isGross = renewal.PricesIncludeTax;
             (order.LineItems!.Sum(li => li.Amount * li.Quantity) + order.ShippingCost + (isGross ? 0m : renewal.Tax)).ShouldBe(renewal.Total);

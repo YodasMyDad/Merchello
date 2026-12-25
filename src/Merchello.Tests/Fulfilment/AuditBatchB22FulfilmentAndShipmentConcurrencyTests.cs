@@ -1012,7 +1012,7 @@ public class AuditBatchB22FulfilmentAndShipmentConcurrencyTests : IClassFixture<
             CancellationToken cancellationToken = default)
         {
             if (!Fired &&
-                command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal) &&
+                command.CommandText.Contains("UPDATE ", StringComparison.Ordinal) &&
                 command.CommandText.Contains("merchelloShipments", StringComparison.Ordinal) &&
                 (command.CommandText.Contains("\"Status\" =", StringComparison.Ordinal) ||
                  command.CommandText.Contains("[Status] =", StringComparison.Ordinal)))

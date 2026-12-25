@@ -33,7 +33,7 @@ public class RecoveryEmailPricesTests(ServiceTestFixture fixture) : IClassFixtur
     [InlineData(true, false, true, "GBP", new[] { 20.00, 10.00 }, "Subtotal,Discount,Shipping", 32.00)]
     [InlineData(true, false, false, "EUR", new[] { 72.00, 21.00 }, "Subtotal,Discount,Shipping", 95.70)]
     public async Task Rows_AreThoseOfTheCheckout_AndAddUp(
-        bool showsTax, bool isGross, bool isExempt, string currency, double[] lines, string rows, double total)
+        bool showsTax, bool isGross, bool isExempt, string currency, double[] lines, string rows, decimal total)
     {
         var notification = await SendAsync(showsTax, isGross, isExempt, currency, MixedTaxBasisStore.PercentageCode, delivery: 5m);
 
@@ -41,9 +41,9 @@ public class RecoveryEmailPricesTests(ServiceTestFixture fixture) : IClassFixtur
         notification.LineItems.ShouldAllBe(l => l.LineTotal == Read(l.FormattedLineTotal) && l.UnitPrice * l.Quantity == l.LineTotal);
         string.Join(',', notification.TotalRows.Select(r => r.Label)).ShouldBe(rows);
         Read(notification.TotalRows[0].FormattedAmount).ShouldBe(notification.LineItems.Sum(l => l.LineTotal));
-        notification.TotalRows.Sum(r => Read(r.FormattedAmount)).ShouldBe((decimal)total);
-        Read(notification.FormattedTotal).ShouldBe((decimal)total);
-        notification.BasketTotal.ShouldBe((decimal)total);
+        notification.TotalRows.Sum(r => Read(r.FormattedAmount)).ShouldBe(total);
+        Read(notification.FormattedTotal).ShouldBe(total);
+        notification.BasketTotal.ShouldBe(total);
     }
 
     [Fact]

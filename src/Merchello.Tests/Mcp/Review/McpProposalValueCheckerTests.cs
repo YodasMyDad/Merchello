@@ -136,7 +136,10 @@ public class McpProposalValueCheckerTests(MerchelloHttpFixture site)
         (await _host.RefusedAsync(McpActionKind.WarehouseAndShippingSetup, new { shippingOptions = new[] { option } })).ShouldContain(reason);
     }
 
-    /// <summary>The type of the arguments, from the call that reads them in the handler.</summary>
+    /// <summary>
+    /// The type of the arguments, from the call that reads them in the handler. With runtime async the method keeps its
+    /// variables itself, and there is no compiler-made class with a field for each.
+    /// </summary>
     private static Type ArgumentsOf(Type handler)
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -145,6 +148,7 @@ public class McpProposalValueCheckerTests(MerchelloHttpFixture site)
         return handler.GetNestedType("SetupPayload", all) ?? handler.GetNestedTypes(all)
             .SelectMany(t => t.GetFields(all))
             .Select(f => f.FieldType)
+            .Concat(handler.GetMethods(all).SelectMany(m => m.GetMethodBody()?.LocalVariables ?? []).Select(v => v.LocalType))
             .First(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(McpProposalArguments<>))
             .GetGenericArguments()[0];
     }

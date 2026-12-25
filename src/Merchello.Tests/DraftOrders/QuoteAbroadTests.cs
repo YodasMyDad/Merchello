@@ -22,7 +22,7 @@ public class QuoteAbroadTests(ServiceTestFixture fixture) : IClassFixture<Servic
     [InlineData(false, true, "shop rate", "GBP", 0, 0)]
     [InlineData(true, false, "shop rate", "GBP", 0, 0)]
     public async Task QuoteAbroad_KeepsItsTax_AndItsLinesAddUp(
-        bool replacedWhenQuoted, bool replacedWhenPaid, string tax, string currency, double shipping, double discount)
+        bool replacedWhenQuoted, bool replacedWhenPaid, string tax, string currency, decimal shipping, decimal discount)
     {
         fixture.ResetDatabase();
         using var store = new QuoteStore(fixture);
@@ -32,8 +32,8 @@ public class QuoteAbroadTests(ServiceTestFixture fixture) : IClassFixture<Servic
             store.Settings.EnableCrossBorderDynamicVat = replacedWhenQuoted;
             var draft = await store.CreateQuoteAsync(true, true, currency, tax, QuoteStore.Address("DE"), change: dto =>
             {
-                dto.ShippingAmount = (decimal)shipping;
-                dto.DiscountAmount = (decimal)discount;
+                dto.ShippingAmount = shipping;
+                dto.DiscountAmount = discount;
             });
             store.Settings.EnableCrossBorderDynamicVat = replacedWhenPaid;
             var basket = await store.OpenLinkAsync(draft);

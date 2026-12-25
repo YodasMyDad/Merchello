@@ -262,9 +262,9 @@ public class SubscriptionRenewalTaxReportTests : IClassFixture<ServiceTestFixtur
     [InlineData(3.02, false)]
     [InlineData(2.5, true)]
     [InlineData(0, true)]
-    public async Task ProviderWorksOutAnotherTax_StaffAreToldOnce_AndNothingChanges(double ownTax, bool isTold)
+    public async Task ProviderWorksOutAnotherTax_StaffAreToldOnce_AndNothingChanges(decimal ownTax, bool isTold)
     {
-        _provider.OwnTax = (decimal)ownTax;
+        _provider.OwnTax = ownTax;
         var renewal = await RenewAsync(true, true, false, 12m, 6m, 18m);
 
         await RetryAsync(renewal);

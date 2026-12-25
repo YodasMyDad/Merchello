@@ -365,7 +365,7 @@ public class BuckarooOutcomeTests
     [InlineData(10.00, true)]
     [InlineData(49.50, false)]
     public async Task RefundPaymentAsync_Riverty_UsesUniqueInvoiceNumberAndArticleOnlyForPartialRefund(
-        double amount,
+        decimal amount,
         bool expectArticle)
     {
         var shortInvoice = InvoiceId.ToString("N")[..19];
@@ -397,7 +397,7 @@ public class BuckarooOutcomeTests
         {
             PaymentId = Guid.NewGuid(),
             TransactionId = "TX_1",
-            Amount = (decimal)amount,
+            Amount = amount,
             CurrencyCode = "EUR"
         });
 

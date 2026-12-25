@@ -52,12 +52,12 @@ public class GiftCardOrderDiscountTests(ServiceTestFixture fixture) : IClassFixt
     [InlineData(true, true, 45.83)]
     [InlineData(false, false, 55)]
     [InlineData(false, true, 50)]
-    public async Task FixedAmount_CanTakeFromTheGiftCard_InCheckoutAndForStaff(bool isGross, bool isExempt, double total)
+    public async Task FixedAmount_CanTakeFromTheGiftCard_InCheckoutAndForStaff(bool isGross, bool isExempt, decimal total)
     {
         var checkout = await CheckOutWithDiscountAsync(isGross, isExempt, DiscountValueType.FixedAmount, 150m);
-        ShouldTakeOff(checkout, 150m, (decimal)total);
+        ShouldTakeOff(checkout, 150m, total);
 
-        ShouldTakeOff(await EditAsync(await CheckOutAsync(isGross, isExempt), Add(DiscountValueType.FixedAmount, 150m)), 150m, (decimal)total);
+        ShouldTakeOff(await EditAsync(await CheckOutAsync(isGross, isExempt), Add(DiscountValueType.FixedAmount, 150m)), 150m, total);
     }
 
     [Theory]

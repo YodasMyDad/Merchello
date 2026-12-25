@@ -140,15 +140,15 @@ public class MixedTaxBasisDocumentTests(ServiceTestFixture fixture) : IClassFixt
     [Theory]
     [InlineData(false, "20%", "5%", 1.25)]
     [InlineData(true, "0%", "0%", -1.25)]
-    public async Task DocumentsAndEmails_ShowTheTaxChargedAndAdjustmentsAfterTax(bool isExempt, string listRate, string storeRate, double adjustment)
+    public async Task DocumentsAndEmails_ShowTheTaxChargedAndAdjustmentsAfterTax(bool isExempt, string listRate, string storeRate, decimal adjustment)
     {
         using var store = await CreateStoreAsync(storeGross: true, listGross: true);
         var invoiceId = (await CheckOutAsync(store, isExempt)).Id;
         await using (var db = fixture.CreateDbContext())
         {
             var stored = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
-            stored.Total += (decimal)adjustment;
-            stored.ExtendedData = new Dictionary<string, object>(stored.ExtendedData) { [Constants.ExtendedDataKeys.PostTaxAdjustmentsAmount] = (decimal)adjustment };
+            stored.Total += adjustment;
+            stored.ExtendedData = new Dictionary<string, object>(stored.ExtendedData) { [Constants.ExtendedDataKeys.PostTaxAdjustmentsAmount] = adjustment };
             db.Entry(stored).Property(i => i.ExtendedData).IsModified = true;
             await db.SaveChangesAsync();
         }

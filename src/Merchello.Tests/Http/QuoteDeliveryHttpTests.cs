@@ -26,8 +26,8 @@ public class QuoteDeliveryHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
     [InlineData(12, "Standard, Courier")]
     [InlineData(2, "Standard")] // Nothing is this cheap, so the cheapest
     [InlineData(0, "Standard")]
-    public Task TypedCharge_OffersWhatItCovers(double charge, string offered) =>
-        OfferedShouldBeAsync(offered, (decimal)charge, option: null, madeFor: _shop.CreateAddress(), deliverTo: _shop.CreateAddress("9 New Road", "M1 1AE"));
+    public Task TypedCharge_OffersWhatItCovers(decimal charge, string offered) =>
+        OfferedShouldBeAsync(offered, charge, option: null, madeFor: _shop.CreateAddress(), deliverTo: _shop.CreateAddress("9 New Road", "M1 1AE"));
 
     [Fact]
     public Task ChosenOption_IsTheOnlyOne() =>

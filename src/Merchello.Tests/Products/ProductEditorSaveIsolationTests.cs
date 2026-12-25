@@ -1014,7 +1014,7 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
     {
         // SQL Server writes ExecuteUpdate as UPDATE "m" SET ... FROM "merchelloProducts" AS "m"
         public const string ProductUpdate =
-            """^(SET NOCOUNT ON;\s+)?UPDATE ("merchelloProducts"|(?<alias>"\w+")\s+SET [^;]+\sFROM "merchelloProducts" AS \k<alias>)""";
+            """^(SET NOCOUNT (ON|OFF);\s+)?UPDATE ("merchelloProducts"|(?<alias>"\w+")\s+SET [^;]+\sFROM "merchelloProducts" AS \k<alias>)""";
 
         public List<string> Texts { get; } = [];
 

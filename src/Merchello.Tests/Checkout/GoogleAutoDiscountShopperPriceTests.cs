@@ -42,7 +42,7 @@ public class GoogleAutoDiscountShopperPriceTests(ServiceTestFixture fixture) : I
     [InlineData("KWD", "KWD", false, true, 45.755, 33.336, 33.336)]
     [InlineData("GBP", "KWD", true, true, 120, 41.237, 41.237)]
     public async Task OrderCosts_ThePriceGoogleSigned(
-        string storeCurrency, string currency, bool pricesIncludeTax, bool displayPricesIncTax, double price, double signed, double expected)
+        string storeCurrency, string currency, bool pricesIncludeTax, bool displayPricesIncTax, decimal price, decimal signed, decimal expected)
     {
         var settings = (await fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync()).Merchello;
         var previous = (settings.StoreCurrencyCode, settings.PricesIncludeTax, settings.HomeTaxCountryCode, settings.DefaultShippingCountry, settings.DisplayPricesIncTax);
@@ -71,7 +71,7 @@ public class GoogleAutoDiscountShopperPriceTests(ServiceTestFixture fixture) : I
             var delivery = builder.CreateShippingOption("Free", warehouse, fixedCost: 0m);
             var root = builder.CreateProductRoot("Lamp", tax);
             builder.AddWarehouseToProductRoot(root, warehouse);
-            var product = builder.CreateProduct("Lamp", root, (decimal)price);
+            var product = builder.CreateProduct("Lamp", root, price);
             product.Sku = "LAMP";
             builder.CreateProductWarehouse(product, warehouse, stock: 100);
             await builder.SaveChangesAsync();
@@ -90,7 +90,7 @@ public class GoogleAutoDiscountShopperPriceTests(ServiceTestFixture fixture) : I
                 LinkedSku = line.Sku!,
                 ParentLineItemId = line.Id,
                 DiscountPercentage = 20,
-                DiscountedPrice = (decimal)signed,
+                DiscountedPrice = signed,
                 CurrencyCode = currency,
                 DiscountCode = "GOOGLE",
                 OfferId = product.Id.ToString(),
@@ -111,7 +111,7 @@ public class GoogleAutoDiscountShopperPriceTests(ServiceTestFixture fixture) : I
 
             created.Success.ShouldBeTrue(string.Join("; ", created.Messages.Select(m => m.Message)));
             created.ResultObject!.CurrencyCode.ShouldBe(currency);
-            created.ResultObject.Total.ShouldBe((decimal)expected);
+            created.ResultObject.Total.ShouldBe(expected);
         }
         finally
         {

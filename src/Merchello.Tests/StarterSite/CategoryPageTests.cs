@@ -87,10 +87,10 @@ public class CategoryPageTests
     [InlineData(true, true, 1.27, "EUR")]
     [InlineData(false, false, 1.27, "EUR")]
     public async Task PriceFilter_MixedTaxCollection_ReturnsExactlyTheProductsShownInTheRange(
-        bool displayIncTax, bool catalogIncTax, double exchangeRate, string currency)
+        bool displayIncTax, bool catalogIncTax, decimal exchangeRate, string currency)
     {
         var collection = await SeedAsync((20m, 8, 18.99m), (5m, 8, 19.49m), (0m, 8, 20.25m));
-        var context = Display(displayIncTax, catalogIncTax, (decimal)exchangeRate, currency);
+        var context = Display(displayIncTax, catalogIncTax, exchangeRate, currency);
         var all = await ShownPricesAsync(await AllProductsAsync(collection), context);
 
         for (var chosenMin = 19m; chosenMin <= 25m; chosenMin++)

@@ -134,7 +134,7 @@ public class OrderTotalGuardTests(ServiceTestFixture fixture) : IClassFixture<Se
     [InlineData(105d, "EUR", false)]
     [InlineData(105.01, "USD", false)]
     [InlineData(0d, "USD", false)]
-    public async Task OpenForm_IsOnlyChargedWithTheTotalOnThePage(double? shown, string? currency, bool isCurrent)
+    public async Task OpenForm_IsOnlyChargedWithTheTotalOnThePage(decimal? shown, string? currency, bool isCurrent)
     {
         var shopper = await ShowCheckoutAsync();
         var form = await shopper.OpenPaymentFormAsync();
@@ -145,7 +145,7 @@ public class OrderTotalGuardTests(ServiceTestFixture fixture) : IClassFixture<Se
             SessionId = form.SessionId,
             ProviderAlias = "stripe",
             MethodAlias = "cards",
-            OrderTotalShown = (decimal?)shown,
+            OrderTotalShown = shown,
             OrderCurrencyShown = currency
         });
 

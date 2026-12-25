@@ -226,12 +226,12 @@ public class KustomOutcomeTests
     [InlineData(100, 19)]
     [InlineData(987654.32, 123456.78)]
     [InlineData(100, 100)]
-    public async Task CreateSession_SingleLineFallback_StaysWithinGatewayLimits(double amount, double tax)
+    public async Task CreateSession_SingleLineFallback_StaysWithinGatewayLimits(decimal amount, decimal tax)
     {
         List<string> bodies = [];
         using var provider = await CreateProviderAsync(SessionResponder, bodies);
 
-        (await provider.CreatePaymentSessionAsync(SessionRequest("kustom-checkout", (decimal)amount, (decimal)tax))).Success.ShouldBeTrue();
+        (await provider.CreatePaymentSessionAsync(SessionRequest("kustom-checkout", amount, tax))).Success.ShouldBeTrue();
 
         using var doc = JsonDocument.Parse(bodies[0]);
         var line = doc.RootElement.GetProperty("order_lines").EnumerateArray().Single();

@@ -55,13 +55,13 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
     [Theory]
     [InlineData(5.5)]
     [InlineData(null)]
-    public async Task AnExportOfAnEarlierRelease_ChangesNothing(double? fixedCost)
+    public async Task AnExportOfAnEarlierRelease_ChangesNothing(decimal? fixedCost)
     {
         var builder = _fixture.CreateDataBuilder();
         var warehouse = builder.CreateWarehouse("Main");
         warehouse.SetServiceRegions([new WarehouseServiceRegion { CountryCode = "GB" }]);
         var option = builder.CreateShippingOption("Standard", warehouse);
-        option.FixedCost = (decimal?)fixedCost;
+        option.FixedCost = fixedCost;
         await builder.SaveChangesAsync();
         var before = await DatabaseSnapshot.CaptureAsync(_fixture);
 
@@ -162,7 +162,7 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
     [InlineData(DataSyncUpdateMode.CreateAndUpdate, true, null)]
     [InlineData(DataSyncUpdateMode.CreateAndUpdate, false, 3.5)]
     [InlineData(DataSyncUpdateMode.PatchNonEmpty, true, 3.5)]
-    public async Task ABlankFixedCost_ClearsOnlyInFullMode_AfterConfirmation(DataSyncUpdateMode mode, bool isConfirmed, double? expected)
+    public async Task ABlankFixedCost_ClearsOnlyInFullMode_AfterConfirmation(DataSyncUpdateMode mode, bool isConfirmed, decimal? expected)
     {
         var option = await TieredOptionAsync();
         const string csv = "Shipping Option,Warehouse / Location,Country Code,Rate,Fixed Cost,Currency\nTiered,Main,GB,4.00,,USD\n";
@@ -171,7 +171,7 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
         await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.UpdateMode = mode, clearBlankValues: isConfirmed);
 
         DataSyncTestRunner.ValuesToClear(preview).ShouldBe(mode == DataSyncUpdateMode.PatchNonEmpty ? "" : "Fixed Cost (1)");
-        (await OptionAsync(option.Id)).FixedCost.ShouldBe((decimal?)expected);
+        (await OptionAsync(option.Id)).FixedCost.ShouldBe(expected);
     }
 
     [Fact]
