@@ -18,6 +18,7 @@ public class MarketingConsentConfirmViewModel(
     string? messageKey = null)
     : CheckoutViewModel(CheckoutStep.Information, settings, store)
 {
+    public override bool HasTokenInAddress { get; init; } = true;
     public string? Token { get; } = token;
     public bool IsProcessed { get; } = isProcessed;
     public bool IsSuccess { get; } = isSuccess;

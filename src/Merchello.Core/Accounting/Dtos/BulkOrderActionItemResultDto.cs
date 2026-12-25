@@ -10,4 +10,9 @@ public class BulkOrderActionItemResultDto
     public bool Succeeded { get; set; }
     public bool Skipped { get; set; }
     public string? Message { get; set; }
+
+    /// <summary>
+    /// The custom status was assigned, but an order was on hold and stays on hold.
+    /// </summary>
+    public bool StayedOnHold { get; set; }
 }

@@ -16,6 +16,7 @@ import {
   getCurrencyDecimalPlaces,
   getCustomerContext,
   getPayPalDecimalPlaces,
+  getShownTotal,
   loadScript,
   requestExpressQuote,
   resolveAdapterCheckoutPath,
@@ -333,7 +334,7 @@ const braintreeExpressAdapter: IMerchelloExpressAdapter = {
       } else if (methodAlias === "googlepay" || methodAlias === "braintree-googlepay") {
         await renderGooglePay(container, method, config, checkout, sdkConfig);
       } else if (methodAlias === "venmo" || methodAlias === "braintree-venmo") {
-        await renderVenmo(container, method, checkout, sdkConfig);
+        await renderVenmo(container, method, config, checkout, sdkConfig);
       } else {
         container.style.display = "none";
       }
@@ -432,6 +433,7 @@ async function renderPayPal(
   const expressStyle = window.MerchelloExpressConfig || { buttonHeight: 44, borderRadius: 6 };
   const ppDecimals = getPayPalDecimalPlaces(config.currency, config.decimalPlaces);
   let selectedPayPalShippingKey: string | undefined;
+  let approved = getShownTotal(config);
   const buttons = window.paypal.Buttons({
     fundingSource: window.paypal.FUNDING?.PAYPAL,
     style: {
@@ -442,6 +444,7 @@ async function renderPayPal(
       height: expressStyle.buttonHeight,
     },
     createOrder: () => {
+      approved = getShownTotal(config);
       const createPaymentOptions: Record<string, unknown> = {
         flow: "checkout",
         amount: formatFixedSdkAmount(config.amount, ppDecimals),
@@ -539,6 +542,7 @@ async function renderPayPal(
           updatePayload.shippingOptions = mappedOptions;
         }
         await ppInstance.updatePayment(updatePayload);
+        approved = { approvedTotal: quote.total, approvedCurrency: quoteCurrency };
       } else if (Math.abs(quote.total - config.amount) > 0.005) {
         // Reject unupdatable amount drift so PayPal popup never displays a stale total
         await actions.reject();
@@ -555,7 +559,7 @@ async function renderPayPal(
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: payload.type ?? "",
           selectedShippingKey: selectedPayPalShippingKey ?? "",
-        });
+        }, approved);
         if (!result?.success) {
           checkout.error = result?.errorMessage || "PayPal checkout failed. Please try again.";
           checkout.isProcessing = false;
@@ -632,6 +636,7 @@ async function renderApplePay(
     );
     let selectedShippingKey: string | undefined;
     let lastContact: ApplePayContactLike | undefined;
+    let approved = getShownTotal(config);
 
     const paymentRequest = applePayInstance.createPaymentRequest({
       countryCode: String(sdkConfig.countryCode || config.countryCode || config.country || "US"),
@@ -673,6 +678,7 @@ async function renderApplePay(
       );
 
       if (!quote.success || !quote.isShippable) {
+        approved = getShownTotal(config);
         session.completeShippingContactSelection({
           status: ApplePayCtor.STATUS_FAILURE,
           newTotal: {
@@ -684,6 +690,7 @@ async function renderApplePay(
       }
 
       selectedShippingKey = quote.selectedSelectionKey ?? undefined;
+      approved = getShownTotal(config, quote.total);
       session.completeShippingContactSelection({
         status: ApplePayCtor.STATUS_SUCCESS,
         newShippingMethods: mapApplePayShippingMethods(quote.shippingOptions, quote.decimalPlaces),
@@ -709,6 +716,7 @@ async function renderApplePay(
       );
 
       const isQuoteValid = quote.success && quote.isShippable;
+      approved = isQuoteValid ? getShownTotal(config, quote.total) : getShownTotal(config);
       session.completeShippingMethodSelection({
         status: isQuoteValid ? ApplePayCtor.STATUS_SUCCESS : ApplePayCtor.STATUS_FAILURE,
         newTotal: {
@@ -743,7 +751,7 @@ async function renderApplePay(
             type: "ApplePayCard",
             selectedShippingKey: selectedShippingKey ?? "",
           },
-          { deferRedirect: true },
+          { deferRedirect: true, ...approved },
         );
 
         if (result?.success) {
@@ -801,6 +809,7 @@ async function renderGooglePay(
       : "";
   const isDigitalOnly = config.isDigitalOnly === true;
   let selectedShippingKey: string | undefined;
+  let approved = getShownTotal(config);
 
   const paymentsClientOptions: Record<string, unknown> = {
     environment,
@@ -836,6 +845,7 @@ async function renderGooglePay(
         }
 
         selectedShippingKey = quote.selectedSelectionKey ?? undefined;
+        approved = { approvedTotal: quote.total, approvedCurrency: quote.currencyCode };
         return {
           newTransactionInfo: {
             currencyCode: quote.currencyCode,
@@ -891,6 +901,7 @@ async function renderGooglePay(
   const button = paymentsClient.createButton({
     onClick: async () => {
       if (!checkout || checkout.isProcessing) return;
+      approved = getShownTotal(config);
       try {
         const paymentDataRequest = googlePayInstance.createPaymentDataRequest({
           transactionInfo: {
@@ -939,7 +950,7 @@ async function renderGooglePay(
           deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
           type: "AndroidPayCard",
           selectedShippingKey: selectedShippingKey ?? "",
-        });
+        }, approved);
         if (!result?.success) {
           checkout.error = result?.errorMessage || "Google Pay failed. Please try again.";
           checkout.isProcessing = false;
@@ -968,6 +979,7 @@ async function renderGooglePay(
 async function renderVenmo(
   container: HTMLElement,
   method: ExpressCheckoutMethodDto,
+  config: ExpressCheckoutConfigDto,
   checkout: ExpressHostApi | undefined,
   sdkConfig: Record<string, unknown>,
 ): Promise<void> {
@@ -1008,7 +1020,7 @@ async function renderVenmo(
         deviceData: dataCollectorInstances[alias]?.deviceData ?? "",
         type: "VenmoAccount",
         details: payload.details ? JSON.stringify(payload.details) : "",
-      });
+      }, getShownTotal(config)); // Venmo shows no total, so it is the one on the page
       if (!result?.success) {
         checkout.error = result?.errorMessage || "Venmo payment failed. Please try again.";
         checkout.isProcessing = false;

@@ -493,6 +493,7 @@ public class AuditBatchESecurityRegressionTests : IClassFixture<ServiceTestFixtu
         var fulfilmentSubmissionMock = new Mock<IFulfilmentSubmissionService>();
         var shipmentServiceMock = new Mock<IShipmentService>();
         var paymentServiceMock = new Mock<IPaymentService>();
+        var orderHoldServiceMock = new Mock<IOrderHoldService>();
         var documentRendererMock = new Mock<IOrderDocumentRenderer>();
         var exportRendererMock = new Mock<IOrderExportRenderer>();
         var requestMapperMock = new Mock<IOrdersRequestMapper>();
@@ -522,7 +523,8 @@ public class AuditBatchESecurityRegressionTests : IClassFixture<ServiceTestFixtu
             Mock.Of<IBackOfficeSecurityAccessor>(),
             orderDocumentRenderer: documentRendererMock.Object,
             orderExportRenderer: exportRendererMock.Object,
-            storeContext: storeContext);
+            storeContext: storeContext,
+            orderHoldService: orderHoldServiceMock.Object);
 
         // Act & Assert - Every by-ID invoice, order, shipment, and batch endpoint returns 404 for Store B
         (await controller.GetOrder(storeBInvoiceId, CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
@@ -539,6 +541,8 @@ public class AuditBatchESecurityRegressionTests : IClassFixture<ServiceTestFixtu
         (await controller.ApplyDiscount(storeBInvoiceId, new ApplyDiscountDto { DiscountId = Guid.NewGuid() }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
         (await controller.ReleaseOrderFulfillment(storeBOrderId, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
         (await controller.RetryOrderFulfillment(storeBOrderId, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
+        (await controller.PlaceOrderHold(storeBOrderId, new PlaceOrderHoldDto { Reason = "x" }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
+        (await controller.ReleaseOrderHold(storeBOrderId, new ReleaseOrderHoldDto { Reason = "x" }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
         (await controller.CreateShipment(storeBOrderId, new CreateShipmentDto { LineItems = new Dictionary<Guid, int> { [Guid.NewGuid()] = 1 } }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
         (await controller.UpdateShipment(storeBShipmentId, new UpdateShipmentDto { TrackingNumber = "TRK-1" }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
         (await controller.UpdateShipmentStatus(storeBShipmentId, new UpdateShipmentStatusDto { NewStatus = ShipmentStatus.Shipped }, CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
@@ -560,6 +564,7 @@ public class AuditBatchESecurityRegressionTests : IClassFixture<ServiceTestFixtu
         invoiceEditServiceMock.Verify(x => x.EditInvoiceAsync(It.IsAny<EditInvoiceParameters>(), It.IsAny<CancellationToken>()), Times.Never);
         fulfilmentSubmissionMock.Verify(x => x.SubmitOrderAsync(It.IsAny<SubmitFulfilmentOrderParameters>(), It.IsAny<CancellationToken>()), Times.Never);
         fulfilmentSubmissionMock.Verify(x => x.RetryOrderAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        orderHoldServiceMock.VerifyNoOtherCalls();
         shipmentServiceMock.Verify(x => x.CreateShipmentAsync(It.IsAny<CreateShipmentParameters>(), It.IsAny<CancellationToken>()), Times.Never);
         shipmentServiceMock.Verify(x => x.UpdateShipmentAsync(It.IsAny<UpdateShipmentParameters>(), It.IsAny<CancellationToken>()), Times.Never);
         shipmentServiceMock.Verify(x => x.UpdateShipmentStatusAsync(It.IsAny<UpdateShipmentStatusParameters>(), It.IsAny<CancellationToken>()), Times.Never);

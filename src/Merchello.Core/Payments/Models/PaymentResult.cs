@@ -33,6 +33,12 @@ public class PaymentResult
     public string? TransactionId { get; init; }
 
     /// <summary>
+    /// The reference we sent to the gateway with this payment, when its webhooks or its dashboard use that instead of
+    /// <see cref="TransactionId"/>. Set it on an unconfirmed result too, so staff can look the payment up.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
     /// Current status of the payment.
     /// </summary>
     public PaymentResultStatus Status { get; init; }
@@ -91,6 +97,32 @@ public class PaymentResult
     /// </summary>
     public bool IsTransientFailure { get; init; }
 
+    /// <summary>
+    /// Set it on a failed result when the gateway said what became of this very payment: it was declined, cancelled or
+    /// completely refunded. Leave it out when only the request failed, for example with an error about the API key or too many
+    /// requests. When an earlier request with the same idempotency key got no clear answer, checkout keeps the payment
+    /// unconfirmed until a result has this.
+    /// </summary>
+    public bool IsDefinitive { get; init; }
+
+    /// <summary>
+    /// Whether the gateway was not asked, mostly because another payment of the order is unfinished. Nothing was charged by this
+    /// request, and it says nothing about the other payment. Show <see cref="ErrorMessage"/> and keep the gift cards.
+    /// </summary>
+    public bool WasNotSent { get; init; }
+
+    /// <summary>
+    /// Refunds of this payment that already existed when the gateway was asked. They are recorded together with it.
+    /// </summary>
+    public IReadOnlyList<WebhookRefundEntry>? Refunds { get; init; }
+
+    /// <summary>
+    /// Set it on an unconfirmed saved card charge when the gateway refuses the idempotency key because an earlier request
+    /// used it with other details, and that payment could not be found. Checkout then takes no other payment for the order
+    /// until the earlier one is settled, not even with a new key.
+    /// </summary>
+    public bool NeedsSettlement { get; init; }
+
     // =====================================================
     // Vaulted Payments
     // =====================================================
@@ -114,6 +146,18 @@ public class PaymentResult
         ErrorMessage = errorMessage,
         ErrorCode = errorCode,
         Status = PaymentResultStatus.Failed
+    };
+
+    /// <summary>
+    /// Creates a result for a payment that the gateway itself reports as failed. See <see cref="IsDefinitive"/>.
+    /// </summary>
+    public static PaymentResult Declined(string errorMessage, string? errorCode = null) => new()
+    {
+        Success = false,
+        ErrorMessage = errorMessage,
+        ErrorCode = errorCode,
+        Status = PaymentResultStatus.Failed,
+        IsDefinitive = true
     };
 
     /// <summary>
@@ -168,6 +212,7 @@ public class PaymentResult
     {
         Success = false,
         ErrorMessage = message ?? "Payment was cancelled",
-        Status = PaymentResultStatus.Cancelled
+        Status = PaymentResultStatus.Cancelled,
+        IsDefinitive = true
     };
 }

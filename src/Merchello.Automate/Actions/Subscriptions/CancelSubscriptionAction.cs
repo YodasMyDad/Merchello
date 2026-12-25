@@ -40,7 +40,8 @@ public sealed class CancelSubscriptionAction(
             var result = await subscriptionService.CancelAsync(
                 subscriptionId,
                 settings.CancelAtPeriodEnd,
-                string.IsNullOrWhiteSpace(settings.Reason) ? $"Cancelled by {FormatActorName(context)}" : settings.Reason.Trim(),
+                // The customer and the payment provider receive the reason, so only the merchant's own words are sent.
+                string.IsNullOrWhiteSpace(settings.Reason) ? null : settings.Reason.Trim(),
                 cancellationToken);
 
             if (!result.Success || result.ResultObject is null)

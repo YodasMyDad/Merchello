@@ -22,15 +22,16 @@ public class ListDocumentTemplatesMcpTool(IDocumentTemplateService documentTempl
         JsonElement arguments,
         CancellationToken ct = default)
     {
+        if (McpToolArgumentValidator.Validate(this, arguments) is { } invalidArguments)
+        {
+            return invalidArguments;
+        }
+
         DocumentTemplateType? templateType = null;
         var typeRaw = McpToolJsonHelper.GetOptionalString(arguments, "templateType");
         if (!string.IsNullOrWhiteSpace(typeRaw))
         {
-            if (!Enum.TryParse<DocumentTemplateType>(typeRaw, ignoreCase: true, out var parsed))
-            {
-                return McpToolResult.Error("invalid_params", $"Unknown templateType '{typeRaw}'. Use 'Print' or 'Export'.");
-            }
-            templateType = parsed;
+            templateType = Enum.Parse<DocumentTemplateType>(typeRaw, ignoreCase: true);
         }
 
         var templates = await documentTemplateService.GetAllAsync(templateType, ct);

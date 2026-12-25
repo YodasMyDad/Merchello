@@ -50,6 +50,7 @@ import type {
   CreateReturnRequestDto,
   MarkReturnInTransitDto,
   ProcessReturnRefundDto,
+  ReturnRefundPreviewDto,
   ReceiveReturnDto,
   RejectReturnDto,
   RestockReturnItemsDto,
@@ -61,6 +62,7 @@ import type {
   ReturnReasonDto,
   ReturnStatsDto,
   UpdateReturnReasonDto,
+  UnconfirmedRefundAction,
 } from "@returns/types/return.types.js";
 
 // Simple API service - no code generation needed
@@ -127,14 +129,59 @@ async function getHeaders(storeIdOverride?: string): Promise<HeadersInit> {
   return headers;
 }
 
-async function extractApiErrorMessage(response: Response): Promise<string> {
-  const fallback = `HTTP ${response.status}: ${response.statusText}`;
-  let rawText = '';
+async function readErrorBody(response: Response): Promise<string> {
   try {
-    rawText = (await response.text()).trim();
+    return (await response.text()).trim();
   } catch {
-    return fallback;
+    return '';
   }
+}
+
+async function extractApiErrorMessage(response: Response): Promise<string> {
+  return toApiErrorMessage(response, await readErrorBody(response));
+}
+
+/** Error for a refused save. Keeps the stock or setting conflicts of the response when there are any. */
+async function toSaveError(response: Response): Promise<Error> {
+  const rawText = await readErrorBody(response);
+  const priceChange = response.status === 409 ? parseRenewalPriceChange(rawText) : null;
+  if (priceChange) return new RenewalPriceChangeError(priceChange);
+  const message = toApiErrorMessage(response, rawText);
+  if (response.status === 409 && isChangedSinceLoaded(rawText)) return new ChangedSinceLoadedError(message);
+  const stockConflicts = parseConflicts<StockConflictDto>(rawText, 'stockConflicts');
+  if (stockConflicts.length > 0) return new StockConflictError(message, stockConflicts);
+  const settingConflicts = parseConflicts<StoreSettingConflictDto>(rawText, 'settingConflicts');
+  return settingConflicts.length > 0 ? new SettingConflictError(message, settingConflicts) : new Error(message);
+}
+
+function parseRenewalPriceChange(rawText: string): SubscriptionRenewalPriceChangeDto | null {
+  try {
+    const body = JSON.parse(rawText) as SubscriptionRenewalPriceChangeDto | null;
+    return typeof body?.newRenewalTotal === 'number' ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+function isChangedSinceLoaded(rawText: string): boolean {
+  try {
+    return (JSON.parse(rawText) as { isChangedSinceLoaded?: boolean } | null)?.isChangedSinceLoaded === true;
+  } catch {
+    return false;
+  }
+}
+
+function parseConflicts<T>(rawText: string, name: 'stockConflicts' | 'settingConflicts'): T[] {
+  try {
+    const conflicts = (JSON.parse(rawText) as Record<string, unknown> | null)?.[name];
+    return Array.isArray(conflicts) ? (conflicts as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function toApiErrorMessage(response: Response, rawText: string): string {
+  const fallback = `HTTP ${response.status}: ${response.statusText}`;
 
   if (!rawText) {
     return fallback;
@@ -289,7 +336,7 @@ async function apiPost<T>(
   endpoint: string,
   body?: unknown,
   options?: { storeIdOverride?: string },
-): Promise<{ data?: T; error?: Error }> {
+): Promise<{ data?: T; error?: Error; statusCode?: number }> {
   try {
     const headers = await getHeaders(options?.storeIdOverride);
     const baseUrl = apiConfig.baseUrl || '';
@@ -302,7 +349,7 @@ async function apiPost<T>(
 
     if (!response.ok) {
       const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: new Error(message), statusCode: response.status };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -359,8 +406,7 @@ async function apiPut<T>(endpoint: string, body?: unknown): Promise<{ data?: T; 
     });
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: await toSaveError(response) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -386,8 +432,7 @@ async function apiPatch<T>(endpoint: string, body?: unknown): Promise<{ data?: T
     });
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(response);
-      return { error: new Error(message) };
+      return { error: await toSaveError(response) };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -585,6 +630,9 @@ import type {
   CreateCustomOrderStatusDto,
   UpdateCustomOrderStatusDto,
   AssignCustomOrderStatusDto,
+  PlaceOrderHoldDto,
+  ReleaseOrderHoldDto,
+  OrderHoldResultDto,
   DocumentTemplateType,
   DocumentTemplateDto,
   CreateDocumentTemplateDto,
@@ -606,6 +654,7 @@ import type {
   BulkOrderCancelDto,
   BulkOrderActionResultDto,
 } from '@orders/types/order.types.js';
+import type { DeleteOrdersResultDto } from '@orders/types/delete-orders.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
 // Import payment provider types
@@ -710,12 +759,15 @@ import type {
   ElementTypeListItemDto,
   ShippingOptionExclusionDto,
   UpdateShippingExclusionsDto,
+  ChangeShippingExclusionsDto,
   VariantLookupDto,
   ProductTagDto,
   CloneProductDto,
   BulkEditProductsDto,
   BulkEditProductsResultDto,
+  StockConflictDto,
 } from '@products/types/product.types.js';
+import { StockConflictError } from '@products/types/stock-conflict-error.js';
 
 // Import product feed types
 import type {
@@ -820,6 +872,7 @@ import type {
   DataSyncSourceAdapterDto,
   DataSyncSessionDto,
   DataSyncGridPageDto,
+  CommitDataSyncSessionDto,
   DataSyncRunDto,
   DataSyncRunPageDto,
   DataSyncIssuePageDto,
@@ -873,20 +926,27 @@ import type {
   SubscriptionDetailDto,
   SubscriptionMetricsDto,
   SubscriptionPageDto,
+  SubscriptionSetUpDto,
   SearchProviderInfoDto,
   SearchIndexStatsDto,
   ProductBundleConfigDto,
   SellingPlanGroupDto,
   CreateSellingPlanGroupDto,
   UpdateSellingPlanGroupDto,
+  ChangeProductSellingPlansDto,
   ProductSellingPlansDto,
   SubscriptionAddressDto,
+  SubscriptionRenewalPriceChangeDto,
 } from '@subscriptions/types/subscription.types.js';
 import type {
   StoreConfigSnapshotDto,
   ConfigSyncDiffResultDto,
   ConfigSyncImportRequestDto,
 } from '@settings/types/config-sync.types.js';
+import type { ChangeStoreConfigurationDto, StoreSettingConflictDto } from '@settings/types/setting-change.types.js';
+import { SettingConflictError } from '@settings/types/setting-conflict-error.js';
+import { ChangedSinceLoadedError } from '@shared/types/changed-since-loaded-error.js';
+import { RenewalPriceChangeError } from '@subscriptions/types/renewal-price-change-error.js';
 
 // Import localization types (Milestone P4)
 import type {
@@ -965,7 +1025,6 @@ import type {
   UpdateFilterGroupDto,
   CreateFilterDto,
   UpdateFilterDto,
-  AssignFiltersDto,
   ProductRootFiltersSummaryDto,
   BatchUpdateProductRootFiltersDto,
 } from '@filters/types/filters.types.js';
@@ -987,12 +1046,16 @@ import type {
 // Import gift card & draft order types
 import type {
   GiftCardPageDto,
+  GiftCardQueryDto,
   GiftCardDetailDto,
+  GiftCardCodeDto,
   CreateGiftCardDto,
   BulkGenerateGiftCardsDto,
   BulkGenerateGiftCardsResultDto,
   ReloadGiftCardDto,
   AdjustGiftCardBalanceDto,
+  IssueWaitingGiftCardDto,
+  WaitingGiftCardDto,
 } from '@gift-cards/types/gift-card.types.js';
 import type {
   DraftOrderPageDto,
@@ -1001,19 +1064,21 @@ import type {
   GenerateDraftPaymentLinkDto,
   DraftPaymentLinkResultDto,
   ConvertDraftOrderDto,
+  ConvertDraftOrderResultDto,
 } from '@draft-orders/types/draft-order.types.js';
 import type {
+  ChangeProductStoresDto,
+  ChangeStoreCatalogDto,
+  ChangeStoreDomainsDto,
+  ChangeStoreMetadataDto,
+  ChangeStoreWarehousesDto,
   AccessibleStoresResponseDto,
   CreateStoreDto,
   StoreDetailDto,
   StoreDomainDto,
-  StoreDomainInputDto,
   StoreManagementOptionsDto,
   StoreProviderOverrideSummaryDto,
   StoreSummaryDto,
-  UpdateStoreCatalogDto,
-  UpdateStoreMetadataDto,
-  UpdateStoreWarehousesDto,
 } from '@stores/types/store.types.js';
 
 // Import upsell types
@@ -1422,6 +1487,8 @@ export interface BackInStockSummaryDto {
 }
 
 export interface StoreConfigurationDto {
+  /** Changes when any setting changes. */
+  version?: string | null;
   storeKey: string;
   store: StoreConfigurationStorePanelDto;
   invoiceReminders: StoreConfigurationInvoiceRemindersDto;
@@ -1656,8 +1723,8 @@ export const MerchelloApi = {
   // Store Settings
   getSettings: () => apiGet<StoreSettingsDto>('settings'),
   getStoreConfiguration: () => apiGet<StoreConfigurationDto>('settings/store-configuration'),
-  saveStoreConfiguration: (configuration: StoreConfigurationDto) =>
-    apiPut<StoreConfigurationDto>('settings/store-configuration', configuration),
+  changeStoreConfiguration: (request: ChangeStoreConfigurationDto) =>
+    apiPatch<StoreConfigurationDto>('settings/store-configuration', request),
   getInvoiceNumberPreview: (template?: string | null, prefix?: string | null) => {
     const query = new URLSearchParams();
     if (template) query.set('template', template);
@@ -1856,7 +1923,7 @@ export const MerchelloApi = {
     apiPut<{ message: string }>(`review-providers/${alias}/activate`),
 
   /** Save encrypted settings for a review provider */
-  saveReviewProviderSettings: (alias: string, settings: { configuration: Record<string, string> }) =>
+  saveReviewProviderSettings: (alias: string, settings: { configuration?: Record<string, string>; useGlobalConfiguration?: boolean }) =>
     apiPut<{ message: string }>(`review-providers/${alias}/settings`, settings),
 
   /** Test review provider connectivity */
@@ -1985,6 +2052,13 @@ export const MerchelloApi = {
   assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
 
+  /** Put an order on hold until staff release it. */
+  placeOrderHold: (orderId: string, data: PlaceOrderHoldDto) =>
+    apiPost<OrderHoldResultDto>(`orders/${orderId}/hold`, data),
+  /** Release an order that is on hold. Answers 409 when the order changed since it was read. */
+  releaseOrderHold: (orderId: string, data: ReleaseOrderHoldDto) =>
+    apiPost<OrderHoldResultDto>(`orders/${orderId}/hold/release`, data),
+
   // Print & Export Document Templates
   getDocumentTemplates: (templateType?: DocumentTemplateType) => {
     const qs = templateType !== undefined ? `?templateType=${templateType}` : '';
@@ -2006,7 +2080,7 @@ export const MerchelloApi = {
 
   /** Soft-delete multiple orders/invoices */
   deleteOrders: (ids: string[]) =>
-    apiPost<{ deletedCount: number }>('orders/delete', { ids }),
+    apiPost<DeleteOrdersResultDto>('orders/delete', { ids }),
 
   /** Cancel an invoice and all its unfulfilled orders */
   cancelInvoice: (invoiceId: string, reason: string) =>
@@ -2024,8 +2098,6 @@ export const MerchelloApi = {
     const qs = params.toString();
     return apiGet<string[]>(`orders/tags${qs ? `?${qs}` : ''}`);
   },
-  updateOrderTags: (invoiceId: string, tags: string[]) =>
-    apiPut<string[]>(`orders/${invoiceId}/tags`, { tags }),
   archiveOrder: (invoiceId: string, isArchived: boolean) =>
     apiPut<{ isArchived: boolean; archivedAtUtc?: string | null }>(`orders/${invoiceId}/archive`, { isArchived }),
   getOrderEmailDeliveries: (invoiceId: string) =>
@@ -2074,12 +2146,16 @@ export const MerchelloApi = {
     apiGet<FulfillmentSummaryDto>(`orders/${invoiceId}/fulfillment-summary`),
 
   /** Explicitly release an order to Supplier Direct fulfilment. */
-  releaseOrderFulfillment: (orderId: string) =>
-    apiPost<ReleaseFulfillmentResultDto>(`orders/${orderId}/fulfillment/release`),
+  releaseOrderFulfillment: (orderId: string, isConfirmedNotReceived = false) =>
+    apiPost<ReleaseFulfillmentResultDto>(
+      `orders/${orderId}/fulfillment/release${isConfirmedNotReceived ? "?isConfirmedNotReceived=true" : ""}`,
+    ),
 
   /** Retry a failed fulfilment submission for an order. */
-  retryOrderFulfillment: (orderId: string) =>
-    apiPost<RetryFulfillmentResultDto>(`orders/${orderId}/fulfillment/retry`),
+  retryOrderFulfillment: (orderId: string, isConfirmedNotReceived = false) =>
+    apiPost<RetryFulfillmentResultDto>(
+      `orders/${orderId}/fulfillment/retry${isConfirmedNotReceived ? "?isConfirmedNotReceived=true" : ""}`,
+    ),
 
   /** Create a shipment for an order */
   createShipment: (orderId: string, request: CreateShipmentDto) =>
@@ -2149,7 +2225,7 @@ export const MerchelloApi = {
     customerId: string,
     periodStart?: string,
     periodEnd?: string
-  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+  ): Promise<{ blob?: Blob; filename?: string; omittedInvoiceCount?: number; error?: Error }> => {
     try {
       const headers = await getHeaders();
       const requestHeaders = { ...(headers as Record<string, string>) };
@@ -2183,8 +2259,9 @@ export const MerchelloApi = {
         response.headers.get('content-disposition'),
         'statement.pdf'
       );
+      const omittedInvoiceCount = Number(response.headers.get('x-merchello-statement-omitted-invoices')) || 0;
 
-      return { blob, filename };
+      return { blob, filename, omittedInvoiceCount };
     } catch (error) {
       return { error: error instanceof Error ? error : new Error(String(error)) };
     }
@@ -2330,6 +2407,10 @@ export const MerchelloApi = {
   previewRefund: (paymentId: string, data?: PreviewRefundRequestDto) =>
     apiPost<RefundPreviewDto>(`payments/${paymentId}/preview-refund`, data ?? {}),
 
+  /** Record what became of a refund without a clear answer, or send it again */
+  resolveUnconfirmedRefund: (paymentId: string, refundId: string, action: UnconfirmedRefundAction) =>
+    apiPost<void>(`payments/${paymentId}/unconfirmed-refunds/${refundId}/resolve`, { action }),
+
   /** Capture an authorized payment (full or partial) */
   capturePayment: (paymentId: string, data?: CapturePaymentDto) =>
     apiPost<PaymentDto>(`payments/${paymentId}/capture`, data ?? {}),
@@ -2357,6 +2438,14 @@ export const MerchelloApi = {
   /** Deactivate the payment link for an invoice */
   deactivatePaymentLink: (invoiceId: string) =>
     apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/deactivate`),
+
+  /** Allow another payment although an earlier one was never confirmed */
+  allowAnotherPayment: (invoiceId: string, holdId: string) =>
+    apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/allow-another-payment`, { holdId }),
+
+  /** Confirm that a payment link was closed at the gateway */
+  confirmPaymentLinkClosed: (invoiceId: string, linkId: string) =>
+    apiPost<{ success: boolean }>(`invoices/${invoiceId}/payment-link/confirm-closed`, { linkId }),
 
   // ============================================
   // Shipping Providers API
@@ -2591,6 +2680,10 @@ export const MerchelloApi = {
       excludedShippingOptionIds: excludedIds,
     } as UpdateShippingExclusionsDto),
 
+  /** Exclude or allow single shipping options for all variants, or for one, keeping other exclusions */
+  changeShippingExclusions: (productRootId: string, request: ChangeShippingExclusionsDto) =>
+    apiPatch<void>(`products/${productRootId}/shipping-exclusions`, request),
+
   /** Update shipping exclusions for a specific variant */
   updateVariantShippingExclusions: (productRootId: string, variantId: string, excludedIds: string[]) =>
     apiPut<void>(`products/${productRootId}/variants/${variantId}/shipping-exclusions`, {
@@ -2806,8 +2899,8 @@ export const MerchelloApi = {
     return apiGet<DataSyncGridPageDto>(`data-sync/sessions/${sessionId}/grid${queryString ? `?${queryString}` : ''}`);
   },
 
-  commitDataSyncSession: (sessionId: string) =>
-    apiPost<DataSyncRunDto>(`data-sync/sessions/${sessionId}/commit`),
+  commitDataSyncSession: (sessionId: string, request: CommitDataSyncSessionDto) =>
+    apiPost<DataSyncRunDto>(`data-sync/sessions/${sessionId}/commit`, request),
 
   startDataSyncExport: (request: StartDataSyncExportDto) =>
     apiPost<DataSyncRunDto>('data-sync/exports/start', request),
@@ -3778,10 +3871,6 @@ export const MerchelloApi = {
   reorderFilters: (groupId: string, orderedIds: string[]) =>
     apiPut<void>(`filter-groups/${groupId}/filters/reorder`, orderedIds),
 
-  /** Assign filters to a product (replaces existing assignments) */
-  assignFiltersToProduct: (productId: string, filterIds: string[]) =>
-    apiPut<void>(`products/${productId}/filters`, { filterIds } as AssignFiltersDto),
-
   /** Get filters assigned to a product */
   getFiltersForProduct: (productId: string) =>
     apiGet<ProductFilterDto[]>(`products/${productId}/filters`),
@@ -4430,21 +4519,21 @@ export const MerchelloApi = {
   // Gift Cards API
   // ============================================
 
-  getGiftCards: (params?: {
-    status?: number | string;
-    cardType?: number | string;
-    search?: string;
-    batchNumber?: string;
-    customerId?: string;
-    page?: number;
-    pageSize?: number;
-  }) => {
-    const queryString = buildQueryString(params as Record<string, unknown>);
-    return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
-  },
+  // The search can be a whole code. It is sent in the body, because servers write URLs to their logs.
+  getGiftCards: (query: GiftCardQueryDto = {}) =>
+    apiPost<GiftCardPageDto>('gift-cards/search', query),
 
   getGiftCard: (id: string) =>
     apiGet<GiftCardDetailDto>(`gift-cards/${encodeURIComponent(id)}`),
+
+  revealGiftCardCode: (id: string) =>
+    apiPost<GiftCardCodeDto>(`gift-cards/${encodeURIComponent(id)}/reveal-code`),
+
+  getWaitingGiftCards: (invoiceId: string) =>
+    apiGet<WaitingGiftCardDto[]>(`gift-cards/purchased/${encodeURIComponent(invoiceId)}`),
+
+  issueWaitingGiftCard: (invoiceId: string, request: IssueWaitingGiftCardDto) =>
+    apiPost<GiftCardDetailDto>(`gift-cards/purchased/${encodeURIComponent(invoiceId)}/issue`, request),
 
   createGiftCard: (request: CreateGiftCardDto) =>
     apiPost<GiftCardDetailDto>('gift-cards', request),
@@ -4489,7 +4578,7 @@ export const MerchelloApi = {
     apiPost<DraftPaymentLinkResultDto>(`draft-orders/${encodeURIComponent(id)}/payment-link`, request),
 
   convertDraftOrder: (id: string, request: ConvertDraftOrderDto) =>
-    apiPost<{ invoiceId: string; invoiceNumber: string; total: number }>(
+    apiPost<ConvertDraftOrderResultDto>(
       `draft-orders/${encodeURIComponent(id)}/convert`,
       request,
     ),
@@ -4536,20 +4625,20 @@ export const MerchelloApi = {
   createStore: (request: CreateStoreDto) =>
     apiPost<StoreSummaryDto>('stores', request),
 
-  updateStoreMetadata: (storeId: string, request: UpdateStoreMetadataDto) =>
-    apiPut<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
+  changeStoreMetadata: (storeId: string, request: ChangeStoreMetadataDto) =>
+    apiPatch<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
 
   archiveStore: (storeId: string) =>
     apiDelete(`stores/${encodeURIComponent(storeId)}`),
 
-  setStoreDomains: (storeId: string, domains: StoreDomainInputDto[]) =>
-    apiPut<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, domains),
+  changeStoreDomains: (storeId: string, request: ChangeStoreDomainsDto) =>
+    apiPatch<StoreDomainDto[]>(`stores/${encodeURIComponent(storeId)}/domains`, request),
 
-  setStoreCatalog: (storeId: string, request: UpdateStoreCatalogDto) =>
-    apiPut<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
+  changeStoreCatalog: (storeId: string, request: ChangeStoreCatalogDto) =>
+    apiPatch<void>(`stores/${encodeURIComponent(storeId)}/catalog`, request),
 
-  setStoreWarehouses: (storeId: string, request: UpdateStoreWarehousesDto) =>
-    apiPut<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
+  changeStoreWarehouses: (storeId: string, request: ChangeStoreWarehousesDto) =>
+    apiPatch<void>(`stores/${encodeURIComponent(storeId)}/warehouses`, request),
 
   getStoreProviderOverrides: (storeId: string) =>
     apiGet<StoreProviderOverrideSummaryDto[]>(`stores/${encodeURIComponent(storeId)}/providers`),
@@ -4560,8 +4649,8 @@ export const MerchelloApi = {
   getProductStores: (productRootId: string) =>
     apiGet<string[]>(`products/${encodeURIComponent(productRootId)}/stores`),
 
-  updateProductStores: (productRootId: string, storeIds: string[]) =>
-    apiPut<void>(`products/${encodeURIComponent(productRootId)}/stores`, { storeIds }),
+  changeProductStores: (productRootId: string, request: ChangeProductStoresDto) =>
+    apiPatch<void>(`products/${encodeURIComponent(productRootId)}/stores`, request),
 
   // ============================================
   // Markets & Fixed Price Lists API (Milestone P4)
@@ -4702,20 +4791,37 @@ export const MerchelloApi = {
       reason: body?.reason ?? null,
     }),
 
-  updateSubscriptionQuantity: (id: string, quantity: number) =>
-    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
+  /** With a confirmed total that is not the real one, nothing is changed and the answer is a RenewalPriceChangeError. */
+  updateSubscriptionQuantity: (id: string, quantity: number, confirmedRenewalTotal?: number) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity, confirmedRenewalTotal }),
 
   syncSubscription: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/sync`),
 
-  updateSubscriptionShippingAddress: (id: string, shippingAddress: SubscriptionAddressDto) =>
-    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, { shippingAddress }),
+  /** Without the confirmed total, an address that makes each renewal cost more is refused with a RenewalPriceChangeError. */
+  updateSubscriptionShippingAddress: (
+    id: string,
+    shippingAddress: SubscriptionAddressDto,
+    confirmedRenewalTotal?: number,
+  ) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, {
+      shippingAddress,
+      confirmedRenewalTotal,
+    }),
 
   skipSubscriptionNextDelivery: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/skip`),
 
   updateSubscriptionPaymentMethod: (id: string, savedPaymentMethodId: string) =>
     apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/payment-method`, { savedPaymentMethodId }),
+
+  /** The subscriptions of an order that were paid but not set up. */
+  getSubscriptionSetUp: (invoiceId: string) =>
+    apiGet<SubscriptionSetUpDto>(`orders/${encodeURIComponent(invoiceId)}/subscription-set-up`),
+
+  /** Sets one of them up. The customer is not charged again. Answers with what is still missing. */
+  setUpSubscription: (invoiceId: string, lineItemId: string, hasCheckedProvider: boolean) =>
+    apiPost<SubscriptionSetUpDto>(`orders/${encodeURIComponent(invoiceId)}/subscription-set-up`, { lineItemId, hasCheckedProvider }),
 
   getSellingPlanGroups: (includeInactive = true) =>
     apiGet<SellingPlanGroupDto[]>(`selling-plans?includeInactive=${includeInactive ? 'true' : 'false'}`),
@@ -4735,8 +4841,8 @@ export const MerchelloApi = {
   getProductSellingPlans: (productRootId: string) =>
     apiGet<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`),
 
-  saveProductSellingPlans: (productRootId: string, sellingPlanGroupIds: string[]) =>
-    apiPut<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, { sellingPlanGroupIds }),
+  changeProductSellingPlans: (productRootId: string, request: ChangeProductSellingPlansDto) =>
+    apiPatch<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, request),
 
   getProductBundleConfig: (productId: string, warehouseId?: string) =>
     apiGet<ProductBundleConfigDto>(
@@ -4811,6 +4917,9 @@ export const MerchelloApi = {
 
   receiveReturn: (id: string, dto: ReceiveReturnDto) =>
     apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/receive`, dto),
+
+  previewReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
+    apiPost<ReturnRefundPreviewDto>(`returns/${encodeURIComponent(id)}/refund/preview`, dto ?? {}),
 
   processReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
     apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/refund`, dto ?? {}),

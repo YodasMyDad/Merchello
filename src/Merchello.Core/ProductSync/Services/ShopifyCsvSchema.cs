@@ -1,3 +1,4 @@
+using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.ProductSync.Models;
 
 namespace Merchello.Core.ProductSync.Services;
@@ -179,7 +180,7 @@ internal static class ShopifyCsvSchema
 
     public static bool IsAllowedColumn(ProductSyncProfile profile, string column)
     {
-        if (StrictColumns.Contains(column))
+        if (StrictColumns.Contains(column) || ShopifyProductHeaders.OlderNames.ContainsKey(column))
         {
             return true;
         }
@@ -189,7 +190,7 @@ internal static class ShopifyCsvSchema
             column.Contains("(variant.metafields.", StringComparison.OrdinalIgnoreCase) ||
             column.StartsWith("Included / ", StringComparison.OrdinalIgnoreCase) ||
             column.StartsWith("Price / ", StringComparison.OrdinalIgnoreCase) ||
-            column.StartsWith("Compare At Price / ", StringComparison.OrdinalIgnoreCase))
+            ShopifyProductHeaders.CompareAtPriceMarket(column) != null)
         {
             return true;
         }

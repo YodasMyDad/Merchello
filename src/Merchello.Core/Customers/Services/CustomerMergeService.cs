@@ -3,6 +3,7 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Dtos;
@@ -13,6 +14,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.Discounts.Models;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -21,6 +23,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Customers.Services;
@@ -35,14 +38,17 @@ public class CustomerMergeService(
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerMergeService> logger,
     ICustomLineItemFileService? customLineItemFileService = null,
-    IStoreContext? storeContext = null) : ICustomerMergeService
+    IStoreContext? storeContext = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerMergeService
 {
     internal const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
     internal const string MergedFromEmailsExtendedDataKey = "MergedFromEmails";
     private const int MaxNotesLength = 2000;
 
-    private bool IsRestrictedStoreSubsetScope() =>
-        storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: not null };
+    private Task<bool> IsRestrictedToSomeStoresAsync(CancellationToken ct) =>
+        CrossStoreCustomerAccess.IsRefusedAsync(storeContext, permissionEvaluator, backOfficeSecurityAccessor, multiStoreService, ct);
 
     /// <inheritdoc />
     public async Task<CrudResult<CustomerMergePreviewDto>> PreviewMergeAsync(
@@ -52,7 +58,7 @@ public class CustomerMergeService(
     {
         var result = new CrudResult<CustomerMergePreviewDto>();
 
-        if (IsRestrictedStoreSubsetScope())
+        if (await IsRestrictedToSomeStoresAsync(ct))
         {
             result.AddErrorMessage("Cross-store customer merge operations require Administrator access or access to all active stores.");
             return result;
@@ -100,6 +106,8 @@ public class CustomerMergeService(
 
             var invoicesToTransfer = await db.Invoices.AsNoTracking()
                 .CountAsync(i => i.CustomerId == sourceCustomerId, ct);
+
+            var hasTargetInvoices = await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == targetCustomerId, ct);
 
             // Address deduplication preview
             var sourceAddresses = await db.CustomerAddresses.AsNoTracking()
@@ -168,9 +176,9 @@ public class CustomerMergeService(
 
             var sourceBasketCount = await db.Baskets.AsNoTracking()
                 .CountAsync(b => b.CustomerId == sourceCustomerId, ct);
-            var targetHasBasket = await db.Baskets.AsNoTracking()
-                .AnyAsync(b => b.CustomerId == targetCustomerId, ct);
-            var basketsToTransfer = !targetHasBasket && sourceBasketCount > 0 ? 1 : 0;
+            var targetCartStoreIds = (await GetCartStoreIdsAsync(db, targetCustomerId, ct)).ToHashSet();
+            var cartsToRemove = (await GetCartStoreIdsAsync(db, sourceCustomerId, ct)).Count(storeId => !targetCartStoreIds.Add(storeId));
+            var basketsToTransfer = sourceBasketCount - cartsToRemove;
 
             var normalizedSourceEmail = source.Email.Trim().ToLowerInvariant();
             var abandonedToTransfer = await db.AbandonedCheckouts.AsNoTracking()
@@ -195,7 +203,13 @@ public class CustomerMergeService(
             var eligibilityRulesToUpdate = await CountEligibilityRulesContainingCustomerAsync(db, sourceCustomerId, ct);
 
             var conflicts = BuildConflicts(source, target);
-            var warnings = BuildWarnings(downloadLinksCount, subscriptionsCount, sourceBasketCount, targetHasBasket);
+            var warnings = BuildWarnings(
+                downloadLinksCount,
+                subscriptionsCount,
+                cartsToRemove,
+                showsOrdersInAccount:
+                    (invoicesToTransfer > 0 && (source.MemberKey ?? target.MemberKey) != null) ||
+                    (hasTargetInvoices && source.MemberKey != null && source.MemberKey != target.MemberKey));
 
             return new CustomerMergePreviewDto
             {
@@ -235,13 +249,14 @@ public class CustomerMergeService(
     }
 
     /// <inheritdoc />
+    [CrossStoreQuery("Customers are shared: a merge moves the email deliveries of every store. CustomersApiController.MergeCustomers refuses users and API keys limited to some stores, and no delivery is returned.")]
     public async Task<CrudResult<CustomerMergeResultDto>> MergeAsync(
         MergeCustomersParameters parameters,
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerMergeResultDto>();
 
-        if (IsRestrictedStoreSubsetScope())
+        if (await IsRestrictedToSomeStoresAsync(ct))
         {
             result.AddErrorMessage("Cross-store customer merge operations require Administrator access or access to all active stores.");
             return result;
@@ -339,7 +354,20 @@ public class CustomerMergeService(
             }
 
             // 1. Merge profile fields on target
+            var targetAcceptedMarketing = target.AcceptsMarketing;
+            var targetOptInLevel = target.MarketingOptInLevel;
+            var targetMemberKeyBeforeMerge = target.MemberKey;
             MergeCustomerProfiles(source, target, parameters, mergedAtUtc);
+            if (target.AcceptsMarketing != targetAcceptedMarketing || target.MarketingOptInLevel != targetOptInLevel)
+            {
+                db.AuditTrailEntries.Add(CreateMarketingConsentAuditEntry(source, target, targetAcceptedMarketing, targetOptInLevel, parameters));
+            }
+
+            if ((targetAcceptedMarketing || source.AcceptsMarketing) && MarketingConsentMerge.IsOptOut(target))
+            {
+                await CustomerService.PropagateOptOutToAbandonedCheckoutsAsync(db, target.Id, target.Email, mergedAtUtc, ct);
+                await CustomerService.PropagateOptOutToAbandonedCheckoutsAsync(db, source.Id, source.Email, mergedAtUtc, ct);
+            }
 
             // Release source.MemberKey in the database before flushing target.MemberKey so the filtered
             // unique index on merchelloCustomers(MemberKey) never collides prior to deleting source.
@@ -355,6 +383,7 @@ public class CustomerMergeService(
             }
 
             // 2. Reassign Invoices (historical invoice addresses preserved untouched for tax law)
+            var hasTargetInvoices = await db.Invoices.AnyAsync(i => i.CustomerId == target.Id, ct);
             var invoices = await db.Invoices
                 .Where(i => i.CustomerId == source.Id)
                 .ToListAsync(ct);
@@ -362,6 +391,7 @@ public class CustomerMergeService(
             {
                 invoice.CustomerId = target.Id;
                 invoice.DateUpdated = mergedAtUtc;
+                OrderPlacedWithoutAccount.AssignOnMerge(invoice, source.Email);
             }
 
             // 3. Merge CustomerAddresses (deduplicated)
@@ -496,7 +526,7 @@ public class CustomerMergeService(
                 .Where(a => a.CustomerId == source.Id ||
                             (a.CustomerId == null && a.Email != null && a.Email.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
-            foreach (var abandoned in sourceAbandonedCheckouts)
+            foreach (var abandoned in sourceAbandonedCheckouts.Where(a => a.CustomerId == source.Id || EmailAddressMatch.IsSame(a.Email, source.Email)))
             {
                 abandoned.CustomerId = target.Id;
             }
@@ -505,17 +535,13 @@ public class CustomerMergeService(
                 .Where(b => b.CustomerId == source.Id)
                 .OrderByDescending(b => b.DateUpdated)
                 .ToListAsync(ct);
-            var targetBasketStoreIds = (await db.Baskets.AsNoTracking()
-                    .Where(b => b.CustomerId == target.Id)
-                    .Select(b => b.StoreId)
-                    .ToListAsync(ct))
-                .ToHashSet();
-            var targetHasBasket = targetBasketStoreIds.Count > 0;
+            var targetCartStoreIds = (await GetCartStoreIdsAsync(db, target.Id, ct)).ToHashSet();
 
             List<Guid> basketsToDeleteIds = [];
             foreach (var basket in sourceBaskets)
             {
-                if (targetBasketStoreIds.Add(basket.StoreId))
+                // A customer has one cart per store. A quote is not a cart: staff made it, and its payment link must keep working.
+                if (QuotedBasket.IsQuote(basket) || targetCartStoreIds.Add(basket.StoreId))
                 {
                     basket.CustomerId = target.Id;
                     basket.DateUpdated = mergedAtUtc;
@@ -650,6 +676,10 @@ public class CustomerMergeService(
                             g.IssuedToCustomerId == source.Id ||
                             (g.IssuedToCustomerId == null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
+            giftCards.RemoveAll(g =>
+                g.PurchasedByCustomerId != source.Id &&
+                g.IssuedToCustomerId != source.Id &&
+                !EmailAddressMatch.IsSame(g.RecipientEmail, source.Email));
             foreach (var card in giftCards)
             {
                 if (card.PurchasedByCustomerId == source.Id)
@@ -658,7 +688,7 @@ public class CustomerMergeService(
                 }
 
                 if (card.IssuedToCustomerId == source.Id ||
-                    (card.IssuedToCustomerId == null && string.Equals(card.RecipientEmail, source.Email, StringComparison.OrdinalIgnoreCase)))
+                    (card.IssuedToCustomerId == null && EmailAddressMatch.IsSame(card.RecipientEmail, source.Email)))
                 {
                     card.IssuedToCustomerId = target.Id;
                 }
@@ -672,10 +702,14 @@ public class CustomerMergeService(
                              ((d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedSourceEmail) ||
                               (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedSourceEmail))))
                 .ToListAsync(ct);
+            draftOrders.RemoveAll(d =>
+                d.CustomerId != source.Id &&
+                !EmailAddressMatch.IsSame(d.CustomerEmail, source.Email) &&
+                !EmailAddressMatch.IsSame(d.BillingAddress.Email, source.Email));
             foreach (var draft in draftOrders)
             {
                 draft.CustomerId = target.Id;
-                if (string.Equals(draft.CustomerEmail, source.Email, StringComparison.OrdinalIgnoreCase))
+                if (EmailAddressMatch.IsSame(draft.CustomerEmail, source.Email))
                 {
                     draft.CustomerEmail = target.Email;
                 }
@@ -695,7 +729,7 @@ public class CustomerMergeService(
                 .Where(r => r.CustomerId == source.Id ||
                             (r.CustomerId == null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
-            foreach (var review in productReviews)
+            foreach (var review in productReviews.Where(r => r.CustomerId == source.Id || EmailAddressMatch.IsSame(r.AuthorEmail, source.Email)))
             {
                 if (targetReviewKeys.Add((review.StoreId, review.ProductRootId)))
                 {
@@ -713,7 +747,7 @@ public class CustomerMergeService(
                 .Where(i => i.CustomerId == source.Id ||
                             (i.CustomerId == null && i.CustomerEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
-            foreach (var invitation in reviewInvitations)
+            foreach (var invitation in reviewInvitations.Where(i => i.CustomerId == source.Id || EmailAddressMatch.IsSame(i.CustomerEmail, source.Email)))
             {
                 invitation.CustomerId = target.Id;
             }
@@ -734,7 +768,7 @@ public class CustomerMergeService(
                 .Where(b => b.CustomerId == source.Id ||
                             (b.CustomerId == null && b.NormalizedEmail == normalizedSourceEmail))
                 .ToListAsync(ct);
-            foreach (var bis in backInStockSubscriptions)
+            foreach (var bis in backInStockSubscriptions.Where(b => b.CustomerId == source.Id || EmailAddressMatch.IsSame(b.Email, source.Email)))
             {
                 if (bis.Status == BackInStock.Models.BackInStockSubscriptionStatus.Active)
                 {
@@ -845,7 +879,13 @@ public class CustomerMergeService(
             var updatedOrderCount = await db.Invoices.AsNoTracking()
                 .CountAsync(i => i.CustomerId == target.Id && !i.IsDeleted && !i.IsCancelled, ct);
 
-            var warnings = BuildWarnings(downloadLinks.Count, subscriptions.Count, sourceBaskets.Count, targetHasBasket);
+            var warnings = BuildWarnings(
+                downloadLinks.Count,
+                subscriptions.Count,
+                basketsToDeleteIds.Count,
+                showsOrdersInAccount:
+                    target.MemberKey != null &&
+                    (invoices.Count > 0 || (hasTargetInvoices && target.MemberKey != targetMemberKeyBeforeMerge)));
 
             survivingTarget = target;
             mergeResult = new CustomerMergeResultDto
@@ -934,6 +974,33 @@ public class CustomerMergeService(
         }
     }
 
+    private AuditTrailEntry CreateMarketingConsentAuditEntry(
+        Customer source,
+        Customer target,
+        bool previousAcceptsMarketing,
+        MarketingOptInLevel previousOptInLevel,
+        MergeCustomersParameters parameters) =>
+        auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+        {
+            EntityType = "Customer",
+            EntityId = target.Id,
+            EntityReference = target.Email,
+            Action = AuditAction.Updated,
+            ActionDescription = $"Marketing preference taken over from merged customer {source.Id}.",
+            UserId = parameters.ActorUserId,
+            UserName = parameters.ActorUserName,
+            UserEmail = parameters.ActorUserEmail,
+            Source = "MarketingConsent",
+            ExtendedData = new Dictionary<string, object>
+            {
+                ["previousAcceptsMarketing"] = previousAcceptsMarketing,
+                ["newAcceptsMarketing"] = target.AcceptsMarketing,
+                ["previousOptInLevel"] = previousOptInLevel.ToString(),
+                ["newOptInLevel"] = target.MarketingOptInLevel.ToString(),
+                ["consentSource"] = target.MarketingConsentSource ?? string.Empty
+            }
+        });
+
     private static void MergeCustomerProfiles(
         Customer source,
         Customer target,
@@ -994,6 +1061,11 @@ public class CustomerMergeService(
                 break;
 
             case MergeMarketingStrategy.OptInIfEither:
+                if (MarketingConsentMerge.TryKeepLatestOptOut(source, target))
+                {
+                    break;
+                }
+
                 if (!target.AcceptsMarketing && source.AcceptsMarketing)
                 {
                     target.AcceptsMarketing = true;
@@ -1270,13 +1342,27 @@ public class CustomerMergeService(
         return conflicts;
     }
 
+    /// <summary>The store of each cart of the customer. Quotes are not carts.</summary>
+    private static Task<List<Guid?>> GetCartStoreIdsAsync(MerchelloDbContext db, Guid customerId, CancellationToken ct) =>
+        db.Baskets.AsNoTracking()
+            .Where(b => b.CustomerId == customerId)
+            .Where(QuotedBasket.IsOrdinary)
+            .Select(b => b.StoreId)
+            .ToListAsync(ct);
+
     private static List<string> BuildWarnings(
         int downloadLinksCount,
         int subscriptionsCount,
-        int sourceBasketCount,
-        bool targetHasBasket)
+        int removedCartCount,
+        bool showsOrdersInAccount)
     {
         List<string> warnings = [];
+
+        if (showsOrdersInAccount)
+        {
+            warnings.Add(
+                "The orders of both customers appear in the account that stays linked, also when its holder has not confirmed the email address. Merge only when you know that both are the same person.");
+        }
 
         if (downloadLinksCount > 0)
         {
@@ -1290,10 +1376,10 @@ public class CustomerMergeService(
                 $"{subscriptionsCount} subscription(s) will be reassigned to the target customer. Verify external payment provider customer mappings if both accounts used different provider profiles.");
         }
 
-        if (targetHasBasket && sourceBasketCount > 0)
+        if (removedCartCount > 0)
         {
             warnings.Add(
-                $"The target customer already has an active basket; {sourceBasketCount} source basket(s) will be removed during merge.");
+                $"The target customer already has an active basket; {removedCartCount} source basket(s) will be removed during merge.");
         }
 
         return warnings;

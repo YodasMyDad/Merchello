@@ -1231,11 +1231,9 @@ public class AdversarialAuditSecurityGovernanceTests : IClassFixture<ServiceTest
             m => m.SaveProviderSettingsAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()),
             Times.Never);
 
-        // 3. Activating when crossing from global without store-specific credentials MUST return 400 BadRequest
-        var crossingActivateRes = await controller.ActivateProvider("google-places");
-        var crossingBadReq = crossingActivateRes.ShouldBeOfType<BadRequestObjectResult>();
-        crossingBadReq.Value!.ToString()!.ShouldContain("Configure required credentials before activating this provider.");
-        managerMock.Verify(m => m.SetActiveProviderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        // 3. Activating without store-specific credentials uses the global ones, so it is allowed when those are complete
+        (await controller.ActivateProvider("google-places")).ShouldBeOfType<OkObjectResult>();
+        managerMock.Verify(m => m.SetActiveProviderAsync("google-places", It.IsAny<CancellationToken>()), Times.Once);
 
         // 4. Activating an unconfigured provider in global context MUST return 400 BadRequest
         var unconfiguredManager = new Mock<IAddressLookupProviderManager>();
@@ -1268,6 +1266,7 @@ public class AdversarialAuditSecurityGovernanceTests : IClassFixture<ServiceTest
         overrideDto.InheritsGlobal.ShouldBeFalse();
         overrideDto.IsConfigured.ShouldBeTrue();
 
+        managerMock.Invocations.Clear();
         (await controller.ActivateProvider("google-places")).ShouldBeOfType<OkObjectResult>();
         managerMock.Verify(m => m.SetActiveProviderAsync("google-places", It.IsAny<CancellationToken>()), Times.Once);
     }

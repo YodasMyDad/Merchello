@@ -132,7 +132,7 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 
 - **`merchello.capturePayment`** (`Orders.Write`), **`merchello.voidAuthorization`** (`Orders.Write`), and **`merchello.processRefund`** (`Payments.Refund`) declare `RequiresFinancialMutation = true` and are **blocked by default** until `"Merchello:Automate:AllowFinancialMutations": true` is explicitly configured in `appsettings.json` (otherwise failing with `StepRunErrorCategory.Authentication` before touching `IPaymentService`).
 - **`Process Refund`** additionally calls `IMerchelloAutomateAuthorizer.AuthorizeRefundAsync(...)` → **`IRefundAuthorizationService`**, evaluating the Service Account's `MerchelloRefundCap` in **canonical store currency** (via the invoice's locked `PricingExchangeRate`) with **per-invoice cumulative anti-split enforcement**.
-- Refund and capture actions automatically generate deterministic idempotency keys (`automate-refund-{runId}-{stepId}` / `automate-capture-{runId}-{stepId}`) unless overridden, preventing duplicate charges on retries.
+- Refund and capture actions automatically generate deterministic idempotency keys (`automate-refund-{runId}-{stepId}` / `automate-capture-{runId}-{stepId}`, with a code for the round added in every round but the first) unless overridden, preventing duplicate refunds and captures on retries. See [Payments Inside a Loop](extending-and-loops.md#payments-inside-a-loop).
 
 ### 3. Dynamic `IMerchelloAction` Authorization
 

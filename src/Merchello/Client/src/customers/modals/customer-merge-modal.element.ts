@@ -522,7 +522,7 @@ export class MerchelloCustomerMergeModalElement extends UmbModalBaseElement<
                               name: localizeTerm(
                                 this,
                                 "merchelloCustomers_marketingOptInIfEither",
-                                "Opt in if either customer opted in",
+                                "Opt in if either opted in and did not opt out later",
                               ),
                               value: String(MergeMarketingStrategy.OptInIfEither),
                               selected: this._marketingStrategy === MergeMarketingStrategy.OptInIfEither,

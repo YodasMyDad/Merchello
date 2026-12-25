@@ -1,28 +1,27 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
+using Merchello.Core.Data;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
-using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
 public class UpdateProductProposalHandler(
     IProductService productService,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IProductCollectionService? collectionService = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.UpdateProduct;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -38,205 +37,187 @@ public class UpdateProductProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        UpdateProductPayload? payload;
-        try
+        if (!McpProposalArguments<UpdateProductPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<UpdateProductPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid update product arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null || payload.ProductRootId == Guid.Empty)
+        var payload = args.Value;
+        if (payload.ProductRootId == Guid.Empty)
         {
-            result.AddErrorMessage("productRootId is required.");
-            return result;
+            return McpProposalResult.Rejected("productRootId is required.");
         }
 
-        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
-        if (allowedRootIds != null && !allowedRootIds.Contains(payload.ProductRootId))
-        {
-            result.AddErrorMessage($"ProductRoot '{payload.ProductRootId}' was not found.");
-            return result;
-        }
-
-        if (allowedWarehouseIds != null)
-        {
-            if (payload.RootUpdates?.WarehouseIds != null)
-            {
-                foreach (var warehouseId in payload.RootUpdates.WarehouseIds)
-                {
-                    if (!allowedWarehouseIds.Contains(warehouseId))
-                    {
-                        result.AddErrorMessage($"Warehouse '{warehouseId}' is not available in the active store.");
-                        return result;
-                    }
-                }
-            }
-
-            foreach (var vu in payload.VariantUpdates)
-            {
-                if (vu.StockUpdates is { Count: > 0 })
-                {
-                    foreach (var su in vu.StockUpdates)
-                    {
-                        if (!allowedWarehouseIds.Contains(su.WarehouseId))
-                        {
-                            result.AddErrorMessage($"Warehouse '{su.WarehouseId}' is not available in the active store.");
-                            return result;
-                        }
-                    }
-                }
-            }
-        }
-
-        var root = await productService.GetProductRoot(payload.ProductRootId, includeProducts: true, includeWarehouses: true, ct);
+        var root = await LoadRootAsync(payload.ProductRootId, ct);
         if (root == null)
         {
-            result.AddErrorMessage($"ProductRoot '{payload.ProductRootId}' was not found.");
-            return result;
+            return McpProposalResult.Rejected($"ProductRoot '{payload.ProductRootId}' was not found.");
         }
 
-        var changes = new List<McpProposalChangeItem>();
+        var (_, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        var changePayload = args.ToChangePayload("variantUpdates", "stockUpdates");
+        if (changePayload["rootUpdates"] is JsonObject rootChange)
+        {
+            var rootError = await PrepareRootChangeAsync(rootChange, payload.RootUpdates!, root, allowedWarehouseIds, ct);
+            if (rootError != null)
+            {
+                return McpProposalResult.Rejected(rootError);
+            }
+        }
+
+        var variantUpdates = payload.VariantUpdates ?? [];
+        if (variantUpdates.GroupBy(v => v.VariantId).Any(g => g.Count() > 1))
+        {
+            return McpProposalResult.Rejected("variantUpdates lists a variant more than once.");
+        }
+
         var targetIds = new List<string> { $"productRoot:{root.Id:D}" };
-
-        if (payload.RootUpdates != null)
+        var variants = (await productService.GetVariantsByIds(variantUpdates.Select(v => v.VariantId), ct))
+            .Where(v => v.ProductRootId == root.Id)
+            .ToDictionary(v => v.Id);
+        for (var i = 0; i < variantUpdates.Count; i++)
         {
-            var r = payload.RootUpdates;
-            if (!string.IsNullOrWhiteSpace(r.RootName) && !string.Equals(root.RootName, r.RootName.Trim(), StringComparison.Ordinal))
+            var update = variantUpdates[i];
+            if (!variants.TryGetValue(update.VariantId, out var variant))
             {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "RootName", Operation = "update", OldValue = root.RootName, NewValue = r.RootName.Trim() });
+                return McpProposalResult.Rejected($"Variant '{update.VariantId}' does not belong to ProductRoot '{root.Id}'.");
             }
 
-            if (r.Description != null && !string.Equals(root.Description, r.Description, StringComparison.Ordinal))
+            var variantError = PrepareVariantChange(changePayload["variantUpdates"]![i]!.AsObject(), update, variant, allowedWarehouseIds);
+            if (variantError != null)
             {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "Description", Operation = "update", OldValue = Truncate(root.Description), NewValue = Truncate(r.Description) });
-            }
-
-            if (r.PageTitle != null && !string.Equals(root.PageTitle, r.PageTitle, StringComparison.Ordinal))
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "PageTitle", Operation = "update", OldValue = root.PageTitle, NewValue = r.PageTitle });
-            }
-
-            if (r.MetaDescription != null && !string.Equals(root.MetaDescription, r.MetaDescription, StringComparison.Ordinal))
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "MetaDescription", Operation = "update", OldValue = root.MetaDescription, NewValue = r.MetaDescription });
-            }
-
-            if (r.TaxGroupId.HasValue && r.TaxGroupId.Value != root.TaxGroupId)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "TaxGroupId", Operation = "update", OldValue = root.TaxGroupId.ToString("D"), NewValue = r.TaxGroupId.Value.ToString("D") });
-            }
-
-            if (r.ProductTypeId.HasValue && r.ProductTypeId.Value != root.ProductTypeId)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "ProductTypeId", Operation = "update", OldValue = root.ProductTypeId.ToString("D"), NewValue = r.ProductTypeId.Value.ToString("D") });
-            }
-
-            if (r.CollectionIds != null)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "CollectionIds", Operation = "update", NewValue = $"{r.CollectionIds.Count} collection(s)" });
-            }
-
-            if (r.WarehouseIds != null)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = "ProductRoot", Field = "WarehouseIds", Operation = "update", NewValue = $"{r.WarehouseIds.Count} warehouse(s)" });
-            }
-        }
-
-        foreach (var vu in payload.VariantUpdates)
-        {
-            var variant = root.Products.FirstOrDefault(p => p.Id == vu.VariantId);
-            if (variant == null)
-            {
-                result.AddErrorMessage($"Variant '{vu.VariantId}' does not belong to ProductRoot '{root.Id}'.");
-                return result;
-            }
-
-            if (vu.Price.HasValue && vu.Price.Value < 0m)
-            {
-                result.AddErrorMessage($"Variant '{variant.Sku}' price cannot be negative.");
-                return result;
+                return McpProposalResult.Rejected($"{McpProposalText.Quote(McpVariantChanges.Label(variant))}: {variantError}");
             }
 
             targetIds.Add($"product:{variant.Id:D}");
-
-            if (vu.Price.HasValue && vu.Price.Value != variant.Price)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = "Price", Operation = "update", OldValue = variant.Price.ToString("0.00"), NewValue = vu.Price.Value.ToString("0.00") });
-            }
-
-            if (vu.CostOfGoods.HasValue && vu.CostOfGoods.Value != variant.CostOfGoods)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = "CostOfGoods", Operation = "update", OldValue = variant.CostOfGoods.ToString("0.00"), NewValue = vu.CostOfGoods.Value.ToString("0.00") });
-            }
-
-            if (!string.IsNullOrWhiteSpace(vu.Name) && !string.Equals(vu.Name.Trim(), variant.Name, StringComparison.Ordinal))
-            {
-                changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = "Name", Operation = "update", OldValue = variant.Name, NewValue = vu.Name.Trim() });
-            }
-
-            if (vu.AvailableForPurchase.HasValue && vu.AvailableForPurchase.Value != variant.AvailableForPurchase)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = "AvailableForPurchase", Operation = "update", OldValue = variant.AvailableForPurchase.ToString(), NewValue = vu.AvailableForPurchase.Value.ToString() });
-            }
-
-            if (vu.OnSale.HasValue && vu.OnSale.Value != variant.OnSale)
-            {
-                changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = "OnSale", Operation = "update", OldValue = variant.OnSale.ToString(), NewValue = vu.OnSale.Value.ToString() });
-            }
-
-            if (vu.StockUpdates is { Count: > 0 })
-            {
-                foreach (var su in vu.StockUpdates)
-                {
-                    if (su.Stock < 0)
-                    {
-                        result.AddErrorMessage($"Variant '{variant.Sku}' stock cannot be negative.");
-                        return result;
-                    }
-
-                    changes.Add(new McpProposalChangeItem { Entity = $"Variant:{variant.Sku}", Field = $"Stock[{su.WarehouseId:D}]", Operation = "update", NewValue = $"{su.Stock} (Track={su.TrackStock})" });
-                }
-            }
         }
 
-        if (changes.Count == 0)
-        {
-            result.AddErrorMessage("No product changes were detected.");
-            return result;
-        }
-
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        var payloadJson = McpProposalJson.Serialize(changePayload);
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
 
-        var preview = new McpProposalPreview
+        return new CrudResult<McpStagedProposalData>
         {
-            Changes = changes,
-            AffectedCount = Math.Max(1, payload.VariantUpdates.Count > 0 ? payload.VariantUpdates.Count : 1)
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Update Product: {McpProposalText.Quote(root.RootName)}",
+                Summary = $"Update product {McpProposalText.Quote(root.RootName)}" +
+                          (variantUpdates.Count > 0 ? $" and {variantUpdates.Count} of its variants." : "."),
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview
+                {
+                    Skipped = args.Ignored,
+                    Warnings = await McpProductWarnings.FindAsync(
+                        efCoreScopeProvider,
+                        variantUpdates.Where(v => v.StockUpdates?.Count > 0 || v.AvailableForPurchase == true || v.CanPurchase == true).Select(v => v.VariantId).ToList(),
+                        ct),
+                    AffectedCount = Math.Max(1, variantUpdates.Count)
+                },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
+        };
+    }
+
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = JsonObject.Create(payload);
+        var root = Guid.TryParse(change?["productRootId"]?.ToString(), out var rootId)
+            ? await LoadRootAsync(rootId, ct)
+            : null;
+        if (change == null || root == null)
+        {
+            return null;
+        }
+
+        var (_, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        var effects = new List<McpProposalChangeItem>();
+        var labels = new Dictionary<string, string> { [string.Empty] = $"Product: {root.RootName}" };
+        var current = new JsonObject
+        {
+            ["productRootId"] = root.Id.ToString("D"),
+            ["rootUpdates"] = McpProposalJson.ToObject(ToPayload(root, allowedWarehouseIds))
         };
 
-        result.ResultObject = new McpStagedProposalData
+        var variantChanges = (change["variantUpdates"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        var variants = (await productService.GetVariantsByIds(root.Products.Select(p => p.Id), ct)).ToDictionary(v => v.Id);
+        if (change["rootUpdates"]?["rootName"]?.ToString() is { } newName &&
+            variants.Count == 1 && variants.Values.First() is var single && single.Name != newName &&
+            !variantChanges.Any(v => v.ContainsKey("name")))
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Update Product: {root.RootName}",
-            Summary = $"Apply {changes.Count} update(s) to product '{root.RootName}'.",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
+            effects.Add(new McpProposalChangeItem
+            {
+                Entity = McpVariantChanges.Label(single),
+                Field = "Name",
+                OldValue = single.Name,
+                NewValue = newName,
+                Note = "The only variant of a product has the product's name."
+            });
+        }
 
-        return result;
+        var currentVariants = new JsonArray();
+        for (var i = 0; i < variantChanges.Count; i++)
+        {
+            var variantChange = variantChanges[i];
+            if (!Guid.TryParse(variantChange["variantId"]?.ToString(), out var variantId) ||
+                !variants.TryGetValue(variantId, out var variant))
+            {
+                return null;
+            }
+
+            labels[$"variantUpdates[{i}]"] = McpVariantChanges.Label(variant);
+            effects.AddRange(McpVariantChanges.SaleDateEffects(variant, variantChange));
+
+            var currentStock = new JsonArray();
+            var stockChanges = (variantChange["stockUpdates"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            for (var j = 0; j < stockChanges.Count; j++)
+            {
+                var warehouseId = Guid.Parse(stockChanges[j]["warehouseId"]!.ToString());
+                labels[$"variantUpdates[{i}].stockUpdates[{j}]"] = McpVariantChanges.StockLabel(variant, warehouseId);
+                currentStock.Add(McpVariantChanges.CurrentStock(variant, warehouseId));
+            }
+
+            var currentVariant = McpVariantChanges.Current(variant);
+            currentVariant["stockUpdates"] = currentStock;
+            currentVariants.Add(currentVariant);
+        }
+
+        current["variantUpdates"] = currentVariants;
+        effects.AddRange(await ReadDefaultVariantEffectsAsync(root, change, variantChanges, allowedWarehouseIds, ct));
+        var notes = new Dictionary<string, string>();
+        if (change["rootUpdates"]?["warehouseIds"] is JsonArray { Count: > 1 })
+        {
+            notes["rootUpdates.warehouseIds"] = McpVariantChanges.WarehouseOrderNote;
+        }
+
+        return new McpProposalState { Current = current, EntityLabels = labels, Notes = notes, Effects = effects };
+    }
+
+    private async Task<IEnumerable<McpProposalChangeItem>> ReadDefaultVariantEffectsAsync(
+        ProductRoot root,
+        JsonObject change,
+        IReadOnlyList<JsonObject> variantChanges,
+        IReadOnlySet<Guid>? allowedWarehouseIds,
+        CancellationToken ct)
+    {
+        if (variantChanges.Count == 0 || root.Products.Count < 2)
+        {
+            return [];
+        }
+
+        // Warehouses outside the active store stay as they are
+        var warehouseIds = root.ProductRootWarehouses.Select(w => w.WarehouseId).ToHashSet();
+        if (change["rootUpdates"] is JsonObject rootChange && rootChange.ContainsKey("warehouseIds"))
+        {
+            warehouseIds.RemoveWhere(id => allowedWarehouseIds == null || allowedWarehouseIds.Contains(id));
+            warehouseIds.UnionWith((rootChange["warehouseIds"] as JsonArray ?? []).Select(id => Guid.Parse(id!.ToString())));
+        }
+
+        var variants = await productService.GetVariantsByIds(root.Products.Select(p => p.Id), ct);
+        return McpDefaultVariantForecast.Effects(variants, warehouseIds, variantChanges);
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -271,7 +252,7 @@ public class UpdateProductProposalHandler(
                 }).ToList()
             };
 
-        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snapshot, JsonOptions));
+        return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snapshot));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -279,116 +260,222 @@ public class UpdateProductProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<UpdateProductPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var root = Guid.TryParse(change["productRootId"]?.ToString(), out var rootId)
+            ? await LoadRootAsync(rootId, ct)
+            : null;
+        if (root == null)
         {
-            result.AddErrorMessage("Invalid update product payload.");
-            return result;
+            return McpProposalResult.NotApplied($"ProductRoot '{rootId}' was not found.");
         }
 
-        var (allowedRootIds, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
-        if (allowedRootIds != null && !allowedRootIds.Contains(payload.ProductRootId))
+        var variantChanges = (change["variantUpdates"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        var (_, allowedWarehouseIds) = await ResolveStoreRestrictionsAsync(ct);
+        if (allowedWarehouseIds != null && StockWarehouseIds(variantChanges).Any(id => !allowedWarehouseIds.Contains(id)))
         {
-            result.AddErrorMessage($"ProductRoot '{payload.ProductRootId}' was not found.");
-            return result;
+            return McpProposalResult.NotApplied("One or more specified stock warehouses are not available in the active store.");
         }
 
-        if (allowedWarehouseIds != null)
+        var checkedState = context.CheckedState?.Current;
+        var progress = context.Progress;
+        if (change["rootUpdates"] is JsonObject { Count: > 0 } rootChange)
         {
-            if (payload.RootUpdates?.WarehouseIds != null &&
-                payload.RootUpdates.WarehouseIds.Any(wid => !allowedWarehouseIds.Contains(wid)))
-            {
-                result.AddErrorMessage("One or more specified warehouses are not available in the active store.");
-                return result;
-            }
-
-            foreach (var vu in payload.VariantUpdates)
-            {
-                if (vu.StockUpdates is { Count: > 0 } &&
-                    vu.StockUpdates.Any(su => !allowedWarehouseIds.Contains(su.WarehouseId)))
+            progress.AddStep(
+                $"product {McpProposalText.Quote(root.RootName)}",
+                "Failed to update product.",
+                () =>
                 {
-                    result.AddErrorMessage("One or more specified stock warehouses are not available in the active store.");
-                    return result;
-                }
-            }
+                    var update = ToRootUpdate(rootChange);
+                    update.CheckBeforeSave = now => McpProposalSaveGuard.FindChange(
+                        checkedState?["rootUpdates"] as JsonObject,
+                        McpProposalJson.ToObject(ToPayload(now, allowedWarehouseIds)),
+                        rootChange.Select(p => p.Key));
+                    return productService.UpdateProductRoot(root.Id, update, ct);
+                });
         }
 
-        if (payload.RootUpdates != null)
+        var newRootName = change["rootUpdates"]?["rootName"]?.ToString();
+        for (var i = 0; i < variantChanges.Count; i++)
         {
-            var updRoot = await productService.UpdateProductRoot(payload.ProductRootId, payload.RootUpdates, ct);
-            if (!updRoot.Success)
+            var variantChange = variantChanges[i];
+            var checkedValues = McpProposalSaveGuard.Item(checkedState, "variantUpdates", i);
+            if (checkedValues != null && newRootName != null && root.Products.Count == 1)
             {
-                foreach (var msg in updRoot.Messages)
-                {
-                    result.Messages.Add(msg);
-                }
-
-                return result;
+                // The step before this one gave the only variant the new name of the product
+                checkedValues["name"] = newRootName;
             }
+
+            var variantId = Guid.Parse(variantChange["variantId"]!.ToString());
+            var variant = root.Products.FirstOrDefault(p => p.Id == variantId);
+            progress.AddStep(
+                $"variant {McpProposalText.Quote(variant?.Name ?? variantId.ToString("D"))}",
+                "Failed to update variant.",
+                () => productService.UpdateVariant(root.Id, variantId, McpVariantChanges.ToUpdate(variantChange, checkedValues), ct));
         }
 
-        var updatedVariants = 0;
-        foreach (var vu in payload.VariantUpdates)
+        if (await progress.RunStepsAsync() is { } failed)
         {
-            var updVar = await productService.UpdateVariant(payload.ProductRootId, vu.VariantId, new UpdateVariantDto
-            {
-                Name = vu.Name,
-                Sku = vu.Sku,
-                Gtin = vu.Gtin,
-                Price = vu.Price,
-                CostOfGoods = vu.CostOfGoods,
-                OnSale = vu.OnSale,
-                PreviousPrice = vu.PreviousPrice,
-                AvailableForPurchase = vu.AvailableForPurchase,
-                CanPurchase = vu.CanPurchase,
-                HsCode = vu.HsCode
-            }, ct);
-            if (!updVar.Success)
-            {
-                foreach (var msg in updVar.Messages)
-                {
-                    result.Messages.Add(msg);
-                }
-
-                return result;
-            }
-
-            if (vu.StockUpdates is { Count: > 0 })
-            {
-                foreach (var su in vu.StockUpdates)
-                {
-                    var st = await productService.UpdateVariantStock(new UpdateVariantStockParameters
-                    {
-                        VariantId = vu.VariantId,
-                        WarehouseId = su.WarehouseId,
-                        Stock = su.Stock,
-                        ReorderPoint = su.ReorderPoint,
-                        TrackStock = su.TrackStock
-                    }, ct);
-                    if (!st.Success)
-                    {
-                        foreach (var msg in st.Messages)
-                        {
-                            result.Messages.Add(msg);
-                        }
-
-                        return result;
-                    }
-                }
-            }
-
-            updatedVariants++;
+            return failed;
         }
 
-        result.ResultObject = new
-        {
-            applied = true,
-            productRootId = payload.ProductRootId,
-            updatedVariants
-        };
-        return result;
+        return McpProposalResult.Applied(new { applied = true, productRootId = root.Id, updatedVariants = variantChanges.Count });
     }
+
+    private async Task<ProductRoot?> LoadRootAsync(Guid productRootId, CancellationToken ct)
+    {
+        var (allowedRootIds, _) = await ResolveStoreRestrictionsAsync(ct);
+        return allowedRootIds != null && !allowedRootIds.Contains(productRootId)
+            ? null
+            : await productService.GetProductRoot(productRootId, includeProducts: true, includeWarehouses: true, ct);
+    }
+
+    /// <summary>
+    /// Checks the changes of the product itself and makes them say exactly what will be saved.
+    /// </summary>
+    private async Task<string?> PrepareRootChangeAsync(
+        JsonObject change,
+        ProductRootChange requested,
+        ProductRoot root,
+        IReadOnlySet<Guid>? allowedWarehouseIds,
+        CancellationToken ct)
+    {
+        var cannotBeCleared = new[] { "rootName", "taxGroupId", "productTypeId" }
+            .FirstOrDefault(name => McpProposalJson.IsCleared(change, name));
+        if (cannotBeCleared != null)
+        {
+            return $"{cannotBeCleared} cannot be cleared. Leave it out to keep its value.";
+        }
+
+        if (change.ContainsKey("warehouseIds"))
+        {
+            var warehouseIds = (requested.WarehouseIds ?? []).Distinct().ToList();
+            foreach (var warehouseId in warehouseIds)
+            {
+                if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(warehouseId))
+                {
+                    return $"Warehouse '{warehouseId}' is not available in the active store.";
+                }
+            }
+
+            change["warehouseIds"] = ToJson(warehouseIds);
+        }
+
+        if (change.ContainsKey("collectionIds"))
+        {
+            // Only manual collections are assigned by hand; a product stays in its automated ones.
+            var requestedIds = (requested.CollectionIds ?? []).ToHashSet();
+            var currentIds = root.Collections.Select(c => c.Id).ToHashSet();
+            var addedIds = requestedIds.Where(id => !currentIds.Contains(id)).ToList();
+            if (addedIds.Count > 0 && collectionService != null)
+            {
+                var found = await collectionService.GetCollectionsByIds(addedIds, ct);
+                var invalid = addedIds
+                    .Where(id => found.All(c => c.Id != id || c.CollectionType != CollectionType.Manual))
+                    .Select(id => (Guid?)id)
+                    .FirstOrDefault();
+                if (invalid.HasValue)
+                {
+                    return $"Collection '{invalid}' was not found or adds its products automatically.";
+                }
+            }
+
+            requestedIds.UnionWith(root.Collections.Where(c => c.CollectionType != CollectionType.Manual).Select(c => c.Id));
+            change["collectionIds"] = ToJson(requestedIds.Order());
+        }
+
+        return null;
+    }
+
+    private static string? PrepareVariantChange(
+        JsonObject change,
+        VariantChange requested,
+        Product variant,
+        IReadOnlySet<Guid>? allowedWarehouseIds)
+    {
+        var cannotBeCleared = new[] { "name", "price", "costOfGoods", "onSale", "availableForPurchase", "canPurchase" }
+            .FirstOrDefault(name => McpProposalJson.IsCleared(change, name));
+        if (cannotBeCleared != null)
+        {
+            return $"{cannotBeCleared} cannot be cleared. Leave it out to keep its value.";
+        }
+
+        if (requested.Price < 0m || requested.CostOfGoods < 0m || requested.PreviousPrice < 0m)
+        {
+            return "price, costOfGoods and previousPrice cannot be negative.";
+        }
+
+        var stockUpdates = requested.StockUpdates ?? [];
+        if (stockUpdates.GroupBy(s => s.WarehouseId).Any(g => g.Count() > 1))
+        {
+            return "stockUpdates lists a warehouse more than once.";
+        }
+
+        for (var i = 0; i < stockUpdates.Count; i++)
+        {
+            var stock = stockUpdates[i];
+            if (stock.WarehouseId == Guid.Empty ||
+                (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(stock.WarehouseId)))
+            {
+                return $"Warehouse '{stock.WarehouseId}' is not available in the active store.";
+            }
+
+            if (stock.Stock < 0)
+            {
+                return "stock cannot be negative.";
+            }
+
+            var stockChange = change["stockUpdates"]![i]!.AsObject();
+            if (McpProposalJson.IsCleared(stockChange, "stock") || McpProposalJson.IsCleared(stockChange, "trackStock"))
+            {
+                return "stock and trackStock cannot be cleared. Leave them out to keep their values.";
+            }
+
+            McpVariantChanges.CompleteStockChange(stockChange, variant, stock.WarehouseId);
+        }
+
+        return null;
+    }
+
+    private static UpdateProductRootDto ToRootUpdate(JsonObject change)
+    {
+        var update = McpProposalJson.Read<UpdateProductRootDto>(change);
+        update.Description = McpProposalJson.IsCleared(change, "description") ? string.Empty : update.Description;
+        update.PageTitle = McpProposalJson.IsCleared(change, "pageTitle") ? string.Empty : update.PageTitle;
+        update.MetaDescription = McpProposalJson.IsCleared(change, "metaDescription") ? string.Empty : update.MetaDescription;
+        update.ShoppingFeedBrand = McpProposalJson.IsCleared(change, "shoppingFeedBrand") ? string.Empty : update.ShoppingFeedBrand;
+        update.GoogleShoppingFeedCategory = McpProposalJson.IsCleared(change, "googleShoppingFeedCategory")
+            ? string.Empty
+            : update.GoogleShoppingFeedCategory;
+        update.CollectionIds = McpProposalJson.IsCleared(change, "collectionIds") ? [] : update.CollectionIds;
+        update.WarehouseIds = McpProposalJson.IsCleared(change, "warehouseIds") ? [] : update.WarehouseIds;
+        return update;
+    }
+
+    private static ProductRootChange ToPayload(ProductRoot root, IReadOnlySet<Guid>? allowedWarehouseIds) => new()
+    {
+        RootName = root.RootName,
+        Description = root.Description,
+        PageTitle = root.PageTitle,
+        MetaDescription = root.MetaDescription,
+        TaxGroupId = root.TaxGroupId,
+        ProductTypeId = root.ProductTypeId,
+        CollectionIds = root.Collections.Select(c => c.Id).Order().ToList(),
+        WarehouseIds = root.ProductRootWarehouses
+            .Where(w => allowedWarehouseIds == null || allowedWarehouseIds.Contains(w.WarehouseId))
+            .OrderBy(w => w.PriorityOrder)
+            .Select(w => w.WarehouseId)
+            .ToList(),
+        ShoppingFeedBrand = root.ShoppingFeedBrand,
+        GoogleShoppingFeedCategory = root.GoogleShoppingFeedCategory
+    };
+
+    private static IEnumerable<Guid> StockWarehouseIds(IEnumerable<JsonObject> variantChanges) =>
+        variantChanges
+            .SelectMany(v => v["stockUpdates"] as JsonArray ?? [])
+            .Select(s => Guid.Parse(s!["warehouseId"]!.ToString()));
+
+    private static JsonArray ToJson(IEnumerable<Guid> ids) =>
+        new(ids.Select(id => (JsonNode?)JsonValue.Create(id.ToString("D"))).ToArray());
 
     private async Task<(IReadOnlySet<Guid>? AllowedProductRootIds, IReadOnlySet<Guid>? AllowedWarehouseIds)> ResolveStoreRestrictionsAsync(
         CancellationToken ct)
@@ -403,17 +490,28 @@ public class UpdateProductProposalHandler(
         return (allowedRoots, allowedWarehouses);
     }
 
-    private static string? Truncate(string? value) =>
-        value == null ? null : (value.Length <= 80 ? value : value[..80] + "...");
-
     private sealed class UpdateProductPayload
     {
         public Guid ProductRootId { get; set; }
-        public UpdateProductRootDto? RootUpdates { get; set; }
-        public List<VariantUpdateItem> VariantUpdates { get; set; } = [];
+        public ProductRootChange? RootUpdates { get; set; }
+        public List<VariantChange>? VariantUpdates { get; set; }
     }
 
-    private sealed class VariantUpdateItem
+    private sealed class ProductRootChange
+    {
+        public string? RootName { get; set; }
+        public string? Description { get; set; }
+        public string? PageTitle { get; set; }
+        public string? MetaDescription { get; set; }
+        public Guid? TaxGroupId { get; set; }
+        public Guid? ProductTypeId { get; set; }
+        public List<Guid>? CollectionIds { get; set; }
+        public List<Guid>? WarehouseIds { get; set; }
+        public string? ShoppingFeedBrand { get; set; }
+        public string? GoogleShoppingFeedCategory { get; set; }
+    }
+
+    private sealed class VariantChange
     {
         public Guid VariantId { get; set; }
         public string? Name { get; set; }
@@ -426,14 +524,14 @@ public class UpdateProductProposalHandler(
         public bool? AvailableForPurchase { get; set; }
         public bool? CanPurchase { get; set; }
         public string? HsCode { get; set; }
-        public List<StockUpdateItem>? StockUpdates { get; set; }
+        public List<StockChange>? StockUpdates { get; set; }
     }
 
-    private sealed class StockUpdateItem
+    private sealed class StockChange
     {
         public Guid WarehouseId { get; set; }
-        public int Stock { get; set; }
+        public int? Stock { get; set; }
         public int? ReorderPoint { get; set; }
-        public bool TrackStock { get; set; } = true;
+        public bool? TrackStock { get; set; }
     }
 }

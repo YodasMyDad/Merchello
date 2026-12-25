@@ -455,7 +455,7 @@ public partial class BuckarooPaymentProvider(
                 var statusCheckCode = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
                 return IsUnconfirmedLookupStatus(response.StatusCode)
                     ? PaymentResult.TransientFailure(statusCheckError, statusCheckCode)
-                    : PaymentResult.Failed(statusCheckError, statusCheckCode);
+                    : PaymentResult.Failed(statusCheckError, "payment_not_found");
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -468,10 +468,15 @@ public partial class BuckarooPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedInv = root.TryGetProperty("Invoice", out var invEl) ? invEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(returnedInv) && ResolveInvoiceId(root) == null)
+                {
+                    return PaymentMismatch.CreateWithoutReference(ExtractStatusCode(root) is 490 or 491 or 492 or 690 or 890 or 891, transactionKey);
+                }
+
                 if (ResolveInvoiceId(root) != request.InvoiceId &&
                     !string.Equals(returnedInv, BuildRivertyInvoiceNumber(request.InvoiceId), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Buckaroo transaction invoice reference is missing or does not match the requested invoice.");
+                    return PaymentResult.Failed("Buckaroo transaction invoice reference does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -481,7 +486,11 @@ public partial class BuckarooPaymentProvider(
                 if (string.IsNullOrWhiteSpace(returnedCurrency) ||
                     !string.Equals(returnedCurrency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Buckaroo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).");
+                    return PaymentMismatch.Create(
+                        ExtractStatusCode(root) is 190 or (>= 790 and <= 794),
+                        $"Buckaroo transaction currency ({returnedCurrency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        transactionKey);
                 }
             }
 
@@ -502,7 +511,7 @@ public partial class BuckarooPaymentProvider(
                 190 => PaymentResult.Completed(transactionKey, quantizedAmount),
                 790 or 791 or 792 or 793 or 794 => PaymentResult.Pending(transactionKey, hasGatewayAmount ? quantizedAmount : currencyService.Round(request.Amount ?? 0m, currency)),
                 890 or 891 => PaymentResult.Cancelled("Buckaroo payment was cancelled."),
-                490 or 491 or 492 or 690 => PaymentResult.Failed($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture)),
+                490 or 491 or 492 or 690 => PaymentResult.Declined($"Buckaroo payment not completed (status code {statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture)),
                 _ => PaymentResult.TransientFailure($"Buckaroo returned an unrecognised status code ({statusCode}).", statusCode.ToString(CultureInfo.InvariantCulture))
             };
         }
@@ -523,12 +532,19 @@ public partial class BuckarooPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Buckaroo is not configured.");
@@ -597,7 +613,7 @@ public partial class BuckarooPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Buckaroo capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Buckaroo capture failed ({(int)response.StatusCode}).");
             }
 
             using var doc = JsonDocument.Parse(body);
@@ -609,7 +625,8 @@ public partial class BuckarooPaymentProvider(
                     captureStatusCode,
                     transactionId,
                     TruncateForLog(body));
-                return PaymentCaptureResult.Failure($"Buckaroo capture was not accepted (status code {captureStatusCode}).");
+                var message = $"Buckaroo capture was not accepted (status code {captureStatusCode}).";
+                return IsRefusedCapture(captureStatusCode) ? PaymentCaptureResult.Failure(message) : CaptureFailure.Unclear(message);
             }
 
             var key = doc.RootElement.TryGetProperty("Key", out var k) && !string.IsNullOrWhiteSpace(k.GetString())
@@ -624,7 +641,7 @@ public partial class BuckarooPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Buckaroo transaction {TransactionId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Buckaroo payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Buckaroo payment.");
         }
     }
 
@@ -727,30 +744,31 @@ public partial class BuckarooPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Buckaroo is not configured.");
+            return RefundResult.Refused("Buckaroo is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var original = await FetchTransactionInfoAsync(config, request.TransactionId, cancellationToken);
             if (!original.Success)
             {
-                return RefundResult.Failure(original.ErrorMessage ?? "Unable to retrieve original Buckaroo transaction details.");
+                return RefundResult.Refused(original.ErrorMessage ?? "Unable to retrieve original Buckaroo transaction details.");
             }
 
             if (string.IsNullOrWhiteSpace(original.ServiceCode) || string.IsNullOrWhiteSpace(original.Invoice))
             {
-                return RefundResult.Failure("Original Buckaroo transaction did not report required ServiceCode and Invoice for refund.");
+                return RefundResult.Refused("Original Buckaroo transaction did not report required ServiceCode and Invoice for refund.");
             }
 
             var currency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -761,7 +779,7 @@ public partial class BuckarooPaymentProvider(
             var refundAmount = currencyService.Round(rawRefundAmount, currency);
             if (refundAmount <= 0m)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var payload = new Dictionary<string, object?>
@@ -811,6 +829,7 @@ public partial class BuckarooPaymentProvider(
                 ? "Backoffice"
                 : null;
 
+            isSent = true;
             using var response = await SendSignedJsonAsync(config, HttpMethod.Post, "Transaction", payload, cancellationToken, channel);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
@@ -820,25 +839,30 @@ public partial class BuckarooPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(body));
-                return RefundResult.Failure($"Buckaroo refund failed ({(int)response.StatusCode}).");
+                return RefundFailure.FromStatus((int)response.StatusCode, $"Buckaroo refund failed ({(int)response.StatusCode}).");
             }
 
             using var doc = JsonDocument.Parse(body);
             var refundStatusCode = ExtractStatusCode(doc.RootElement);
-            if (refundStatusCode != 190)
+            var refundKey = doc.RootElement.TryGetProperty("Key", out var k) && !string.IsNullOrWhiteSpace(k.GetString()) ? k.GetString() : null;
+            // 790 to 793: accepted, and still being worked on or waiting for enough balance. A push reports how it ends.
+            if (refundStatusCode is not (190 or >= 790 and <= 793))
             {
                 logger.LogWarning(
                     "Buckaroo refund not accepted (status code {StatusCode}) for transaction {TransactionId}: {ResponseBody}",
                     refundStatusCode,
                     request.TransactionId,
                     TruncateForLog(body));
-                return RefundResult.Failure($"Buckaroo refund was not accepted (status code {refundStatusCode}).");
+                var refusal = $"Buckaroo refund was not accepted (status code {refundStatusCode}).";
+                return new RefundResult
+                {
+                    IsRefused = refundStatusCode is 490 or 491 or 690 or 890 or 891,
+                    RefundTransactionId = refundKey,
+                    ErrorMessage = refusal
+                };
             }
 
-            var refundKey = doc.RootElement.TryGetProperty("Key", out var k) && !string.IsNullOrWhiteSpace(k.GetString())
-                ? k.GetString()!
-                : $"buckaroo_ref_{Guid.NewGuid():N}";
-            return RefundResult.Successful(refundKey, refundAmount);
+            return RefundResult.Successful(refundKey ?? $"buckaroo_ref_{Guid.NewGuid():N}", refundAmount);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -847,7 +871,7 @@ public partial class BuckarooPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Buckaroo transaction {TransactionId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Buckaroo payment.");
+            return RefundFailure.FromException(ex, "An unexpected error occurred while refunding the Buckaroo payment.", isSent);
         }
     }
 
@@ -891,7 +915,7 @@ public partial class BuckarooPaymentProvider(
         if (string.IsNullOrWhiteSpace(providedBase64) ||
             string.IsNullOrWhiteSpace(nonce) ||
             !long.TryParse(timestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) ||
-            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) > 300)
+            !IsPlausiblePushTime(unixSeconds))
         {
             return Task.FromResult(false);
         }
@@ -974,8 +998,15 @@ public partial class BuckarooPaymentProvider(
             }
             else if (isRefund)
             {
-                eventType = statusCode == 190 ? WebhookEventType.RefundCompleted : WebhookEventType.Unknown;
-                if (statusCode != 190)
+                eventType = statusCode switch
+                {
+                    190 => WebhookEventType.RefundCompleted,
+                    490 or 491 or 492 or 690 or 890 or 891 => WebhookEventType.RefundFailed,
+                    // Pending or on hold: another event follows. The same when there is no status at all.
+                    0 or (>= 790 and < 800) => WebhookEventType.Unknown,
+                    _ => WebhookEventType.RefundUnclear
+                };
+                if (eventType == WebhookEventType.Unknown)
                 {
                     logger.LogWarning(
                         "Ignoring non-190 Buckaroo Refund webhook (TransactionKey={TransactionKey}, StatusCode={StatusCode}).",

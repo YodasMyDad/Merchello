@@ -7,6 +7,8 @@ namespace Merchello.Core.Payments.Models;
 /// </summary>
 public class WebhookProcessingResult
 {
+    private Guid? _invoiceId;
+
     /// <summary>
     /// Whether the webhook was processed successfully.
     /// </summary>
@@ -29,9 +31,30 @@ public class WebhookProcessingResult
     public string? TransactionId { get; init; }
 
     /// <summary>
+    /// The reference that is the same in every webhook about one payment, when <see cref="TransactionId"/> is not the ID
+    /// the payment was stored with. A webhook with another reference is about another payment.
+    /// </summary>
+    public string? GatewayReference { get; init; }
+
+    /// <summary>
+    /// The idempotency key the payment was made with, when the provider stored it with the payment and the event has it.
+    /// It names a payment exactly, also when its answer was lost and nothing else about it is known.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
+
+    /// <summary>
+    /// When the event happened at the gateway, if it says so. Events can arrive late and in another order.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; set; }
+
+    /// <summary>
     /// Invoice ID if this webhook is related to an invoice.
     /// </summary>
-    public Guid? InvoiceId { get; init; }
+    public Guid? InvoiceId
+    {
+        get => _invoiceId;
+        init => _invoiceId = value;
+    }
 
     /// <summary>
     /// Amount involved in the event (e.g., payment amount, refund amount).
@@ -88,9 +111,16 @@ public class WebhookProcessingResult
 
     /// <summary>
     /// Optional list of individual canonical refunds when a single charge-level refund webhook
-    /// (such as Stripe <c>charge.refunded</c>) covers multiple partial refunds.
+    /// (such as Stripe <c>charge.refunded</c>) covers multiple partial refunds, or the failed refunds when a RefundFailed
+    /// webhook covers more than one.
     /// </summary>
     public IReadOnlyList<WebhookRefundEntry>? RefundEntries { get; init; }
+
+    /// <summary>
+    /// The disputes when a dispute webhook is about more than one. They are used in place of the dispute in the other
+    /// properties. A RefundCompleted or RefundFailed webhook can have them as well, next to its refund.
+    /// </summary>
+    public IReadOnlyList<WebhookDisputeEntry>? DisputeEntries { get; init; }
 
     /// <summary>
     /// Optional human-readable reason reported by the provider (e.g., refund reason, dispute reason, failure message).
@@ -115,6 +145,25 @@ public class WebhookProcessingResult
     public bool IsCumulativeRefundAmount { get; init; }
 
     /// <summary>
+    /// True when <see cref="Amount"/> of a captured payment is everything the gateway has captured on it so far, read from
+    /// the gateway itself. A later capture of the same payment then raises the recorded amount, which it never lowers, and
+    /// a payment that was recorded as voided counts again. Leave it false for the amount of a single capture.
+    /// </summary>
+    public bool IsCapturedTotal { get; init; }
+
+    /// <summary>
+    /// True when the gateway said that the payment was captured, but not for how much, so that <see cref="Amount"/> is the
+    /// amount of the whole order. The amount that Merchello asked for then counts, when that was less.
+    /// </summary>
+    public bool IsCapturedAmountUnknown { get; init; }
+
+    /// <summary>
+    /// True when a RefundCompleted webhook has no <see cref="Amount"/> because everything that is left of the payment went
+    /// back to the customer.
+    /// </summary>
+    public bool IsFullRefund { get; init; }
+
+    /// <summary>
     /// Whether this webhook event was already processed (idempotency check).
     /// </summary>
     public bool AlreadyProcessed { get; init; }
@@ -127,7 +176,9 @@ public class WebhookProcessingResult
     /// <summary>
     /// Vaulted payment method details extracted from setup-mode / vault webhooks (e.g. Stripe Checkout mode=setup or setup_intent.succeeded).
     /// </summary>
-    public VaultConfirmResult? VaultedMethodDetails { get; init; }
+    public VaultConfirmResult? VaultedMethodDetails { get => _vaultedMethodDetails; init => _vaultedMethodDetails = value; }
+
+    private VaultConfirmResult? _vaultedMethodDetails;
 
     /// <summary>
     /// Creates a successful result.
@@ -209,6 +260,26 @@ public class WebhookProcessingResult
         IsCumulativeRefundAmount = isCumulativeRefundAmount,
         SubscriptionData = subscriptionData
     };
+
+    /// <summary>
+    /// The same event, about another invoice than the one the gateway named.
+    /// </summary>
+    internal WebhookProcessingResult ForInvoice(Guid invoiceId)
+    {
+        var copy = (WebhookProcessingResult)MemberwiseClone();
+        copy._invoiceId = invoiceId;
+        return copy;
+    }
+
+    /// <summary>
+    /// The same event, with the payment method that the gateway kept.
+    /// </summary>
+    internal WebhookProcessingResult WithVaultedMethod(VaultConfirmResult? method)
+    {
+        var copy = (WebhookProcessingResult)MemberwiseClone();
+        copy._vaultedMethodDetails = method;
+        return copy;
+    }
 
     /// <summary>
     /// Creates a result indicating the event was already processed.

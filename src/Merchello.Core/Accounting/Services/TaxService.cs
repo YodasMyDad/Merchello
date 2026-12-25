@@ -144,6 +144,31 @@ public class TaxService(
     {
         var result = new CrudResult<TaxGroup>();
 
+        // Publish saving notification (cancelable), with the new values in place. No transaction is open.
+        TaxGroup? proposed;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            proposed = await readScope.ExecuteWithContextAsync(db => db.TaxGroups
+                .AsNoTracking()
+                .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken));
+            readScope.Complete();
+        }
+
+        if (proposed == null)
+        {
+            result.AddErrorMessage("Tax group not found");
+            return result;
+        }
+
+        proposed.Name = name;
+        proposed.TaxPercentage = taxPercentage;
+        var savingNotification = new TaxGroupSavingNotification(proposed);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Tax group update was cancelled by a notification handler");
+            return result;
+        }
+
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -158,17 +183,8 @@ public class TaxService(
                     return false;
                 }
 
-                // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
-                existing.Name = name;
-                existing.TaxPercentage = taxPercentage;
-
-                // Publish saving notification (cancelable)
-                var savingNotification = new TaxGroupSavingNotification(existing);
-                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(savingNotification.CancelReason ?? "Tax group update was cancelled by a notification handler");
-                    return false;
-                }
+                // Includes what handlers changed
+                db.Entry(existing).CurrentValues.SetValues(proposed);
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                 if (!result.Success)
@@ -211,35 +227,34 @@ public class TaxService(
         var result = new CrudResult<bool>();
         string taxGroupName = string.Empty;
 
+        TaxGroup? groupToDelete;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            groupToDelete = await readScope.ExecuteWithContextAsync(LoadDeletableAsync);
+            readScope.Complete();
+        }
+
+        if (groupToDelete == null)
+        {
+            return result;
+        }
+
+        // Publish deleting notification (cancelable). No transaction is open.
+        var deletingNotification = new TaxGroupDeletingNotification(groupToDelete);
+        if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(deletingNotification.CancelReason ?? "Tax group deletion was cancelled by a notification handler");
+            return result;
+        }
+
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                var taxGroup = await db.TaxGroups
-                    .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
-
+                var taxGroup = await LoadDeletableAsync(db);
                 if (taxGroup == null)
                 {
-                    result.AddErrorMessage("Tax group not found");
-                    return false;
-                }
-
-                // Check if tax group is in use
-                var productsUsingTaxGroup = await db.RootProducts
-                    .AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken);
-
-                if (productsUsingTaxGroup)
-                {
-                    result.AddErrorMessage("Cannot delete tax group - it is in use by products");
-                    return false;
-                }
-
-                // Publish deleting notification (cancelable)
-                var deletingNotification = new TaxGroupDeletingNotification(taxGroup);
-                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Tax group deletion was cancelled by a notification handler");
                     return false;
                 }
 
@@ -271,6 +286,30 @@ public class TaxService(
         }
 
         return result;
+
+        async Task<TaxGroup?> LoadDeletableAsync(MerchelloDbContext db)
+        {
+            var taxGroup = await db.TaxGroups
+                .FirstOrDefaultAsync(tg => tg.Id == taxGroupId, cancellationToken);
+
+            if (taxGroup == null)
+            {
+                result.AddErrorMessage("Tax group not found");
+                return null;
+            }
+
+            // Check if tax group is in use
+            var productsUsingTaxGroup = await db.RootProducts
+                .AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken);
+
+            if (productsUsingTaxGroup)
+            {
+                result.AddErrorMessage("Cannot delete tax group - it is in use by products");
+                return null;
+            }
+
+            return taxGroup;
+        }
     }
 
     #region Tax Group Rates
@@ -744,45 +783,41 @@ public class TaxService(
     {
         var result = new CrudResult<ShippingTaxOverride>();
 
+        ShippingTaxOverride? proposed;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            proposed = await readScope.ExecuteWithContextAsync(LoadUpdatableAsync);
+            readScope.Complete();
+        }
+
+        if (proposed == null)
+        {
+            return result;
+        }
+
+        // Publish saving notification (cancelable), with the new values in place. No transaction is open.
+        proposed.ShippingTaxGroupId = dto.ShippingTaxGroupId;
+        proposed.DateUpdated = DateTime.UtcNow;
+        var savingNotification = new ShippingTaxOverrideSavingNotification(proposed);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Shipping tax override update was cancelled by a notification handler");
+            return result;
+        }
+
         bool saved;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                var existing = await db.ShippingTaxOverrides
-                    .ApplyStoreScope(storeContext, o => o.StoreId)
-                    .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
-
+                var existing = await LoadUpdatableAsync(db);
                 if (existing == null)
                 {
-                    result.AddErrorMessage("Shipping tax override not found");
                     return false;
                 }
 
-                // Validate tax group exists if specified
-                if (dto.ShippingTaxGroupId.HasValue)
-                {
-                    var taxGroupExists = await db.TaxGroups
-                        .AnyAsync(tg => tg.Id == dto.ShippingTaxGroupId.Value, cancellationToken);
-
-                    if (!taxGroupExists)
-                    {
-                        result.AddErrorMessage("Tax group not found");
-                        return false;
-                    }
-                }
-
-                // Apply mutations BEFORE publishing saving notification so handlers inspect updated state
-                existing.ShippingTaxGroupId = dto.ShippingTaxGroupId;
-                existing.DateUpdated = DateTime.UtcNow;
-
-                // Publish saving notification (cancelable)
-                var savingNotification = new ShippingTaxOverrideSavingNotification(existing);
-                if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(savingNotification.CancelReason ?? "Shipping tax override update was cancelled by a notification handler");
-                    return false;
-                }
+                // Includes what handlers changed
+                db.Entry(existing).CurrentValues.SetValues(proposed);
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                 if (!result.Success)
@@ -814,6 +849,34 @@ public class TaxService(
         }
 
         return result;
+
+        async Task<ShippingTaxOverride?> LoadUpdatableAsync(MerchelloDbContext db)
+        {
+            var existing = await db.ShippingTaxOverrides
+                .ApplyStoreScope(storeContext, o => o.StoreId)
+                .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
+
+            if (existing == null)
+            {
+                result.AddErrorMessage("Shipping tax override not found");
+                return null;
+            }
+
+            // Validate tax group exists if specified
+            if (dto.ShippingTaxGroupId.HasValue)
+            {
+                var taxGroupExists = await db.TaxGroups
+                    .AnyAsync(tg => tg.Id == dto.ShippingTaxGroupId.Value, cancellationToken);
+
+                if (!taxGroupExists)
+                {
+                    result.AddErrorMessage("Tax group not found");
+                    return null;
+                }
+            }
+
+            return existing;
+        }
     }
 
     /// <summary>
@@ -827,6 +890,30 @@ public class TaxService(
         string countryCode = string.Empty;
         string? regionCode = null;
 
+        ShippingTaxOverride? overrideToDelete;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            overrideToDelete = await readScope.ExecuteWithContextAsync(db => db.ShippingTaxOverrides
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, o => o.StoreId)
+                .FirstOrDefaultAsync(o => o.Id == id, cancellationToken));
+            readScope.Complete();
+        }
+
+        if (overrideToDelete == null)
+        {
+            result.AddErrorMessage("Shipping tax override not found");
+            return result;
+        }
+
+        // Publish deleting notification (cancelable). No transaction is open.
+        var deletingNotification = new ShippingTaxOverrideDeletingNotification(overrideToDelete);
+        if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(deletingNotification.CancelReason ?? "Shipping tax override deletion was cancelled by a notification handler");
+            return result;
+        }
+
         bool deleted;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -839,14 +926,6 @@ public class TaxService(
                 if (entity == null)
                 {
                     result.AddErrorMessage("Shipping tax override not found");
-                    return false;
-                }
-
-                // Publish deleting notification (cancelable)
-                var deletingNotification = new ShippingTaxOverrideDeletingNotification(entity);
-                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Shipping tax override deletion was cancelled by a notification handler");
                     return false;
                 }
 

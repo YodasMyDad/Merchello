@@ -277,7 +277,12 @@ public class AuditBatchB20ProviderIsolationTests : IClassFixture<ServiceTestFixt
         ukProv.Configuration!.StoreId.ShouldBe(ukStore.Id);
         ukProv.Configuration.SettingsJson!.ShouldContain("UK-3PL-TOKEN");
 
+        // The revert goes through the provider manager, which guards the store's open orders.
+        _fixture.FulfilmentProviderManagerMock
+            .Setup(m => m.DeleteConfigurationAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken token) => manager.DeleteConfigurationAsync(id, token));
         var revert = await multiStoreService.RevertProviderOverrideAsync(ukStore.Id, ProviderConfigurationTypes.Fulfilment, providerKey);
+        _fixture.ResetMocks();
         revert.Success.ShouldBeTrue();
         manager.ClearCache();
 

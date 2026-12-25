@@ -144,11 +144,11 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor MultiCurrencyDirectionGuard = new(
         id: DiagnosticIds.MultiCurrencyDirectionGuard,
         title: "Multi-currency conversion direction must be correct",
-        messageFormat: "Potential wrong currency conversion direction in '{0}'. Display uses multiply, checkout/payment uses divide.",
+        messageFormat: "Potential wrong currency conversion direction in '{0}'. A display rate multiplies store amounts, a pricing rate divides them. Name the rate and the result after their currency so the direction is clear.",
         category: CategoryArchitecture,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Display calculations must multiply by exchange rate; checkout/invoice creation must divide. Mixing directions causes financial bugs.");
+        description: "A pricing rate (presentment to store) divides store amounts and multiplies presentment amounts. A display rate (store to presentment) does the opposite. Mixing directions causes financial bugs.");
 
     public static readonly DiagnosticDescriptor NotificationHandlerFaultTolerance = new(
         id: DiagnosticIds.NotificationHandlerFaultTolerance,
@@ -379,7 +379,7 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor RequireGlobalResourceAuthOnGlobalMutations = new(
         id: DiagnosticIds.RequireGlobalResourceAuthOnGlobalMutations,
         title: "Global resource mutations must verify GlobalResourceAuthorizationHelper",
-        messageFormat: "Mutating backoffice action '{0}' on global-resource controller '{1}' does not invoke GlobalResourceAuthorizationHelper (CanMutateGlobalResourceAsync / IsAdministrator / RequiresGlobal*Authorization)",
+        messageFormat: "Mutating backoffice action '{0}' on '{1}' changes {2}, which every store shares, without asking GlobalResourceAuthorizationHelper (CanMutateGlobalResourceAsync / IsAdministrator / RequiresGlobal*Authorization)",
         category: CategoryArchitecture,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -432,4 +432,13 @@ internal static class DiagnosticDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description: "All backoffice provider and UCP test endpoints (including GET routes under '/test/' or '-test/') must require the ProvidersManage policy rather than read-only or OR-composed settings policies.");
+
+    public static readonly DiagnosticDescriptor NoOptionsFallbackForStoreSettings = new(
+        id: DiagnosticIds.NoOptionsFallbackForStoreSettings,
+        title: "A failed store settings read must not be replaced by settings from appsettings",
+        messageFormat: "'{0}' {1}. Let the error through; the settings service already uses the last settings that could be read.",
+        category: CategoryArchitecture,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The merchant's settings live in the database. Going on with appsettings after a failed read can charge the wrong currency or tax. Call GetRuntimeSettingsAsync without catching its error, or GetCachedOrReadRuntimeSettings in code that cannot be async.");
 }

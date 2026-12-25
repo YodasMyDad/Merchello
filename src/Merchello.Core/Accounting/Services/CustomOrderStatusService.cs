@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
@@ -261,6 +262,7 @@ public partial class CustomOrderStatusService(
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.CustomOrderStatus)
+                    .Include(o => o.Invoice)
                     .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, ct);
                 if (order == null)
                 {
@@ -302,6 +304,14 @@ public partial class CustomOrderStatusService(
             return result;
         }
 
+        if (parameters is { SyncMappedOrderStatus: true, ExpectedOrderStatus: { } expectedStatus } &&
+            orderSnapshot.Status != expectedStatus)
+        {
+            result.AddErrorMessage(
+                $"The order changed since you opened it: it is now {orderSnapshot.Status.ToLabel()}. Reload it and check it again.");
+            return result;
+        }
+
         // Phase 2 (no DB scope): publish cancelable notification
         var changingNotification = new OrderCustomStatusChangingNotification(
             orderSnapshot,
@@ -316,9 +326,17 @@ public partial class CustomOrderStatusService(
 
         // Phase 2b (no DB scope): if syncing the mapped core OrderStatus, enforce IOrderStatusHandler transitions
         // and delegate lifecycle mutations (timestamps, stock release, invoice auto-cancellation) to IInvoiceService.
-        var wantsCoreStatusSync = parameters.SyncMappedOrderStatus &&
-                                  targetStatus != null &&
-                                  orderSnapshot.Status != targetStatus.MappedOrderStatus;
+        // A status that means "on hold" also turns a hold that would end by itself into a lasting one.
+        var makesHoldLast = targetStatus?.MappedOrderStatus == OrderStatus.OnHold && orderSnapshot.IsOnTemporaryHold();
+        // Ending a hold needs the checks of a release, so a held order only gets the label, unless it is cancelled.
+        var staysOnHold = parameters.SyncMappedOrderStatus &&
+                          orderSnapshot.Status == OrderStatus.OnHold &&
+                          targetStatus?.MappedOrderStatus is not (null or OrderStatus.OnHold or OrderStatus.Cancelled);
+        var wantsCoreStatusSync = makesHoldLast ||
+                                  (parameters.SyncMappedOrderStatus &&
+                                   !staysOnHold &&
+                                   targetStatus != null &&
+                                   orderSnapshot.Status != targetStatus.MappedOrderStatus);
         var coreStatusHandledByInvoiceService = false;
 
         if (wantsCoreStatusSync)
@@ -333,13 +351,11 @@ public partial class CustomOrderStatusService(
 
             if (invoiceService != null)
             {
-                var syncReason = string.IsNullOrWhiteSpace(parameters.Reason)
-                    ? $"Custom status assigned: {targetStatus!.Name}"
-                    : parameters.Reason;
-
+                // The name of a custom status and the reason for it are internal, and a reason for the order status
+                // reaches customers and suppliers. The timeline gets both with the custom status itself.
                 if (targetStatus!.MappedOrderStatus == OrderStatus.Cancelled)
                 {
-                    var cancelResult = await invoiceService.CancelOrderAsync(orderSnapshot.Id, syncReason, ct);
+                    var cancelResult = await invoiceService.CancelOrderAsync(orderSnapshot.Id, "Order cancelled", ct);
 
                     if (!cancelResult.Success || !cancelResult.ResultObject)
                     {
@@ -362,7 +378,14 @@ public partial class CustomOrderStatusService(
                     {
                         OrderId = orderSnapshot.Id,
                         NewStatus = targetStatus.MappedOrderStatus,
-                        Reason = syncReason
+                        HoldDetails = new OrderHoldDetails(
+                            new[] { parameters.StaffReason, parameters.Reason }.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
+                                ?? $"Custom status assigned: {targetStatus.Name}",
+                            StaffName: null),
+                        // Placing a hold is always safe. Any other change must not end one that was placed just now.
+                        ExpectedCurrentStatus = targetStatus.MappedOrderStatus == OrderStatus.OnHold
+                            ? parameters.SyncMappedOrderStatus ? parameters.ExpectedOrderStatus : null
+                            : orderSnapshot.Status
                     }, ct);
 
                     if (!updateResult.Success || !updateResult.ResultObject)
@@ -380,6 +403,8 @@ public partial class CustomOrderStatusService(
 
                         return result;
                     }
+
+                    result.Messages.AddRange(updateResult.Messages);
                 }
 
                 coreStatusHandledByInvoiceService = true;
@@ -405,7 +430,8 @@ public partial class CustomOrderStatusService(
 
                 order.CustomOrderStatusId = targetStatus?.Id;
                 order.CustomOrderStatus = targetStatus;
-                if (wantsCoreStatusSync && !coreStatusHandledByInvoiceService && targetStatus != null && order.Status != targetStatus.MappedOrderStatus)
+                if (wantsCoreStatusSync && !coreStatusHandledByInvoiceService && targetStatus != null &&
+                    order.Status == orderSnapshot.Status && order.Status != targetStatus.MappedOrderStatus)
                 {
                     oldCoreStatus = order.Status;
                     if (orderStatusHandler != null)
@@ -413,7 +439,7 @@ public partial class CustomOrderStatusService(
                         await orderStatusHandler.OnStatusChangingAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
                     }
 
-                    order.Status = targetStatus.MappedOrderStatus;
+                    await OrderHoldState.SetStatusAsync(db, order, targetStatus.MappedOrderStatus, ct: ct);
                     if (orderStatusHandler != null)
                     {
                         await orderStatusHandler.OnStatusChangedAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
@@ -438,19 +464,29 @@ public partial class CustomOrderStatusService(
         try
         {
             await notificationPublisher.PublishAsync(
-                new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason),
+                new OrderCustomStatusChangedNotification(updatedOrder, previousStatus, targetStatus, parameters.Reason)
+                {
+                    StaffReason = parameters.StaffReason
+                },
                 ct);
 
             if (coreStatusChangedLocally)
             {
                 await notificationPublisher.PublishAsync(
-                    new OrderStatusChangedNotification(updatedOrder, oldCoreStatus, updatedOrder.Status, parameters.Reason),
+                    new OrderStatusChangedNotification(updatedOrder, oldCoreStatus, updatedOrder.Status),
                     ct);
             }
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error publishing custom order status notifications for order {OrderId}.", updatedOrder.Id);
+        }
+
+        if (staysOnHold && updatedOrder.IsHeldDespiteCustomStatus())
+        {
+            // Callers without a screen, like an automation, do not show the warning.
+            logger.LogWarning("Order {OrderId} got a new custom status, but it stays on hold until somebody releases it.", updatedOrder.Id);
+            result.AddWarningMessage("Only the custom status changed. The order is still on hold until somebody releases it.");
         }
 
         result.ResultObject = updatedOrder;

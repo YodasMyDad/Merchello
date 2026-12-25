@@ -1,5 +1,6 @@
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -156,7 +157,8 @@ public class FulfilmentRetryJob(
 
                     if (submissionService != null)
                     {
-                        var retryResult = await submissionService.RetryOrderAsync(order.Id, stoppingToken);
+                        var retryResult = await submissionService.RetryOrderAsync(
+                            new RetryFulfilmentOrderParameters { OrderId = order.Id, IsAutomatic = true }, stoppingToken);
                         if (retryResult.Success && !string.IsNullOrEmpty(retryResult.ResultObject?.FulfilmentProviderReference))
                         {
                             logger.LogInformation("Fulfilment retry successful for order {OrderId}. Reference: {Reference}",

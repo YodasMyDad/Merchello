@@ -12,6 +12,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Mcp.Security;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -34,8 +35,11 @@ public class CommerceApiKeyService(
     IMerchelloPermissionEvaluator permissionEvaluator,
     ILogger<CommerceApiKeyService> logger,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICommerceApiKeyService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMcpIpHasher? ipHasher = null) : ICommerceApiKeyService
 {
+    private readonly IMcpIpHasher _ipHasher = ipHasher ?? new McpIpHasher();
+
     private const int MaxKeyNameLength = 200;
     private const int MaxDescriptionLength = 500;
     private const int MinRateLimitPerMinute = 1;
@@ -57,7 +61,9 @@ public class CommerceApiKeyService(
         new() { Verb = MerchelloPermissions.Orders.Fulfil, Group = "Orders", Label = "Fulfil Orders & Shipments", Description = "Create shipments, update tracking, and confirm local pickup." },
         new() { Verb = MerchelloPermissions.Orders.Delete, Group = "Orders", Label = "Cancel & Delete Orders", Description = "Cancel invoices/orders and delete draft orders." },
         new() { Verb = MerchelloPermissions.Discounts.Read, Group = "Discounts", Label = "View Discounts & Gift Cards", Description = "Read discounts, coupons, gift cards, and upsell rules." },
-        new() { Verb = MerchelloPermissions.Discounts.Write, Group = "Discounts", Label = "Manage Discounts & Gift Cards", Description = "Create/edit discounts, gift cards, and upsell rules." },
+        new() { Verb = MerchelloPermissions.Discounts.Write, Group = "Discounts", Label = "Manage Discounts", Description = "Create/edit discounts and upsell rules." },
+        new() { Verb = MerchelloPermissions.GiftCards.Manage, Group = "Discounts", Label = "Manage Gift Cards", Description = "Issue, reload, adjust, suspend, activate, and cancel gift cards." },
+        new() { Verb = MerchelloPermissions.GiftCards.ViewCodes, Group = "Discounts", Label = "Reveal Gift Card Codes", Description = "Read the full code of an issued gift card. Whoever has the code can spend the card." },
         new() { Verb = MerchelloPermissions.Customers.Read, Group = "Customers", Label = "View Customers", Description = "Read customer profiles, addresses, and segments." },
         new() { Verb = MerchelloPermissions.Customers.Write, Group = "Customers", Label = "Manage Customers", Description = "Create/edit customers, addresses, tags, and segments." },
         new() { Verb = MerchelloPermissions.Customers.Export, Group = "Customers", Label = "Export Customer PII & Orders", Description = "Export customer lists, order CSVs, and DSAR packages." },
@@ -887,7 +893,7 @@ public class CommerceApiKeyService(
         {
             try
             {
-                var ipHash = CommerceApiKeyCryptoHelper.HashIpAddress(remoteIpAddress);
+                var ipHash = _ipHasher.Hash(remoteIpAddress);
                 using var writeScope = efCoreScopeProvider.CreateScope();
                 await writeScope.ExecuteWriteWithContextAsync(async db =>
                     await db.CommerceApiKeys

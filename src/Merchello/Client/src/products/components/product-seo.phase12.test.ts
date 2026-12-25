@@ -14,7 +14,7 @@ import type { MerchelloProductSeoViewElement } from "@products/components/produc
 import type { MerchelloProductTableElement } from "@products/components/product-table.element.js";
 import type { MerchelloWarningPopoverElement } from "@shared/components/warning-popover.element.js";
 import type { ProductListItemDto } from "@products/types/product.types.js";
-import type { ProductUrlHistoryItemDto, UrlRedirectDto } from "@products/types/product-seo.types.js";
+import type { ProductUrlHistoryItemDto, UrlRedirectCsvImportResultDto, UrlRedirectDto } from "@products/types/product-seo.types.js";
 
 async function settle(el: { updateComplete: Promise<boolean> }): Promise<void> {
   for (let i = 0; i < 4; i++) {
@@ -149,6 +149,25 @@ describe("Phase 12: Product SEO UI (URL Change History, Explicit Redirects & Vir
     dismissBtn!.click();
     await settle(el);
     expect(dismissSpy).toHaveBeenCalledWith("hist-1");
+  });
+
+  it("product-seo-view says what to do when a redirect import stopped halfway", async () => {
+    vi.spyOn(MerchelloApi, "getProductSitemapSummary").mockResolvedValue({ data: undefined } as never);
+    const emptyPage = { items: [], pageIndex: 1, totalPages: 0, totalItems: 0, hasPreviousPage: false, hasNextPage: false };
+    vi.spyOn(MerchelloApi, "queryProductUrlHistory").mockResolvedValue({ data: emptyPage });
+    vi.spyOn(MerchelloApi, "queryUrlRedirects").mockResolvedValue({ data: emptyPage });
+    const el = document.createElement("merchello-product-seo-view") as MerchelloProductSeoViewElement;
+    document.body.appendChild(el);
+    const view = el as unknown as { _activeTab: string; _importResult: UrlRedirectCsvImportResultDto };
+    view._activeTab = "redirects";
+    view._importResult = { createdCount: 1000, updatedCount: 0, skippedCount: 0, errorCount: 0, notProcessedCount: 200, errors: [] };
+    await settle(el);
+
+    const banner = el.shadowRoot?.querySelector(".import-result-banner");
+    expect(banner?.classList.contains("has-errors")).toBe(true);
+    expect(banner?.textContent).toContain("CSV import stopped");
+    expect(banner?.textContent).toContain("200 rows were not imported");
+    expect(banner?.textContent).toContain("Import the same file again to finish.");
   });
 
   it("product-seo-view renders virtual XML sitemap summary and switches between History and Active Redirects tabs", async () => {

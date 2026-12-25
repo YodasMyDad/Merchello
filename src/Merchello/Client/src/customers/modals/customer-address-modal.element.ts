@@ -9,6 +9,7 @@ import type {
 import type { CountryInfo, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -49,6 +50,7 @@ export class MerchelloCustomerAddressModalElement extends UmbModalBaseElement<
 
   #isConnected = false;
   #regionsRequestId = 0;
+  #missingChoices = new MerchelloMissingChoicesController(this);
   #regionsCache = new Map<string, SubdivisionInfo[]>();
 
   override connectedCallback(): void {
@@ -98,14 +100,17 @@ export class MerchelloCustomerAddressModalElement extends UmbModalBaseElement<
 
   private async _loadCountries(): Promise<void> {
     if (typeof MerchelloApi.getLocalityCountries !== "function") return;
-    const { data } = await MerchelloApi.getLocalityCountries();
-    if (!this.#isConnected || !data) return;
+    const { data, error } = await MerchelloApi.getLocalityCountries();
+    if (!this.#isConnected) return;
+    this.#missingChoices.report("countries", error, () => this._loadCountries());
+    if (!data) return;
     this._countries = data;
   }
 
   private async _loadRegions(countryCode: string): Promise<void> {
     const code = countryCode.trim().toUpperCase();
     const requestId = ++this.#regionsRequestId;
+    this.#missingChoices.clear("regions");
     if (!code || typeof MerchelloApi.getLocalityRegions !== "function") {
       this._regions = [];
       return;
@@ -117,10 +122,11 @@ export class MerchelloCustomerAddressModalElement extends UmbModalBaseElement<
       return;
     }
 
-    const { data } = await MerchelloApi.getLocalityRegions(code);
+    const { data, error } = await MerchelloApi.getLocalityRegions(code);
     if (!this.#isConnected || requestId !== this.#regionsRequestId) return;
+    this.#missingChoices.report("regions", error, () => this._loadRegions(code));
     const regions = data ?? [];
-    this.#regionsCache.set(code, regions);
+    if (data) this.#regionsCache.set(code, data);
     this._regions = regions;
   }
 
@@ -269,6 +275,7 @@ export class MerchelloCustomerAddressModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${headline}>
         <form id=${ADDRESS_FORM_ID} class="address-form" @submit=${this._handleSubmit} novalidate>
+          ${this.#missingChoices.render()}
           ${this._errorMessage
             ? html`
                 <div class="error-banner" role="alert">

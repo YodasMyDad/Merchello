@@ -58,10 +58,23 @@ flowchart TB
 Sometimes a gateway takes a payment but the reply never arrives (a timeout, a dropped connection, or a server error). Merchello treats this as **unknown**, not as a decline:
 
 - The customer is told they may have been charged and to check with their bank before trying again. The API returns `status: "unconfirmed"`.
+- The Pay button stays locked until the customer chooses **Pay another way**. A retry for the same order uses the same idempotency key, so a payment that did go through is found and not repeated. It stays unknown until the gateway says what became of it: an error about the retry does not count as a decline.
+- Meanwhile the order can't be paid a second time, not from another tab or device, and not when you cancel the invoice. After 15 minutes the customer can pay another way, after a warning that both payments could go through.
 - Gift cards used in the order stay redeemed, and the unpaid invoice is kept so the webhook can still complete it.
-- The invoice gets an internal note naming the gateway.
+- The invoice gets an internal note naming the gateway and, when known, the reference to look up there.
 
 The gateway's webhook normally settles the order within minutes. If the invoice still shows the note and no payment, look it up in the gateway's dashboard. Opayo, and Braintree cards, send no webhook for a new payment, so always check those by hand.
+
+The same applies when the gateway took the money but the order could not be saved, for example during a database outage. A retry then saves that payment and does not charge again. If the server restarted in between, the payment is in the log as a critical error with its transaction ID.
+
+### When staff must settle a payment
+
+With a saved card at Stripe, a customer can retry after changing their details, for example the postcode. Merchello then asks Stripe about the first payment and uses it if it went through. If Stripe can't show that payment, checkout takes no other payment for the order, and the customer is asked to contact you. The invoice note names what to look for in Stripe:
+
+- **It was paid:** record the payment on the invoice.
+- **It was not paid:** cancel the invoice. The customer can then pay again.
+
+If a gateway reports a second payment for one order, both are recorded and the invoice gets a note to refund one.
 
 ## Payment Method Fees & Fee Waivers
 
@@ -74,7 +87,7 @@ Attach optional fixed or percentage surcharges per payment method (for example, 
 | `FeeTaxGroupId` (`Guid?`) | Optional Tax Group applied to the payment fee line item |
 | `FeeSku` (`string?`) | Optional accounting SKU stamped on the generated `LineItemType.PaymentFee` (`50`) row |
 
-Checkout payment options (`PaymentMethodDto`) automatically expose `displayFeeAmount` and `formattedFeeLabel` in the shopper's currency. To waive or discount a payment fee for specific segments or spend thresholds, configure a discount with `DiscountRewardType.PaymentFee` (`10`) ([Composable Discount Engine](../discounts/discounts-overview.md)).
+Checkout payment options (`PaymentMethodDto`) automatically expose `displayFeeAmount` and `formattedFeeLabel` in the shopper's currency. Where the store shows prices including tax, the fee in the checkout (beside the method and in the order summary) includes its tax as well; where tax has its own row, it does not. To waive or discount a payment fee for specific segments or spend thresholds, configure a discount with `DiscountRewardType.PaymentFee` (`10`) ([Composable Discount Engine](../discounts/discounts-overview.md)).
 
 ## Payment Status (`CalculatePaymentStatus`)
 
@@ -102,10 +115,15 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 ## Idempotency, Webhooks & Capture / Void { #idempotency-webhooks-capture-void }
 
 - **Idempotency & deduplication:** Every custom payment flow must preserve `Payment.IdempotencyKey` and `Payment.WebhookEventId`. `IPaymentIdempotencyService` checks the DB + 5-minute in-flight marker; `RecordPaymentAsync` deduplicates on `IdempotencyKey`, `WebhookEventId`, and `TransactionId` with DB unique-constraint fallback.
-- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()` (`400` for a bad signature, `500` when a genuine event can't be processed so the gateway retries), deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `RefundFailed` (refunds that fail after being accepted), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` child debit, transitions status to `ChargedBack` when net payment `<= 0` or `PartiallyPaid` when partial, revokes digital downloads, cancels purchased gift cards via `GiftCardRefundClawbackHandler`, and deducts from net sales), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
+- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()` (`400` for a bad signature, `500` when a genuine event can't be processed so the gateway retries), deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `RefundFailed` (refunds that fail after being accepted), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` child debit, transitions status to `ChargedBack` when net payment `<= 0` or `PartiallyPaid` when partial, revokes digital downloads, takes back the purchased gift cards the kept money does not cover via `GiftCardRefundClawbackHandler`, and deducts from net sales), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
 - **Backoffice Order Detail dispute & chargeback guards:** Order Detail surfaces gateway dispute status/reason and lost-chargeback alert banners, shows **Charged Back** amounts separately from **Already Refunded** in the refund modal, and hides/blocks payment link generation, **Record Payment**, and **Create Return** actions while an invoice has an active dispute or lost chargeback.
 - **Capture & Void (`PaymentCaptureStatus`: `Captured`, `Authorized`, `Voided`):**
   - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Amazon Pay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
+    - A capture never takes more than the order still owes. Without an amount it takes the authorized amount, or what is owed if that is less. **Mark Captured** only records what your provider took already, so it accepts a higher amount and the order then shows as overpaid.
+    - Merchello releases the rest of the authorization where the provider offers that. Otherwise it stays reserved on the customer's card until the authorization expires, and the order says so.
+    - If the provider's answer is lost, capture again. Merchello first asks the provider what was taken, so the customer is not charged twice. If nothing was taken, the capture is sent again, but only 15 minutes after the last try, because until then the first one can still be processed. The same goes for another amount and for a void. Trying more often does not make the wait longer.
+    - If the provider cannot say what was taken, look there. If the money was captured, use **Mark Captured**. If it was not, capture or void it at the provider and then record that here with **Mark Captured** or **Mark as Voided**.
+    - `idempotencyKey`: a second request with the same key returns the first capture.
   - `POST /umbraco/api/v1/payments/{id}/void` (`VoidAuthorizationAsync`): releases uncaptured authorizations (`isManualVoid: true` for local recording). Requires `Merchello.Orders.Write`.
   - Authorized-only amounts appear in `TotalAuthorized` (not `TotalPaid`) and cannot be refunded until captured.
 - **Multi-currency invariant:** Always charge the authoritative invoice presentment amount derived from the locked presentment-to-store `PricingExchangeRate` (never display-currency estimates) and pass `InvoiceTotalInStoreCurrency` / `StoreCurrencyCode` to `CalculatePaymentStatus`. Settlement fields (`SettlementCurrencyCode`, `SettlementAmount`, `SettlementExchangeRate`) are informational only ([Multi-Currency Overview](../multi-currency/multi-currency-overview.md)).
@@ -132,7 +150,7 @@ Handlers run in ascending `[NotificationHandlerPriority(N)]` order (default `100
 | `PaymentCapturingNotification` / `PaymentCapturedNotification` | Yes / No | Pre-capture validation; timeline, subscriptions, fulfilment, `PaymentLinkLifecycleHandler` (1900) |
 | `PaymentVoidingNotification` / `PaymentVoidedNotification` | Yes / No | Pre-void validation; timeline logging |
 | `PaymentFailedNotification` | No | Failure reconciliation and timeline logging |
-| `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification` | No | `GiftCardRefundClawbackHandler` (1560, suspends on dispute open / cancels on lost chargeback), `PaymentDisputeOrderHoldHandler` (1600, auto-holds unshipped orders), and timeline (2000) |
+| `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification` | No | `GiftCardRefundClawbackHandler` (1560, suspends on dispute open / when it ends, gives back and issues the cards the kept money covers, and takes back the others), `PaymentDisputeOrderHoldHandler` (1600, auto-holds unshipped orders), and timeline (2000) |
 
 ## Extending with Custom Gateways
 

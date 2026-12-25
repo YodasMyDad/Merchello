@@ -23,7 +23,7 @@ public class StageCreateProductMcpTool(IMcpProposalService proposalService) : IM
     public string InputSchemaJson =>
         """{"type":"object","required":["rootName","price"],"properties":{"rootName":{"type":"string"},"variantName":{"type":"string"},"sku":{"type":"string"},"gtin":{"type":"string"},"price":{"type":"number","minimum":0},"costOfGoods":{"type":"number","minimum":0,"default":0},"availableForPurchase":{"type":"boolean","default":true},"canPurchase":{"type":"boolean","default":true},"trackStock":{"type":"boolean"},"initialStock":{"type":"integer","minimum":0},"taxGroupId":{"type":"string"},"taxGroupName":{"type":"string"},"productTypeId":{"type":"string"},"productTypeName":{"type":"string"},"collectionIds":{"type":"array","items":{"type":"string"}},"warehouseIds":{"type":"array","items":{"type":"string"}},"isDigitalProduct":{"type":"boolean","default":false},"digitalDeliveryMethod":{"type":"string","enum":["InstantDownload","EmailDelivered"]},"downloadLinkExpiryDays":{"type":"integer"},"maxDownloadsPerLink":{"type":"integer"},"description":{"type":"string"},"pageTitle":{"type":"string"},"metaDescription":{"type":"string"},"shoppingFeedBrand":{"type":"string"},"googleShoppingFeedCategory":{"type":"string"},"options":{"type":"array","items":{"type":"object"}}}}""";
 
-    public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlySet<string> UntrustedOutputKeys => McpStageToolHelper.UntrustedOutputKeys;
 
     public Task<McpToolResult> ExecuteAsync(
         McpToolExecutionContext context,

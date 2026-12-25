@@ -226,7 +226,7 @@ public class DhlApiClient : IDisposable
 
                     if (messages.Count > 0)
                     {
-                        return new DhlRateResponse { Errors = messages };
+                        return new DhlRateResponse { Errors = messages, Outage = CarrierFailure.ReadOutage(statusCode) };
                     }
                 }
             }
@@ -242,7 +242,8 @@ public class DhlApiClient : IDisposable
 
         return new DhlRateResponse
         {
-            Errors = [fallbackMessage]
+            Errors = [fallbackMessage],
+            Outage = CarrierFailure.ReadOutage(statusCode)
         };
     }
 

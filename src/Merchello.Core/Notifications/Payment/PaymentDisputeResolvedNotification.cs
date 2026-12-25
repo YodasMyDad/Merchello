@@ -30,4 +30,10 @@ public class PaymentDisputeResolvedNotification(
     /// Gets the disputed amount if reported.
     /// </summary>
     public decimal? Amount { get; } = amount;
+
+    /// <summary>
+    /// The chargeback that was taken back, when the dispute was won after it had been lost. It is kept with
+    /// <c>PaymentSuccess = false</c>, so it no longer counts.
+    /// </summary>
+    public Accounting.Models.Payment? ReversedChargeback { get; init; }
 }

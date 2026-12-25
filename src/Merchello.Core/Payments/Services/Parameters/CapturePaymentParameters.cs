@@ -11,7 +11,7 @@ public class CapturePaymentParameters
     public required Guid PaymentId { get; init; }
 
     /// <summary>
-    /// Optional amount to capture (null captures the full authorized amount).
+    /// Optional amount to capture. Null captures the authorized amount, but no more than the invoice still owes.
     /// </summary>
     public decimal? Amount { get; init; }
 
@@ -21,7 +21,7 @@ public class CapturePaymentParameters
     public bool IsManualCapture { get; init; }
 
     /// <summary>
-    /// Optional idempotency key.
+    /// Optional idempotency key. The same key never captures twice, and goes to the gateway where that supports one.
     /// </summary>
     public string? IdempotencyKey { get; init; }
 }

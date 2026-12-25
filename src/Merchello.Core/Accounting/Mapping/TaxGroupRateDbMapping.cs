@@ -21,7 +21,7 @@ public class TaxGroupRateDbMapping : IEntityTypeConfiguration<TaxGroupRate>
             .HasMaxLength(50);
 
         builder.Property(x => x.TaxPercentage)
-            .HasPrecision(5, 2);
+            .HasPrecision(7, 4);
 
         builder.HasOne(x => x.TaxGroup)
             .WithMany(tg => tg.Rates)

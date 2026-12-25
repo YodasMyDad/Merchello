@@ -1,5 +1,6 @@
 using Merchello.AI.Constants;
 using Merchello.AI.Security;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -79,9 +80,15 @@ public sealed class GetOrderTool(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
+        // The same amounts as on the order page and in the MCP tool: they add up to the total
+        var prices = ShownLinePrices.For(invoice, currencyService: null);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService: null);
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+
         return new
         {
             invoiceId = invoice.Id,
+            withheld = MerchelloAIToolResults.GetWithheldCustomerNote(canReadCustomerPii),
             invoiceNumber = invoice.InvoiceNumber,
             customerId = invoice.CustomerId,
             channel = invoice.Channel,
@@ -96,11 +103,14 @@ public sealed class GetOrderTool(
             pricingExchangeRate = invoice.PricingExchangeRate,
             totals = new
             {
-                subTotal = invoice.SubTotal,
-                discount = invoice.Discount,
-                adjustedSubTotal = invoice.AdjustedSubTotal,
-                paymentFee = invoice.PaymentFee,
+                pricesIncludeTax = invoice.PricesIncludeTax,
+                subTotal = prices.SubTotal,
+                discount = prices.Discount,
+                adjustedSubTotal = prices.SubTotal - prices.Discount,
+                shipping = charges.Shipping,
+                paymentFee = charges.PaymentFee,
                 tax = invoice.Tax,
+                adjustmentsAfterTax = charges.AdjustmentsAfterTax,
                 total = invoice.Total,
                 totalInStoreCurrency = invoice.TotalInStoreCurrency
             },
@@ -116,16 +126,16 @@ public sealed class GetOrderTool(
             },
             billingDestination = new
             {
-                name = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name),
-                company = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Company),
+                name = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Name) : null,
+                company = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.Company) : null,
                 townCity = MerchelloAIOutputSanitizer.WrapText(invoice.BillingAddress.TownCity),
                 country = invoice.BillingAddress.Country,
                 countryCode = invoice.BillingAddress.CountryCode
             },
             shippingDestination = new
             {
-                name = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Name),
-                company = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Company),
+                name = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Name) : null,
+                company = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.Company) : null,
                 townCity = MerchelloAIOutputSanitizer.WrapText(invoice.ShippingAddress.TownCity),
                 country = invoice.ShippingAddress.Country,
                 countryCode = invoice.ShippingAddress.CountryCode
@@ -148,7 +158,8 @@ public sealed class GetOrderTool(
                     Name = MerchelloAIOutputSanitizer.WrapText(li.Name),
                     lineItemType = li.LineItemType.ToString(),
                     li.Quantity,
-                    unitAmount = li.Amount,
+                    unitAmount = prices.UnitAmount(li),
+                    lineTotal = prices.TotalAmount(li),
                     li.TaxRate
                 }).ToList(),
                 shipments = (o.Shipments ?? []).Select(s => new

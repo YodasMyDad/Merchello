@@ -141,6 +141,7 @@ public class PriceFreezerService(
         var destinationRegionCode = parameters.Basket.ShippingAddress?.CountyState?.RegionCode;
         var resolvedResults = new List<ResolvedProductPrice>();
 
+        BasketPricingContextHelper.KeepTaxBasisOfPricedLines(parameters.Basket, storePricesIncludeTax);
         foreach (var item in itemsToThaw)
         {
             if (item.ProductId.HasValue && livePrices.TryGetValue(item.ProductId.Value, out var live))
@@ -201,6 +202,7 @@ public class PriceFreezerService(
                                 item.PresentmentUnitPriceOverride = null;
                                 item.PriceListId = null;
                                 item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                                targetPricesIncludeTax = resolved.PriceListId.HasValue ? storePricesIncludeTax : targetPricesIncludeTax;
                             }
                         }
                         else
@@ -208,6 +210,7 @@ public class PriceFreezerService(
                             item.PresentmentUnitPriceOverride = null;
                             item.PriceListId = null;
                             item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                            targetPricesIncludeTax = resolved.PriceListId.HasValue ? storePricesIncludeTax : targetPricesIncludeTax;
                         }
                     }
                     else
@@ -216,6 +219,11 @@ public class PriceFreezerService(
                         item.PriceListId = null;
                         item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                     }
+                }
+
+                if (priceResolutionService != null)
+                {
+                    item.SetPricesIncludeTax(targetPricesIncludeTax);
                 }
 
                 // Re-apply Selling Plan discounts & $0 upfront free trials after thawing base catalog/PriceList prices
@@ -235,6 +243,7 @@ public class PriceFreezerService(
 
             item.FrozenUnitPrice = null;
             item.PriceFrozenAtUtc = null;
+            item.ExtendedData.Remove(Constants.ExtendedDataKeys.FrozenPriceFromQuantity);
             item.DateUpdated = now;
         }
 

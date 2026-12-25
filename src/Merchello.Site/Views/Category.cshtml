@@ -2,7 +2,6 @@
 @using System.Text.Json
 @using Merchello.Core.Products.Extensions
 @using Merchello.Site.Shared.Helpers
-@using Merchello.Site.Shared.Services
 @{
     Layout = "Website.cshtml";
     var vm = Model.ViewModel;
@@ -36,7 +35,8 @@
     {
         priceMultiplier = vm.DisplayContext.GetCatalogPriceDisplayMultiplier(
             vm.PriceFilterTaxRate,
-            vm.PriceFilterHasMixedTax);
+            vm.PriceFilterHasMixedTax,
+            vm.PriceFilterHomeTaxRate);
     }
 
     string FormatChipPrice(decimal storePrice)
@@ -129,7 +129,8 @@
                                         selectedMax = vm.MaxPrice,
                                         taxRate = vm.PriceFilterTaxRate,
                                         hasMixedTaxRates = vm.PriceFilterHasMixedTax,
-                                        displayContext = vm.DisplayContext
+                                        displayContext = vm.DisplayContext,
+                                        homeTaxRate = vm.PriceFilterHomeTaxRate
                                     })
                                 }
 
@@ -299,7 +300,6 @@
                                                             display-context="vm.DisplayContext"
                                                             preloaded-image-guid="@vm.ProductImages.GetValueOrDefault(product.Id)"
                                                             has-preloaded-image="true"
-                                                            fallback-image-url="@StarterProductImageCatalog.GetProductImagePath(product.ProductRoot?.RootName ?? product.Name, product.ProductRoot?.ProductType?.Name)"
                                                             heading-tag="h3"
                                                             prefer-variant-url="@(vm.SelectedFilterKeys.Count > 0)" />
                                 </div>

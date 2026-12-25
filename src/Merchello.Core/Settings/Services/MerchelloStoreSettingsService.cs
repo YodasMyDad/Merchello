@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Mail;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting;
@@ -21,6 +22,8 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -48,12 +51,29 @@ public class MerchelloStoreSettingsService(
 {
     private const string DefaultStoreKey = "default";
     private const string ProtocolsCacheTag = "protocols";
+    private const int MaxReadAttempts = 3;
+    private const int MaxSaveAttempts = 5;
     private static readonly TimeSpan RuntimeSnapshotTtl = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<string, (MerchelloStoreRuntimeSettings Settings, DateTime ExpiresAtUtc)> RuntimeSnapshotCache =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Settings that were read or saved before, per site (each site has one cache service). They outlive the cache and
+    /// are used only when the database cannot be read.
+    /// </summary>
+    private static readonly ConditionalWeakTable<ICacheService, ConcurrentDictionary<string, MerchelloStore>> LastGoodStores = new();
+
+    /// <summary>
+    /// Goes up when settings change on any server. A read that began before the change must not stay in a cache.
+    /// </summary>
+    private static long _settingsGeneration;
+
+    private ConcurrentDictionary<string, MerchelloStore> LastGood =>
+        LastGoodStores.GetValue(cacheService, static _ => new(StringComparer.OrdinalIgnoreCase));
+
     internal static void ClearRuntimeSnapshotCache(string? storeKey = null)
     {
+        Interlocked.Increment(ref _settingsGeneration);
         if (string.IsNullOrWhiteSpace(storeKey))
         {
             RuntimeSnapshotCache.Clear();
@@ -94,7 +114,8 @@ public class MerchelloStoreSettingsService(
 
     public async Task<StoreConfigurationDto> GetStoreConfigurationAsync(CancellationToken ct = default)
     {
-        var store = await ResolveStoreAsync(GetActiveStoreKey(), ct);
+        // Editors compare with these values, so another server's save must show at once: do not use the cache
+        var store = (await ResolveStoreWithStatusAsync(GetActiveStoreKey(), ct, useCache: false)).Store;
         var isCurrencyLocked = await HasAnyInvoicesAsync(store, ct);
         return MapToConfigurationDto(store, isCurrencyLocked);
     }
@@ -111,13 +132,30 @@ public class MerchelloStoreSettingsService(
             return entry.Settings;
         }
 
+        // Not the last good settings: they may be older than a save on another server. Only a failed read uses those.
         return null;
     }
 
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
         var activeStoreKey = GetActiveStoreKey();
-        var (store, isErrorFallback) = await ResolveStoreWithStatusAsync(activeStoreKey, ct);
+        var generation = Interlocked.Read(ref _settingsGeneration);
+        var (store, canCache) = await ResolveStoreWithStatusAsync(activeStoreKey, ct);
+        var runtimeSettings = BuildRuntimeSettings(store, isErrorFallback: !canCache && !store.IsPersistedInDatabase);
+        if (canCache)
+        {
+            RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+            if (Interlocked.Read(ref _settingsGeneration) != generation)
+            {
+                RuntimeSnapshotCache.TryRemove(activeStoreKey, out _);
+            }
+        }
+
+        return runtimeSettings;
+    }
+
+    private MerchelloStoreRuntimeSettings BuildRuntimeSettings(MerchelloStore store, bool isErrorFallback)
+    {
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -274,13 +312,12 @@ public class MerchelloStoreSettingsService(
         runtimeUcp.PrivacyUrl = effectivePrivacyUrl;
         if (isErrorFallback)
         {
-            // Fail closed on transient DB/cache read failures so a store with DB-configured UCP
-            // AllowedAgents restrictions cannot silently fall open to wildcard appsettings defaults.
+            // Fail closed until migrations have created the settings table, instead of allowing every agent
             runtimeUcp.AllowedAgents = [];
             effectiveProtocols.Ucp.AllowedAgents = [];
         }
 
-        var runtimeSettings = new MerchelloStoreRuntimeSettings
+        return new MerchelloStoreRuntimeSettings
         {
             StoreMode = store.StoreMode,
             DefaultWarehouseId = store.DefaultWarehouseId,
@@ -300,13 +337,6 @@ public class MerchelloStoreSettingsService(
             Returns = CloneReturnsSettings(returnsSection),
             BackInStock = CloneBackInStockSettings(backInStockSection)
         };
-
-        if (!isErrorFallback)
-        {
-            RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
-        }
-
-        return runtimeSettings;
     }
 
     public async Task<CrudResult<StoreConfigurationDto>> SaveStoreConfigurationAsync(
@@ -325,80 +355,187 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
-        ValidateConfiguration(configuration, result);
-        if (!result.Success)
+        var saved = await SaveConfigurationAsync(
+            configuration.StoreKey,
+            (current, errors) =>
+            {
+                if (configuration.Version != null && configuration.Version != current.Version)
+                {
+                    // Sending the same settings again, for example after a lost response, changes nothing
+                    if (StoreConfigurationChanges.GetVersion(configuration) == current.Version)
+                    {
+                        return configuration;
+                    }
+
+                    errors.AddErrorMessage(
+                        "Store configuration conflict: these settings were changed after they were loaded, and saving them all would undo that. Nothing was saved. Reload the settings and make your change again. API callers can leave out 'version' to replace all settings.");
+                    return null;
+                }
+
+                return configuration;
+            },
+            canChangeAdministratorSettings: true,
+            ct);
+
+        CopyMessages(saved, result);
+        if (saved.ResultObject != null)
+        {
+            // Callers in code often change the same object again and save it once more
+            configuration.Version = saved.ResultObject.Current.Version;
+            result.ResultObject = saved.ResultObject.Current;
+        }
+
+        return result;
+    }
+
+    public async Task<CrudResult<StoreConfigurationChangeResult>> ChangeStoreConfigurationAsync(
+        ChangeStoreConfigurationParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<StoreConfigurationChangeResult>();
+        if (!EnsureNotAllStoresScope(result))
         {
             return result;
         }
 
-        var normalizedStoreKey = GetActiveStoreKey();
-        if (!string.IsNullOrWhiteSpace(configuration.StoreKey))
+        if (parameters.Changes.Count == 0)
         {
-            var requestedStoreKey = NormalizeStoreKey(configuration.StoreKey);
-            if (!string.Equals(requestedStoreKey, normalizedStoreKey, StringComparison.OrdinalIgnoreCase))
+            result.AddErrorMessage("At least one changed setting is required.");
+            return result;
+        }
+
+        return await SaveConfigurationAsync(
+            parameters.StoreKey,
+            (current, errors) => StoreConfigurationChanges.Apply(current, parameters.Changes, errors),
+            parameters.CanChangeAdministratorSettings,
+            ct);
+    }
+
+    /// <summary>
+    /// Reads the settings, lets <paramref name="getTarget"/> decide what they become, checks that, and saves it only if
+    /// nobody saved in between. Otherwise it starts again with the newer settings.
+    /// </summary>
+    private async Task<CrudResult<StoreConfigurationChangeResult>> SaveConfigurationAsync(
+        string? requestedStoreKey,
+        Func<StoreConfigurationDto, CrudResult<StoreConfigurationChangeResult>, StoreConfigurationDto?> getTarget,
+        bool canChangeAdministratorSettings,
+        CancellationToken ct)
+    {
+        var normalizedStoreKey = GetActiveStoreKey();
+        for (var attempt = 1; ; attempt++)
+        {
+            var result = new CrudResult<StoreConfigurationChangeResult>();
+            if (!string.IsNullOrWhiteSpace(requestedStoreKey) &&
+                !string.Equals(NormalizeStoreKey(requestedStoreKey), normalizedStoreKey, StringComparison.OrdinalIgnoreCase))
             {
                 result.AddErrorMessage(
-                    $"Store configuration conflict: payload targets store '{requestedStoreKey}', but active store is '{normalizedStoreKey}'. Reload settings and try again.");
+                    $"Store configuration conflict: payload targets store '{NormalizeStoreKey(requestedStoreKey)}', but active store is '{normalizedStoreKey}'. Reload settings and try again.");
                 return result;
             }
-        }
 
-        var existingStore = await ResolveStoreAsync(normalizedStoreKey, ct);
-        if (HasAbsoluteCheckoutSecurityUrl(configuration.Checkout))
-        {
-            var allowedStoreHosts = await ResolveAllowedStoreHostsAsync(existingStore, configuration.Store?.WebsiteUrl, ct);
-            ValidateCheckoutSecurityUrls(configuration.Checkout, allowedStoreHosts, result);
+            var existingStore = ToEffectiveStore(await ReadStoreWithRetryAsync(normalizedStoreKey, useCache: false, ct), normalizedStoreKey);
+            var current = MapToConfigurationDto(existingStore);
+            var target = getTarget(current, result);
+            if (target == null || !result.Success)
+            {
+                return result;
+            }
+
+            if (!canChangeAdministratorSettings && StoreConfigurationChanges.ChangesAdministratorSettings(current, target))
+            {
+                result.Messages.Add(StoreConfigurationChanges.CreateAdministratorRequiredMessage());
+                return result;
+            }
+
+            await ValidateBeforeSaveAsync(target, existingStore, result, ct);
             if (!result.Success)
             {
                 return result;
             }
-        }
-        else
-        {
-            ValidateCheckoutSecurityUrls(configuration.Checkout, [], result);
-            if (!result.Success)
+
+            var isCurrencyChanging = NormalizeCurrencyCode(target.Store?.StoreCurrencyCode) is { } requestedCurrency &&
+                                     requestedCurrency != ResolveCurrencyCode(existingStore.StoreCurrencyCode);
+            var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
+            if (isCurrencyChanging && hasInvoices)
             {
+                result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
                 return result;
             }
-        }
 
-        var currentCurrency = ResolveCurrencyCode(existingStore.StoreCurrencyCode);
-        var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
-        var isCurrencyChanging = requestedCurrency != null &&
-            !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
-        var previousWebsiteUrl = NullIfWhiteSpace(existingStore.StoreWebsiteUrl);
-        var requestedWebsiteUrl = configuration.Store != null
-            ? NullIfWhiteSpace(configuration.Store.WebsiteUrl)
-            : previousWebsiteUrl;
-        var isWebsiteUrlChanging = !string.Equals(previousWebsiteUrl, requestedWebsiteUrl, StringComparison.OrdinalIgnoreCase);
+            var saved = await PersistStoreConfigurationAsync(target, normalizedStoreKey, existingStore, current.Version!, ct);
+            if (saved == null)
+            {
+                if (attempt < MaxSaveAttempts)
+                {
+                    continue;
+                }
 
-        var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
-        if (isCurrencyChanging && hasInvoices)
-        {
-            result.AddErrorMessage("Store currency cannot be changed after orders have been created.");
+                result.AddErrorMessage(
+                    "Store configuration conflict: other people are saving these settings at the same time. Nothing was saved. Try again.");
+                return result;
+            }
+
+            await OnStoreSavedAsync(saved, normalizedStoreKey, ct);
+            if (!string.Equals(NullIfWhiteSpace(existingStore.StoreWebsiteUrl), NullIfWhiteSpace(saved.StoreWebsiteUrl), StringComparison.OrdinalIgnoreCase))
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
+            }
+
+            if (isCurrencyChanging)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
+            }
+
+            logger.LogInformation("Saved store configuration for key {StoreKey}", normalizedStoreKey);
+            result.ResultObject = new StoreConfigurationChangeResult
+            {
+                Previous = current,
+                Current = MapToConfigurationDto(saved, hasInvoices)
+            };
             return result;
         }
+    }
 
-        var persisted = await PersistStoreConfigurationAsync(configuration, normalizedStoreKey, existingStore, ct);
-        EnsureStoreSections(persisted);
+    private async Task ValidateBeforeSaveAsync(
+        StoreConfigurationDto configuration,
+        MerchelloStore existingStore,
+        CrudResult<StoreConfigurationChangeResult> result,
+        CancellationToken ct)
+    {
+        var validation = new CrudResult<StoreConfigurationDto>();
+        ValidateConfiguration(configuration, validation);
+        if (validation.Success)
+        {
+            var allowedStoreHosts = HasAbsoluteCheckoutSecurityUrl(configuration.Checkout)
+                ? await ResolveAllowedStoreHostsAsync(existingStore, configuration.Store?.WebsiteUrl, ct)
+                : [];
+            ValidateCheckoutSecurityUrls(configuration.Checkout, allowedStoreHosts, validation);
+        }
 
-        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
+        CopyMessages(validation, result);
+    }
+
+    private static void CopyMessages<TFrom, TTo>(CrudResult<TFrom> from, CrudResult<TTo> to)
+    {
+        foreach (var message in from.Messages)
+        {
+            to.Messages.Add(message);
+        }
+    }
+
+    /// <summary>
+    /// Makes saved settings visible at once: here, in the other caches that hold them, and on every other server.
+    /// </summary>
+    private async Task OnStoreSavedAsync(MerchelloStore store, string normalizedStoreKey, CancellationToken ct)
+    {
+        EnsureStoreSections(store);
+        store.IsPersistedInDatabase = true;
+        LastGood[normalizedStoreKey] = store;
+        ClearRuntimeSnapshotCache(normalizedStoreKey);
         await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
-        if (isWebsiteUrlChanging)
-        {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
-        }
-        if (isCurrencyChanging)
-        {
-            await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
-        }
-
-        logger.LogInformation("Saved store configuration for key {StoreKey}", normalizedStoreKey);
-        result.ResultObject = MapToConfigurationDto(persisted, hasInvoices);
-        return result;
     }
 
     public async Task<CrudResult<StoreConfigurationDto>> SwitchStoreModeAsync(
@@ -417,26 +554,10 @@ public class MerchelloStoreSettingsService(
             normalizedStoreKey,
             async (db, store) =>
             {
-                var warehouseQuery = db.Warehouses.AsNoTracking().AsQueryable();
-                if (store.RestrictWarehousesToAssigned)
+                var warehouseIds = await StoreModeRule.GetWarehouseIdsAsync(db, store, ct);
+                if (targetMode == StoreMode.Simple && StoreModeRule.GetSimpleModeError(warehouseIds.Count) is { } modeError)
                 {
-                    var assignedWarehouseIds = await db.MerchelloStoreWarehouses
-                        .AsNoTracking()
-                        .Where(sw => sw.StoreId == store.Id)
-                        .Select(sw => sw.WarehouseId)
-                        .ToListAsync(ct);
-                    warehouseQuery = warehouseQuery.Where(w => assignedWarehouseIds.Contains(w.Id));
-                }
-
-                var warehouseIds = await warehouseQuery
-                    .OrderBy(w => w.DateCreated)
-                    .Select(w => w.Id)
-                    .ToListAsync(ct);
-
-                if (targetMode == StoreMode.Simple && warehouseIds.Count > 1)
-                {
-                    result.AddErrorMessage(
-                        $"Cannot switch to Simple Mode while {warehouseIds.Count} warehouses exist. Consolidate to a single warehouse first.");
+                    result.AddErrorMessage(modeError);
                     return (Store: (MerchelloStore?)null, HasInvoices: false, ShouldSave: false);
                 }
 
@@ -447,59 +568,7 @@ public class MerchelloStoreSettingsService(
 
                 if (targetMode == StoreMode.Simple)
                 {
-                    if (warehouseIds.Count == 0)
-                    {
-                        store.DefaultWarehouseId = null;
-                    }
-                    else if (warehouseIds.Count == 1)
-                    {
-                        var singleWarehouseId = warehouseIds[0];
-                        store.DefaultWarehouseId = singleWarehouseId;
-
-                        // Ensure any physical products in this store missing a warehouse link are attached to the managed default warehouse.
-                        var rootQuery = db.RootProducts
-                            .AsNoTracking()
-                            .AsSplitQuery()
-                            .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any());
-
-                        if (store.RestrictCatalogToAssignedProducts)
-                        {
-                            var assignedProductRootIds = await db.MerchelloStoreProducts
-                                .AsNoTracking()
-                                .Where(sp => sp.StoreId == store.Id)
-                                .Select(sp => sp.ProductRootId)
-                                .ToListAsync(ct);
-                            rootQuery = rootQuery.Where(pr => assignedProductRootIds.Contains(pr.Id));
-                        }
-
-                        var unlinkedRoots = await rootQuery
-                            .Include(pr => pr.Products)
-                                .ThenInclude(p => p.ProductWarehouses)
-                            .ToListAsync(ct);
-
-                        foreach (var root in unlinkedRoots)
-                        {
-                            db.ProductRootWarehouses.Add(new ProductRootWarehouse
-                            {
-                                ProductRootId = root.Id,
-                                WarehouseId = singleWarehouseId,
-                                PriorityOrder = 1
-                            });
-
-                            foreach (var variant in root.Products)
-                            {
-                                if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == singleWarehouseId))
-                                {
-                                    db.ProductWarehouses.Add(new ProductWarehouse
-                                    {
-                                        ProductId = variant.Id,
-                                        WarehouseId = singleWarehouseId,
-                                        TrackStock = false
-                                    });
-                                }
-                            }
-                        }
-                    }
+                    await StoreModeRule.UseSingleWarehouseAsync(db, store, warehouseIds, ct);
                 }
 
                 store.DateUpdatedUtc = now;
@@ -517,12 +586,7 @@ public class MerchelloStoreSettingsService(
             return result;
         }
 
-        EnsureStoreSections(outcome.Store);
-        outcome.Store.IsPersistedInDatabase = true;
-        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
-        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
+        await OnStoreSavedAsync(outcome.Store, normalizedStoreKey, ct);
 
         logger.LogInformation("Switched store mode to {StoreMode}", targetMode);
         result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
@@ -607,13 +671,7 @@ public class MerchelloStoreSettingsService(
             },
             ct);
 
-        EnsureStoreSections(persisted);
-        persisted.IsPersistedInDatabase = true;
-        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
-        await cacheService.RemoveAsync($"{Constants.CacheKeys.StoreSettingsPrefix}{normalizedStoreKey}", ct);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
-        await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
+        await OnStoreSavedAsync(persisted, normalizedStoreKey, ct);
         if (isCurrencyChanging)
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);
@@ -687,11 +745,8 @@ public class MerchelloStoreSettingsService(
             },
             ct);
 
-        EnsureStoreSections(outcome.Store!);
-        outcome.Store!.IsPersistedInDatabase = true;
-        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
-        result.ResultObject = MapToConfigurationDto(outcome.Store, outcome.HasInvoices);
+        await OnStoreSavedAsync(outcome.Store!, normalizedStoreKey, ct);
+        result.ResultObject = MapToConfigurationDto(outcome.Store!, outcome.HasInvoices);
         return result;
     }
 
@@ -707,7 +762,7 @@ public class MerchelloStoreSettingsService(
         var resolvedStore = await ResolveStoreAsync(normalizedStoreKey, ct);
         var now = DateTime.UtcNow;
 
-        await ExecuteStoreWriteWithRetryAsync(
+        var saved = await ExecuteStoreWriteWithRetryAsync(
             normalizedStoreKey,
             (_, store) =>
             {
@@ -718,8 +773,7 @@ public class MerchelloStoreSettingsService(
             },
             ct);
 
-        RuntimeSnapshotCache.TryRemove(normalizedStoreKey, out _);
-        await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await OnStoreSavedAsync(saved, normalizedStoreKey, ct);
         result.ResultObject = dismissed;
         return result;
     }
@@ -736,37 +790,85 @@ public class MerchelloStoreSettingsService(
         return true;
     }
 
-    private async Task<MerchelloStore> PersistStoreConfigurationAsync(
+    /// <summary>
+    /// Returns null, and saves nothing, when the settings are no longer those of <paramref name="expectedVersion"/>.
+    /// </summary>
+    private async Task<MerchelloStore?> PersistStoreConfigurationAsync(
         StoreConfigurationDto configuration,
         string normalizedStoreKey,
         MerchelloStore resolvedStore,
+        string expectedVersion,
         CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var persisted = await ExecuteStoreWriteWithRetryAsync(
-            normalizedStoreKey,
-            (_, store) =>
-            {
-                PreserveAutoDetectedStoreState(store, resolvedStore, now);
-                ApplyConfiguration(configuration, store);
-                store.StoreKey = normalizedStoreKey;
-                if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+        try
+        {
+            var outcome = await ExecuteStoreTupleWriteWithRetryAsync(
+                normalizedStoreKey,
+                (db, store) =>
                 {
-                    store.IsDefault = true;
-                }
-                if (string.IsNullOrWhiteSpace(store.DisplayName))
-                {
-                    store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName) ? normalizedStoreKey : store.StoreName;
-                }
-                store.DateUpdatedUtc = now;
-                return Task.CompletedTask;
-            },
-            ct);
-        persisted.IsPersistedInDatabase = true;
-        return persisted;
+                    store.IsPersistedInDatabase = db.Entry(store).State != EntityState.Detached;
+                    EnsureStoreSections(store);
+                    if (MapToConfigurationDto(store).Version != expectedVersion)
+                    {
+                        return Task.FromResult((Store: (MerchelloStore?)null, HasInvoices: false, ShouldSave: false));
+                    }
+
+                    PreserveAutoDetectedStoreState(store, resolvedStore, now);
+                    ApplyConfiguration(configuration, store);
+                    store.StoreKey = normalizedStoreKey;
+                    if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        store.IsDefault = true;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(store.DisplayName))
+                    {
+                        store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName) ? normalizedStoreKey : store.StoreName;
+                    }
+
+                    store.DateUpdatedUtc = now;
+                    return Task.FromResult((Store: (MerchelloStore?)store, HasInvoices: false, ShouldSave: true));
+                },
+                ct);
+            return outcome.Store;
+        }
+        catch (Exception ex) when (TransientDatabaseRetry.IsTransient(ex))
+        {
+            logger.LogWarning(ex, "Saving the settings of store {StoreKey} lost to another database write.", normalizedStoreKey);
+            return null;
+        }
     }
 
-    private async Task<MerchelloStore> ExecuteStoreWriteWithRetryAsync(
+    private Task<MerchelloStore> ExecuteStoreWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
+        CancellationToken ct) =>
+        RetryDeadlockAsync(() => ExecuteStoreWriteAsync(normalizedStoreKey, mutateAsync, ct), ct);
+
+    private Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteWithRetryAsync(
+        string normalizedStoreKey,
+        Func<MerchelloDbContext, MerchelloStore, Task<(MerchelloStore? Store, bool HasInvoices, bool ShouldSave)>> mutateAsync,
+        CancellationToken ct) =>
+        RetryDeadlockAsync(() => ExecuteStoreTupleWriteAsync(normalizedStoreKey, mutateAsync, ct), ct);
+
+    /// <summary>
+    /// Does the whole read and write again after a deadlock on SQL Server, so <paramref name="saveAsync"/> can run more
+    /// than once.
+    /// </summary>
+    private async Task<T> RetryDeadlockAsync<T>(Func<Task<T>> saveAsync, CancellationToken ct)
+    {
+        T saved = default!;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () => saved = await saveAsync(),
+            logger,
+            "Saving store settings",
+            ct,
+            retriesSqliteLocks: false);
+        return saved;
+    }
+
+    private async Task<MerchelloStore> ExecuteStoreWriteAsync(
         string normalizedStoreKey,
         Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
         CancellationToken ct)
@@ -778,6 +880,7 @@ public class MerchelloStoreSettingsService(
             using var scope = efCoreScopeProvider.CreateScope();
             var persisted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await StoreRowLock.LockAsync(db, x => x.StoreKey == normalizedStoreKey, ct);
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
                 if (store == null)
@@ -811,6 +914,7 @@ public class MerchelloStoreSettingsService(
             using var retryScope = efCoreScopeProvider.CreateScope();
             var persisted = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
+                await StoreRowLock.LockAsync(db, x => x.StoreKey == normalizedStoreKey, ct);
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
                     ?? throw new InvalidOperationException(
@@ -826,7 +930,7 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteWithRetryAsync(
+    private async Task<(MerchelloStore? Store, bool HasInvoices)> ExecuteStoreTupleWriteAsync(
         string normalizedStoreKey,
         Func<MerchelloDbContext, MerchelloStore, Task<(MerchelloStore? Store, bool HasInvoices, bool ShouldSave)>> mutateAsync,
         CancellationToken ct)
@@ -838,6 +942,7 @@ public class MerchelloStoreSettingsService(
             using var scope = efCoreScopeProvider.CreateScope();
             var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                await StoreRowLock.LockAsync(db, x => x.StoreKey == normalizedStoreKey, ct);
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct);
                 if (store == null)
@@ -881,6 +986,7 @@ public class MerchelloStoreSettingsService(
             using var retryScope = efCoreScopeProvider.CreateScope();
             var outcome = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
+                await StoreRowLock.LockAsync(db, x => x.StoreKey == normalizedStoreKey, ct);
                 var store = await db.MerchelloStores
                     .FirstOrDefaultAsync(x => x.StoreKey == normalizedStoreKey, ct)
                     ?? throw new InvalidOperationException(
@@ -933,146 +1039,221 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private async Task<MerchelloStore?> GetCachedStoreAsync(string storeKey, CancellationToken ct)
+    private async Task<MerchelloStore?> GetCachedStoreAsync(string normalized, CancellationToken ct)
     {
-        var normalized = NormalizeStoreKey(storeKey);
         var cacheKey = $"{Constants.CacheKeys.StoreSettingsPrefix}{normalized}";
+        var store = await ReadThroughCacheAsync();
+        if (store == null || store.CacheGeneration == Interlocked.Read(ref _settingsGeneration))
+        {
+            return store;
+        }
 
-        return await cacheService.GetOrCreateAsync(
+        // The settings may have changed while this copy was being read
+        await cacheService.RemoveAsync(cacheKey, ct);
+        return await ReadThroughCacheAsync();
+
+        Task<MerchelloStore?> ReadThroughCacheAsync() => cacheService.GetOrCreateAsync(
             cacheKey,
             async token =>
             {
-                using var scope = efCoreScopeProvider.CreateScope();
-                var store = await scope.ExecuteWithContextAsync(async db =>
+                var generation = Interlocked.Read(ref _settingsGeneration);
+                var loaded = await LoadStoreAsync(normalized, token);
+                if (loaded != null)
                 {
-                    var existing = await db.MerchelloStores
-                        .AsNoTracking()
-                        .FirstOrDefaultAsync(x => x.StoreKey == normalized, token);
-                    if (existing == null && Guid.TryParse(normalized, out var parsedStoreId))
-                    {
-                        existing = await db.MerchelloStores
-                            .AsNoTracking()
-                            .FirstOrDefaultAsync(x => x.Id == parsedStoreId, token);
-                    }
-
-                    var existsInDb = existing != null;
-                    if (existing != null)
-                    {
-                        existing.IsPersistedInDatabase = true;
-                    }
-
-                    // Auto-detect existing upgraded/seeded stores ONLY for the default store when setup hasn't explicitly completed.
-                    if (string.Equals(normalized, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
-                        (existing == null || !existing.SetupCompleted))
-                    {
-                        var warehouseIds = await db.Warehouses
-                            .AsNoTracking()
-                            .OrderBy(w => w.DateCreated)
-                            .Select(w => w.Id)
-                            .Take(2)
-                            .ToListAsync(token);
-
-                        var hasProducts = await db.RootProducts
-                            .AsNoTracking()
-                            .AnyAsync(token);
-
-                        if (warehouseIds.Count > 1)
-                        {
-                            existing ??= CreateUnpersistedPlaceholder(normalized);
-                            existing.StoreMode = StoreMode.Advanced;
-                            existing.SetupCompleted = true;
-                            existing.DefaultWarehouseId ??= warehouseIds[0];
-                        }
-                        else if (hasProducts ||
-                                 (warehouseIds.Count == 1 && await db.Suppliers.AsNoTracking().AnyAsync(token)))
-                        {
-                            // Existing v1.x stores (single-warehouse, digital-only, or with suppliers)
-                            // pre-date Simple Mode — keep them in Advanced Mode so Warehouses,
-                            // Suppliers, and Fulfilment Providers remain visible after upgrading.
-                            existing ??= CreateUnpersistedPlaceholder(normalized);
-                            existing.StoreMode = StoreMode.Advanced;
-                            existing.SetupCompleted = true;
-                            if (warehouseIds.Count == 1)
-                            {
-                                existing.DefaultWarehouseId ??= warehouseIds[0];
-                            }
-                        }
-                        else if (warehouseIds.Count == 1 &&
-                                 existing != null &&
-                                 existing.StoreMode == StoreMode.Simple &&
-                                 !existing.DefaultWarehouseId.HasValue)
-                        {
-                            existing.DefaultWarehouseId = warehouseIds[0];
-                        }
-                    }
-
-                    // Always return a non-null marker when no DB row exists so CacheService
-                    // caches the negative lookup instead of querying 3 tables on every request.
-                    if (existing == null)
-                    {
-                        existing = CreateUnpersistedPlaceholder(normalized);
-                    }
-                    else
-                    {
-                        existing.IsPersistedInDatabase = existsInDb;
-                    }
-
-                    return existing;
-                });
-                scope.Complete();
-
-                if (store != null)
-                {
-                    // Initialize nested sections once before storing in cache so concurrent
-                    // readers never mutate the shared cached entity.
-                    EnsureStoreSections(store);
+                    loaded.CacheGeneration = generation;
                 }
 
-                return store;
+                return loaded;
             },
             TimeSpan.FromMinutes(30),
             [Constants.CacheTags.StoreSettings],
             ct);
     }
 
+    private async Task<MerchelloStore?> LoadStoreAsync(string normalized, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var store = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var existing = await db.MerchelloStores
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => x.StoreKey == normalized, ct);
+            if (existing == null && Guid.TryParse(normalized, out var parsedStoreId))
+            {
+                existing = await db.MerchelloStores
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == parsedStoreId, ct);
+            }
+
+            var existsInDb = existing != null;
+            if (existing != null)
+            {
+                existing.IsPersistedInDatabase = true;
+            }
+
+            // Auto-detect existing upgraded/seeded stores ONLY for the default store when setup hasn't explicitly completed.
+            if (string.Equals(normalized, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+                (existing == null || !existing.SetupCompleted))
+            {
+                var warehouseIds = await db.Warehouses
+                    .AsNoTracking()
+                    .OrderBy(w => w.DateCreated)
+                    .Select(w => w.Id)
+                    .Take(2)
+                    .ToListAsync(ct);
+
+                var hasProducts = await db.RootProducts
+                    .AsNoTracking()
+                    .AnyAsync(ct);
+
+                if (warehouseIds.Count > 1)
+                {
+                    existing ??= CreateUnpersistedPlaceholder(normalized);
+                    existing.StoreMode = StoreMode.Advanced;
+                    existing.SetupCompleted = true;
+                    existing.DefaultWarehouseId ??= warehouseIds[0];
+                }
+                else if (hasProducts ||
+                         (warehouseIds.Count == 1 && await db.Suppliers.AsNoTracking().AnyAsync(ct)))
+                {
+                    // Existing v1.x stores (single-warehouse, digital-only, or with suppliers)
+                    // pre-date Simple Mode — keep them in Advanced Mode so Warehouses,
+                    // Suppliers, and Fulfilment Providers remain visible after upgrading.
+                    existing ??= CreateUnpersistedPlaceholder(normalized);
+                    existing.StoreMode = StoreMode.Advanced;
+                    existing.SetupCompleted = true;
+                    if (warehouseIds.Count == 1)
+                    {
+                        existing.DefaultWarehouseId ??= warehouseIds[0];
+                    }
+                }
+                else if (warehouseIds.Count == 1 &&
+                         existing != null &&
+                         existing.StoreMode == StoreMode.Simple &&
+                         !existing.DefaultWarehouseId.HasValue)
+                {
+                    existing.DefaultWarehouseId = warehouseIds[0];
+                }
+            }
+
+            // Always return a non-null marker when no DB row exists so CacheService
+            // caches the negative lookup instead of querying 3 tables on every request.
+            if (existing == null)
+            {
+                existing = CreateUnpersistedPlaceholder(normalized);
+            }
+            else
+            {
+                existing.IsPersistedInDatabase = existsInDb;
+            }
+
+            return existing;
+        });
+        scope.Complete();
+
+        if (store != null)
+        {
+            // Initialize nested sections once before storing in cache so concurrent
+            // readers never mutate the shared cached entity.
+            EnsureStoreSections(store);
+        }
+
+        return store;
+    }
+
     private async Task<MerchelloStore> ResolveStoreAsync(string storeKey, CancellationToken ct) =>
         (await ResolveStoreWithStatusAsync(storeKey, ct)).Store;
 
-    private async Task<(MerchelloStore Store, bool IsErrorFallback)> ResolveStoreWithStatusAsync(string storeKey, CancellationToken ct)
+    /// <summary>
+    /// Returns the store's settings. A store without saved settings gets the defaults from appsettings. When the
+    /// settings cannot be read, it returns the last ones that could, and otherwise throws.
+    /// </summary>
+    private async Task<(MerchelloStore Store, bool CanCache)> ResolveStoreWithStatusAsync(
+        string storeKey,
+        CancellationToken ct,
+        bool useCache = true)
     {
         var normalizedStoreKey = NormalizeStoreKey(storeKey);
-
         try
         {
-            var cached = await GetCachedStoreAsync(normalizedStoreKey, ct);
-            if (cached == null)
+            var store = await ReadStoreWithRetryAsync(normalizedStoreKey, useCache, ct);
+            var effectiveStore = ToEffectiveStore(store, normalizedStoreKey);
+            // Also when nothing is saved yet, so that a store that could be read once never fails later on.
+            LastGood[normalizedStoreKey] = effectiveStore;
+            return (effectiveStore, true);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            if (LastGood.TryGetValue(normalizedStoreKey, out var lastGood))
             {
+                logger.LogError(ex,
+                    "Could not read the settings of store {StoreKey}. Using the last settings that could be read.",
+                    normalizedStoreKey);
+                return (lastGood, false);
+            }
+
+            if (IsSettingsTableMissing(ex))
+            {
+                logger.LogInformation(
+                    "The store settings table does not exist yet. Using the defaults from appsettings for store {StoreKey}.",
+                    normalizedStoreKey);
                 return (CreateDefaultStore(normalizedStoreKey), false);
             }
 
-            if (cached.IsPersistedInDatabase)
-            {
-                return (cached, false);
-            }
-
-            // No persisted DB row yet: bootstrap values dynamically from current appsettings
-            // while preserving any auto-detected StoreMode / SetupCompleted / DefaultWarehouseId.
-            var bootstrapped = CreateDefaultStore(normalizedStoreKey);
-            bootstrapped.StoreMode = cached.StoreMode;
-            bootstrapped.SetupCompleted = cached.SetupCompleted;
-            bootstrapped.SetupCompletedUtc = cached.SetupCompletedUtc;
-            bootstrapped.DefaultWarehouseId = cached.DefaultWarehouseId;
-            return (bootstrapped, false);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed store settings for key {StoreKey}. Falling back to in-memory defaults without caching.",
-                normalizedStoreKey);
-            return (CreateDefaultStore(normalizedStoreKey), true);
+            throw new StoreSettingsUnavailableException(normalizedStoreKey, ex);
         }
     }
 
+    /// <summary>
+    /// Tries again after a short database lock. A lock in this read says nothing about the settings.
+    /// </summary>
+    private async Task<MerchelloStore?> ReadStoreWithRetryAsync(string normalizedStoreKey, bool useCache, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return useCache
+                    ? await GetCachedStoreAsync(normalizedStoreKey, ct)
+                    : await LoadStoreAsync(normalizedStoreKey, ct);
+            }
+            catch (Exception ex) when (attempt < MaxReadAttempts && TransientDatabaseRetry.IsTransient(ex))
+            {
+                logger.LogWarning(ex, "The settings of store {StoreKey} were locked. Trying again.", normalizedStoreKey);
+                await Task.Delay(100 * attempt, ct);
+            }
+        }
+    }
+
+    private static bool IsSettingsTableMissing(Exception exception) =>
+        StartupStepGuard.IsMissingTableException(exception) &&
+        exception.GetBaseException().Message.Contains("merchelloStores", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Fills in the defaults from appsettings when no settings were saved yet, and keeps what was detected from data.
+    /// </summary>
+    private MerchelloStore ToEffectiveStore(MerchelloStore? store, string normalizedStoreKey)
+    {
+        if (store is { IsPersistedInDatabase: true })
+        {
+            return store;
+        }
+
+        var defaults = CreateDefaultStore(normalizedStoreKey);
+        if (store != null)
+        {
+            defaults.StoreMode = store.StoreMode;
+            defaults.SetupCompleted = store.SetupCompleted;
+            defaults.SetupCompletedUtc = store.SetupCompletedUtc;
+            defaults.DefaultWarehouseId = store.DefaultWarehouseId;
+        }
+
+        return defaults;
+    }
+
+    /// <summary>
+    /// Used to lock the store's currency. When the check fails, the answer is yes, so the currency cannot change.
+    /// </summary>
     private async Task<bool> HasAnyInvoicesAsync(MerchelloStore? store, CancellationToken ct)
     {
         try
@@ -1094,10 +1275,10 @@ public class MerchelloStoreSettingsService(
             scope.Complete();
             return hasInvoices;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Failed to check invoice existence for currency lock.");
-            return false;
+            logger.LogWarning(ex, "Could not check whether the store has invoices. Its currency stays locked.");
+            return true;
         }
     }
 
@@ -1132,7 +1313,7 @@ public class MerchelloStoreSettingsService(
         var configuredWebsiteUrl = NullIfWhiteSpace(store.StoreWebsiteUrl)
             ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.WebsiteUrl) : null);
 
-        return new StoreConfigurationDto
+        var configuration = new StoreConfigurationDto
         {
             StoreKey = store.StoreKey,
             Store = new StoreConfigurationStorePanelDto
@@ -1335,6 +1516,8 @@ public class MerchelloStoreSettingsService(
                 ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650)
             }
         };
+        configuration.Version = StoreConfigurationChanges.GetVersion(configuration);
+        return configuration;
     }
 
     private static void ValidateSetupParameters(
@@ -2340,6 +2523,7 @@ public class MerchelloStoreSettingsService(
             DefaultRounding = source.DefaultRounding,
             OrderGroupingStrategy = source.OrderGroupingStrategy,
             ShippingAutoSelectStrategy = source.ShippingAutoSelectStrategy,
+            CarrierQuoteTimeoutSeconds = source.CarrierQuoteTimeoutSeconds,
             OptionTypeAliases = source.OptionTypeAliases != null ? [.. source.OptionTypeAliases] : [],
             OptionUiAliases = source.OptionUiAliases != null ? [.. source.OptionUiAliases] : [],
             MaxProductOptions = source.MaxProductOptions,

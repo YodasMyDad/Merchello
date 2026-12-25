@@ -2,6 +2,7 @@ using System.Net;
 using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.ExchangeRates.Providers;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.ProductSync.Services;
 using Merchello.Core.Reviews.Providers.BuiltIn;
 using Merchello.Core.Shared.Security;
@@ -46,7 +47,7 @@ internal static partial class MerchelloBuilderExtensions
 
         builder.Services.AddHttpClient("UcpWebhooks", client =>
         {
-            // Per-request UCP webhook timeout is enforced in UcpOrderWebhookHandler via CancellationToken.
+            // Per-request UCP webhook timeout is enforced in UcpWebhookDeliveryService via CancellationToken.
             // Keep the factory default uncapped so per-request timeouts are the effective ceiling.
             client.Timeout = Timeout.InfiniteTimeSpan;
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler());
@@ -117,75 +118,75 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("Stripe", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("PayPal", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("AmazonPay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
-            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli)).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("WorldPay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Mollie", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Quickpay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Revolut", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("ShopPay", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
-            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli)).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Buckaroo", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("NetsEasy", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Opayo", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Kustom", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("Klarna", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
-        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler);
+        }).ConfigurePrimaryHttpMessageHandler(CreateProviderSocketsHttpHandler).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("TrueLayer", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateSafeSocketsHttpHandler(
-            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli)).AddHttpMessageHandler(() => new SendOnceHandler());
 
         builder.Services.AddHttpClient("AddressLookup", client =>
         {

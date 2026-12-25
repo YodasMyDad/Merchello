@@ -119,6 +119,13 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
                   "Orders that are already shipped or completed will not be affected. Refunds must be processed separately.",
                 )}
               </p>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_cancelInvoiceGiftCardNote",
+                  "If a gift card was bought with this order, the customer can keep using it until you refund the payment.",
+                )}
+              </p>
             </div>
           </div>
 

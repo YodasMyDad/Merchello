@@ -1,7 +1,6 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
-using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -77,21 +76,12 @@ public class AuditBatchB09ShippingMetricsParityTests : IClassFixture<ServiceTest
                         flatRateProvider,
                         new ShippingProviderConfiguration { ProviderKey = "flat-rate", IsEnabled = true })
                 ]);
-            var cacheServiceMock = new Mock<ICacheService>();
-            cacheServiceMock
-                .Setup(x => x.GetOrCreateAsync(
-                    It.IsAny<string>(),
-                    It.IsAny<Func<CancellationToken, Task<List<ShippingRateQuote>>>>(),
-                    It.IsAny<TimeSpan?>(),
-                    It.IsAny<IEnumerable<string>?>(),
-                    It.IsAny<CancellationToken>()))
-                .Returns((string _, Func<CancellationToken, Task<List<ShippingRateQuote>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
             var shippingQuoteService = new ShippingQuoteService(
                 _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
                 providerManagerMock.Object,
                 shippingCostResolver,
                 _fixture.GetService<IWarehouseProviderConfigService>(),
-                cacheServiceMock.Object,
+                new PassThroughCacheService(),
                 Options.Create(runtime.Merchello),
                 currencyService,
                 NullLogger<ShippingQuoteService>.Instance,

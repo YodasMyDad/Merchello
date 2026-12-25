@@ -167,9 +167,9 @@ public class CheckoutSessionService(
         var newShippingPostal = newShippingAddress.PostalCode;
 
         if (!preservePickup &&
-            (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase) ||
-             !string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
-             !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase)))
+            (!IsSamePlace(oldShippingCountry, newShippingCountry) ||
+             !IsSamePlace(oldShippingRegion, newShippingRegion) ||
+             !IsSamePlace(oldShippingPostal, newShippingPostal)))
         {
             checkoutSession.SelectedShippingOptions.Clear();
             checkoutSession.SelectedDeliveryDates.Clear();
@@ -266,7 +266,8 @@ public class CheckoutSessionService(
 
             var existing = checkoutSession.UpsellImpressions
                 .FirstOrDefault(i => i.UpsellRuleId == impression.UpsellRuleId &&
-                                     i.DisplayLocation == impression.DisplayLocation);
+                                     i.DisplayLocation == impression.DisplayLocation &&
+                                     i.IsAutoAdded == impression.IsAutoAdded);
 
             if (existing == null)
             {
@@ -274,6 +275,7 @@ public class CheckoutSessionService(
                 {
                     UpsellRuleId = impression.UpsellRuleId,
                     DisplayLocation = impression.DisplayLocation,
+                    IsAutoAdded = impression.IsAutoAdded,
                     ProductIds = impression.ProductIds.Distinct().ToList(),
                     Timestamp = impression.Timestamp == default ? DateTime.UtcNow : impression.Timestamp
                 });
@@ -328,6 +330,88 @@ public class CheckoutSessionService(
             await SaveSessionAsync(basketId, checkoutSession, ct);
         }
     }
+
+    /// <summary>
+    /// Nobody reads a new total and presses Pay again faster than this.
+    /// </summary>
+    private static readonly TimeSpan ReadingTime = TimeSpan.FromSeconds(1);
+
+    /// <inheritdoc />
+    public async Task SaveQuoteTotalShownAsync(Guid basketId, decimal total, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        var now = DateTime.UtcNow;
+        if (checkoutSession.QuoteTotalShown != total)
+        {
+            checkoutSession.QuoteTotalShown = total;
+            checkoutSession.QuoteTotalReadFromUtc = null;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+        else if (checkoutSession.QuoteTotalReadFromUtc > now)
+        {
+            // The page shows it now. A payment that arrived before still waits for its refusal.
+            checkoutSession.QuoteTotalReadFromUtc = now;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuoteTotalInWalletAsync(Guid basketId, decimal total, string destination, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        var now = DateTime.UtcNow;
+        if (checkoutSession.QuoteTotalInWallet != total || checkoutSession.QuoteWalletDestination != destination)
+        {
+            checkoutSession.QuoteWalletReadFromUtc = null;
+        }
+        else if (checkoutSession.QuoteWalletReadFromUtc > now)
+        {
+            checkoutSession.QuoteWalletReadFromUtc = now;
+        }
+
+        checkoutSession.QuoteTotalInWallet = total;
+        checkoutSession.QuoteWalletDestination = destination;
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuotePageShownAsync(Guid basketId, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        if (!checkoutSession.IsQuotePageShown)
+        {
+            checkoutSession.IsQuotePageShown = true;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SaveQuoteTotalRefusedAsync(
+        Guid basketId, decimal total, string? walletDestination, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        var readFrom = DateTime.UtcNow + ReadingTime;
+
+        // The second request of one press keeps the time of the first answer: the buyer may have pressed again since
+        if (walletDestination != null)
+        {
+            var isNamed = checkoutSession.QuoteTotalInWallet == total && checkoutSession.QuoteWalletDestination == walletDestination;
+            checkoutSession.QuoteWalletReadFromUtc = isNamed ? checkoutSession.QuoteWalletReadFromUtc ?? readFrom : readFrom;
+            checkoutSession.QuoteTotalInWallet = total;
+            checkoutSession.QuoteWalletDestination = walletDestination;
+        }
+        else
+        {
+            checkoutSession.QuoteTotalReadFromUtc = checkoutSession.QuoteTotalShown == total ? checkoutSession.QuoteTotalReadFromUtc ?? readFrom : readFrom;
+            checkoutSession.QuoteTotalShown = total;
+            checkoutSession.IsQuotePageShown = true;
+        }
+
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
+    /// <inheritdoc />
+    public DateTime? PaymentArrivedAtUtc => PaymentArrival.Get(httpContextAccessor.HttpContext);
 
     /// <inheritdoc />
     public async Task SaveSelectedPaymentMethodAsync(
@@ -556,6 +640,12 @@ public class CheckoutSessionService(
         RemovedAutoAddUpsells = [.. source.RemovedAutoAddUpsells],
         SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
+        QuoteTotalShown = source.QuoteTotalShown,
+        QuoteTotalReadFromUtc = source.QuoteTotalReadFromUtc,
+        QuoteTotalInWallet = source.QuoteTotalInWallet,
+        QuoteWalletDestination = source.QuoteWalletDestination,
+        QuoteWalletReadFromUtc = source.QuoteWalletReadFromUtc,
+        IsQuotePageShown = source.IsQuotePageShown,
         ActiveExpressOrderId = source.ActiveExpressOrderId,
         ActiveExpressOrderProvider = source.ActiveExpressOrderProvider,
         CustomerNote = source.CustomerNote,
@@ -702,6 +792,10 @@ public class CheckoutSessionService(
 
         await SaveSessionAsync(basketId, session, ct);
     }
+
+    /// <summary>A page can send an empty region as text, and later without a value. That is not another place.</summary>
+    private static bool IsSamePlace(string? a, string? b) =>
+        string.Equals(a?.Trim() ?? string.Empty, b?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
     private static bool AddressesMatch(Address a, Address b) =>
         string.Equals(a.AddressOne?.Trim(), b.AddressOne?.Trim(), StringComparison.OrdinalIgnoreCase) &&

@@ -461,9 +461,11 @@ public class EnterpriseConfigFixesTests
         var shirtsType = builder.CreateProductType("Shirts", "shirts");
         var mugsType = builder.CreateProductType("Mugs", "mugs");
         var shirtRoot = builder.CreateProductRoot("Cotton Shirt", productType: shirtsType);
+        builder.AddWarehouseToProductRoot(shirtRoot, warehouse);
         var shirt = builder.CreateProduct("Cotton Shirt M", shirtRoot, price: 25m);
         builder.CreateProductWarehouse(shirt, warehouse, stock: 7, trackStock: true); // <= 8 => LowStock!
         var mugRoot = builder.CreateProductRoot("Coffee Mug", productType: mugsType);
+        builder.AddWarehouseToProductRoot(mugRoot, warehouse);
         var mug = builder.CreateProduct("Coffee Mug", mugRoot, price: 12m);
         builder.CreateProductWarehouse(mug, warehouse, stock: 50, trackStock: true);
         await builder.SaveChangesAsync();

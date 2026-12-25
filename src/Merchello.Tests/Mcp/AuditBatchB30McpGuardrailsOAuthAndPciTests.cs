@@ -275,7 +275,7 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             res.Text!.ShouldNotContain("store-b-vip-customers.csv");
         }
 
-        // 2. GetDataSyncOverviewMcpTool MUST zero/omit Customer & Order counts and runs when caller holds Catalog.Read only
+        // 2. GetDataSyncOverviewMcpTool MUST leave Customer & Order counts empty and omit their runs and runs when caller holds Catalog.Read only
         var dataSyncMock = new Mock<IDataSyncService>();
         dataSyncMock.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new DataSyncMigrationOverviewDto
         {
@@ -299,15 +299,18 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
         var toolRes = await overviewTool.ExecuteAsync(catalogOnlyExecCtx, JsonDocument.Parse("{}").RootElement);
 
         toolRes.IsError.ShouldBeFalse();
-        var filtered = toolRes.Data.ShouldBeOfType<DataSyncMigrationOverviewDto>();
-        filtered.ProductRootCount.ShouldBe(12);
-        filtered.CustomerCount.ShouldBe(0);
-        filtered.CustomerAddressCount.ShouldBe(0);
-        filtered.TotalInvoiceCount.ShouldBe(0);
-        filtered.ImportedInvoiceCount.ShouldBe(0);
-        filtered.ActiveRun.ShouldBeNull();
-        filtered.RecentRuns.Count.ShouldBe(1);
-        filtered.RecentRuns[0].EntityType.ShouldBe(DataSyncEntityType.Products);
+        var filtered = JsonSerializer.SerializeToElement(toolRes.Data);
+        filtered.GetProperty("ProductRootCount").GetInt32().ShouldBe(12);
+        // Empty, because a zero would tell the assistant that the store has no customers and orders
+        foreach (var name in new[] { "CustomerCount", "CustomerAddressCount", "TotalInvoiceCount", "ImportedInvoiceCount", "ActiveRun" })
+        {
+            filtered.GetProperty(name).ValueKind.ShouldBe(JsonValueKind.Null, name);
+        }
+
+        filtered.GetProperty("withheld").GetString()!.ShouldContain(MerchelloPermissions.Customers.Read);
+        filtered.GetProperty("withheld").GetString()!.ShouldContain(MerchelloPermissions.Orders.Read);
+        filtered.GetProperty("RecentRuns").Deserialize<List<DataSyncRunDto>>()!
+            .ShouldHaveSingleItem().EntityType.ShouldBe(DataSyncEntityType.Products);
     }
 
     [Fact]
@@ -553,6 +556,9 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             MaxAffectedRecordsPerDay = 100
         });
 
+        var auditService = new Mock<IMcpAuditService>();
+        auditService.Setup(a => a.TryRecordAsync(It.IsAny<RecordMcpAuditParameters>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
         using var cts = new CancellationTokenSource();
         var cancellingHandler = new Mock<IMcpProposalHandler>();
         cancellingHandler.SetupGet(h => h.ActionKind).Returns(McpActionKind.UpdateProduct);
@@ -574,6 +580,8 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
                     RequiredPermissions = [MerchelloPermissions.Catalog.Write]
                 }
             });
+        cancellingHandler.Setup(h => h.ReadCurrentStateAsync(It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(McpProposalState.ForNew("Test", [new McpProposalChangeItem { Entity = "Test", Field = "Name", NewValue = "New" }]));
         cancellingHandler.Setup(h => h.ComputeSnapshotHashAsync(It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("hash-1");
         cancellingHandler.Setup(h => h.ExecuteAsync(It.IsAny<McpActionProposal>(), It.IsAny<McpProposalExecuteContext>(), It.IsAny<CancellationToken>()))
@@ -590,7 +598,7 @@ public class AuditBatchB30McpGuardrailsOAuthAndPciTests : IClassFixture<ServiceT
             [cancellingHandler.Object],
             storeSettingsMock.Object,
             CreatePermissionEvaluator(),
-            Mock.Of<IMcpAuditService>(),
+            auditService.Object,
             optsMonitor.Object,
             NullLogger<McpProposalService>.Instance,
             storeContext: storeContext);

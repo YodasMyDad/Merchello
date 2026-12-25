@@ -10,6 +10,11 @@ public class ReturnQueryParameters
     public string? Search { get; init; }
     public Guid? InvoiceId { get; init; }
     public Guid? CustomerId { get; init; }
+
+    /// <summary>
+    /// Leaves out the returns of these invoices, also from the total.
+    /// </summary>
+    public IReadOnlyCollection<Guid>? ExcludedInvoiceIds { get; init; }
     public DateTime? DateFrom { get; init; }
     public DateTime? DateTo { get; init; }
     public string? SortBy { get; init; }

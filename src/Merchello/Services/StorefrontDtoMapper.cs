@@ -5,6 +5,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -13,7 +14,9 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Dtos;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Services;
 using Merchello.Core.Warehouses.Models;
 using Microsoft.Extensions.Options;
 
@@ -23,13 +26,28 @@ public class StorefrontDtoMapper(
     ICurrencyService currencyService,
     ICurrencyConversionService currencyConversion,
     IOptions<MerchelloSettings>? settings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IStorefrontDtoMapper
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : IStorefrontDtoMapper
 {
+    public async Task PopulateRenewalShippingAsync(StorefrontBasketDto dto, Basket? basket, CancellationToken ct = default)
+    {
+        if (renewalQuoteService == null || basket == null || !dto.Items.Any(i => i.IsSubscription))
+        {
+            return;
+        }
+
+        var quotesByLineId = await renewalQuoteService.QuoteBasketAsync(basket, session: null, groups: [], ct);
+        foreach (var item in dto.Items)
+        {
+            item.RenewalShipping = quotesByLineId.GetValueOrDefault(item.Id)?.FirstOrDefault()?.Shipping?.Mode.ToString();
+        }
+    }
+
     private int GetStoreCurrencyDecimalPlaces(string? storeCurrencyCode = null)
     {
         var code = !string.IsNullOrWhiteSpace(storeCurrencyCode)
             ? storeCurrencyCode
-            : storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello.StoreCurrencyCode
+            : storeSettingsService?.GetCachedOrReadRuntimeSettings().Merchello.StoreCurrencyCode
               ?? settings?.Value.StoreCurrencyCode
               ?? "USD";
         return currencyService.GetDecimalPlaces(code);
@@ -159,14 +177,7 @@ public class StorefrontDtoMapper(
                                              li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
                                              li.IsTaxable && li.TaxRate > 0m)));
 
-        var parsedPricesOverride = false;
-        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
-                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
-        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
-            ? parsedPricesOverride
-            : (basket.MarketId.HasValue
-                ? basket.PricesIncludeTax
-                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
+        var effectiveCatalogPricesIncludeTax = basket.GetPricesIncludeTax(displayContext.CatalogPricesIncludeTax);
 
         var effectiveContext = displayContext with
         {
@@ -206,8 +217,8 @@ public class StorefrontDtoMapper(
             ? productLines.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductStoreAmount
             : 0m;
-        var effectivePaymentFeeTaxRate = (basket.PaymentFee ?? 0m) > 0m && basket.PaymentFeeTax > 0m
-            ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
+        var effectivePaymentFeeTaxRate = basket.PaymentFee is > 0m
+            ? (basket.ResolvePaymentFeeTax() / basket.PaymentFee.Value) * 100m
             : 0m;
 
         var appliedDiscountEntries = new List<(Guid GroupKey, Guid Id, string Name, string? Code, decimal Amount, bool IsAutomatic)>();
@@ -217,8 +228,9 @@ public class StorefrontDtoMapper(
 
         var items = basket.LineItems.Select(li =>
         {
-            var storeUnitPrice = li.Amount;
-            var storeLineTotal = li.Amount * li.Quantity;
+            var lineContext = effectiveContext.ForLine(li, basket, isTaxExemptBasket);
+            var storeUnitPrice = li.ToContainerAmount(li.Amount, lineContext.CatalogPricesIncludeTax, currencyService, displayContext.StoreCurrencyCode);
+            var storeLineTotal = li.ToContainerAmount(li.Amount * li.Quantity, lineContext.CatalogPricesIncludeTax, currencyService, displayContext.StoreCurrencyCode);
             decimal displayUnitPrice;
             decimal displayLineTotal;
             decimal displayUnitPriceWithAddons;
@@ -233,7 +245,10 @@ public class StorefrontDtoMapper(
                         ? productLines.FirstOrDefault(p => string.Equals(p.Sku, li.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
                         : null;
 
-                var resolvedStoreDiscount = DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal);
+                var resolvedStoreDiscount = li.ToContainerDiscountAmount(
+                    DisplayCurrencyExtensions.ResolveDiscountAmount(li, linkedItem, basket.SubTotal),
+                    linkedItem,
+                    effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket).CatalogPricesIncludeTax);
                 storeLineTotal = -currencyService.Round(resolvedStoreDiscount, displayContext.StoreCurrencyCode);
                 storeUnitPrice = li.Quantity > 0
                     ? -currencyService.Round(resolvedStoreDiscount / li.Quantity, displayContext.StoreCurrencyCode)
@@ -262,8 +277,7 @@ public class StorefrontDtoMapper(
                 }
 
                 var displayDiscountAbs = li.GetDisplayDiscountTotal(
-                    effectiveContext, currencyService, applicableTaxRate,
-                    linkedItem: linkedItem, subTotal: basket.SubTotal);
+                    basket, effectiveContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate, linkedItem);
                 displayLineTotal = -displayDiscountAbs;
                 displayUnitPrice = li.Quantity > 0
                     ? -currencyService.Round(displayDiscountAbs / li.Quantity, displayContext.CurrencyCode)
@@ -287,15 +301,15 @@ public class StorefrontDtoMapper(
             }
             else
             {
-                displayUnitPrice = li.GetDisplayLineItemUnitPrice(effectiveContext, currencyService);
-                displayLineTotal = li.GetDisplayLineItemTotal(effectiveContext, currencyService);
+                displayUnitPrice = li.GetDisplayLineItemUnitPrice(lineContext, currencyService);
+                displayLineTotal = li.GetDisplayLineItemTotal(lineContext, currencyService);
                 displayUnitPriceWithAddons = li.GetDisplayLineItemUnitPriceWithAddons(
                     basket.LineItems,
-                    effectiveContext,
+                    lineContext,
                     currencyService);
                 displayLineTotalWithAddons = li.GetDisplayLineItemTotalWithAddons(
                     basket.LineItems,
-                    effectiveContext,
+                    lineContext,
                     currencyService);
             }
 
@@ -335,11 +349,12 @@ public class StorefrontDtoMapper(
                 var rawDisplayRecurring = hasPresentmentRecurring
                     ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
                     : recurringStoreUnit * effectiveContext.ExchangeRate;
-                if (effectiveContext.DisplayPricesIncTax && !effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                rawDisplayRecurring = li.ToContainerAmount(rawDisplayRecurring * li.GetDestinationTaxFactor(), lineContext.CatalogPricesIncludeTax);
+                if (lineContext.DisplayPricesIncTax && !lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                 {
                     rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
                 }
-                else if (!effectiveContext.DisplayPricesIncTax && effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                else if (!lineContext.DisplayPricesIncTax && lineContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
                 {
                     rawDisplayRecurring /= 1m + (li.TaxRate / 100m);
                 }
@@ -385,6 +400,7 @@ public class StorefrontDtoMapper(
                 ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                 IsAutoAdded = autoAddRuleId.HasValue,
                 AutoAddedByUpsellRuleId = autoAddRuleId,
+                AutoAddedForProductName = AutoAddedUnits.GetTriggerProductName(basket.LineItems, li),
                 CustomProperties = customProps.Count > 0 ? customProps : null,
                 IsSubscription = isSubscription,
                 SubscriptionBillingInterval = subInterval,
@@ -445,6 +461,7 @@ public class StorefrontDtoMapper(
             Discount = basket.Discount,
             Tax = basket.Tax,
             Shipping = basket.Shipping,
+            IsShippingPending = basket.IsShippingPending(),
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,

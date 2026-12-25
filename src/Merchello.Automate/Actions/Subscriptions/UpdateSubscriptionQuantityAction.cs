@@ -32,9 +32,14 @@ public sealed class UpdateSubscriptionQuantityAction(
             return err!;
         }
 
-        if (settings.Quantity < 1)
+        if (!TryParseOptionalInt(settings.Quantity, nameof(settings.Quantity), out var quantity, out var quantityErr))
         {
-            return FailValidation("Quantity must be at least 1.");
+            return quantityErr!;
+        }
+
+        if (quantity is not (>= 1 and <= 10000))
+        {
+            return FailValidation("Quantity must be a whole number from 1 to 10000.");
         }
 
         using var scope = ServiceScopeFactory.CreateScope();
@@ -42,7 +47,7 @@ public sealed class UpdateSubscriptionQuantityAction(
         {
             var subscriptionService = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
             using var suppression = settings.SuppressReTrigger ? MerchelloAutomateRecursionContext.Suppress() : null;
-            var result = await subscriptionService.UpdateQuantityAsync(subscriptionId, settings.Quantity, cancellationToken);
+            var result = await subscriptionService.UpdateQuantityAsync(subscriptionId, quantity.Value, cancellationToken);
 
             if (!result.Success || result.ResultObject is null)
             {

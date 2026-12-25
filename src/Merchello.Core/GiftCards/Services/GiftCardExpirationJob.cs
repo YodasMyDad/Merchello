@@ -101,6 +101,14 @@ public class GiftCardExpirationJob(
                 {
                     logger.LogInformation("GiftCardExpirationJob expired {Count} gift card(s).", expiredCount);
                 }
+
+                var recoveredCount = await giftCardService.RecoverLostReversalsAsync(token);
+                if (recoveredCount > 0)
+                {
+                    logger.LogWarning(
+                        "GiftCardExpirationJob put back {Count} gift card redemption(s) that did not become a payment.",
+                        recoveredCount);
+                }
             },
             ct);
     }

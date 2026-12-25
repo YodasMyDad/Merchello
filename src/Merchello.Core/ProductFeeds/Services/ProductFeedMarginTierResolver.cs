@@ -20,7 +20,7 @@ public class ProductFeedMarginTierResolver : IProductFeedValueResolver, IProduct
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var price = context.Product.GetEffectiveSalePricing().EffectivePrice;
+        var price = context.Price?.UnitPriceInStoreCurrency ?? context.Product.GetEffectiveSalePricing().EffectivePrice;
         var cogs = context.Product.CostOfGoods;
         if (price <= 0m || cogs <= 0m)
         {

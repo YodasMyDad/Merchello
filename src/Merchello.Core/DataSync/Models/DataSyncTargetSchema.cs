@@ -40,6 +40,9 @@ public static class DataSyncTargetSchema
         new() { Key = "VariantBarcode", Label = "Variant Barcode / GTIN", Group = "Pricing & SKU", MaxLength = 150 },
         new() { Key = "VariantPrice", Label = "Variant Price", Group = "Pricing & SKU", DataType = "decimal" },
         new() { Key = "VariantCompareAtPrice", Label = "Compare At Price", Group = "Pricing & SKU", DataType = "decimal" },
+        new() { Key = "SalePrice", Label = "Timed Sale Price", Group = "Pricing & SKU", DataType = "decimal", Description = "The price during a sale with a start or end date." },
+        new() { Key = "SaleStartUtc", Label = "Sale Start (UTC)", Group = "Pricing & SKU", DataType = "datetime" },
+        new() { Key = "SaleEndUtc", Label = "Sale End (UTC)", Group = "Pricing & SKU", DataType = "datetime" },
         new() { Key = "CostPerItem", Label = "Cost Per Item (COGS)", Group = "Pricing & SKU", DataType = "decimal" },
         new() { Key = "VariantTaxCode", Label = "Tax Group / Code", Group = "Tax" },
         new() { Key = "VariantTaxable", Label = "Taxable", Group = "Tax", DataType = "bool" },
@@ -65,6 +68,10 @@ public static class DataSyncTargetSchema
         new() { Key = "GoogleProductCategory", Label = "Google Shopping Category", Group = "SEO & Feeds", MaxLength = 1000 },
         new() { Key = "GoogleCondition", Label = "Google Shopping Condition", Group = "SEO & Feeds", MaxLength = 20 },
 
+        new() { Key = "ProductId", Label = "Merchello Product ID", Group = "Identity", Description = "Written by Merchello exports. Finds the product when the handle is not unique or has changed." },
+        new() { Key = "VariantId", Label = "Merchello Variant ID", Group = "Identity", Description = "Written by Merchello exports. Finds the variant when it has no SKU or the SKU is edited." },
+        new() { Key = "ExportedOnHand", Label = "On Hand At Export", Group = "Inventory & Shipping", DataType = "int", Description = "Written by Merchello exports. Used to notice stock that was sold after the export." },
+
         new() { Key = "ExtendedAddonOptionsJson", Label = "Merchello Add-on Options JSON", Group = "Merchello Extended", DataType = "json" },
         new() { Key = "ExtendedOptionTypeMapJson", Label = "Merchello Option Type Map JSON", Group = "Merchello Extended", DataType = "json" },
         new() { Key = "ExtendedRootExtendedDataJson", Label = "Merchello Extended Data JSON", Group = "Merchello Extended", DataType = "json" }
@@ -75,6 +82,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Handle", Label = "Product Handle", Group = "Identity" },
         new() { Key = "Sku", Label = "Variant SKU", Group = "Identity", Required = true, MaxLength = 150 },
         new() { Key = "Title", Label = "Product Title", Group = "Identity" },
+        new() { Key = "VariantId", Label = "Merchello Variant ID", Group = "Identity", Description = "Written by Merchello exports. Used when the SKU in the row is still the SKU of this variant." },
+        new() { Key = "WarehouseId", Label = "Merchello Warehouse ID", Group = "Identity", Description = "Written by Merchello exports. Used when the location in the row is still the name of this warehouse." },
         new() { Key = "Option1Value", Label = "Option 1 Value", Group = "Identity" },
         new() { Key = "Option2Value", Label = "Option 2 Value", Group = "Identity" },
         new() { Key = "Option3Value", Label = "Option 3 Value", Group = "Identity" },
@@ -82,6 +91,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Available", Label = "Available Quantity", Group = "Stock", DataType = "int" },
         new() { Key = "OnHand", Label = "On Hand Quantity", Group = "Stock", DataType = "int" },
         new() { Key = "Committed", Label = "Committed Quantity", Group = "Stock", DataType = "int" },
+        new() { Key = "Tracked", Label = "Track Stock", Group = "Stock", DataType = "bool", Description = "TRUE or FALSE. Leave blank to keep the current setting." },
+        new() { Key = "ExportedOnHand", Label = "On Hand At Export", Group = "Stock", DataType = "int", Description = "Written by Merchello exports. Used to recognise figures you did not edit, so units sold since the export are not put back." },
         new() { Key = "HsCode", Label = "HS Code", Group = "Customs", MaxLength = 10 },
         new() { Key = "CountryOfOrigin", Label = "Country of Origin", Group = "Customs", MaxLength = 10 },
         new() { Key = "PackedLength", Label = "Packed Length", Group = "Dimensions", DataType = "decimal" },

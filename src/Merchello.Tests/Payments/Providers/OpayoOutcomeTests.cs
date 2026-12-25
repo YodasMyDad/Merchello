@@ -47,6 +47,152 @@ public class OpayoOutcomeTests
         (await provider.ProcessPaymentAsync(CardRequest())).IsTransientFailure.ShouldBeTrue();
     }
 
+    /// <summary>
+    /// Opayo refuses a second transaction with the same vendorTxCode, so only that stops a retry from charging twice.
+    /// </summary>
+    [Theory]
+    [InlineData("attempt-1", "card-2", true)] // A retry sends the same key with a newly entered card
+    [InlineData("attempt-2", "card-1", false)]
+    [InlineData(null, "card-1", false)]
+    public async Task CardPayment_VendorTxCode_IsTheSameForEveryRetryOfOneAttempt(string? secondKey, string secondCard, bool isSame)
+    {
+        List<string> codes = [];
+        using var provider = await CreateProviderAsync((_, body) =>
+        {
+            using var doc = JsonDocument.Parse(body!);
+            codes.Add(doc.RootElement.GetProperty("vendorTxCode").GetString()!);
+            throw new TaskCanceledException("The request timed out.");
+        });
+
+        var first = await provider.ProcessPaymentAsync(CardRequest("attempt-1", "card-1"));
+        await provider.ProcessPaymentAsync(CardRequest(secondKey, secondCard));
+
+        first.GatewayReference.ShouldBe(codes[0], "staff look the payment up in MyOpayo with it");
+        codes.ShouldAllBe(code => code.Length <= 40 && code.StartsWith(_invoiceId.ToString("N"), StringComparison.Ordinal));
+        (codes[0] == codes[1]).ShouldBe(isSame);
+    }
+
+    /// <summary>
+    /// The transaction Opayo already has under this code may have been paid.
+    /// </summary>
+    [Theory]
+    [InlineData(422, """{"errors":[{"description":"The VendorTxCode has been used before","property":"vendorTxCode","code":4001}]}""")]
+    [InlineData(422, """{"description":"The VendorTxCode has been used before for another transaction","code":"4042"}""")]
+    [InlineData(403, """{"statusCode":"4002","statusDetail":"The VendorTxCode is in use by an active transaction"}""")]
+    [InlineData(201, """{"transactionId":"tx-2","status":"Invalid","statusCode":"4001"}""")]
+    public async Task CardPayment_WhenTheVendorTxCodeWasUsedBefore_IsUnknownAndNotDeclined(int statusCode, string body)
+    {
+        using var provider = await CreateProviderAsync((_, _) => Response(statusCode, body));
+
+        var result = await provider.ProcessPaymentAsync(CardRequest());
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeTrue();
+        result.GatewayReference.ShouldNotBeNullOrEmpty();
+    }
+
+    /// <summary>
+    /// Only the lookup returns the amount and currency, so a completed check without them is still our payment.
+    /// </summary>
+    [Fact]
+    public async Task ThreeDsChallenge_WhenOpayoReturnsNoAmountOrCurrency_CompletesWithTheAmountWeAskedFor()
+    {
+        using var provider = await CreateProviderAsync((req, _) => IsChallengeCompletion(req)
+            ? Response(201, """{"transactionId":"tx-1","transactionType":"Payment","status":"Ok","statusCode":"0000"}""")
+            : ChallengeRequired());
+
+        var reference = await StartChallengeAsync(provider);
+        var result = await provider.ProcessPaymentAsync(ChallengeRequest(_invoiceId, reference));
+
+        result.Status.ShouldBe(PaymentResultStatus.Completed);
+        result.Amount.ShouldBe(25m);
+    }
+
+    /// <summary>
+    /// Checkout copies these into a dictionary that ignores case, so "creq" and "cReq" together would end in an error.
+    /// </summary>
+    [Fact]
+    public async Task ThreeDsChallenge_HasNoTwoFieldsThatDifferOnlyInCase()
+    {
+        using var provider = await CreateProviderAsync((_, _) => ChallengeRequired());
+
+        var challenge = (await provider.ProcessPaymentAsync(CardRequest())).ActionRequired!.ChallengeData!;
+
+        challenge.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count().ShouldBe(challenge.Count);
+        challenge["creq"].ShouldBe("creq");
+    }
+
+    [Theory]
+    [InlineData("NotAuthed", "Your card was declined.")]
+    [InlineData("Rejected", "Your card was declined.")]
+    [InlineData("Invalid", "Opayo transaction status: Invalid")]
+    public async Task Decline_TellsTheShopperSoInPlainWords(string status, string message)
+    {
+        using var provider = await CreateProviderAsync((_, _) =>
+            Response(201, $$"""{"transactionId":"tx-1","status":"{{status}}","statusCode":"2000"}"""));
+
+        var result = await provider.ProcessPaymentAsync(CardRequest());
+
+        result.IsTransientFailure.ShouldBeFalse();
+        (result.ErrorMessage, result.ErrorCode).ShouldBe((message, status));
+    }
+
+    [Fact]
+    public async Task ThreeDsChallenge_WithAChangedAmount_IsRefusedWithoutCallingOpayo()
+    {
+        var completions = 0;
+        using var provider = await CreateProviderAsync((req, _) =>
+        {
+            completions += IsChallengeCompletion(req) ? 1 : 0;
+            return IsChallengeCompletion(req) ? Response(201, ApprovedTransaction) : ChallengeRequired();
+        });
+        var reference = await StartChallengeAsync(provider);
+
+        var result = await provider.ProcessPaymentAsync(ChallengeRequest(_invoiceId, reference.Replace("|25", "|1", StringComparison.Ordinal)));
+
+        reference.ShouldContain("|25");
+        result.Success.ShouldBeFalse();
+        completions.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ThreeDsChallenge_WhenTheFirstLookupFails_AsksOnceMore()
+    {
+        var lookups = 0;
+        using var provider = await CreateProviderAsync((req, _) => IsChallengeCompletion(req)
+            ? Response(500, "{}")
+            : req.Method != HttpMethod.Get ? ChallengeRequired()
+            : ++lookups == 1 ? Response(404, "{}") : Response(200, ApprovedTransaction));
+
+        var reference = await StartChallengeAsync(provider);
+        var result = await provider.ProcessPaymentAsync(ChallengeRequest(_invoiceId, reference));
+
+        result.Success.ShouldBeTrue();
+        lookups.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(500, true)]
+    [InlineData(422, false)]
+    public async Task Refund_WithoutAClearAnswer_TellsStaffToCheckOpayoFirst(int statusCode, bool isUnknown)
+    {
+        using var provider = await CreateProviderAsync((req, _) =>
+            req.Method == HttpMethod.Get ? Response(200, ApprovedTransaction) : Response(statusCode, "{}"));
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = "tx-1",
+            Amount = 10m,
+            OriginalAmount = 25m,
+            CurrencyCode = "GBP",
+            IdempotencyKey = "refund-1"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.Contains("may have made it").ShouldBe(isUnknown);
+    }
+
     [Fact]
     public async Task CardPayment_SendsMandatoryEmailAndInternationalPhone()
     {
@@ -188,12 +334,15 @@ public class OpayoOutcomeTests
         return result.ActionRequired!.ChallengeData!["threeDsTransactionId"]!;
     }
 
-    private ProcessPaymentRequest CardRequest(params (string Key, string Value)[] formData) => new()
+    private ProcessPaymentRequest CardRequest(params (string Key, string Value)[] formData) => CardRequest(null, "card-1", formData);
+
+    private ProcessPaymentRequest CardRequest(string? idempotencyKey, string card, params (string Key, string Value)[] formData) => new()
     {
         InvoiceId = _invoiceId,
         ProviderAlias = "opayo",
         SessionId = "msk-1",
-        PaymentMethodToken = "card-1",
+        PaymentMethodToken = card,
+        IdempotencyKey = idempotencyKey,
         Amount = 25m,
         CurrencyCode = "GBP",
         CustomerEmail = "sam@example.com",
@@ -237,7 +386,10 @@ public class OpayoOutcomeTests
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient(new RespondingHandler(respond)));
 
-        var provider = new OpayoPaymentProvider(NullLogger<OpayoPaymentProvider>.Instance, currencyService.Object, factory.Object);
+        var provider = new OpayoPaymentProvider(NullLogger<OpayoPaymentProvider>.Instance, currencyService.Object, factory.Object)
+        {
+            LookupRetryDelay = TimeSpan.Zero
+        };
         await provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
         {
             ["vendorName"] = "testvendor",

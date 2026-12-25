@@ -1,11 +1,14 @@
 import {
   type ApiResultBase,
   type ExpressProcessPayload,
+  type InitializeCheckoutPayload,
+  type InitializeCheckoutResponse,
   CheckoutApiClient,
   checkoutApi,
   resolveCheckoutBaseUrl,
   resolveCheckoutRedirectUrl,
 } from "../api/checkout-api.js";
+import { checkPaymentSession, getPaymentHold, releasePaymentHold, startCheckoutPayment } from "../api/payment-session-check.js";
 import type {
   CheckoutPaymentOptionsDto,
   AddressDto,
@@ -26,21 +29,39 @@ import type {
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
 import type {
+  ChargeResult,
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressProcessOptions,
   ExpressProcessResult,
+  ExpressRefusal,
   IMerchelloPaymentAdapter,
   PaymentAddressContext,
   PaymentCustomerContext,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
 import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.js";
-import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
 import {
+  type OrderTotalCorrection,
+  type OrderTotalRefusal,
+  correctAmountLeft,
+  correctOrderTotal,
+  getOrderTotalCorrection,
+  getOrderTotalShown,
+} from "./order-total.js";
+import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
+import { PaymentRefusedError } from "./payment-refused-error.js";
+import { UnconfirmedPaymentError } from "./unconfirmed-payment-error.js";
+import { WalletTotals } from "./wallet-totals.js";
+import { getChargeOutcome, runCharge } from "../utils/charge-result.js";
+import {
+  formatCurrency,
   getCurrencyDecimalPlaces,
   toStripeMinorUnits,
   validateDeliveryDateSelection,
 } from "../utils/formatting.js";
+import { PaymentAttempts } from "../utils/payment-attempts.js";
 import { createIdempotencyKey, escapeHtml, safeRedirect, sanitizeRichHtml } from "../utils/security.js";
 import {
   hasCompleteAddress,
@@ -55,6 +76,12 @@ const PAYMENT_CONTAINER_IDS: Record<number, string> = {
   [IntegrationType.Widget]: "widget-container",
   [IntegrationType.DirectForm]: "direct-form-container",
 };
+
+/** Longer than a normal 3D Secure or wallet approval. Only then does the page offer to stop waiting. */
+const STUCK_PAYMENT_DELAY_MS = 60_000;
+
+/** The server also refuses a payment with this key, when the total is not the one this page showed. */
+const TOTAL_CHANGED_KEY = "checkout.totalChangedPayAgain";
 
 function getReturnUrl(): string {
   return `${window.location.origin}${resolveCheckoutBaseUrl()}/return`;
@@ -108,6 +135,13 @@ function getPaymentMethodKey(method: PaymentMethodDto): string {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+/** What the Pay button shows. */
+interface AmountDue {
+  amount: number;
+  currency: string;
+  formatted: string;
 }
 
 function extractDetailedError(response: ApiResultBase, fallback: string): string {
@@ -187,6 +221,11 @@ function resolveSavedMethodAlias(saved: StorefrontSavedMethodDto): string | null
   return null;
 }
 
+/** An adapter that gets an answer reports it on the page, where the shopper may be busy with the next payment. */
+function leaveGivenUpWalletWaiting(): Promise<never> {
+  return new Promise(() => undefined);
+}
+
 export class CheckoutEngine extends EventTarget {
   private _state: CheckoutEngineState;
   private readonly _api: CheckoutApiClient;
@@ -225,17 +264,55 @@ export class CheckoutEngine extends EventTarget {
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
   private _lastCapturedAddressHash = "";
+  private _addressSaveError = "";
   private _basketWriteQueue: Promise<void> = Promise.resolve();
+  private _pendingBasketWrites = 0;
+  /** Basket writes asked for during a payment. They run when it ends: the server cancels the invoice for most of them. */
+  private _heldBasketWrites: Array<() => void> = [];
+  private _hasHeldDetails = false;
+  private _isShippingQuoteHeld = false;
+  private _isFormReloadHeld = false;
+  private _isSavingShipping = false;
+  /** Counts the delivery changes made here, and the last one the server accepted. */
+  private _deliveryEdits = 0;
+  private _savedDeliveryEdits = 0;
+  private _isExpressPress = false;
+  private _isWalletRecovering = false;
+  /** True from the moment a card form is dropped until its empty replacement has been explained. */
+  private _isCardFormReplaced = false;
+  /** The payment form still has to be loaded, but could not be: the next change of the order tries again. */
+  private _isFormReloadDue = false;
+  private _paymentFormNotice = "";
+  /** Why the last payment did not go through. It stays on screen when the payment form reloads. */
+  private _paymentFailure: { message: string; explainsReload: boolean } | null = null;
+  /** The total shown when the server last said that the open payment session is out of date. */
+  private _outdatedSessionTotal: string | null = null;
+  private _canPayAnotherWay = false;
+  private _hasGivenUpPayment = false;
+  private readonly _paymentAttempts = new PaymentAttempts();
+  private _isReleasingHold = false;
+  private _hasBuyerStarted = false;
+  private _isStartingBuyerPayment = false;
+  private _holdRequestId = 0;
+  private _wasPaying = false;
+  /** Changes when a payment starts or is given up, so a late answer cannot disturb the next one. */
+  private _paymentAttempt = 0;
+  private _isExternalSubmit = false;
+  private _stuckPaymentTimer: number | null = null;
+  private _canStopWaiting = false;
+  /** The contact, address and delivery details the current payment session or invoice was created for. */
+  private _paymentDetailsKey: string | null = null;
   private _isBillingTaxAddressDirty = false;
   private readonly _touchedAddressFields = new Set<string>();
   private _scopedGeneralError: { message: string; scope: "shipping" | "payment" } | null = null;
   private _lastUpsellCountryCode = "";
   private _lastUpsellCurrency = "";
   private _expressError: string | null = null;
+  private readonly _walletTotals = new WalletTotals();
+  private _orderTotalCorrection: OrderTotalCorrection | null = null;
   private _isExpressProcessing = false;
   private _isExpressRequestInFlight = false;
   private _isDisposed = false;
-  private _savedPaymentAttempt: { fingerprint: string; key: string } | null = null;
   private readonly _defaultCountry: string;
   private readonly _defaultRegion: string;
 
@@ -362,6 +439,7 @@ export class CheckoutEngine extends EventTarget {
       hasDigitalProducts: dto.hasDigitalProducts,
       requiresShipping,
       isDigitalOnly: dto.isDigitalOnly,
+      isAgentCheckout: dto.isAgentCheckout === true,
       hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
       isBillingPhoneRequired: dto.billingPhoneRequired,
       guestCheckoutPolicy: normalizedGuestPolicy,
@@ -487,7 +565,8 @@ export class CheckoutEngine extends EventTarget {
         setAsDefaultMethod: this._state.setAsDefaultMethod,
       }),
       getCustomerContext: (): PaymentCustomerContext => this.getPaymentCustomerContext(),
-      flushPendingCheckoutData: (): Promise<boolean> => this.flushOrderNotes(),
+      flushPendingCheckoutData: (): Promise<boolean> => this._prepareWalletPayment(),
+      describeWidgetRefusal: (refusal): Promise<string | null> => this._describeWidgetRefusal(refusal),
       beginExternalSubmit: (): boolean => this.beginExternalSubmit(),
       endExternalSubmit: (): void => this.endExternalSubmit(),
     });
@@ -496,6 +575,7 @@ export class CheckoutEngine extends EventTarget {
     const publicApi = ensureCheckoutPublicApi();
     publicApi.engine = this;
 
+    this._rememberWalletTotal(dto);
     this._lastUpsellCountryCode = shippingAddress.countryCode.toUpperCase();
     this._lastUpsellCurrency = (dto.basket.displayCurrencyCode || dto.basket.currency || "").toUpperCase();
   }
@@ -547,6 +627,10 @@ export class CheckoutEngine extends EventTarget {
     return this._state.savedPaymentMethods.find((m) => m.id === this._state.selectedSavedMethodId) ?? null;
   }
 
+  public get selectedProviderAlias(): string | null {
+    return (this.selectedSavedMethod ?? this.selectedPaymentMethod)?.providerAlias ?? null;
+  }
+
   public get hasStockErrors(): boolean {
     return this._state.basket.errors.some((e) => e.isStockError);
   }
@@ -587,8 +671,16 @@ export class CheckoutEngine extends EventTarget {
     return !this._state.basket.isEmpty && (this._state.basket.total <= 0 || this._state.isFullyCoveredByGiftCards);
   }
 
+  /**
+   * True while the checkout of an agent is only shown. Whoever has its link may just look, and the agent can still pay it,
+   * so nothing is saved and no payment session is opened by itself. The first press on Pay ends that.
+   */
+  public get isWaitingForBuyer(): boolean {
+    return this._state.isAgentCheckout && !this._hasBuyerStarted;
+  }
+
   public get isWidgetOwnedSubmit(): boolean {
-    if (this.isZeroTotalOrder) return false;
+    if (this.isZeroTotalOrder || this.isWaitingForBuyer) return false;
     const method = this.selectedPaymentMethod;
     if (!method || method.integrationType !== IntegrationType.Widget) {
       return false;
@@ -607,16 +699,186 @@ export class CheckoutEngine extends EventTarget {
     return true;
   }
 
+  /** Tells the shopper to enter the card again after the form was reloaded behind their back, or "". */
+  public get paymentFormNotice(): string {
+    return this._paymentFormNotice;
+  }
+
+  /** True when an earlier payment was never confirmed, and the shopper may choose to pay again. */
+  public get canPayAnotherWay(): boolean {
+    return this._canPayAnotherWay || this.isPaymentGivenUp;
+  }
+
+  /**
+   * True from "Go back to my order" until the shopper chooses to pay another way. The first payment may still go
+   * through, so nothing can start a second one before that choice.
+   */
+  public get isPaymentGivenUp(): boolean {
+    return this._hasGivenUpPayment && !this.isZeroTotalOrder;
+  }
+
+  public get payAnotherWayWarning(): string {
+    return this.t(
+      "checkout.payAnotherWayWarning",
+      "Only pay again if you're sure your earlier payment didn't go through. If both payments complete, you'll be charged twice until one of them is refunded.",
+    );
+  }
+
+  /** The shopper accepted that their earlier payment might still go through too. */
+  public async payAnotherWay(): Promise<void> {
+    if (this._isPaying() || this._isReleasingHold || !this.canPayAnotherWay) {
+      return;
+    }
+    this._canPayAnotherWay = false;
+    this._holdRequestId++;
+    this._isReleasingHold = true; // Not isPaymentLoading, which takes the payment form off the page
+    this._notify();
+    await this.refreshStateFromServer();
+    if (this._state.basket.isEmpty) {
+      // The earlier payment came through while the shopper was deciding
+      this._isReleasingHold = false;
+      if (!this._goToFinishedPayment()) {
+        this._notify();
+      }
+      return;
+    }
+    let message: string | null;
+    try {
+      const hold = await releasePaymentHold();
+      if (!hold.message) {
+        this._paymentAttempts.onPayAnotherWay(hold.openPaymentKeys);
+      }
+      this._canPayAnotherWay = hold.canPayAnotherWay;
+      this._hasGivenUpPayment = false; // From here the server knows best whether the first payment is still running
+      message = hold.message ? this._translateReason(hold.message, hold.messageKey) : null;
+    } catch {
+      this._canPayAnotherWay = true;
+      message = this._getCheckFailedMessage();
+    }
+    this._isReleasingHold = false;
+    this._setExpressError(null);
+    this._patch({ generalError: "", paymentError: message });
+    if (message) {
+      this.announce(message);
+      return;
+    }
+    if (!this._state.paymentSession) {
+      await this.initializeSelectedPaymentForm();
+    }
+  }
+
+  /** After the server refused a payment: finds out whether an earlier payment is why, and what the shopper can do. */
+  private async _loadPaymentHold(): Promise<void> {
+    const requestId = ++this._holdRequestId;
+    const hold = await getPaymentHold().catch(() => null);
+    if (this._isDisposed || !hold || requestId !== this._holdRequestId) {
+      return;
+    }
+    if (hold.openPaymentKeys && !this._isPaying()) {
+      this._paymentAttempts.keepOnly(hold.openPaymentKeys);
+    }
+    if (hold.message) {
+      this._replaceError(hold.message, this._translateReason(hold.message, hold.messageKey));
+    }
+    if (hold.canPayAnotherWay !== this._canPayAnotherWay) {
+      this._canPayAnotherWay = hold.canPayAnotherWay;
+      this._notify();
+    }
+  }
+
+  /** The shopper's language for a reason from the server, or the server's own text when it has no known key. */
+  private _translateReason(message: string, key: string | null | undefined): string {
+    return key ? this.t(key, message) : message;
+  }
+
+  /** Swaps a server message that is on screen for its translation. Payment SDKs only pass on the server's text. */
+  private _replaceError(message: string, translated: string): void {
+    if (message === translated) {
+      return;
+    }
+    if (this._expressError === message) {
+      this._expressError = translated;
+    }
+    if (this._paymentFailure?.message === message) {
+      this._paymentFailure = { ...this._paymentFailure, message: translated };
+    }
+    if (this._state.generalError === message || this._state.paymentError === message) {
+      this._patch({
+        generalError: this._state.generalError === message ? translated : this._state.generalError,
+        paymentError: this._state.paymentError === message ? translated : this._state.paymentError,
+      });
+    }
+  }
+
+  /** True while a payment runs. The page then takes no edits, because they could not be part of that order. */
+  public get isPaying(): boolean {
+    return this._isPaying();
+  }
+
+  /** True when a payment has run for so long that its window may be gone without telling us. */
+  public get canStopWaiting(): boolean {
+    return this._canStopWaiting;
+  }
+
+  /**
+   * The way out when a wallet or bank page never reports back. Like reloading the page, but nothing typed is lost.
+   * A payment that still succeeds takes the shopper to the confirmation page.
+   */
+  public async stopWaitingForPayment(): Promise<void> {
+    if (this._canStopWaiting) {
+      this._hasGivenUpPayment = true;
+      await this.recoverFromBfcache();
+      if (this.isPaymentGivenUp) {
+        this.announce(this.payAnotherWayWarning);
+      }
+    }
+  }
+
+  /** Shows why a wallet may not charge. The adapter reads the same reason, for a wallet that has its own window. */
+  private _refuseWallet(message: string): false {
+    this._paymentHost.error = message;
+    this._patch({ paymentError: message });
+    this.announce(message);
+    return false;
+  }
+
+  /** The warning with the choice is on screen already. */
+  private _refuseSecondPayment(): false {
+    this._paymentHost.error = this.payAnotherWayWarning;
+    this.announce(this.payAnotherWayWarning);
+    return false;
+  }
+
   public beginExternalSubmit(): boolean {
-    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+    if (this._isPaying()) {
+      return this._refuseWallet(this.t("checkout.paymentInProgress", "Another payment is already in progress."));
+    }
+    if (this.isPaymentGivenUp) {
+      return this._refuseSecondPayment();
+    }
+    // A wallet charges as soon as this returns true, so there is no time to save or check anything here. The wallet
+    // has passed _checkMayCharge by now; this refuses when something changed after that.
+    if (this.isWidgetOwnedSubmit && this._isWidgetPaymentUnsettled()) {
+      this._refuseWallet(
+        this.t(
+          "checkout.savingLatestChanges",
+          "We're saving your latest changes. You haven't been charged. Please try again in a moment.",
+        ),
+      );
+      void this._recoverRefusedWallet();
       return false;
     }
+    this._paymentHost.error = null;
+    this._paymentAttempt++;
+    this._isExternalSubmit = true;
     this._patch({ phase: "submitting", paymentError: null });
+    this.announce(this.t("checkout.processingPayment", "Processing payment..."));
     return true;
   }
 
   public endExternalSubmit(): void {
-    if (this._state.phase === "submitting") {
+    // A wallet the shopper gave up on can still end while the Pay button is busy with the next payment
+    if (this._isExternalSubmit && this._state.phase === "submitting") {
       this._patch({ phase: "idle" });
     }
   }
@@ -628,6 +890,12 @@ export class CheckoutEngine extends EventTarget {
       s.phase === "redirecting" ||
       s.isShippingLoading ||
       s.isPaymentLoading ||
+      this._isReleasingHold ||
+      this._isStartingBuyerPayment ||
+      s.isApplyingDiscount ||
+      s.isApplyingGiftCard ||
+      Boolean(s.removingDiscountId || s.removingGiftCardId || s.removingLineItemId) ||
+      this._isSavingShipping ||
       this._isExpressBusy()
     );
   }
@@ -702,7 +970,12 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public canInitializePaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
-    if (this.isZeroTotalOrder || this.showInterstitial) {
+    return this.hasDetailsForPaymentForm(method) && (!this.isWaitingForBuyer || this._isDeferredDirectForm(method));
+  }
+
+  /** Whether the shopper has filled in everything the payment form needs. */
+  public hasDetailsForPaymentForm(method: PaymentMethodDto | null = this.selectedPaymentMethod): boolean {
+    if (this.isZeroTotalOrder || this.showInterstitial || this.isPaymentGivenUp) {
       return false;
     }
     if (!method || method.integrationType === IntegrationType.Redirect) {
@@ -764,13 +1037,7 @@ export class CheckoutEngine extends EventTarget {
 
   public get canSubmit(): boolean {
     const s = this._state;
-    if (
-      s.phase === "submitting" ||
-      s.phase === "redirecting" ||
-      s.isShippingLoading ||
-      s.isPaymentLoading ||
-      this._isExpressBusy()
-    ) {
+    if (this.isBusy) {
       return false;
     }
     if (!isValidEmail(s.email)) {
@@ -824,6 +1091,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async bootstrap(): Promise<void> {
+    if (this._goToFinishedPayment()) {
+      return;
+    }
     this._emitBeginAnalytics();
 
     const regionLoads: Promise<void>[] = [];
@@ -855,7 +1125,9 @@ export class CheckoutEngine extends EventTarget {
       void this.loadSavedAddresses();
     }
 
-    await this._applyDefaultCheckedOrderBumps();
+    if (!this._state.isAgentCheckout) {
+      await this._applyDefaultCheckedOrderBumps();
+    }
   }
 
   public dispose(): void {
@@ -871,6 +1143,7 @@ export class CheckoutEngine extends EventTarget {
     if (this._slowShippingTimer !== null) window.clearTimeout(this._slowShippingTimer);
     if (this._postalDebounceTimer !== null) window.clearTimeout(this._postalDebounceTimer);
     if (this._paymentReinitTimer !== null) window.clearTimeout(this._paymentReinitTimer);
+    if (this._stuckPaymentTimer !== null) window.clearTimeout(this._stuckPaymentTimer);
     if (this._passwordDebounceTimer !== null) window.clearTimeout(this._passwordDebounceTimer);
     if (this._announceTimer !== null) {
       window.clearTimeout(this._announceTimer);
@@ -939,7 +1212,12 @@ export class CheckoutEngine extends EventTarget {
     }
 
     const activeMethod = this.selectedPaymentMethod;
-    if (activeMethod && !this._state.paymentSession && this.canInitializePaymentForm(activeMethod)) {
+    if (
+      activeMethod &&
+      !this._state.paymentSession &&
+      this._paymentReinitTimer === null &&
+      this.canInitializePaymentForm(activeMethod)
+    ) {
       void this.initializeSelectedPaymentForm();
     }
   }
@@ -949,22 +1227,103 @@ export class CheckoutEngine extends EventTarget {
    * address capture on blur, shipping re-quotes, payment session set-up) used to overlap whenever several
    * fields changed at once (fast tabbing, password managers), and the server then rejected the slower
    * write with a basket concurrency conflict. A failed write never blocks the ones behind it.
+   * While a payment runs, writes wait until it has ended, because most of them make the server cancel the invoice
+   * that is being paid.
    */
-  private _enqueueBasketWrite<T>(write: () => Promise<T>): Promise<T> {
+  private async _enqueueBasketWrite<T>(write: () => Promise<T>): Promise<T> {
+    while (this._isPaying()) {
+      await new Promise<void>((resolve) => this._heldBasketWrites.push(resolve));
+    }
+    return this._enqueuePaymentWrite(write);
+  }
+
+  /** For the writes that belong to the payment itself. Everything else uses _enqueueBasketWrite. */
+  private _enqueuePaymentWrite<T>(write: () => Promise<T>): Promise<T> {
     const run = this._basketWriteQueue.then(write);
-    this._basketWriteQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
+    const settle = (): void => {
+      this._pendingBasketWrites--;
+    };
+    this._pendingBasketWrites++;
+    this._basketWriteQueue = run.then(settle, settle);
     return run;
   }
 
+  private _isPaying(): boolean {
+    return this._isSubmittingOrRedirecting() || this._isExpressBusy();
+  }
+
+  /**
+   * Puts the page back to a state the shopper can pay from. _notify() calls it whenever a payment ends without leaving
+   * the page: refused, declined, failed, cancelled, closed or given up. The other callers were refused before they started.
+   * Whatever a payment stops or holds back must be started again here.
+   */
+  private _makePayableAgain(): void {
+    if (this._isDisposed || this._isPaying()) {
+      return;
+    }
+    this._isExternalSubmit = false;
+    this._paymentHost.isProcessing = false;
+    this._paymentHost.externalSubmitId = undefined;
+    for (const release of this._heldBasketWrites.splice(0)) {
+      release();
+    }
+    if (this._isShippingQuoteHeld) {
+      this._isShippingQuoteHeld = false;
+      this._schedulePostalShippingRecalc(true);
+    }
+    if (this._isFormReloadHeld) {
+      this._isFormReloadHeld = false;
+      if (!this._state.paymentSession && this.canInitializePaymentForm()) {
+        this._schedulePaymentFormReload();
+      }
+    }
+    if (this._hasHeldDetails) {
+      this._hasHeldDetails = false;
+      const email = this._state.email.trim();
+      if (isValidEmail(email) && email !== this._lastCapturedEmail) {
+        void this._captureEmailQuietly(email);
+      }
+      void this.captureCurrentAddresses();
+    } else if (!this._hasUnsavedAddress()) {
+      this._renewPaymentSessionIfDetailsChanged(); // The payment saved new details before it failed
+    }
+    void this._loadPaymentHold();
+  }
+
+  /** Runs on every change, so no payment can start or end without the page following it. */
+  private _followPayment(): void {
+    const isPaying = this._isPaying();
+    if (isPaying === this._wasPaying) {
+      return;
+    }
+    this._wasPaying = isPaying;
+    this._canStopWaiting = false;
+    if (this._stuckPaymentTimer !== null) {
+      window.clearTimeout(this._stuckPaymentTimer);
+      this._stuckPaymentTimer = null;
+    }
+    if (!isPaying) {
+      this._makePayableAgain();
+      return;
+    }
+    this._stuckPaymentTimer = window.setTimeout(() => {
+      this._stuckPaymentTimer = null;
+      this._canStopWaiting = true;
+      this._notify();
+    }, STUCK_PAYMENT_DELAY_MS);
+  }
+
   private async _captureEmailQuietly(email: string): Promise<void> {
+    if (this._isPaying()) {
+      this._hasHeldDetails = true;
+      return;
+    }
     try {
       const res = await this._enqueueBasketWrite(() => this._api.captureEmail(email));
       if (res.success) {
         const isFirstCapture = !this._lastCapturedEmail;
         this._lastCapturedEmail = email;
+        this._renewPaymentSessionIfDetailsChanged();
         if (isFirstCapture) {
           emitCheckoutEvent("checkout:add_contact_info", {
             currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
@@ -1053,7 +1412,9 @@ export class CheckoutEngine extends EventTarget {
       // Signing in can merge the member's saved basket into this one, which drops the server-side
       // shipping selection. Re-quote first (re-applying the customer's current choice) so the
       // selected method and the totals shown can never disagree.
-      if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
+      // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
+      this._hasBuyerStarted = false;
+      if (!this.isWaitingForBuyer && this._state.requiresShipping && this._state.shippingAddress.countryCode) {
         await this.recalculateShipping();
       }
       await this.refreshStateFromServer();
@@ -1082,11 +1443,12 @@ export class CheckoutEngine extends EventTarget {
       const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._hasTouchedAcceptsMarketing = false;
+      this._hasBuyerStarted = false;
       this._patch({
         email: "",
         acceptsMarketing: false,
-        shippingAddress: blankShipping,
-        billingAddress: blankBilling,
+        // The addresses of an agent's checkout are not the member's
+        ...(this._state.isAgentCheckout ? {} : { shippingAddress: blankShipping, billingAddress: blankBilling }),
         isLoggedIn: false,
         memberEmail: null,
         savedAddresses: [],
@@ -1356,7 +1718,11 @@ export class CheckoutEngine extends EventTarget {
     }, 500);
   }
 
-  public async flushOrderNotes(): Promise<boolean> {
+  public flushOrderNotes(): Promise<boolean> {
+    return this._saveOrderNotes((write) => this._enqueueBasketWrite(write));
+  }
+
+  private async _saveOrderNotes(enqueue: <T>(write: () => Promise<T>) => Promise<T>): Promise<boolean> {
     if (this._orderNotesDebounceTimer !== null) {
       window.clearTimeout(this._orderNotesDebounceTimer);
       this._orderNotesDebounceTimer = null;
@@ -1375,7 +1741,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ isSavingOrderNotes: true, orderNotesError: "" });
     try {
-      const result = await this._enqueueBasketWrite(() => this._api.saveOrderNotes(snapshot));
+      const result = await enqueue(() => this._api.saveOrderNotes(snapshot));
       if (!result.success) {
         this._patch({
           isSavingOrderNotes: false,
@@ -1655,34 +2021,42 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  public async captureCurrentAddresses(): Promise<void> {
+  /** Saves the addresses in the background. Resolves false when the server doesn't have the latest ones. */
+  public async captureCurrentAddresses(): Promise<boolean> {
+    if (this._isPaying()) {
+      this._hasHeldDetails = true;
+      return false;
+    }
     const payload = this._buildSaveAddressesPayload(null);
     const primary = !this._state.requiresShipping || this.isLocalPickup ? payload.billingAddress : payload.shippingAddress;
     if (!primary.countryCode || (!primary.addressOne && !primary.postalCode && !primary.name)) {
-      return;
+      return true;
     }
 
-    if (JSON.stringify(payload) === this._lastCapturedAddressHash) {
-      return;
+    if (!this._hasUnsavedAddress()) {
+      return true;
     }
 
+    this._addressSaveError = "";
     try {
       // The payload is built when the write actually runs, so a burst of blurs collapses into one save
       // of the latest address instead of one request per field.
       await this._enqueueBasketWrite(async () => {
-        const latest = this._buildSaveAddressesPayload(null);
-        const hash = JSON.stringify(latest);
-        if (hash === this._lastCapturedAddressHash) {
+        if (!this._hasUnsavedAddress()) {
           return;
         }
-        const res = await this._api.captureAddress(latest);
+        const hash = this._buildAddressHash();
+        const res = await this._api.captureAddress(this._buildSaveAddressesPayload(null));
         if (res.success) {
           this._lastCapturedAddressHash = hash;
+        } else {
+          this._addressSaveError = extractDetailedError(res, "");
         }
       });
     } catch {
-      // Non-critical background persistence
+      // Non-critical background persistence: a payment tries again, and stops if it still fails
     }
+    this._renewPaymentSessionIfDetailsChanged();
 
     if (this._isBillingTaxAddressDirty && !this._state.requiresShipping && !this._isSubmittingOrRedirecting()) {
       this._isBillingTaxAddressDirty = false;
@@ -1694,10 +2068,21 @@ export class CheckoutEngine extends EventTarget {
       activeMethod &&
       !this._state.paymentSession &&
       !this._state.isPaymentFormInitializing &&
+      this._paymentReinitTimer === null &&
       this.canInitializePaymentForm(activeMethod)
     ) {
       void this.initializeSelectedPaymentForm();
     }
+    return !this._hasUnsavedAddress();
+  }
+
+  /** Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. */
+  private _buildAddressHash(): string {
+    return JSON.stringify({ ...this._buildSaveAddressesPayload(null), acceptsMarketing: undefined });
+  }
+
+  private _hasUnsavedAddress(): boolean {
+    return this._buildAddressHash() !== this._lastCapturedAddressHash;
   }
 
   // =========================================================
@@ -1933,16 +2318,20 @@ export class CheckoutEngine extends EventTarget {
     await this.setFulfillmentMode("pickup", warehouseId);
   }
 
-  public async recalculateShipping(): Promise<void> {
+  /** @param keepsMessage True for a quote the shopper didn't ask for just now, so it leaves their error on screen. */
+  public async recalculateShipping(keepsMessage = false): Promise<void> {
     if (!this._state.requiresShipping) {
+      return;
+    }
+    if (this._isPaying()) {
+      this._isShippingQuoteHeld = true;
       return;
     }
     if (this.isLocalPickup) {
       await this.setFulfillmentMode("pickup", this._state.selectedPickupWarehouseId);
       return;
     }
-    const addr = this._state.shippingAddress;
-    if (!addr.countryCode) {
+    if (!this._state.shippingAddress.countryCode) {
       return;
     }
 
@@ -1965,7 +2354,7 @@ export class CheckoutEngine extends EventTarget {
       isShippingLoading: true,
       showSlowShippingMessage: false,
       shippingError: null,
-      generalError: "",
+      generalError: keepsMessage ? this._state.generalError : "",
     });
 
     try {
@@ -1974,21 +2363,7 @@ export class CheckoutEngine extends EventTarget {
         if (controller.signal.aborted) {
           throw new DOMException("Shipping re-quote superseded", "AbortError");
         }
-        return this._api.initialize(
-          {
-            countryCode: addr.countryCode,
-            regionCode: addr.regionCode || null,
-            stateCode: addr.regionCode || null,
-            postalCode: addr.postalCode || null,
-            autoSelectShipping: true,
-            email: isValidEmail(this._state.email) ? this._state.email.trim() : null,
-            previousShippingSelections:
-              Object.keys(this._state.shippingSelections).length > 0
-                ? this._state.shippingSelections
-                : undefined,
-          },
-          controller.signal,
-        );
+        return this._api.initialize(this._buildShippingQuotePayload(), controller.signal);
       });
 
       if (controller.signal.aborted || requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
@@ -2023,36 +2398,11 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
-      const groups = response.shippingGroups ?? [];
-      const selections = extractShippingSelections(groups, this._state.shippingSelections);
-      const deliveryDates = extractDeliveryDates(groups, this._state.deliveryDates, selections);
       const previousTotal = this._state.basket.displayTotal;
       const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
 
       const wasZeroTotal = this.isZeroTotalOrder;
-      this._patch({
-        phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
-        isShippingLoading: false,
-        showSlowShippingMessage: false,
-        shippingError: null,
-        hasCalculatedShipping: true,
-        shippingGroups: groups,
-        shippingSelections: selections,
-        deliveryDates,
-        ...(Array.isArray(response.pickupLocations)
-          ? {
-              pickupLocations: response.pickupLocations,
-              hasPickupLocations: response.hasPickupLocations ?? response.pickupLocations.length > 0,
-            }
-          : {}),
-        ...(response.basket ? { basket: response.basket } : {}),
-        ...(typeof response.currencyDecimalPlaces === "number"
-          ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
-          : {}),
-        ...(response.warnings && response.warnings.length > 0
-          ? { discountWarnings: response.warnings }
-          : {}),
-      });
+      this._applyShippingQuote(response);
 
       await this.refreshAppliedGiftCards();
       this._syncExpressConfigAmounts();
@@ -2064,6 +2414,7 @@ export class CheckoutEngine extends EventTarget {
         ? response.basket.displayCurrencyCode || response.basket.currency
         : previousCurrency;
       if (
+        this._isFormReloadDue ||
         (wasZeroTotal && !this.isZeroTotalOrder) ||
         (response.basket &&
           (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency))
@@ -2088,6 +2439,47 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  /** Call this when the request is sent, not when it is queued: a quote also saves the address it was asked for. */
+  private _buildShippingQuotePayload(): InitializeCheckoutPayload {
+    const addr = this._state.shippingAddress;
+    return {
+      countryCode: addr.countryCode,
+      regionCode: addr.regionCode || null,
+      stateCode: addr.regionCode || null,
+      postalCode: addr.postalCode || null,
+      autoSelectShipping: true,
+      email: isValidEmail(this._state.email) ? this._state.email.trim() : null,
+      previousShippingSelections:
+        Object.keys(this._state.shippingSelections).length > 0 ? this._state.shippingSelections : undefined,
+    };
+  }
+
+  private _applyShippingQuote(response: InitializeCheckoutResponse): void {
+    const groups = response.shippingGroups ?? [];
+    const selections = extractShippingSelections(groups, this._state.shippingSelections);
+    this._patch({
+      phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
+      isShippingLoading: false,
+      showSlowShippingMessage: false,
+      shippingError: null,
+      hasCalculatedShipping: true,
+      shippingGroups: groups,
+      shippingSelections: selections,
+      deliveryDates: extractDeliveryDates(groups, this._state.deliveryDates, selections),
+      ...(Array.isArray(response.pickupLocations)
+        ? {
+            pickupLocations: response.pickupLocations,
+            hasPickupLocations: response.hasPickupLocations ?? response.pickupLocations.length > 0,
+          }
+        : {}),
+      ...(response.basket ? { basket: response.basket } : {}),
+      ...(typeof response.currencyDecimalPlaces === "number"
+        ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
+        : {}),
+      ...(response.warnings && response.warnings.length > 0 ? { discountWarnings: response.warnings } : {}),
+    });
+  }
+
   public async selectShippingOption(groupId: string, option: CheckoutShippingOptionDto): Promise<void> {
     const nextSelections = {
       ...this._state.shippingSelections,
@@ -2100,6 +2492,7 @@ export class CheckoutEngine extends EventTarget {
     }
 
     this._clearError(`deliveryDate.${groupId}`);
+    this._deliveryEdits++;
     this._patch({
       shippingSelections: nextSelections,
       deliveryDates: nextDates,
@@ -2151,6 +2544,7 @@ export class CheckoutEngine extends EventTarget {
       delete nextDates[groupId];
     }
 
+    this._deliveryEdits++;
     this._patch({ deliveryDates: nextDates });
     await this._persistShippingSelections(this._state.shippingSelections, nextDates);
   }
@@ -2488,9 +2882,10 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  public async refreshAppliedGiftCards(): Promise<void> {
+  /** Resolves false when the balances could not be read, so what is left to pay may be out of date. */
+  public async refreshAppliedGiftCards(): Promise<boolean> {
     if (this._state.appliedGiftCards.length === 0 && !this._state.availableStoreCredit) {
-      return;
+      return true;
     }
     try {
       const wasZeroTotal = this.isZeroTotalOrder;
@@ -2513,8 +2908,9 @@ export class CheckoutEngine extends EventTarget {
           this._invalidatePaymentSessionAndScheduleReinit(true);
         }
       }
+      return response.success;
     } catch {
-      // Non-fatal: server recalculates gift card coverage authoritatively on checkout submission
+      return false; // A payment stops here; anything else carries on, because the server works out the cover again
     }
   }
 
@@ -2535,7 +2931,7 @@ export class CheckoutEngine extends EventTarget {
 
   /** A signed-in customer who has not typed a delivery address yet starts from their default saved one. */
   private async _prefillDefaultShippingAddress(): Promise<void> {
-    if (!this._state.requiresShipping || this.isLocalPickup) {
+    if (!this._state.requiresShipping || this.isLocalPickup || this.isWaitingForBuyer) {
       return;
     }
 
@@ -2796,12 +3192,16 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async selectSavedPaymentMethod(savedMethodId: string): Promise<void> {
+    if (this._isPaying()) {
+      return; // Another choice would take the form off the page that is charging the shopper now
+    }
     const saved = this._state.savedPaymentMethods.find((m) => m.id === savedMethodId);
     if (!saved || saved.isExpired) {
       return;
     }
     await this._paymentHost.teardownCurrentAdapter(true);
     this._clearScopedGeneralError("payment");
+    this._forgetReplacedCardForm();
     this._patch({
       selectedSavedMethodId: saved.id,
       selectedPaymentMethodKey: "",
@@ -2821,6 +3221,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async selectPaymentMethod(method: PaymentMethodDto): Promise<void> {
+    if (this._isPaying()) {
+      return;
+    }
     const key = getPaymentMethodKey(method);
     if (key === this._state.selectedPaymentMethodKey && !this._state.selectedSavedMethodId) {
       return;
@@ -2828,6 +3231,7 @@ export class CheckoutEngine extends EventTarget {
 
     await this._paymentHost.teardownCurrentAdapter(true);
     this._clearScopedGeneralError("payment");
+    this._forgetReplacedCardForm();
     this._patch({
       selectedSavedMethodId: null,
       selectedPaymentMethodKey: key,
@@ -2853,7 +3257,7 @@ export class CheckoutEngine extends EventTarget {
     providerAlias: string | null | undefined,
     methodAlias: string | null | undefined,
   ): Promise<void> {
-    if (typeof this._api.selectPaymentMethod !== "function") {
+    if (typeof this._api.selectPaymentMethod !== "function" || this.isWaitingForBuyer) {
       return;
     }
     try {
@@ -3005,8 +3409,12 @@ export class CheckoutEngine extends EventTarget {
     });
   }
 
-  public async initializeSelectedPaymentForm(): Promise<PaymentSessionResultDto | null> {
-    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+  /** @param reason Shown while the form loads and after it. By default that is why the last payment failed, if still shown. */
+  public async initializeSelectedPaymentForm(
+    reason: string | null = this._isPaymentFailureShown() ? this._state.paymentError : null,
+  ): Promise<PaymentSessionResultDto | null> {
+    if (this._isPaying()) {
+      this._isFormReloadHeld = true;
       return null;
     }
 
@@ -3015,17 +3423,24 @@ export class CheckoutEngine extends EventTarget {
       return null;
     }
 
+    // This is the reload that was waiting
+    if (this._paymentReinitTimer !== null) {
+      window.clearTimeout(this._paymentReinitTimer);
+      this._paymentReinitTimer = null;
+    }
+    this._isFormReloadDue = false;
     const requestId = ++this._paymentInitRequestId;
+    let paymentDetailsKey = this._buildPaymentDetailsKey();
     this._patch({
       phase: this._isSubmittingOrRedirecting() ? this._state.phase : "initializingPayment",
       isPaymentFormInitializing: true,
-      paymentError: null,
+      paymentError: reason,
     });
 
     try {
       // Ensure email is captured when valid so backend can initialize provider customer/session cleanly
       const trimmedEmail = this._state.email.trim();
-      if (isValidEmail(trimmedEmail) && trimmedEmail !== this._lastCapturedEmail) {
+      if (isValidEmail(trimmedEmail) && trimmedEmail !== this._lastCapturedEmail && !this.isWaitingForBuyer) {
         const captureRes = await this._enqueueBasketWrite(() => this._api.captureEmail(trimmedEmail));
         if (captureRes.success) {
           this._lastCapturedEmail = trimmedEmail;
@@ -3039,12 +3454,25 @@ export class CheckoutEngine extends EventTarget {
       // For HostedFields / Widget / invoice-backed DirectForm, persist complete addresses and pending notes so session validation passes cleanly
       if (!this._isDeferredDirectForm(method)) {
         await this.captureCurrentAddresses();
+        // Saving a new postcode clears the saved delivery choice until it is quoted again. A session opened in
+        // between would be for the wrong order, so get the waiting quote first.
+        if (this._postalDebounceTimer !== null && requestId === this._paymentInitRequestId) {
+          window.clearTimeout(this._postalDebounceTimer);
+          this._postalDebounceTimer = null;
+          await this.recalculateShipping(true);
+          paymentDetailsKey = this._buildPaymentDetailsKey();
+        }
       }
       if (this._orderNotesDirty) {
         await this.flushOrderNotes();
       }
 
       if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
+        return null;
+      }
+      if (!this.canInitializePaymentForm(method)) {
+        this._isFormReloadDue = true; // A new quote can say that an item cannot be delivered
+        this._patch({ phase: "idle", isPaymentFormInitializing: false });
         return null;
       }
 
@@ -3057,6 +3485,8 @@ export class CheckoutEngine extends EventTarget {
           savePaymentMethod: this._state.savePaymentMethod,
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+          quoteTotalShown: this._state.basket.quoteTotal,
+          ...getOrderTotalShown(this._state.basket),
         }),
       );
 
@@ -3065,7 +3495,8 @@ export class CheckoutEngine extends EventTarget {
       }
 
       if (!session.success) {
-        if (session.integrationType === IntegrationType.Redirect) {
+        // Any other refusal has the default integration type, which is Redirect too, but names no provider
+        if (session.integrationType === IntegrationType.Redirect && session.providerAlias) {
           // Provider dynamically switched a Widget/HostedFields method to Redirect and deferred redirect
           // until the shopper grants mandatory consent and clicks the standard submit button.
           await this._paymentHost.teardownCurrentAdapter(false);
@@ -3085,11 +3516,20 @@ export class CheckoutEngine extends EventTarget {
           }
           return null;
         }
+        if (session.errorMessageKey === TOTAL_CHANGED_KEY) {
+          // The server now knows that this page shows the new total, so the next try gets a session
+          await this._showOrderTotal(session, () => this.refreshStateFromServer());
+          return requestId === this._paymentInitRequestId && !this._isDisposed && !this._isSubmittingOrRedirecting()
+            ? this.initializeSelectedPaymentForm(this._getTotalChangedMessage())
+            : null;
+        }
+        this._isFormReloadDue = true;
         this._patch({
           phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isPaymentFormInitializing: false,
-          paymentError: session.errorMessage || this.t("checkout.initializePaymentError", "Unable to initialize payment form."),
+          paymentError: this._getSessionError(session) || this.t("checkout.initializePaymentError", "Unable to initialize payment form."),
         });
+        void this._loadPaymentHold();
         return null;
       }
 
@@ -3114,6 +3554,7 @@ export class CheckoutEngine extends EventTarget {
         return session;
       }
 
+      this._paymentDetailsKey = paymentDetailsKey;
       this._patch({
         paymentSession: session,
         invoiceId: session.invoiceId ?? null,
@@ -3146,6 +3587,7 @@ export class CheckoutEngine extends EventTarget {
 
       if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
         this._patch({ phase: "idle", isPaymentFormInitializing: false });
+        this._explainReplacedCardForm();
       }
       return session;
     } catch (error) {
@@ -3156,6 +3598,7 @@ export class CheckoutEngine extends EventTarget {
         error instanceof Error
           ? error.message
           : this.t("checkout.initializePaymentError", "Unable to initialize payment form.");
+      this._isFormReloadDue = true;
       this._patch({
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isPaymentFormInitializing: false,
@@ -3163,6 +3606,22 @@ export class CheckoutEngine extends EventTarget {
       });
       return null;
     }
+  }
+
+  private _getSessionError(session: PaymentSessionResultDto): string {
+    return session.errorMessage ? this._translateReason(session.errorMessage, session.errorMessageKey) : "";
+  }
+
+  private async _describeWidgetRefusal(refusal: WidgetOrderRefusal): Promise<string | null> {
+    if (refusal.errorMessageKey === TOTAL_CHANGED_KEY) {
+      await this._showOrderTotal(refusal, () => this.refreshStateFromServer());
+      return this._getTotalChangedMessage(refusal.formattedTotal);
+    }
+    return refusal.errorMessage ? this._translateReason(refusal.errorMessage, refusal.errorMessageKey) : null;
+  }
+
+  private _isPaymentFailureShown(): boolean {
+    return this._paymentFailure !== null && this._paymentFailure.message === this._state.paymentError;
   }
 
   // =========================================================
@@ -3637,6 +4096,7 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
+    const agreed = this._getAmountDue();
     const errors = this._collectContactAndAddressErrors();
     if (Object.keys(errors).length > 0) {
       const errorCount = Object.keys(errors).length;
@@ -3678,13 +4138,78 @@ export class CheckoutEngine extends EventTarget {
       this.announce(
         this.t("checkout.accountCreatedEnterPayment", "Account created. Enter your payment details to complete your order."),
       );
-      await this.initializeSelectedPaymentForm();
+      if (this.isWaitingForBuyer) {
+        await this._startBuyerPayment(agreed);
+      } else {
+        await this.initializeSelectedPaymentForm();
+      }
     } catch {
       this._patch({
         isPaymentFormInitializing: false,
         paymentError: this.t("checkout.saveAddressesError", "Unable to save addresses."),
       });
     }
+  }
+
+  /**
+   * The buyer of an agent's checkout presses Pay for the first time: from here the agent cannot pay, and the prices and
+   * tax are theirs when they are signed in.
+   * @returns Whether the payment can go on at once. Not when the total has changed, or a payment form must be filled in.
+   */
+  private async _startBuyerPayment(agreed: AmountDue): Promise<boolean> {
+    if (this._isStartingBuyerPayment) {
+      return false;
+    }
+    this._isStartingBuyerPayment = true;
+    this._patch({ paymentError: null, generalError: "" });
+    try {
+      const started = await this._enqueueBasketWrite(() => startCheckoutPayment());
+      if (!started.success) {
+        const message = this._translateReason(started.errorMessage ?? this._getCheckFailedMessage(), started.errorMessageKey);
+        this._patch({ paymentError: message });
+        this.announce(message);
+        return false;
+      }
+
+      this._hasBuyerStarted = true;
+      if (this._state.requiresShipping && !this.isLocalPickup) {
+        const quote = await this._enqueueBasketWrite(() => this._api.initialize(this._buildShippingQuotePayload()));
+        if (quote.success) {
+          this._applyShippingQuote(quote);
+        }
+      }
+      const method = this.selectedPaymentMethod ?? this.selectedSavedMethod;
+      if (method) {
+        await this._syncSelectedPaymentMethodFee(
+          method.providerAlias,
+          "integrationType" in method ? method.methodAlias : resolveSavedMethodAlias(method),
+        );
+      }
+      await this.refreshStateFromServer();
+    } catch {
+      this._hasBuyerStarted = false;
+      const message = this._getCheckFailedMessage();
+      this._patch({ paymentError: message });
+      this.announce(message);
+      return false;
+    } finally {
+      this._isStartingBuyerPayment = false;
+      this._notify();
+    }
+
+    const due = this._getAmountDue();
+    const message =
+      due.amount !== agreed.amount || due.currency !== agreed.currency ? this._getTotalChangedMessage() : null;
+    if (message) {
+      this._patch({ paymentError: message });
+      this.announce(message);
+    }
+    const method = this.selectedPaymentMethod;
+    if (method && !this._isDeferredDirectForm(method) && this.canInitializePaymentForm(method)) {
+      await this.initializeSelectedPaymentForm(message);
+      return false;
+    }
+    return !message;
   }
 
   public async submitOrder(): Promise<void> {
@@ -3694,14 +4219,16 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
-    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+    if (this._isPaying() || this._state.isUpdatingFulfillmentMode) {
+      return;
+    }
+    if (this.isPaymentGivenUp) {
+      this._refuseSecondPayment();
       return;
     }
 
-    if (this._paymentReinitTimer !== null) {
-      window.clearTimeout(this._paymentReinitTimer);
-      this._paymentReinitTimer = null;
-    }
+    // What the Pay button showed. Nothing else may be charged without asking the shopper again.
+    const agreed = this._getAmountDue();
 
     // Validate the active DirectForm payment fields (e.g. Purchase Order number) in the same pass as the
     // rest of the form so the shopper sees every problem at once instead of a second round of errors.
@@ -3722,10 +4249,21 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
+    if (this.isWaitingForBuyer && !(await this._startBuyerPayment(agreed))) {
+      return;
+    }
+
+    const needsShippingQuote =
+      this._state.requiresShipping &&
+      !this.isLocalPickup &&
+      (this._postalDebounceTimer !== null || this._state.isShippingLoading);
+
     // Cancel any in-flight shipping/payment-init requests & timers so background completions
     // cannot tear down the active payment adapter or reset phase from "submitting" to "idle".
     this._cancelBackgroundWorkForSubmission();
 
+    const attempt = ++this._paymentAttempt;
+    this._paymentFormNotice = "";
     // Set submitting BEFORE any async call to prevent phantom invoice re-init
     this._patch({
       phase: "submitting",
@@ -3750,9 +4288,11 @@ export class CheckoutEngine extends EventTarget {
 
       // 1. Persist addresses (and create account if requested). Queued so any background save still in
       // flight finishes first; the remaining submit steps then run strictly one after another.
-      const addressResult = await this._enqueueBasketWrite(() =>
-        this._api.saveAddresses(this._buildSaveAddressesPayload(passwordToCreate)),
-      );
+      let addressHash = "";
+      const addressResult = await this._enqueuePaymentWrite(() => {
+        addressHash = this._buildAddressHash();
+        return this._api.saveAddresses(this._buildSaveAddressesPayload(passwordToCreate));
+      });
       if (addressResult.warnings && addressResult.warnings.length > 0) {
         this._patch({ discountWarnings: addressResult.warnings });
       }
@@ -3771,13 +4311,44 @@ export class CheckoutEngine extends EventTarget {
         }
         throw new Error(extractDetailedError(addressResult, this.t("checkout.saveAddressesError", "Unable to save addresses.")));
       }
+      this._lastCapturedAddressHash = addressHash;
+      if (addressResult.basket) {
+        this._patch({ basket: addressResult.basket });
+      }
+
+      // 1.5. The new address was still waiting for its delivery quote when Pay was pressed: get it now
+      if (needsShippingQuote) {
+        const quote = await this._enqueuePaymentWrite(() => {
+          this._isShippingQuoteHeld = false;
+          return this._api.initialize(this._buildShippingQuotePayload());
+        }).catch((error: unknown) => {
+          this._isShippingQuoteHeld = true;
+          throw error;
+        });
+        if (!quote.success) {
+          this._isShippingQuoteHeld = true;
+          throw new Error(
+            extractDetailedError(quote, this.t("checkout.calculateShippingError", "Unable to calculate shipping options.")),
+          );
+        }
+        this._applyShippingQuote(quote);
+        if (!this.allShippingSelected) {
+          throw new Error(
+            this.t("checkout.selectShippingEveryShipment", "Please select a shipping method for every shipment."),
+          );
+        }
+      }
 
       // 2. Persist shipping selections & delivery dates (for physical orders)
       if (this._state.requiresShipping && this._state.shippingGroups.length > 0) {
-        const shippingResult = await this._api.saveShipping({
-          selections: this._state.shippingSelections,
-          quotedCosts: this._buildQuotedCosts(),
-          deliveryDates: this._state.deliveryDates,
+        let deliveryEdit = 0;
+        const shippingResult = await this._enqueuePaymentWrite(() => {
+          deliveryEdit = this._deliveryEdits;
+          return this._api.saveShipping({
+            selections: this._state.shippingSelections,
+            quotedCosts: this._buildQuotedCosts(),
+            deliveryDates: this._state.deliveryDates,
+          });
         });
         if (shippingResult.warnings && shippingResult.warnings.length > 0) {
           this._patch({ discountWarnings: shippingResult.warnings });
@@ -3787,11 +4358,17 @@ export class CheckoutEngine extends EventTarget {
             extractDetailedError(shippingResult, this.t("checkout.saveShippingError", "Unable to save shipping selections.")),
           );
         }
+        this._savedDeliveryEdits = deliveryEdit;
+        // Both, so the delivery card and the summary show the same charge when the tax or the rate changed
+        this._patch({
+          ...(shippingResult.basket ? { basket: shippingResult.basket } : {}),
+          ...(shippingResult.shippingGroups?.length ? { shippingGroups: shippingResult.shippingGroups } : {}),
+        });
       }
 
       // 2.25. Persist any pending order notes, delivery instructions, or gift message before payment
       if (this._orderNotesDirty) {
-        const notesSaved = await this.flushOrderNotes();
+        const notesSaved = await this._saveOrderNotes((write) => this._enqueuePaymentWrite(write));
         if (!notesSaved) {
           throw new Error(
             this._state.orderNotesError ||
@@ -3799,6 +4376,22 @@ export class CheckoutEngine extends EventTarget {
           );
         }
       }
+
+      // 2.4. The gate every payment goes through. Free orders, saved cards and redirect pages have no open session to
+      // check: the server prices those from the order as it is now.
+      const method = this.selectedPaymentMethod;
+      const activeSession = this._state.paymentSession;
+      let session =
+        method &&
+        activeSession &&
+        !this.isZeroTotalOrder &&
+        activeSession.providerAlias === method.providerAlias &&
+        (activeSession.methodAlias || "") === (method.methodAlias || "") &&
+        activeSession.integrationType !== IntegrationType.Redirect
+          ? activeSession
+          : null;
+      await this._checkMayCharge(agreed, session);
+      this._stopIfGivenUp(attempt);
 
       // 2.5. Zero-value order completion (server verifies total === 0 authoritatively)
       if (this.isZeroTotalOrder) {
@@ -3813,6 +4406,7 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!freeResult.success) {
+          await this._refuseIfTotalChanged(freeResult);
           throw new Error(freeResult.errorMessage || this.t("checkout.completeFreeOrderError", "Unable to complete free order."));
         }
 
@@ -3822,21 +4416,32 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
-      // 3. Saved Payment Method flow (stable idempotency key across network timeouts; rotates on explicit decline or basket/method change)
+      // 3. Saved Payment Method flow
       inPaymentStage = true;
       const savedMethod = this.selectedSavedMethod;
       if (savedMethod) {
-        const attemptFingerprint = this._buildSavedPaymentAttemptFingerprint(savedMethod.id);
-        const idempotencyKey = this._getOrCreateSavedPaymentAttemptKey(attemptFingerprint);
-        let savedResult = await this._api.processSavedPayment({
-          invoiceId: this._state.invoiceId ?? undefined,
-          savedPaymentMethodId: savedMethod.id,
-          idempotencyKey,
-          acceptedTerms: this._state.acceptedTerms,
-          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-        });
+        const fingerprint = this._buildPaymentFingerprint(savedMethod.id);
+        const idempotencyKey = this._paymentAttempts.getKey(fingerprint);
+        const tracking = this._paymentAttempts.track(fingerprint, idempotencyKey);
+        // An invoice made for details the shopper has since corrected can no longer be paid: let the server use the right one
+        const isInvoiceOutOfDate = this._isPaymentDetailsKeyOutOfDate();
+        const savedDetailsKey = this._buildPaymentDetailsKey();
+        let savedResult = await runCharge(
+          () =>
+            this._api.processSavedPayment({
+              invoiceId: isInvoiceOutOfDate ? undefined : (this._state.invoiceId ?? undefined),
+              savedPaymentMethodId: savedMethod.id,
+              idempotencyKey,
+              acceptedTerms: this._state.acceptedTerms,
+              acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+              quoteTotalShown: this._state.basket.quoteTotal,
+              ...getOrderTotalShown(this._state.basket),
+            }),
+          tracking,
+        );
 
         if (savedResult.invoiceId) {
+          this._paymentDetailsKey = savedDetailsKey;
           this._patch({ invoiceId: savedResult.invoiceId });
         }
 
@@ -3857,14 +4462,19 @@ export class CheckoutEngine extends EventTarget {
               savedResult.actionRequired.publishableKey ??
                 (savedResult.actionRequired.challengeData?.publishableKey as string | undefined),
             );
-            savedResult = await this._api.processSavedPayment({
-              invoiceId: savedResult.invoiceId || this._state.invoiceId || undefined,
-              savedPaymentMethodId: savedMethod.id,
-              idempotencyKey: createIdempotencyKey("saved-3ds"),
-              confirmedPaymentIntentId: confirmedIntentId,
-              acceptedTerms: this._state.acceptedTerms,
-              acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-            });
+            const confirmedInvoiceId = savedResult.invoiceId || this._state.invoiceId || undefined;
+            savedResult = await runCharge(
+              () =>
+                this._api.processSavedPayment({
+                  invoiceId: confirmedInvoiceId,
+                  savedPaymentMethodId: savedMethod.id,
+                  idempotencyKey: `${idempotencyKey}-3ds`,
+                  confirmedPaymentIntentId: confirmedIntentId,
+                  acceptedTerms: this._state.acceptedTerms,
+                  acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+                }),
+              tracking,
+            );
             if (savedResult.invoiceId) {
               this._patch({ invoiceId: savedResult.invoiceId });
             }
@@ -3872,16 +4482,11 @@ export class CheckoutEngine extends EventTarget {
         }
 
         if (!savedResult.success) {
-          // Only a well-formed server rejection (e.g., card declined) is definitive: clear the attempt key so a
-          // subsequent edit/retry gets a fresh key. An ambiguous failure (5xx, 408, 429, non-JSON or unparseable
-          // body) may have charged the card before the response was lost, so the retry must reuse the same key.
-          if (!savedResult.isAmbiguousFailure) {
-            this._clearSavedPaymentAttemptKey();
-          }
+          this._throwIfUnconfirmed(savedResult);
+          await this._refuseIfTotalChanged(savedResult);
           throw new Error(savedResult.errorMessage || savedResult.error || this.t("checkout.paymentFailedMessage", "Payment failed."));
         }
 
-        this._clearSavedPaymentAttemptKey();
         const resolvedInvoiceId = savedResult.invoiceId || this._state.invoiceId || "";
         this._patch({ phase: "redirecting" });
         safeRedirect(resolveCheckoutRedirectUrl(savedResult.redirectUrl, getConfirmationUrl(resolvedInvoiceId)));
@@ -3889,25 +4494,14 @@ export class CheckoutEngine extends EventTarget {
       }
 
       // 4. Standard Payment Method flow
-      const method = this.selectedPaymentMethod;
       if (!method) {
         throw new Error(this.t("checkout.selectPaymentMethod", "Please select a payment method."));
       }
 
-      const activeSession = this._state.paymentSession;
-      const matchesSession =
-        activeSession &&
-        activeSession.providerAlias === method.providerAlias &&
-        (activeSession.methodAlias || "") === (method.methodAlias || "");
-
-      let session = matchesSession ? activeSession : null;
-      const needsRedirectRefresh =
-        session !== null &&
-        session.integrationType === IntegrationType.Redirect &&
-        (!session.success || !session.redirectUrl);
       const needsFlowInit = !session || !this._paymentHost.currentAdapter;
-
-      if (!session || needsRedirectRefresh) {
+      if (!session) {
+        const paymentDetailsKey = this._buildPaymentDetailsKey();
+        this._isFormReloadHeld = false;
         session = await this._api.initiatePayment({
           providerAlias: method.providerAlias,
           methodAlias: method.methodAlias || null,
@@ -3916,10 +4510,17 @@ export class CheckoutEngine extends EventTarget {
           savePaymentMethod: this._state.savePaymentMethod,
           acceptedTerms: this._state.acceptedTerms,
           acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+          quoteTotalShown: this._state.basket.quoteTotal,
+          ...getOrderTotalShown(this._state.basket),
         });
+        this._stopIfGivenUp(attempt);
         if (!session.success) {
-          throw new Error(session.errorMessage || this.t("checkout.initiatePaymentError", "Unable to initiate payment."));
+          await this._refuseIfTotalChanged(session);
+          throw new Error(
+            this._getSessionError(session) || this.t("checkout.initiatePaymentError", "Unable to initiate payment."),
+          );
         }
+        this._paymentDetailsKey = paymentDetailsKey;
         this._patch({ paymentSession: session, invoiceId: session.invoiceId ?? null });
       }
 
@@ -3927,6 +4528,7 @@ export class CheckoutEngine extends EventTarget {
         if (!session.redirectUrl) {
           throw new Error(this.t("checkout.noRedirectUrlError", "No payment redirect URL returned by provider."));
         }
+        this._refuseUnsavedChanges();
         this._patch({ phase: "redirecting" });
         safeRedirect(session.redirectUrl, { allowExternal: true });
         return;
@@ -3935,17 +4537,35 @@ export class CheckoutEngine extends EventTarget {
       if (needsFlowInit) {
         const containerId = PAYMENT_CONTAINER_IDS[session.integrationType] ?? "hosted-fields-container";
         await this._paymentHost.handlePaymentFlow(session, { containerId });
+        this._stopIfGivenUp(attempt);
+        if (this._isCardFormReplaced && session.integrationType === IntegrationType.HostedFields) {
+          // The shopper filled in the previous form. This one is still empty, so say why instead of "card incomplete".
+          this._isCardFormReplaced = false;
+          throw new PaymentRefusedError(() => this._getFormReloadedMessage());
+        }
+        this._refuseUnsavedChanges();
       }
 
       const invoiceId = session.invoiceId ?? this._state.invoiceId ?? "";
+      const fingerprint = this._buildPaymentFingerprint(`${method.providerAlias}:${method.methodAlias || ""}`);
+      const idempotencyKey = this._paymentAttempts.getKey(fingerprint);
+      const returnUrl = `${getReturnUrl()}?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(method.providerAlias)}`;
+      const tracking = this._paymentAttempts.track(fingerprint, idempotencyKey, invoiceId ? returnUrl : undefined);
       const paymentResult = await this._paymentHost.submitPayment(invoiceId, {
-        returnUrl: `${getReturnUrl()}?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(method.providerAlias)}`,
-        idempotencyKey: createIdempotencyKey("pay"),
+        returnUrl,
+        idempotencyKey,
+        ...tracking,
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       });
+      if (getChargeOutcome(paymentResult) === "unconfirmed") {
+        tracking.onChargeSent(); // An adapter from another package may only return the result
+      }
 
       if (!paymentResult.success) {
+        this._stopIfGivenUp(attempt);
+        this._throwIfUnconfirmed(paymentResult);
+        await this._refuseIfTotalChanged(paymentResult);
         const msg =
           paymentResult.errorMessage ||
           paymentResult.error ||
@@ -3964,10 +4584,24 @@ export class CheckoutEngine extends EventTarget {
         { allowExternal: true },
       );
     } catch (error) {
+      if (attempt !== this._paymentAttempt) {
+        return; // The shopper gave this payment up, and may be busy with the next one
+      }
+      if (error instanceof PaymentRefusedError) {
+        await this._showPaymentRefusal(error);
+        emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
+        return;
+      }
+      if (error instanceof UnconfirmedPaymentError) {
+        await this._showUnconfirmedPayment(error.message);
+        emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
           : this.t("checkout.processOrderError", "An error occurred processing your order.");
+      this._paymentFailure = inPaymentStage ? { message, explainsReload: false } : null;
       this._patch({
         phase: "idle",
         generalError: inPaymentStage ? "" : message,
@@ -3981,6 +4615,423 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  private _throwIfUnconfirmed(result: ChargeResult): void {
+    if (getChargeOutcome(result) === "unconfirmed") {
+      throw new UnconfirmedPaymentError(
+        this.t(
+          "checkout.paymentUnconfirmed",
+          "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.",
+        ),
+      );
+    }
+  }
+
+  /**
+   * The payment may have gone through, so this is not a decline. As after "Go back to my order", nothing can be paid
+   * until the shopper chooses to pay another way.
+   */
+  private async _showUnconfirmedPayment(message: string): Promise<void> {
+    this._hasGivenUpPayment = true;
+    await this.recoverFromBfcache();
+    if (this._goToFinishedPayment()) {
+      return;
+    }
+    if (this.isPaymentGivenUp) {
+      this._patch({ paymentError: message });
+      this.announce(message);
+    }
+  }
+
+  /**
+   * An empty basket after a payment without an answer means that the server finished the order. The return page finds it
+   * and shows the confirmation.
+   */
+  private _goToFinishedPayment(): boolean {
+    const url = this._state.basket.isEmpty ? this._paymentAttempts.takeReturnUrl() : null;
+    if (!url) {
+      return false;
+    }
+    this._patch({ phase: "redirecting" });
+    safeRedirect(url);
+    return true;
+  }
+
+  private _stopIfGivenUp(attempt: number): void {
+    if (attempt !== this._paymentAttempt) {
+      throw new DOMException("The shopper stopped waiting for this payment", "AbortError");
+    }
+  }
+
+  // =========================================================
+  // The Payment Gate
+  // =========================================================
+
+  /** The amount on the Pay button. */
+  private _getAmountDue(): AmountDue {
+    const s = this._state;
+    const hasGiftCards = s.appliedGiftCards.length > 0;
+    const amount = hasGiftCards ? s.remainingBalanceDue : s.basket.displayTotal;
+    return {
+      amount,
+      currency: s.basket.displayCurrencyCode || s.basket.currency,
+      formatted:
+        (hasGiftCards ? s.formattedRemainingBalanceDue : s.basket.formattedDisplayTotal) ||
+        formatCurrency(
+          amount,
+          s.basket.displayCurrencySymbol || s.basket.currencySymbol,
+          s.currencyDecimalPlaces,
+          s.culture,
+        ),
+    };
+  }
+
+  private _getFormReloadedMessage(): string {
+    return this.t(
+      "checkout.orderDetailsChangedPayAgain",
+      "Your order details changed, so we've reloaded the payment form. You haven't been charged. Your total is {0}. Please enter your payment details, then press Pay again.",
+      this._getAmountDue().formatted,
+    );
+  }
+
+  /** The details that tie a payment to one invoice. The server cancels an unpaid invoice when one of them changes. */
+  private _buildPaymentDetailsKey(): string {
+    const s = this._state;
+    const { email, billingAddress, shippingAddress } = this._buildSaveAddressesPayload(null);
+    const place = (address: Partial<AddressDto>): Array<string | null | undefined> => [
+      address.countryCode,
+      address.regionCode,
+      address.postalCode,
+    ];
+    return JSON.stringify([
+      email,
+      place(billingAddress),
+      place(shippingAddress),
+      s.fulfillmentMode,
+      s.selectedPickupWarehouseId,
+      Object.entries(s.shippingSelections).sort(),
+      Object.entries(s.deliveryDates).sort(),
+    ]).toUpperCase();
+  }
+
+  private _isPaymentDetailsKeyOutOfDate(): boolean {
+    return this._paymentDetailsKey !== null && this._paymentDetailsKey !== this._buildPaymentDetailsKey();
+  }
+
+  /** Reloads the payment form as soon as a correction is saved, so the shopper isn't asked to start over when they pay. */
+  private _renewPaymentSessionIfDetailsChanged(): void {
+    if (this._state.paymentSession && this._isPaymentDetailsKeyOutOfDate()) {
+      this._invalidatePaymentSessionAndScheduleReinit();
+    }
+  }
+
+  /**
+   * The one gate in front of every charge: the Pay button, saved cards, free orders, redirect pages and wallets.
+   * Resolves when everything on the page is saved, the total is the one the shopper agreed to, and the server
+   * confirms the open session. Otherwise throws a PaymentRefusedError with the reason to show.
+   */
+  private async _checkMayCharge(agreed: AmountDue, session: PaymentSessionResultDto | null): Promise<void> {
+    await this._basketWriteQueue;
+    this._refuseUnsavedChanges();
+    if (this._state.appliedGiftCards.length > 0 && !(await this.refreshAppliedGiftCards())) {
+      throw new PaymentRefusedError(() => this._getCheckFailedMessage());
+    }
+
+    const due = this._getAmountDue();
+    if (due.currency !== agreed.currency || Math.abs(due.amount - agreed.amount) >= 0.0005) {
+      throw new PaymentRefusedError(
+        () =>
+          this._losesTypedCard(session) || session?.integrationType === IntegrationType.Widget
+            ? this._getOrderChangedMessage(session)
+            : this._getTotalChangedMessage(),
+        true,
+      );
+    }
+
+    if (session?.invoiceId) {
+      const result = await checkPaymentSession(session, getOrderTotalShown(this._state.basket)).catch(() => {
+        throw new PaymentRefusedError(() => this._getCheckFailedMessage());
+      });
+      const { errorMessage, errorMessageKey } = result;
+      if (errorMessage) {
+        throw new PaymentRefusedError(() => this._translateReason(errorMessage, errorMessageKey));
+      }
+      if (!result.isCurrent) {
+        await this._reloadOrderChangedElsewhere();
+        const { amount, currency } = this._getAmountDue();
+        const total = `${amount} ${currency}`;
+        const isRepeated = this._outdatedSessionTotal === total;
+        this._outdatedSessionTotal = total;
+        // Reloading the form did not help, so doing it again would only make the shopper type the card once more
+        throw isRepeated
+          ? new PaymentRefusedError(() => this._getCheckKeepsFailingMessage())
+          : new PaymentRefusedError(() => this._getOrderChangedMessage(session), true);
+      }
+      this._outdatedSessionTotal = null;
+    }
+    this._refuseUnsavedChanges();
+  }
+
+  /**
+   * The order changed outside this page, usually in another tab. Shows the new totals, so the next press agrees to
+   * them, and saves and quotes this page's address again, because that is the one the shopper is looking at.
+   */
+  private async _reloadOrderChangedElsewhere(): Promise<void> {
+    await this.refreshStateFromServer();
+    this._lastCapturedAddressHash = "";
+    this._hasHeldDetails = true;
+    this._isShippingQuoteHeld = this._state.requiresShipping && !this.isLocalPickup;
+  }
+
+  /**
+   * The server does not charge an order when its total is not the one this page showed, for example because the shop
+   * raised its delivery price, or the same quote is open in another browser. Shows the new total, so the next press
+   * agrees to it.
+   */
+  private async _refuseIfTotalChanged(result: OrderTotalRefusal & { errorMessageKey?: string | null }): Promise<void> {
+    if (result.errorMessageKey === TOTAL_CHANGED_KEY) {
+      await this._showOrderTotal(result, () => this._reloadOrderChangedElsewhere());
+      throw new PaymentRefusedError(() => this._getTotalChangedMessage(), true);
+    }
+  }
+
+  private async _showOrderTotal(refusal: OrderTotalRefusal, reload: () => Promise<void>): Promise<void> {
+    this._orderTotalCorrection = null;
+    await reload();
+    this._orderTotalCorrection = getOrderTotalCorrection(this._state.basket, refusal);
+    if (this._orderTotalCorrection) {
+      this._patch({ basket: this._state.basket, remainingBalanceDue: this._state.remainingBalanceDue });
+    }
+  }
+
+  /** Runs in the same step as the charge, so nothing can change in between. */
+  private _refuseUnsavedChanges(): void {
+    if (this._hasUnsavedChanges()) {
+      const isOutOfDate = this._isPaymentDetailsKeyOutOfDate();
+      const session = isOutOfDate ? this._state.paymentSession : null;
+      throw new PaymentRefusedError(() => this._getOrderChangedMessage(session), isOutOfDate);
+    }
+  }
+
+  private _hasUnsavedChanges(): boolean {
+    return (
+      this._hasUnsavedAddress() ||
+      this._hasUnsavedDelivery() ||
+      this._orderNotesDirty ||
+      this._postalDebounceTimer !== null ||
+      this._isShippingQuoteHeld
+    );
+  }
+
+  private _hasUnsavedDelivery(): boolean {
+    return this._state.requiresShipping && this._deliveryEdits !== this._savedDeliveryEdits;
+  }
+
+  /** Saves everything that is still pending for a wallet, which has no save step of its own like the Pay button. */
+  private async _saveUnsavedChanges(isExpress: boolean): Promise<void> {
+    if (!(await this.flushOrderNotes())) {
+      throw new PaymentRefusedError(() => this._getSaveFailedMessage(this._state.orderNotesError));
+    }
+    // An express wallet brings its own contact details and address
+    if (!isExpress) {
+      if (this._emailCaptureTimer !== null) {
+        window.clearTimeout(this._emailCaptureTimer);
+        this._emailCaptureTimer = null;
+        await this._captureEmailQuietly(this._state.email.trim());
+      }
+      if (!(await this.captureCurrentAddresses())) {
+        throw new PaymentRefusedError(() => this._getSaveFailedMessage(this._addressSaveError));
+      }
+      if (this._postalDebounceTimer !== null) {
+        window.clearTimeout(this._postalDebounceTimer);
+        this._postalDebounceTimer = null;
+        await this.recalculateShipping();
+        if (this._state.shippingError) {
+          throw new PaymentRefusedError(() => this._getSaveFailedMessage(this._state.shippingError));
+        }
+      }
+    }
+    await this._basketWriteQueue;
+    if (this._hasUnsavedDelivery()) {
+      await this._persistShippingSelections(this._state.shippingSelections, this._state.deliveryDates);
+      if (this._hasUnsavedDelivery()) {
+        throw new PaymentRefusedError(() => this._getSaveFailedMessage(this._state.shippingError));
+      }
+    }
+  }
+
+  /** The wallet version of the Pay button, called when a wallet opens and before it asks for an order. */
+  private async _prepareWalletPayment(): Promise<boolean> {
+    if (this._isPaying()) {
+      return true; // Called by an adapter inside a payment that has already passed the gate
+    }
+    if (this.isPaymentGivenUp) {
+      this._refuseSecondPayment();
+      throw new PaymentRefusedError(() => this.payAnotherWayWarning);
+    }
+    // An express button (PayPal, Shop Pay) opens its own order from the saved basket, so the session of the selected
+    // payment method says nothing about it.
+    const hasWidget = Boolean(this._state.paymentSession || this._paymentHost.currentAdapter);
+    const isExpress = this._isExpressPress || !this.isWidgetOwnedSubmit || !hasWidget;
+    const agreed = this._getAmountDue();
+    const session = this._state.paymentSession;
+    if (!this._isWalletRecovering) {
+      this._paymentHost.error = null;
+    }
+    try {
+      await this._saveUnsavedChanges(isExpress);
+      if (isExpress) {
+        return true;
+      }
+      if (!session || session !== this._state.paymentSession) {
+        throw new PaymentRefusedError(() => this._getOrderChangedMessage(null), true);
+      }
+      await this._checkMayCharge(agreed, session);
+      if (!this.canInitializePaymentForm()) {
+        throw new PaymentRefusedError(() =>
+          this.t("checkout.completeRequiredFields", "Please complete all required fields."),
+        );
+      }
+      if (this._state.paymentError && !this._isWalletRecovering) {
+        this._patch({ paymentError: null });
+      }
+      return true;
+    } catch (error) {
+      const refusal = error instanceof PaymentRefusedError ? error : new PaymentRefusedError(() => this._getCheckFailedMessage());
+      this._paymentHost.error = refusal.message;
+      if (!this._isPaying()) {
+        this._makePayableAgain();
+        void this._showPaymentRefusal(refusal);
+      }
+      throw refusal;
+    }
+  }
+
+  /**
+   * After beginExternalSubmit() refused: saves what is pending, then reloads the widget.
+   */
+  private async _recoverRefusedWallet(): Promise<void> {
+    if (this._isWalletRecovering) {
+      return;
+    }
+    this._isWalletRecovering = true;
+    try {
+      await this._prepareWalletPayment();
+      await this._showPaymentRefusal(new PaymentRefusedError(() => this._getOrderChangedMessage(null), true));
+    } catch {
+      // The refusal is already on screen
+    } finally {
+      this._isWalletRecovering = false;
+    }
+  }
+
+  /** Shows why nothing was charged and, where the open session is out of date, replaces it. */
+  private async _showPaymentRefusal(refusal: PaymentRefusedError): Promise<void> {
+    const { message, needsNewSession } = refusal;
+    if (needsNewSession && !this._isDeferredDirectForm(this.selectedPaymentMethod)) {
+      this._isCardFormReplaced = this._losesTypedCard(this._state.paymentSession);
+      this._isFormReloadHeld = false; // This reloads the form itself, below
+      this._patch({ paymentError: message });
+      await this._paymentHost.teardownCurrentAdapter();
+      this._patch({ paymentSession: null, invoiceId: null });
+    }
+    this._paymentFailure = { message, explainsReload: needsNewSession };
+    this._patch({
+      phase: this._state.phase === "submitting" ? "idle" : this._state.phase,
+      generalError: "",
+      paymentError: message,
+    });
+    this.announce(message);
+    if (!needsNewSession) {
+      return;
+    }
+
+    this._syncExpressConfigAmounts();
+    if (!this._state.paymentSession) {
+      await this.initializeSelectedPaymentForm(message);
+    }
+    const latest = refusal.getMessage();
+    if (latest !== message && this._state.paymentError === message) {
+      this._paymentFailure = { message: latest, explainsReload: true };
+      this._patch({ paymentError: latest });
+      this.announce(latest);
+    }
+  }
+
+  /** Card forms are the ones the shopper has typed into, and a new session always loads an empty one. */
+  private _losesTypedCard(session: PaymentSessionResultDto | null): boolean {
+    return this._isCardFormReplaced || session?.integrationType === IntegrationType.HostedFields;
+  }
+
+  private _explainReplacedCardForm(): void {
+    const wasReplaced = this._isCardFormReplaced;
+    this._isCardFormReplaced = false;
+    const isExplained = this._state.paymentError && !(this._isPaymentFailureShown() && !this._paymentFailure?.explainsReload);
+    if (wasReplaced && !isExplained) {
+      this._paymentFormNotice = this.t(
+        "checkout.paymentFormReloaded",
+        "We've updated the payment form. Please enter your card details again.",
+      );
+      this.announce(this._paymentFormNotice);
+    }
+  }
+
+  private _forgetReplacedCardForm(): void {
+    this._isCardFormReplaced = false;
+    this._paymentFormNotice = "";
+  }
+
+  private _getTotalChangedMessage(total?: string | null): string {
+    return this.t(
+      TOTAL_CHANGED_KEY,
+      "Your order total is now {0}. You haven't been charged. Please check it, then press Pay again.",
+      total || this._getAmountDue().formatted,
+    );
+  }
+
+  private _getOrderChangedMessage(session: PaymentSessionResultDto | null): string {
+    if (this.isZeroTotalOrder) {
+      return this._getTotalChangedMessage(); // There is no payment form any more
+    }
+    return this._losesTypedCard(session)
+      ? this._getFormReloadedMessage()
+      : this.t(
+          "checkout.widgetOrderChangedPayAgain",
+          "Your order details changed. You haven't been charged. Your total is {0}. Please check it, then try again.",
+          this._getAmountDue().formatted,
+        );
+  }
+
+  private _getCheckFailedMessage(): string {
+    return this.t(
+      "checkout.paymentCheckFailed",
+      "We couldn't check your order, so you haven't been charged. Please try again.",
+    );
+  }
+
+  private _getCheckKeepsFailingMessage(): string {
+    return this.t(
+      "checkout.paymentCheckKeepsFailing",
+      "We still can't confirm your order, so you haven't been charged. Please reload the page and try again. If that doesn't help, choose another way to pay or contact us.",
+    );
+  }
+
+  private _getSaveFailedMessage(reason: string | null): string {
+    const message = this.t(
+      "checkout.saveChangesFailed",
+      "We couldn't save your latest changes, so you haven't been charged. Please try again.",
+    );
+    return reason ? `${message} (${reason})` : message;
+  }
+
+  private _isWidgetPaymentUnsettled(): boolean {
+    return (
+      !this._state.paymentSession ||
+      this._pendingBasketWrites > 0 ||
+      this._hasUnsavedChanges() ||
+      this._isPaymentDetailsKeyOutOfDate()
+    );
+  }
+
   // =========================================================
   // Express Checkout Host & State Refresh
   // =========================================================
@@ -3989,9 +5040,13 @@ export class CheckoutEngine extends EventTarget {
     const engine = this;
     return {
       get isProcessing(): boolean {
-        return engine._isExpressBusy() || engine._isSubmittingOrRedirecting();
+        engine._markExpressPress();
+        return engine._isPaying() || engine.isPaymentGivenUp;
       },
       set isProcessing(value: boolean) {
+        if (value && !engine._isPaying()) {
+          engine.announce(engine.t("checkout.processingPayment", "Processing payment..."));
+        }
         engine._isExpressProcessing = value;
         engine._notify();
       },
@@ -4008,14 +5063,14 @@ export class CheckoutEngine extends EventTarget {
         return engine._state.expressConfig;
       },
       quoteExpressCheckout: (request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto> =>
-        engine._api.quoteExpressCheckout(request),
+        engine._quoteExpressCheckout(request),
       processExpressCheckout: (
         providerAlias: string,
         methodAlias: string,
         paymentToken: string,
         customerData: ExpressCustomerData,
         providerData?: Record<string, unknown>,
-        options?: { deferRedirect?: boolean },
+        options?: ExpressProcessOptions,
       ): Promise<ExpressProcessResult> =>
         engine._processExpressCheckout(providerAlias, methodAlias, paymentToken, customerData, providerData, options),
       getFormAddressFallback: () => ({
@@ -4029,7 +5084,23 @@ export class CheckoutEngine extends EventTarget {
       setError: (message: string | null) => {
         engine._setExpressError(message);
       },
+      get acceptsMarketing(): boolean | undefined {
+        return engine._getExpressMarketingChoice();
+      },
+      saveBeforeOrder: () => engine._saveBeforeExpressOrder(),
+      showNewTotal: (refusal: ExpressRefusal) => engine._showNewWalletTotal(refusal),
     };
+  }
+
+  /**
+   * Express buttons and the widget of the selected method both call flushPendingCheckoutData(). An express button
+   * always reads its own host first, in the same step, and that is how _prepareWalletPayment tells them apart.
+   */
+  private _markExpressPress(): void {
+    this._isExpressPress = true;
+    queueMicrotask(() => {
+      this._isExpressPress = false;
+    });
   }
 
   public async recoverFromBfcache(): Promise<void> {
@@ -4037,12 +5108,15 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
+    this._paymentAttempt++;
     this._cancelBackgroundWorkForSubmission();
+    this._isFormReloadHeld = false; // The form is opened again below, with fresh payment options
     await this._paymentHost.teardownCurrentAdapter(true);
     await this._teardownExpressAdapters();
     this._expressRequestId++;
     this._isExpressProcessing = false;
     this._isExpressRequestInFlight = false;
+    this._forgetReplacedCardForm();
     const previousExpressConfig = this._state.expressConfig;
     this._patch({
       phase: "idle",
@@ -4166,6 +5240,7 @@ export class CheckoutEngine extends EventTarget {
         : [];
       const nextHasPickupLocations =
         requiresShipping && (dto.hasPickupLocations ?? nextPickupLocations.length > 0);
+      this._savedDeliveryEdits = this._deliveryEdits; // The page now shows the server's delivery choice
       this._patch({
         stateVersion: dto.stateVersion,
         basket: dto.basket,
@@ -4187,6 +5262,7 @@ export class CheckoutEngine extends EventTarget {
         hasDigitalProducts: dto.hasDigitalProducts,
         requiresShipping,
         isDigitalOnly: dto.isDigitalOnly,
+        isAgentCheckout: dto.isAgentCheckout === true,
         hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
         showGiftCardInput: dto.showGiftCardInput ?? this._state.showGiftCardInput,
         isBillingPhoneRequired: dto.billingPhoneRequired,
@@ -4226,11 +5302,12 @@ export class CheckoutEngine extends EventTarget {
       if (!hasDtoGiftCards) {
         await this.refreshAppliedGiftCards();
       }
+      this._rememberWalletTotal(dto);
       this._syncExpressConfigAmounts();
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
       if (
-        dto.basket.displayTotal !== previousTotal ||
+        this._state.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
         requiresShipping !== previousRequiresShipping ||
         dto.isDigitalOnly !== previousIsDigitalOnly ||
@@ -4266,6 +5343,8 @@ export class CheckoutEngine extends EventTarget {
       billingPhoneRequired: s.isBillingPhoneRequired,
       acceptedTerms: s.acceptedTerms,
       acceptedRecurringBilling: s.acceptedRecurringBilling,
+      quoteTotal: s.basket.quoteTotal,
+      ...getOrderTotalShown(s.basket),
     };
   }
 
@@ -4302,6 +5381,7 @@ export class CheckoutEngine extends EventTarget {
     this._expressError = value;
     if (value) {
       this._patch({ generalError: value });
+      this._makePayableAgain();
     } else if (previousError && this._state.generalError === previousError) {
       this._patch({ generalError: "" });
     } else {
@@ -4309,7 +5389,15 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  /** A payment owns the page from here. What it stops is held, and _makePayableAgain() starts it again. */
   private _cancelBackgroundWorkForSubmission(): void {
+    const isQuoteWaiting = this._postalDebounceTimer !== null || this._state.isShippingLoading;
+    if (isQuoteWaiting && this._state.requiresShipping && !this.isLocalPickup) {
+      this._isShippingQuoteHeld = true;
+    }
+    if (this._paymentReinitTimer !== null || this._state.isPaymentFormInitializing) {
+      this._isFormReloadHeld = true;
+    }
     this._paymentInitRequestId++;
     this._shippingRequestId++;
     this._shippingAbort?.abort();
@@ -4328,13 +5416,45 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  /** Never change the basket under the charge. The wallet may have taken the money already, so nothing is refused here. */
+  private _saveBeforeExpressOrder(): Promise<void> {
+    return this._orderNotesDirty
+      ? this._saveOrderNotes((write) => this._enqueuePaymentWrite(write)).then(() => this._basketWriteQueue)
+      : this._basketWriteQueue;
+  }
+
+  private _getExpressMarketingChoice(): boolean | undefined {
+    return this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing ? this._state.acceptsMarketing : undefined;
+  }
+
+  /** When the server did not charge a wallet because the order costs more than it showed, returns the message for that. */
+  private async _showNewWalletTotal(refusal: ExpressRefusal): Promise<string | null> {
+    if (refusal.errorMessageKey !== TOTAL_CHANGED_KEY) {
+      return null;
+    }
+    const message = this._getTotalChangedMessage(refusal.formattedTotal);
+    await this._reloadOrderChangedElsewhere();
+    this._walletTotals.refuse(refusal, this._getPageTotal());
+    this._syncExpressConfigAmounts();
+    return message;
+  }
+
+  private async _quoteExpressCheckout(request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto> {
+    return this._walletTotals.correct(request, await this._api.quoteExpressCheckout(request), this._getPageTotal());
+  }
+
+  /** What the page asks the shopper to pay. */
+  private _getPageTotal(): number {
+    return this._state.appliedGiftCards.length > 0 ? this._state.remainingBalanceDue : this._state.basket.displayTotal;
+  }
+
   private async _processExpressCheckout(
     providerAlias: string,
     methodAlias: string,
     paymentToken: string,
     customerData: ExpressCustomerData,
     providerData?: Record<string, unknown>,
-    options?: { deferRedirect?: boolean },
+    options?: ExpressProcessOptions,
   ): Promise<ExpressProcessResult> {
     if (this._isSubmittingOrRedirecting() || this._isExpressRequestInFlight) {
       return { success: false, stale: true };
@@ -4353,26 +5473,27 @@ export class CheckoutEngine extends EventTarget {
     });
 
     try {
-      if (this._orderNotesDirty) {
-        await this.flushOrderNotes();
-      }
+      await this._saveBeforeExpressOrder();
       const expressPayload: ExpressProcessPayload = {
         providerAlias,
         methodAlias,
         paymentToken,
         customerData,
         providerData,
+        approvedTotal: options?.approvedTotal,
+        approvedCurrency: options?.approvedCurrency,
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       };
-      if (this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing) {
-        expressPayload.acceptsMarketing = this._state.acceptsMarketing;
+      const acceptsMarketing = this._getExpressMarketingChoice();
+      if (acceptsMarketing !== undefined) {
+        expressPayload.acceptsMarketing = acceptsMarketing;
       }
 
       const result = await this._api.processExpressCheckout(expressPayload);
 
-      if (requestId !== this._expressRequestId) {
-        return { success: false, stale: true };
+      if (!result.success && requestId !== this._expressRequestId) {
+        return leaveGivenUpWalletWaiting();
       }
 
       if (result.success) {
@@ -4393,6 +5514,7 @@ export class CheckoutEngine extends EventTarget {
       }
 
       const errorMessage =
+        (await this._showNewWalletTotal(result)) ||
         result.errorMessage ||
         result.message ||
         this.t("checkout.expressPaymentFailed", "Express payment failed. Please try again.");
@@ -4401,7 +5523,7 @@ export class CheckoutEngine extends EventTarget {
       return { success: false, errorMessage };
     } catch (error) {
       if (requestId !== this._expressRequestId) {
-        return { success: false, stale: true };
+        return leaveGivenUpWalletWaiting();
       }
       const errorMessage =
         error instanceof Error
@@ -4425,6 +5547,9 @@ export class CheckoutEngine extends EventTarget {
   ): Promise<void> {
     const previousTotal = this._state.basket.displayTotal;
     const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
+    const deliveryEdit = this._deliveryEdits;
+    this._isSavingShipping = true;
+    this._notify();
     try {
       const quotedCosts = this._buildQuotedCosts();
       const response = await this._enqueueBasketWrite(() =>
@@ -4441,7 +5566,9 @@ export class CheckoutEngine extends EventTarget {
         return;
       }
 
+      this._savedDeliveryEdits = deliveryEdit;
       this._patch({
+        shippingError: null,
         ...(response.basket ? { basket: response.basket } : {}),
         ...(response.shippingGroups ? { shippingGroups: response.shippingGroups } : {}),
         ...(response.warnings && response.warnings.length > 0
@@ -4459,11 +5586,16 @@ export class CheckoutEngine extends EventTarget {
         (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency)
       ) {
         this._invalidatePaymentSessionAndScheduleReinit();
+      } else {
+        this._renewPaymentSessionIfDetailsChanged();
       }
     } catch {
       this._patch({
         shippingError: this.t("checkout.saveShippingSelectionError", "Unable to save shipping selection. Please try again."),
       });
+    } finally {
+      this._isSavingShipping = false;
+      this._notify();
     }
   }
 
@@ -4570,8 +5702,9 @@ export class CheckoutEngine extends EventTarget {
     return quoted;
   }
 
-  private _schedulePostalShippingRecalc(): void {
-    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+  private _schedulePostalShippingRecalc(keepsMessage = false): void {
+    if (this._isPaying()) {
+      this._isShippingQuoteHeld = true;
       return;
     }
     if (this._postalDebounceTimer !== null) {
@@ -4579,10 +5712,14 @@ export class CheckoutEngine extends EventTarget {
     }
     this._postalDebounceTimer = window.setTimeout(() => {
       this._postalDebounceTimer = null;
-      if (this._isDisposed || this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+      if (this._isDisposed) {
         return;
       }
-      void this.recalculateShipping();
+      if (this._isPaying()) {
+        this._isShippingQuoteHeld = true;
+        return;
+      }
+      void this.recalculateShipping(keepsMessage);
     }, 350);
   }
 
@@ -4601,6 +5738,9 @@ export class CheckoutEngine extends EventTarget {
     }
 
     const hadSession = Boolean(this._state.paymentSession || this._state.invoiceId);
+    if (this._losesTypedCard(this._state.paymentSession)) {
+      this._isCardFormReplaced = true;
+    }
 
     this._patch({
       paymentSession: null,
@@ -4611,22 +5751,29 @@ export class CheckoutEngine extends EventTarget {
       void this._paymentHost.teardownCurrentAdapter();
     }
 
-    if ((!hadSession && !forceReinit) || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
+    // The form may not be able to load now, for example while an item cannot be delivered. Then the next change loads it:
+    // without this the old form stays on the page, and the first press on Pay is refused.
+    this._isFormReloadDue ||= hadSession || forceReinit;
+    if (!this._isFormReloadDue || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
       return;
     }
 
+    this._schedulePaymentFormReload();
+  }
+
+  private _schedulePaymentFormReload(): void {
     if (this._paymentReinitTimer !== null) {
       window.clearTimeout(this._paymentReinitTimer);
     }
-
     this._paymentReinitTimer = window.setTimeout(() => {
       this._paymentReinitTimer = null;
-      if (!this._isDisposed && this._state.phase !== "submitting" && this._state.phase !== "redirecting") {
+      if (!this._isDisposed) {
         void this.initializeSelectedPaymentForm();
       }
     }, 300);
   }
 
+  /** Reads what else depends on the country and the currency: the offers, and the fee next to each payment method. */
   private async _refreshUpsellsIfNeeded(): Promise<void> {
     const country = this._state.shippingAddress.countryCode.toUpperCase();
     const currency = (this._state.basket.displayCurrencyCode || this._state.basket.currency || "").toUpperCase();
@@ -4644,7 +5791,7 @@ export class CheckoutEngine extends EventTarget {
           countryCode: country || undefined,
           regionCode: this._state.shippingAddress.regionCode || undefined,
           postalCode: this._state.shippingAddress.postalCode || undefined,
-          includePaymentOptions: false,
+          includePaymentOptions: true,
           includeUpsells: true,
         },
         controller.signal,
@@ -4654,6 +5801,13 @@ export class CheckoutEngine extends EventTarget {
       }
       this._lastUpsellCountryCode = country;
       this._lastUpsellCurrency = currency;
+      const fees = new Map((dto.paymentMethods ?? []).map((method) => [getPaymentMethodKey(method), method.formattedFeeLabel]));
+      this._patch({
+        paymentMethods: this._state.paymentMethods.map((method) => {
+          const key = getPaymentMethodKey(method);
+          return fees.has(key) ? { ...method, formattedFeeLabel: fees.get(key) } : method;
+        }),
+      });
       if (dto.upsells) {
         this._patch({
           upsells: {
@@ -4669,6 +5823,33 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  private _rememberWalletTotal(dto: Pick<CheckoutStateDto, "expressConfig" | "basket">): void {
+    if (dto.expressConfig && dto.basket?.displayTotal === this._state.basket.displayTotal) {
+      this._walletTotals.remember(dto.expressConfig, this._getPageTotal());
+    }
+  }
+
+  /** Most answers only hold the basket. Asks what the server charges when that is not always the total of the page. */
+  private async _loadWalletTotal(basket: CheckoutBasketDto, currency: string): Promise<void> {
+    const pageTotal = this._getPageTotal();
+    if (
+      ((basket.exchangeRate ?? 1) === 1 && !basket.displayPaymentFee) ||
+      !this._state.expressConfig?.methods?.length ||
+      !this._walletTotals.mustAsk(pageTotal, currency)
+    ) {
+      return;
+    }
+    try {
+      const config = await this._api.getExpressConfig();
+      if (!this._isDisposed && this._getPageTotal() === pageTotal) {
+        this._walletTotals.remember(config, pageTotal);
+        this._syncExpressConfigAmounts();
+      }
+    } catch {
+      // The server refuses a wallet that shows too little, and then says the right total
+    }
+  }
+
   private _syncExpressConfigAmounts(): void {
     const express = this._state.expressConfig;
     const basket: CheckoutBasketDto = this._state.basket;
@@ -4681,9 +5862,8 @@ export class CheckoutEngine extends EventTarget {
       nextCurrency,
       this._state.currencyDecimalPlaces ?? express.decimalPlaces ?? 2,
     );
-    const amount = this._state.appliedGiftCards.length > 0
-      ? this._state.remainingBalanceDue
-      : basket.displayTotal;
+    const amount = this._walletTotals.get(this._getPageTotal(), nextCurrency);
+    void this._loadWalletTotal(basket, nextCurrency);
 
     const updatedMethods = (express.methods ?? []).map((method) => {
       if (!method.sdkConfig) {
@@ -4856,7 +6036,6 @@ export class CheckoutEngine extends EventTarget {
     });
   }
 
-  private static readonly SAVED_ATTEMPT_STORAGE_KEY = "merchello_saved_payment_attempt";
   private static readonly INTERSTITIAL_DISMISSED_STORAGE_KEY = "merchello_interstitial_dismissed";
 
   /** Offers the customer already skipped stay skipped for this basket when the page reloads or they come back. */
@@ -4888,59 +6067,18 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  private _buildSavedPaymentAttemptFingerprint(savedPaymentMethodId: string): string {
+  /** What a payment pays for. The invoice is not part of it: the server may only create that during the first try. */
+  private _buildPaymentFingerprint(methodKey: string): string {
     const b = this._state.basket;
-    const itemSig = (b?.lineItems ?? [])
+    const items = (b?.lineItems ?? [])
       .map((li) => `${li.id}:${li.quantity}:${li.unitPrice}`)
       .sort()
       .join(",");
-    return `${savedPaymentMethodId}|${this._state.invoiceId ?? ""}|${b?.total ?? 0}|${b?.currency ?? ""}|${itemSig}`;
-  }
-
-  private _getOrCreateSavedPaymentAttemptKey(fingerprint: string): string {
-    if (this._savedPaymentAttempt && this._savedPaymentAttempt.fingerprint === fingerprint) {
-      return this._savedPaymentAttempt.key;
-    }
-
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        const raw = sessionStorage.getItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as { fingerprint?: string; key?: string };
-          if (parsed?.fingerprint === fingerprint && typeof parsed.key === "string" && parsed.key.length > 0) {
-            this._savedPaymentAttempt = { fingerprint, key: parsed.key };
-            return parsed.key;
-          }
-        }
-      }
-    } catch {
-      // Ignore storage access errors in restricted/private contexts
-    }
-
-    const key = createIdempotencyKey("saved");
-    this._savedPaymentAttempt = { fingerprint, key };
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem(
-          CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY,
-          JSON.stringify(this._savedPaymentAttempt),
-        );
-      }
-    } catch {
-      // Ignore storage write errors
-    }
-    return key;
-  }
-
-  private _clearSavedPaymentAttemptKey(): void {
-    this._savedPaymentAttempt = null;
-    try {
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.removeItem(CheckoutEngine.SAVED_ATTEMPT_STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage removal errors
-    }
+    const giftCards = this._state.appliedGiftCards
+      .map((g) => `${g.giftCardId}:${g.appliedAmount}`)
+      .sort()
+      .join(",");
+    return `${methodKey}|${b?.total ?? 0}|${b?.currency ?? ""}|${items}|${giftCards}`;
   }
 
   /**
@@ -4983,6 +6121,16 @@ export class CheckoutEngine extends EventTarget {
 
   private _patch(partial: Partial<CheckoutEngineState>): void {
     this._state = { ...this._state, ...partial };
+    if (partial.basket) {
+      this._state.basket = correctOrderTotal(partial.basket, this._orderTotalCorrection);
+    }
+    if (partial.remainingBalanceDue !== undefined) {
+      const left = correctAmountLeft(partial.remainingBalanceDue, this._state.basket, this._orderTotalCorrection);
+      if (left !== partial.remainingBalanceDue) {
+        this._state.remainingBalanceDue = left;
+        this._state.formattedRemainingBalanceDue = ""; // The amount is formatted where it is shown
+      }
+    }
     this._notify();
   }
 
@@ -4994,6 +6142,10 @@ export class CheckoutEngine extends EventTarget {
       this.dispatchEvent(new CustomEvent("state-changed", { detail: this._state }));
     } catch {
       // Ignore dispatch errors if host DOM/jsdom realm was torn down before a deferred timer fired
+    }
+    this._followPayment();
+    if (!this._isPaying() && (this._heldBasketWrites.length > 0 || this._hasHeldDetails || this._isShippingQuoteHeld)) {
+      this._makePayableAgain();
     }
   }
 }

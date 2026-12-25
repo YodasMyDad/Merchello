@@ -7,6 +7,7 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Interfaces;
+using Merchello.Core.Protocols.Payments.Interfaces;
 using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Tests.TestInfrastructure;
 using Moq;
@@ -86,7 +87,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var updateResponse = await _adapter.UpdateSessionAsync(sessionId, updateRequest, agentIdentity);
             updateResponse.Success.ShouldBeTrue("Session update should succeed.");
 
-            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
+            var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
                 ["reference"] = "TEST-REF"
             });
@@ -170,7 +171,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             }, agentIdentity);
             updateResponse.Success.ShouldBeTrue("Session update should succeed.");
 
-            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
+            var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
                 ["reference"] = "PENDING-REF"
             });
@@ -233,7 +234,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task DigitalCheckoutFlow_CompletesWithoutFulfillmentSelection()
+    public async Task DigitalCheckoutFlow_NeedsNoFulfillmentSelection_ButAnAccountOfTheBuyer()
     {
         _fixture.ResetMocks();
         try
@@ -250,16 +251,28 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
             var sessionId = ExtractSessionId(createResponse.Data);
             sessionId.ShouldNotBeNullOrWhiteSpace("Session ID should be present.");
 
-            var completeRequest = BuildCompleteRequest("manual:manual", "form", new Dictionary<string, object>
+            // The account is the only thing missing: no delivery is asked for.
+            using var createdDoc = JsonDocument.Parse(JsonSerializer.Serialize(createResponse.Data));
+            createdDoc.RootElement.GetProperty("messages").EnumerateArray()
+                .Where(m => m.GetProperty("type").GetString() == ProtocolMessageTypes.Error)
+                .Select(m => m.GetProperty("code").GetString())
+                .ShouldBe([ProtocolMessageCodes.AccountRequired]);
+
+            var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
                 ["reference"] = "DIGITAL-REF"
             });
 
+            // A guest could never download what they paid for, so the shop's checkout page takes over.
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
-            completeResponse.Success.ShouldBeTrue($"Session completion should succeed. Error: {completeResponse.Error?.Code} {completeResponse.Error?.Message}");
-
-            using var completionDoc = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
-            completionDoc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.Completed);
+            completeResponse.StatusCode.ShouldBe(200);
+            using var completedDoc = JsonDocument.Parse(JsonSerializer.Serialize(completeResponse.Data));
+            completedDoc.RootElement.GetProperty("status").GetString().ShouldBe(ProtocolSessionStatuses.RequiresEscalation);
+            completedDoc.RootElement.GetProperty("messages").EnumerateArray()
+                .Select(m => m.GetProperty("code").GetString())
+                .ShouldContain(ProtocolMessageCodes.AccountRequired);
+            completedDoc.RootElement.GetProperty("continue_url").GetString().ShouldNotBeNullOrWhiteSpace();
+            completedDoc.RootElement.TryGetProperty("order", out _).ShouldBeFalse();
         }
         finally
         {
@@ -287,7 +300,8 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
         {
             FirstName = firstName,
             LastName = "Tester",
-            Email = email
+            Email = email,
+            PhoneNumber = "+12125550100"
         },
         Fulfillment = new UcpFulfillmentRequestDto
         {
@@ -360,8 +374,8 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
         [
             new PaymentMethodDefinition
             {
-                Alias = "manual",
-                DisplayName = "Manual Payment",
+                Alias = "purchaseorder",
+                DisplayName = "Purchase Order",
                 IntegrationType = PaymentIntegrationType.DirectForm,
                 MethodType = PaymentMethodTypes.Manual
             }
@@ -399,8 +413,8 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
         var checkoutMethod = new PaymentMethodDto
         {
             ProviderAlias = "manual",
-            MethodAlias = "manual",
-            DisplayName = "Manual Payment",
+            MethodAlias = "purchaseorder",
+            DisplayName = "Purchase Order",
             IntegrationType = PaymentIntegrationType.DirectForm,
             MethodType = PaymentMethodTypes.Manual,
             ShowInCheckout = true
@@ -437,6 +451,8 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
                 MethodType = "ideal"
             }
         ]);
+        // Agents get a redirect method only from a provider that says it can be paid without the redirect.
+        providerMock.As<IAgentPaymentProvider>().Setup(p => p.CanTakeAgentPayment("redirect")).Returns(true);
         providerMock
             .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ProcessPaymentRequest request, CancellationToken _) =>

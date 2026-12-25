@@ -232,7 +232,7 @@ public class CheckoutOpenBankingReturnAndSubscriptionTests
         result.PaymentId.ShouldBe(paymentId);
         result.RedirectUrl.ShouldBe($"/checkout/confirmation/{invoiceId}");
         guardMock.Verify(g => g.SetConfirmationToken(invoiceId), Times.Once);
-        guardMock.Verify(g => g.ClearBasketCookieAndSession(), Times.Once);
+        guardMock.Verify(g => g.ClearBasketCookieAndSession(invoice.BasketId), Times.Once);
     }
 
     [Fact]

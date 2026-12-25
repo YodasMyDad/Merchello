@@ -104,6 +104,7 @@ export interface UrlRedirectCsvImportResultDto {
   updatedCount: number;
   skippedCount: number;
   errorCount: number;
+  notProcessedCount: number;
   errors: string[];
 }
 

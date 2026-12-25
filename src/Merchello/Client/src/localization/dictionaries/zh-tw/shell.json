@@ -381,7 +381,7 @@
     "defaultShippingCountry": "預設配送國家/地區",
     "storeMode": "商店模式",
     "cloneSettingsFrom": "複製設定來源",
-    "cloneSettingsHint": "不包含訂單、顧客與服務供應商密鑰。",
+    "cloneSettingsHint": "能開啟原商店的使用者群組也可以開啟副本。訂單、顧客與服務供應商密鑰不會被複製。",
     "initialRoutingHeading": "初始前台路由（選填）",
     "hostname": "主機名稱",
     "initialHostname": "初始主機名稱",

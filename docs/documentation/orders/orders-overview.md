@@ -50,7 +50,7 @@ flowchart LR
 | `CustomerId`, `BasketId` | Buyer ID and originating basket ID (`null` for manual orders) |
 | `BillingAddress`, `ShippingAddress` | Snapshot addresses on the invoice |
 | `Channel`, `PurchaseOrder`, `DueDate` | Sales channel (default `"Online Store"`), optional PO reference, and account due date (`null` = due immediately) |
-| `PricesIncludeTax`, `MarketId`, `Culture` | Gross-pricing snapshot flag, active Market ID at checkout (when using Markets/Price Lists), and locale culture code (e.g. `"en-GB"`, `"de-DE"`) for emails and localized PDFs |
+| `PricesIncludeTax`, `MarketId`, `Culture` | Gross-pricing snapshot flag (`true` when at least one line has a price with tax; each line keeps its own setting), active Market ID at checkout (when using Markets/Price Lists), and locale culture code (e.g. `"en-GB"`, `"de-DE"`) for emails and localized PDFs |
 | `Tags`, `IsArchived`, `ArchivedAtUtc` | Free-form order tags (`TagsJson`, exact tag filtering + autocomplete) and archive state (`Active` / `Archived` / `All` on Orders List) |
 | `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | Optional checkout order note, delivery instructions, and gift-mode flags (flows to emails, packing slips with automatic price hiding when `IsGift == true`, and 3PL payloads; scrubbed on GDPR erasure) |
 | `UtmSource`, `UtmMedium`, `UtmCampaign`, `UtmTerm`, `UtmContent`, `ClickId`, `ReferringSite`, `LandingPage` | Marketing attribution captured on storefront arrival via signed store-scoped cookie (`Merchello.Attribution`, last-non-direct-touch semantics) onto `Basket` and copied to `Invoice` at checkout. Displayed in Backoffice Order Detail (**Marketing Attribution** card), aggregated in Analytics (**Sales breakdown** by Source / Medium, Campaign, UTM Source, and Referrer), included in GDPR DSAR exports, and scrubbed/PII-redacted on GDPR erasure |
@@ -75,7 +75,7 @@ Each `Order` stores `Id`, `InvoiceId`, `StoreId`, `WarehouseId`, `FulfillmentTyp
 | `Shipped` | 50 | All items shipped |
 | `Completed` | 60 | Delivered to customer |
 | `Cancelled` | 70 | Cancelled |
-| `OnHold` | 80 | Paused (payment issue, fraud/manual review) |
+| `OnHold` | 80 | Paused (payment issue, fraud/manual review, or a short post-purchase offer window). Shipment changes, 3PL updates, and payments never end a hold you placed; use **Release hold** on the order. See [Orders on Hold](order-holds.md) |
 | `FulfilmentFailed` | 90 | 3PL submission failed after max retries |
 
 Statuses transition automatically from shipment activity ([Shipments](../shipping/shipments.md)) or via `IInvoiceService.UpdateOrderStatusAsync()`. Custom sub-statuses layer alongside `OrderStatus` ([Custom Statuses & Documents](custom-statuses-and-documents.md)).
@@ -116,7 +116,23 @@ From **Merchello → Sales → Orders** and **Order Detail** (or programmaticall
 - **Order Detail Ops:** View aggregated outbound email delivery logs (`Invoice`, `Order`, `Shipment`, `Payment`, `Return`) inline in the order timeline, manually **Resend Email** (Order Confirmation, Invoice/Receipt, or Shipping Confirmation with optional recipient override), and **Duplicate Order**.
 
 - **Cancellation:** Call `IInvoiceService.CancelInvoiceAsync()` or `CancelOrderAsync()`—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
-- **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`.
+- **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`. An order that still has the customer's money is not deleted.
+
+### Orders that cannot be deleted yet
+
+Merchello keeps an order when deleting it would hide money. The message says what to do first:
+
+| The order has | Do this first |
+| --- | --- |
+| A payment that was not refunded | Refund it. For a test order, a mistake, or money you gave back yourself, choose a manual refund, which only records it |
+| An authorized payment | Void it. If the payment provider no longer accepts that, confirm that you voided it yourself |
+| A payment link that the provider did not close | Close it at the provider, then choose **I Closed This Link** on the order |
+
+A fully refunded order can be deleted. When you delete several orders at once, Merchello deletes the ones it can and names the others.
+
+If a customer's payment still arrives for a deleted order, the order comes back as cancelled, with the payment and a note, so that you can refund it.
+
+In code, cast `IInvoiceService` to `IInvoiceDeletionService` and call `DeleteInvoicesAsync()` to get the reasons. `POST /umbraco/api/v1/orders/delete` returns them as `refused`.
 
 ## Next Steps
 

@@ -47,11 +47,6 @@ export interface UpdateFilterDto {
   sortOrder?: number;
 }
 
-/** DTO for assigning filters to a product */
-export interface AssignFiltersDto {
-  filterIds: string[];
-}
-
 /** Aggregated filter assignment count for a single filter across a product root's variants */
 export interface ProductRootFilterAssignmentDto {
   filterId: string;

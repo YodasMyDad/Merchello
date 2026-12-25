@@ -58,6 +58,7 @@ vi.mock("@api/merchello-api.js", () => ({
 }));
 
 vi.mock("@localization/components/simple-translation-panel.element.js", () => ({}));
+vi.mock("@shared/components/load-error.element.js", () => ({}));
 
 import { MerchelloShippingOptionDetailModalElement } from "@shipping/modals/shipping-option-detail-modal.element.js";
 

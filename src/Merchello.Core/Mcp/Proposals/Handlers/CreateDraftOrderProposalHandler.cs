@@ -1,15 +1,17 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
 
@@ -17,19 +19,16 @@ public class CreateDraftOrderProposalHandler(
     IDraftOrderService draftOrderService,
     IProductService? productService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IMcpProposalHandler
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICurrencyService? currencyService = null,
+    IExchangeRateCache? exchangeRateCache = null) : IMcpProposalHandler
 {
     private const int MaxLineItems = 50;
     private const int MaxLineItemQuantity = 100_000;
     private const decimal MaxUnitPrice = 10_000_000m;
+    private const int DefaultReservationMinutes = 1440;
     private const decimal MaxOrderAdjustmentAmount = 100_000_000m;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public McpActionKind ActionKind => McpActionKind.CreateDraftOrder;
 
@@ -46,237 +45,261 @@ public class CreateDraftOrderProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        CreateDraftOrderDto? payload;
-        try
+        if (!McpProposalArguments<CreateDraftOrderDto>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<CreateDraftOrderDto>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid draft order arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null)
-        {
-            result.AddErrorMessage("Draft order arguments are required.");
-            return result;
-        }
-
+        var payload = args.Value;
         var lineItems = payload.LineItems ?? [];
         if (lineItems.Count == 0)
         {
-            result.AddErrorMessage("At least one line item is required to stage a draft order.");
-            return result;
+            return McpProposalResult.Rejected("At least one line item is required to stage a draft order.");
         }
 
         if (lineItems.Count > MaxLineItems)
         {
-            result.AddErrorMessage($"At most {MaxLineItems} line items may be included per draft order proposal.");
-            return result;
+            return McpProposalResult.Rejected($"At most {MaxLineItems} line items may be included per draft order proposal.");
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.CurrencyCode))
+        if (payload.CurrencyCode != null)
         {
-            var trimmedCurrency = payload.CurrencyCode.Trim();
-            if (trimmedCurrency.Length != 3 || !trimmedCurrency.All(char.IsAsciiLetter))
+            payload.CurrencyCode = payload.CurrencyCode.ToUpperInvariant();
+            if (payload.CurrencyCode.Length != 3 || !payload.CurrencyCode.All(char.IsAsciiLetter))
             {
-                result.AddErrorMessage("currencyCode must be a valid 3-letter ISO currency code (e.g. USD, EUR, GBP).");
-                return result;
+                return McpProposalResult.Rejected("currencyCode must be a valid 3-letter ISO currency code (e.g. USD, EUR, GBP).");
             }
-            payload.CurrencyCode = trimmedCurrency.ToUpperInvariant();
         }
-        else
+
+        // With "same as billing" the service ignores the shipping address, and the reviewer would see one that is not used
+        if (payload.ShippingAddress != null)
         {
-            payload.CurrencyCode = null;
+            if (args.Has("shippingSameAsBilling") && payload.ShippingSameAsBilling)
+            {
+                return McpProposalResult.Rejected("Send either shippingAddress or shippingSameAsBilling true, not both.");
+            }
+
+            payload.ShippingSameAsBilling = false;
         }
 
         if (payload.ShippingAmount < 0m || payload.ShippingAmount > MaxOrderAdjustmentAmount)
         {
-            result.AddErrorMessage($"shippingAmount must be between 0 and {MaxOrderAdjustmentAmount:0.00}.");
-            return result;
+            return McpProposalResult.Rejected($"shippingAmount must be between 0 and {MaxOrderAdjustmentAmount:0.00}.");
         }
 
         if (payload.DiscountAmount < 0m || payload.DiscountAmount > MaxOrderAdjustmentAmount)
         {
-            result.AddErrorMessage($"discountAmount must be between 0 and {MaxOrderAdjustmentAmount:0.00}.");
-            return result;
+            return McpProposalResult.Rejected($"discountAmount must be between 0 and {MaxOrderAdjustmentAmount:0.00}.");
         }
 
         if (payload.ReserveInventoryMinutes.HasValue && payload.ReserveInventoryMinutes.Value <= 0)
         {
-            result.AddErrorMessage("reserveInventoryMinutes must be positive when specified.");
-            return result;
+            return McpProposalResult.Rejected("reserveInventoryMinutes must be positive when specified.");
         }
 
+        payload.ReserveInventoryMinutes = payload.ReserveInventory
+            ? Math.Clamp(payload.ReserveInventoryMinutes ?? DefaultReservationMinutes, 15, 43_200)
+            : null;
+
         decimal estimatedSubtotal = 0m;
-        var lineTotals = new List<(CreateDraftOrderLineItemDto Item, decimal LineTotal)>(lineItems.Count);
         foreach (var li in lineItems)
         {
             if (li == null || string.IsNullOrWhiteSpace(li.Name))
             {
-                result.AddErrorMessage("Every line item requires a non-empty name.");
-                return result;
+                return McpProposalResult.Rejected("Every line item requires a non-empty name.");
             }
 
             if (li.Quantity <= 0 || li.Quantity > MaxLineItemQuantity)
             {
-                result.AddErrorMessage($"Line item '{li.Name}' quantity must be between 1 and {MaxLineItemQuantity}.");
-                return result;
+                return McpProposalResult.Rejected($"Line item {McpProposalText.Quote(li.Name)} quantity must be between 1 and {MaxLineItemQuantity}.");
             }
 
             if (li.UnitPrice < 0m || li.UnitPrice > MaxUnitPrice)
             {
-                result.AddErrorMessage($"Line item '{li.Name}' unitPrice must be between 0 and {MaxUnitPrice:0.00}.");
-                return result;
+                return McpProposalResult.Rejected($"Line item {McpProposalText.Quote(li.Name)} unitPrice must be between 0 and {MaxUnitPrice:0.00}.");
             }
 
             if (li.Cost < 0m || li.Cost > MaxUnitPrice)
             {
-                result.AddErrorMessage($"Line item '{li.Name}' cost must be between 0 and {MaxUnitPrice:0.00}.");
-                return result;
+                return McpProposalResult.Rejected($"Line item {McpProposalText.Quote(li.Name)} cost must be between 0 and {MaxUnitPrice:0.00}.");
             }
 
-            decimal lineTotal;
             try
             {
                 checked
                 {
-                    lineTotal = li.UnitPrice * li.Quantity;
-                    estimatedSubtotal += lineTotal;
+                    estimatedSubtotal += li.UnitPrice * li.Quantity;
                 }
             }
             catch (OverflowException)
             {
-                result.AddErrorMessage("Draft order totals exceed the maximum supported numeric range.");
-                return result;
+                return McpProposalResult.Rejected("Draft order totals exceed the maximum supported numeric range.");
             }
-
-            lineTotals.Add((li, lineTotal));
         }
 
         var storeError = await ValidateStoreScopeAsync(lineItems, ct);
         if (storeError != null)
         {
-            result.AddErrorMessage(storeError);
-            return result;
+            return McpProposalResult.Rejected(storeError);
         }
 
-        payload.LineItems = lineItems;
-        var currencyLabel = payload.CurrencyCode ?? "store currency";
-        var changes = new List<McpProposalChangeItem>
+        // The reviewer sees the currency also when it is left out
+        var storeCurrency = storeSettingsService == null
+            ? null
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
+        payload.CurrencyCode ??= storeCurrency;
+        List<string> warnings = ["Creating a draft order does not charge the customer or automatically send a payment link."];
+        var productError = await FillInProductValuesAsync(lineItems, payload.CurrencyCode, storeCurrency, warnings, ct);
+        if (productError != null)
         {
-            new()
+            return McpProposalResult.Rejected(productError);
+        }
+
+        if (FindAmountProblem(payload) is { } amountError)
+        {
+            return McpProposalResult.Rejected(amountError);
+        }
+
+        var currencyLabel = payload.CurrencyCode ?? "store currency";
+        var payloadJson = McpProposalJson.Serialize(args.ToCreatePayload());
+        using var payloadDoc = JsonDocument.Parse(payloadJson);
+
+        return new CrudResult<McpStagedProposalData>
+        {
+            ResultObject = new McpStagedProposalData
             {
-                Entity = "DraftOrder",
-                Field = "Quote",
-                Operation = "create",
-                NewValue = $"{lineItems.Count} line item(s), est. subtotal {currencyLabel} {estimatedSubtotal:0.00}, shipping {currencyLabel} {payload.ShippingAmount:0.00}, discount {currencyLabel} {payload.DiscountAmount:0.00}, taxExempt={payload.TaxExempt}, reserveInventory={payload.ReserveInventory}"
-            },
-            new()
-            {
-                Entity = "DraftOrder",
-                Field = "TaxExempt",
-                Operation = "create",
-                NewValue = payload.TaxExempt.ToString()
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Create Draft Order ({lineItems.Count} line item(s))",
+                Summary = $"Create draft order / quote for {lineItems.Count} line item(s) (est. subtotal {currencyLabel} {estimatedSubtotal:0.00}). Payment link generation remains an explicit Backoffice action.",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview
+                {
+                    AffectedCount = 1,
+                    Skipped = args.Ignored,
+                    Warnings = warnings
+                },
+                TargetIds = [],
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, [], ct),
+                RequiresTypedConfirm = true,
+                ConfirmationPhrase = "CREATE DRAFT ORDER",
+                RequiredPermissions = RequiredPermissions
             }
         };
+    }
 
-        if (payload.CustomerId.HasValue || !string.IsNullOrWhiteSpace(payload.CustomerEmail))
+    /// <summary>
+    /// The service takes a missing cost, SKU and tax group from the product. Put them in the payload here, so the
+    /// reviewer sees the values the draft order will get.
+    /// </summary>
+    private async Task<string?> FillInProductValuesAsync(
+        List<CreateDraftOrderLineItemDto> lineItems,
+        string? currencyCode,
+        string? storeCurrency,
+        List<string> warnings,
+        CancellationToken ct)
+    {
+        var productIds = lineItems.Where(li => li.ProductId.HasValue).Select(li => li.ProductId!.Value).Distinct().ToList();
+        if (productIds.Count == 0)
         {
-            var customerParts = new List<string>();
-            if (payload.CustomerId.HasValue) customerParts.Add($"CustomerId={payload.CustomerId.Value:D}");
-            if (!string.IsNullOrWhiteSpace(payload.CustomerEmail)) customerParts.Add($"Email={payload.CustomerEmail.Trim()}");
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "DraftOrder",
-                Field = "Customer",
-                Operation = "create",
-                NewValue = string.Join(", ", customerParts)
-            });
+            return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.PurchaseOrder))
+        var products = productService == null
+            ? []
+            : (await productService.GetVariantsByIds(productIds, ct)).ToDictionary(p => p.Id);
+        var pricingRate = await GetRateToStoreCurrencyAsync(currencyCode, storeCurrency, ct);
+        foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
         {
-            changes.Add(new McpProposalChangeItem
+            if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
             {
-                Entity = "DraftOrder",
-                Field = "PurchaseOrder",
-                Operation = "create",
-                NewValue = payload.PurchaseOrder.Trim()
-            });
+                return $"Product '{lineItem.ProductId}' was not found.";
+            }
+
+            if (lineItem.Cost == 0m && product.CostOfGoods > 0m)
+            {
+                if (pricingRate is { } rate)
+                {
+                    lineItem.Cost = currencyCode == null || currencyService == null
+                        ? product.CostOfGoods
+                        : currencyService.Round(product.CostOfGoods / rate, currencyCode);
+                }
+                else
+                {
+                    warnings.Add($"The cost of {McpProposalText.Quote(lineItem.Name)} comes from the product ({product.CostOfGoods:0.####} {storeCurrency}). There is no exchange rate for {currencyCode} now, so it is not in the list.");
+                }
+            }
+
+            lineItem.Sku ??= product.Sku;
+            lineItem.TaxGroupId = lineItem.IsTaxable ? lineItem.TaxGroupId ?? product.ProductRoot?.TaxGroupId : null;
         }
 
-        if (payload.ShippingAmount > 0m || !string.IsNullOrWhiteSpace(payload.ShippingName) || payload.SelectedShippingOptionId.HasValue)
+        return null;
+    }
+
+    /// <summary>
+    /// Multiplied by this, an amount of the draft order becomes store currency. A product has its cost in store currency.
+    /// Null when it is not known now.
+    /// </summary>
+    private async Task<decimal?> GetRateToStoreCurrencyAsync(string? currencyCode, string? storeCurrency, CancellationToken ct)
+    {
+        if (currencyCode == null || storeCurrency == null || string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            var shippingLabel = !string.IsNullOrWhiteSpace(payload.ShippingName) ? payload.ShippingName.Trim() : "Shipping";
-            var optionSuffix = payload.SelectedShippingOptionId.HasValue ? $" (OptionId={payload.SelectedShippingOptionId.Value:D})" : string.Empty;
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "DraftOrder",
-                Field = "Shipping",
-                Operation = "create",
-                NewValue = $"{shippingLabel}: {currencyLabel} {payload.ShippingAmount:0.00}{optionSuffix}"
-            });
+            return 1m;
         }
 
-        if (payload.DiscountAmount > 0m || !string.IsNullOrWhiteSpace(payload.DiscountDescription))
+        return exchangeRateCache != null && await exchangeRateCache.GetRateAsync(currencyCode, storeCurrency, ct) is > 0m and var rate
+            ? rate
+            : null;
+    }
+
+    private string? FindAmountProblem(CreateDraftOrderDto payload)
+    {
+        if (payload.CurrencyCode == null || currencyService == null)
         {
-            var descSuffix = !string.IsNullOrWhiteSpace(payload.DiscountDescription) ? $" ({payload.DiscountDescription.Trim()})" : string.Empty;
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "DraftOrder",
-                Field = "Discount",
-                Operation = "create",
-                NewValue = $"{currencyLabel} {payload.DiscountAmount:0.00}{descSuffix}"
-            });
+            return null;
         }
 
-        foreach (var (li, lineTotal) in lineTotals)
+        var amounts = new List<(string Path, decimal Amount)>
         {
-            var metaParts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(li.Sku)) metaParts.Add($"SKU={li.Sku.Trim()}");
-            if (li.ProductId.HasValue) metaParts.Add($"ProductId={li.ProductId.Value:D}");
-            if (li.WarehouseId.HasValue) metaParts.Add($"WarehouseId={li.WarehouseId.Value:D}");
-            metaParts.Add($"Taxable={li.IsTaxable}");
-            var meta = metaParts.Count > 0 ? $" [{string.Join(", ", metaParts)}]" : string.Empty;
-
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "DraftOrderLineItem",
-                Field = li.Name.Trim(),
-                Operation = "create",
-                NewValue = $"Qty {li.Quantity} x {currencyLabel} {li.UnitPrice:0.00} = {currencyLabel} {lineTotal:0.00}{meta}"
-            });
-        }
-
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-        var snapshotHash = McpCryptoHelper.ComputeSha256Hex(payloadJson);
-
-        result.ResultObject = new McpStagedProposalData
-        {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Create Draft Order ({lineItems.Count} line item(s))",
-            Summary = $"Create draft order / quote for {lineItems.Count} line item(s) (est. subtotal {currencyLabel} {estimatedSubtotal:0.00}). Payment link generation remains an explicit Backoffice action.",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview
-            {
-                Changes = changes,
-                AffectedCount = 1,
-                Warnings = ["Creating a draft order does not charge the customer or automatically send a payment link."]
-            },
-            TargetIds = [],
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = true,
-            ConfirmationPhrase = "CREATE DRAFT ORDER",
-            RequiredPermissions = RequiredPermissions
+            ("shippingAmount", payload.ShippingAmount),
+            ("discountAmount", payload.DiscountAmount)
         };
+        for (var i = 0; i < payload.LineItems.Count; i++)
+        {
+            amounts.Add(($"lineItems[{i}].unitPrice", payload.LineItems[i].UnitPrice));
+            amounts.Add(($"lineItems[{i}].cost", payload.LineItems[i].Cost));
+        }
 
-        return result;
+        return amounts
+            .Select(a => McpProposalValueChecker.FindCurrencyProblem(a.Path, a.Amount, payload.CurrencyCode, currencyService))
+            .FirstOrDefault(problem => problem != null);
+    }
+
+    public Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<CreateDraftOrderDto>(McpProposalJson.Options)!;
+        var labels = new Dictionary<string, string> { [string.Empty] = "DraftOrder" };
+        for (var i = 0; i < change.LineItems.Count; i++)
+        {
+            labels[$"lineItems[{i}]"] = $"DraftOrderLineItem: {change.LineItems[i].Name}";
+        }
+
+        var notes = new Dictionary<string, string>();
+        if (change.CustomerEmail == null)
+        {
+            notes["billingAddress.email"] = "Also used as the email address of the customer.";
+        }
+
+        for (var i = 0; i < change.LineItems.Count; i++)
+        {
+            if (change.LineItems[i] is { ProductId: not null, WarehouseId: null })
+            {
+                notes[$"lineItems[{i}].productId"] = "The warehouse is chosen when the draft order is created.";
+            }
+        }
+
+        return Task.FromResult<McpProposalState?>(new McpProposalState { EntityLabels = labels, Notes = notes });
     }
 
     public Task<string> ComputeSnapshotHashAsync(
@@ -290,47 +313,31 @@ public class CreateDraftOrderProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<CreateDraftOrderDto>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid draft order payload.");
-            return result;
-        }
-
-        var lineItems = (payload.LineItems ?? []).Where(li => li != null).ToList();
+        var payload = McpProposalJson.Read<CreateDraftOrderDto>(JsonNode.Parse(proposal.PayloadJson ?? "{}")!);
+        var lineItems = payload.LineItems;
         if (lineItems.Count == 0)
         {
-            result.AddErrorMessage("Draft order payload contains no line items.");
-            return result;
+            return McpProposalResult.NotApplied("Draft order payload contains no line items.");
         }
 
         var storeError = await ValidateStoreScopeAsync(lineItems, ct);
         if (storeError != null)
         {
-            result.AddErrorMessage(storeError);
-            return result;
+            return McpProposalResult.NotApplied(storeError);
         }
 
-        payload.LineItems = lineItems;
         var created = await draftOrderService.CreateAsync(payload, context.UserName, ct);
-        if (!created.Success || created.ResultObject == null)
-        {
-            foreach (var msg in created.Messages) result.Messages.Add(msg);
-            if (result.Success) result.AddErrorMessage("Failed to create draft order.");
-            return result;
-        }
-
-        var draft = created.ResultObject;
-        result.ResultObject = new
-        {
-            draftOrderId = draft.Id,
-            draftNumber = draft.DraftNumber,
-            status = draft.Status.ToString(),
-            currencyCode = draft.CurrencyCode,
-            total = draft.Total
-        };
-        return result;
+        return created.Success && created.ResultObject != null
+            ? McpProposalResult.Applied(new
+            {
+                draftOrderId = created.ResultObject.Id,
+                draftNumber = created.ResultObject.DraftNumber,
+                status = created.ResultObject.Status.ToString(),
+                currencyCode = created.ResultObject.CurrencyCode,
+                total = created.ResultObject.Total,
+                warnings = created.Messages.Where(message => message.ResultMessageType == ResultMessageType.Warning).Select(message => message.Message)
+            })
+            : McpProposalResult.NotApplied(created, "Failed to create draft order.");
     }
 
     private async Task<string?> ValidateStoreScopeAsync(

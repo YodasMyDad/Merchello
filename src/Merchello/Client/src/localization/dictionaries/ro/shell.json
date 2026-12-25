@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Țară implicită de livrare",
     "storeMode": "Mod magazin",
     "cloneSettingsFrom": "Clonează setările din",
-    "cloneSettingsHint": "Exclude comenzile, clienții și secretele furnizorilor.",
+    "cloneSettingsHint": "O copie poate fi deschisă de aceleași grupuri de utilizatori ca magazinul original. Comenzile, clienții și secretele furnizorilor nu se copiază.",
     "initialRoutingHeading": "Rutare inițială magazin online (Opțional)",
     "hostname": "Nume gazdă",
     "initialHostname": "Nume gazdă inițial",

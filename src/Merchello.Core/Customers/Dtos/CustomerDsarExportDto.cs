@@ -29,6 +29,16 @@ public class CustomerDsarExportDto
 
     public List<DsarDiscountUsageDto> DiscountUsages { get; set; } = [];
 
+    /// <summary>
+    /// One-time coupon codes the customer redeemed.
+    /// </summary>
+    public List<DsarCouponCodeDto> CouponCodes { get; set; } = [];
+
+    /// <summary>
+    /// Product offers the customer saw, clicked or bought. Only included with operational logs.
+    /// </summary>
+    public List<DsarUpsellEventDto> UpsellEvents { get; set; } = [];
+
     public List<DsarBackInStockSubscriptionDto> BackInStockSubscriptions { get; set; } = [];
 
     public List<DsarOutboundCommunicationDto> OutboundCommunications { get; set; } = [];
@@ -42,4 +52,9 @@ public class CustomerDsarExportDto
     public List<ExternalProcessorChecklistItemDto> ExternalSystemsNotice { get; set; } = [];
 
     public Dictionary<string, object> ContributedData { get; set; } = [];
+
+    /// <summary>
+    /// Everything that can hold the customer's data and is not in this export, with the reason.
+    /// </summary>
+    public List<DsarOmittedDataDto> OmittedData { get; set; } = [];
 }

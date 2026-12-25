@@ -6,6 +6,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import type { ServiceRegionModalData, ServiceRegionModalValue } from "@warehouses/modals/service-region-modal.token.js";
 import type { CountryInfo, ServiceRegionDto, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -37,6 +38,8 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
 
   #notificationContext?: UmbNotificationContext;
 
+  #missingChoices = new MerchelloMissingChoicesController(this);
+
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
@@ -66,15 +69,15 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
   private async _loadCountries(): Promise<void> {
     this._isLoadingCountries = true;
     const { data, error } = await MerchelloApi.getLocalityCountries();
+    this.#missingChoices.report("countries", error, () => this._loadCountries());
     if (data) {
       this._countries = data;
-    } else if (error) {
-      this._errors = { ...this._errors, general: error.message };
     }
     this._isLoadingCountries = false;
   }
 
   private async _loadRegions(countryCode: string): Promise<void> {
+    this.#missingChoices.clear("regions");
     if (!countryCode || countryCode === "*") {
       this._regions = [];
       this._isLoadingRegions = false;
@@ -84,7 +87,8 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
     this._isLoadingRegions = true;
     this._regions = [];
 
-    const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+    const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+    this.#missingChoices.report("regions", error, () => this._loadRegions(countryCode));
     if (data) {
       this._regions = data;
     }
@@ -542,6 +546,8 @@ export class MerchelloServiceRegionModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${headline}>
         <div id="main">
+          ${this.#missingChoices.render()}
+
           <!-- Info section -->
           <div class="info-box">
             <uui-icon name="icon-globe"></uui-icon>

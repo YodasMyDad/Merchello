@@ -3,9 +3,9 @@
 @using System.Text.Json
 @using System.Text.Json.Serialization
 @using Merchello.Core.Products.Extensions
+@using Merchello.Core.Subscriptions.Extensions
 @using Merchello.Extensions
 @using Merchello.Site.Shared.Helpers
-@using Merchello.Site.Shared.Services
 @using Merchello.Widgets
 @using Umbraco.Cms.Core.Strings
 @inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
@@ -15,11 +15,13 @@
 @inject Merchello.Core.Accounting.Services.Interfaces.ITaxService TaxService
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @inject Merchello.Core.Markets.Services.Interfaces.IPriceResolutionService PriceResolutionService
+@inject Merchello.Core.ExchangeRates.Services.Interfaces.IExchangeRateCache ExchangeRateCache
 @inject Merchello.Core.Checkout.Services.Interfaces.ICheckoutMemberService CheckoutMemberService
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerSegmentService CustomerSegmentService
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerService CustomerService
 @inject Merchello.Core.Products.Services.Interfaces.IProductBundleService ProductBundleService
 @inject Merchello.Core.Subscriptions.Services.Interfaces.ISellingPlanService SellingPlanService
+@inject Merchello.Core.Subscriptions.Services.Interfaces.ISubscriptionRenewalQuoteService RenewalQuoteService
 @inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
 @inject Umbraco.Cms.Core.Security.IMemberManager MemberManager
 @inherits UmbracoViewPage<MerchelloProductViewModel>
@@ -81,40 +83,8 @@
                     ?.Any(c => productCollectionIds.Contains(c.Id)) == true);
     }
 
-    var colorValueLookup = viewModel.VariantOptions
-        .FirstOrDefault(o =>
-            string.Equals(o.Alias, "color", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.Alias, "colour", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.OptionTypeAlias, "color", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.OptionTypeAlias, "colour", StringComparison.OrdinalIgnoreCase))
-        ?.ProductOptionValues
-        .Where(v => !string.IsNullOrWhiteSpace(v.Name))
-        .ToDictionary(v => v.Id.ToString(), v => v.Name!, StringComparer.OrdinalIgnoreCase)
-        ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-    string? ResolveVariantStarterImage(Merchello.Core.Products.Models.Product variant)
-    {
-        if (colorValueLookup.Count > 0 && !string.IsNullOrWhiteSpace(variant.VariantOptionsKey))
-        {
-            foreach (var part in variant.VariantOptionsKey.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (colorValueLookup.TryGetValue(part, out var colorName))
-                {
-                    return StarterProductImageCatalog.GetVariantImagePath(
-                        productRoot.RootName,
-                        colorName,
-                        productRoot.ProductType?.Name);
-                }
-            }
-        }
-        return StarterProductImageCatalog.GetProductImagePath(productRoot.RootName, productRoot.ProductType?.Name);
-    }
-
     var resolvedImages = viewModel.Images.ToMedia(MediaCache).ToList();
-    var starterFallbackImageUrl = ResolveVariantStarterImage(viewModel.SelectedVariant);
-    var firstImageUrl = resolvedImages.FirstOrDefault()?.GetCropUrl(width: 1200)
-        ?? starterFallbackImageUrl
-        ?? "";
+    var firstImageUrl = resolvedImages.FirstOrDefault()?.GetCropUrl(width: 1200) ?? "";
     var resolvedOgImageUrl = StorefrontSiteHelper.ResolveMediaOrSafeUrl(productRoot.OpenGraphImage, MediaCache, cropWidth: 1200)
         ?? firstImageUrl;
     var ogImageAbsoluteUrl = StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, resolvedOgImageUrl) ?? "";
@@ -223,10 +193,11 @@
             Context.RequestAborted);
     var includesTax = selectedDisplayPrice.IncludesTax;
     var effectiveTaxRate = selectedDisplayPrice.TaxRate > 0 ? selectedDisplayPrice.TaxRate : taxRate;
+    var homeTaxRate = await displayContext.GetCrossBorderHomeTaxRateAsync(productRoot.TaxGroupId, TaxService, Context.RequestAborted);
     var ssrDisplayPrice = selectedDisplayPrice.Amount;
     var ssrDisplayPreviousPrice = selectedDisplayPrice.CompareAtAmount
         ?? (Model.OnSale && Model.PreviousPrice.HasValue
-            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService)
+            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService, homeTaxRate)
             : (decimal?)null);
     var priceFormat = $"N{selectedDisplayPrice.DecimalPlaces}";
     var selectedPriceTiers = variantPriceTiers.GetValueOrDefault(viewModel.SelectedVariant.Id) ?? [];
@@ -243,13 +214,16 @@
         && string.Equals(googleAutoDiscount!.OfferId, viewModel.SelectedVariant.Id.ToString(), StringComparison.OrdinalIgnoreCase);
 
     var ssrEffectivePrice = ssrDisplayPrice;
+    var googleSignedPrice = hasGoogleAutoDiscountForProduct
+        ? await GoogleAutoDiscountDisplay.GetSignedPriceAsync(
+            googleAutoDiscount!, selectedDisplayPrice, displayContext, ExchangeRateCache, CurrencyService, Context.RequestAborted)
+        : null;
     if (hasGoogleAutoDiscount)
     {
-        var gadMatchesCurrency = !string.IsNullOrWhiteSpace(googleAutoDiscount!.CurrencyCode) &&
-            string.Equals(googleAutoDiscount.CurrencyCode, selectedDisplayPrice.CurrencyCode, StringComparison.OrdinalIgnoreCase);
-        ssrEffectivePrice = gadMatchesCurrency
-            ? googleAutoDiscount.DiscountedPrice
-            : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), selectedDisplayPrice.DecimalPlaces, MidpointRounding.AwayFromZero);
+        // A signed price above the shop's own price gives no discount, as in the basket.
+        ssrEffectivePrice = GoogleAutoDiscountDisplay.GetPrice(
+            ssrDisplayPrice, googleSignedPrice, googleAutoDiscount!.DiscountPercentage, selectedDisplayPrice.CurrencyCode, CurrencyService);
+        hasGoogleAutoDiscount = ssrEffectivePrice < ssrDisplayPrice;
     }
 
     var productSellingPlans = await SellingPlanService.GetForProductRootAsync(productRoot.Id, activeOnly: true, Context.RequestAborted);
@@ -257,6 +231,9 @@
         .Where(g => g.IsActive && g.SellingPlans.Count > 0)
         .ToList();
     var activeSellingPlansFlat = activeSellingPlanGroups.SelectMany(g => g.SellingPlans).ToList();
+    var subscriptionProviders = activeSellingPlanGroups.Count > 0
+        ? await RenewalQuoteService.GetSubscriptionProvidersAsync(Context.RequestAborted)
+        : [];
     ViewData["ProductSellingPlans"] = productSellingPlans;
 
     var config = new
@@ -296,7 +273,8 @@
                     pricingAdjustmentType = p.PricingAdjustmentType.ToString(),
                     pricingAdjustmentValue = p.PricingAdjustmentValue,
                     trialDays = p.TrialDays,
-                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0
+                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0,
+                    renewalShipping = productRoot.GetRenewalShippingMode(p.FreeRenewalShipping, p.StripePriceId, p.PayPalPlanId, subscriptionProviders)?.ToString()
                 }).ToList()
             }).ToList()
         },
@@ -333,7 +311,7 @@
             var variantTaxRate = variantPrice.TaxRate > 0 ? variantPrice.TaxRate : effectiveTaxRate;
             var variantDisplayPreviousPrice = variantPrice.CompareAtAmount
                 ?? (variantSale.IsOnSale && variantSale.CompareAtPrice.HasValue
-                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(variantSale.CompareAtPrice.Value, displayContext, variantTaxRate, CurrencyService)
+                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(variantSale.CompareAtPrice.Value, displayContext, variantTaxRate, CurrencyService, homeTaxRate)
                     : (decimal?)null);
             var variantIsOnSale = variantSale.IsOnSale || (variantDisplayPreviousPrice.HasValue && variantDisplayPreviousPrice.Value > variantDisplayPrice);
             var tiers = (variantPriceTiers.GetValueOrDefault(v.Id) ?? [])
@@ -365,7 +343,11 @@
                 .ToList();
 
             var sellingPlanTaxFactor = 1m;
-            if (variantTaxRate > 0m)
+            if (homeTaxRate.HasValue && displayContext.CatalogPricesIncludeTax)
+            {
+                sellingPlanTaxFactor = displayContext.GetCatalogPriceDisplayMultiplier(variantTaxRate, false, homeTaxRate) / displayContext.ExchangeRate;
+            }
+            else if (variantTaxRate > 0m)
             {
                 if (!displayContext.CatalogPricesIncludeTax && includesTax)
                 {
@@ -431,14 +413,12 @@
                 sku = v.Sku,
                 variantOptionsKey = v.VariantOptionsKey,
                 url = viewModel.GetVariantUrl(v),
-                images = (v.ExcludeRootProductImages
+                images = v.ExcludeRootProductImages
                     ? v.Images.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900)).Where(u => !string.IsNullOrEmpty(u)).ToList()
                     : v.Images.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900))
                         .Concat(productRoot.RootImages.ToMedia(MediaCache).Select(m => m.GetCropUrl(width: 900)))
                         .Where(u => !string.IsNullOrEmpty(u))
-                        .ToList()) is { Count: > 0 } resolvedVariantImages
-                    ? resolvedVariantImages
-                    : (ResolveVariantStarterImage(v) is { Length: > 0 } fallbackImg ? new List<string?> { fallbackImg } : new List<string?>())
+                        .ToList()
             };
         }).ToList(),
         variantOptions = viewModel.VariantOptions
@@ -462,10 +442,9 @@
             }).ToList(),
         googleAutoDiscount = hasGoogleAutoDiscountForProduct ? new
         {
-            discountedPrice = googleAutoDiscount!.DiscountedPrice,
-            discountPercentage = googleAutoDiscount.DiscountPercentage,
+            signedPrice = googleSignedPrice,
+            discountPercentage = googleAutoDiscount!.DiscountPercentage,
             discountCode = googleAutoDiscount.DiscountCode,
-            currencyCode = googleAutoDiscount.CurrencyCode,
             offerId = googleAutoDiscount.OfferId,
             pageExpiryUtc = googleAutoDiscount.PageExpiryUtc.ToString("o"),
             checkoutExpiryUtc = googleAutoDiscount.CheckoutExpiryUtc.ToString("o")
@@ -497,7 +476,8 @@
                             v.PriceAdjustment,
                             displayContext,
                             effectiveTaxRate,
-                            CurrencyService);
+                            CurrencyService,
+                            homeTaxRate);
                         return new
                         {
                             id = v.Id.ToString(),
@@ -725,6 +705,7 @@
                 ["SelectedDisplayPrice"] = selectedDisplayPrice,
                 ["IncludesTax"] = includesTax,
                 ["TaxRate"] = effectiveTaxRate,
+                ["HomeTaxRate"] = homeTaxRate,
                 ["SsrTrackStock"] = ssrTrackStock,
                 ["SsrTotalStock"] = ssrTotalStock,
                 ["SsrCanShipToLocation"] = ssrCanShipToLocation,

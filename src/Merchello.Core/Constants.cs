@@ -64,6 +64,14 @@ public static class Constants
         public const string AuditTrail = "merchello-audit-trail";
     }
 
+    public static class QueryParameters
+    {
+        /// <summary>
+        /// The delivery country a first-time visitor sees prices for, e.g. <c>?shippingCountry=DE</c>.
+        /// </summary>
+        public const string ShippingCountry = "shippingCountry";
+    }
+
     public static class Cookies
     {
         public const string BasketId = "MerchBasketId";
@@ -73,6 +81,7 @@ public static class Constants
         public const string ConfirmationToken = "Merchello.ConfirmationToken";
         public const string PendingDiscountCode = "Merchello.PendingDiscount";
         public const string OrderAttribution = "Merchello.Attribution";
+        public const string SetAsideBaskets = "Merchello.SetAsideBaskets";
     }
 
     public static class ExtendedDataKeys
@@ -114,6 +123,29 @@ public static class Constants
         public const string VariantName = "VariantName";
         public const string SelectedOptions = "SelectedOptions";
 
+        /// <summary>
+        /// On a checkout invoice: a hash of the basket it was made from. Lets an unchanged basket be recognised exactly.
+        /// </summary>
+        public const string CheckoutBasketHash = "CheckoutBasketHash";
+
+        /// <summary>
+        /// On an invoice: it was matched to a customer account by email address only, the account holder was not signed in.
+        /// The account shows it once the address is confirmed. Read and write it with <c>OrderPlacedWithoutAccount</c>.
+        /// </summary>
+        public const string PlacedWithoutAccount = "PlacedWithoutAccount";
+
+        /// <summary>
+        /// On an invoice with <see cref="PlacedWithoutAccount"/>: the address on the order is not exactly the customer's, only
+        /// the database takes them for the same. The account never shows it.
+        /// </summary>
+        public const string PlacedWithOtherAddress = "PlacedWithOtherAddress";
+
+        /// <summary>
+        /// On an invoice with <see cref="PlacedWithoutAccount"/>: staff gave it to this customer, so its billing address may be
+        /// another one than the customer's.
+        /// </summary>
+        public const string AssignedToCustomerByStaff = "AssignedToCustomerByStaff";
+
         // Tax
         public const string TaxGroupId = "TaxGroupId";
         public const string TaxGroupName = "TaxGroupName";
@@ -123,6 +155,36 @@ public static class Constants
         public const string EffectiveShippingTaxRate = "EffectiveShippingTaxRate";
         public const string TaxProviderAlias = "TaxProviderAlias";
         public const string PricesIncludeTaxOverride = "PricesIncludeTaxOverride";
+
+        /// <summary>
+        /// On a line item: whether that line's price includes tax. Read it with <c>LineItem.GetPricesIncludeTax</c>.
+        /// </summary>
+        public const string LinePricesIncludeTax = "LinePricesIncludeTax";
+
+        /// <summary>
+        /// On a line item with a frozen price: the smallest quantity that price holds for.
+        /// </summary>
+        public const string FrozenPriceFromQuantity = "FrozenPriceFromQuantity";
+
+        /// <summary>
+        /// On a line item: the home country's tax rate inside its price, when the totals hold the destination's tax instead.
+        /// </summary>
+        public const string ReplacedHomeTaxRate = "ReplacedHomeTaxRate";
+
+        /// <summary>
+        /// On an invoice: the home tax rates that were taken out of its prices. Only used to show prices.
+        /// </summary>
+        public const string HomeTaxRates = "HomeTaxRates";
+
+        /// <summary>
+        /// On a fixed order discount: the amount that was entered, kept while the invoice counts in other terms.
+        /// </summary>
+        public const string DiscountEnteredAmount = "DiscountEnteredAmount";
+
+        /// <summary>
+        /// On a fixed order discount: whether <see cref="DiscountEnteredAmount"/> comes off the price with tax.
+        /// </summary>
+        public const string DiscountEnteredIncludesTax = "DiscountEnteredIncludesTax";
         public const string ShippingPricesIncludeTaxOverride = "ShippingPricesIncludeTaxOverride";
         public const string TaxProviderTransactionId = "TaxProviderTransactionId";
         public const string TaxProviderRecordedTransactionId = "TaxProviderRecordedTransactionId";
@@ -145,11 +207,13 @@ public static class Constants
         // Upsells
         public const string UpsellImpressions = "MerchelloUpsellImpressions";  // JSON array of upsell impression records
         public const string AutoAddedByUpsellRule = "MerchelloAutoAddedByUpsellRule";  // Upsell rule ID that auto-added this line item
+        public const string AutoAddedForProduct = "MerchelloAutoAddedForProduct";  // Product ID that made the rule add this line item
 
         // Google auto discount
         public const string IsGoogleAutoDiscount = "IsGoogleAutoDiscount";
         public const string GoogleAutoDiscountOfferId = "GoogleAutoDiscountOfferId";
         public const string GoogleAutoDiscountCode = "GoogleAutoDiscountCode";
+        public const string GoogleAutoDiscountTerms = "GoogleAutoDiscountTerms";
 
         // Payment fees
         public const string PaymentFeeProviderAlias = "PaymentFeeProviderAlias";
@@ -170,8 +234,14 @@ public static class Constants
         public const string BulkCouponCodeId = "BulkCouponCodeId";
         public const string PriceAdjustments = "PriceAdjustments";
 
+        // Schedule dates a person cancelled. Stored with a product's extended data, never shown in it.
+        public const string CancelledPublishAtUtc = "Merchello:CancelledPublishAtUtc";
+        public const string CancelledUnpublishAtUtc = "Merchello:CancelledUnpublishAtUtc";
+
         // Digital products
         public const string IsDigital = "IsDigital";
+        public const string HasDigitalPart = "HasDigitalPart";                  // On a line: a bundle that is sent, with a download in it
+        public const string DigitalPartIds = "DigitalPartIds";                  // On a line: JSON array of the digital products (roots) in the bundle when it was sold
         public const string DigitalDeliveryMethod = "DigitalDeliveryMethod";    // "InstantDownload" or "EmailDelivered"
         public const string DigitalFileIds = "DigitalFileIds";                  // JSON array of Umbraco Media IDs
         public const string DownloadLinkExpiryDays = "DownloadLinkExpiryDays";  // int as string, 0 = unlimited
@@ -195,6 +265,12 @@ public static class Constants
         public const string SubscriptionShippingServiceCode = "SubscriptionShippingServiceCode";
         public const string SubscriptionShippingServiceName = "SubscriptionShippingServiceName";
         public const string SubscriptionShippingCost = "SubscriptionShippingCost";
+        public const string SubscriptionRenewalShipping = "SubscriptionRenewalShipping";
+        public const string SubscriptionSetUp = "SubscriptionSetUp";
+        public const string SubscriptionPendingRenewalChange = "SubscriptionPendingRenewalChange";
+        public const string SubscriptionReplacedRenewalTerms = "SubscriptionReplacedRenewalTerms";
+        public const string SubscriptionWithdrawnRenewalChanges = "SubscriptionWithdrawnRenewalChanges";
+        public const string SubscriptionCheckedUnitAmount = "SubscriptionCheckedUnitAmount";
         public const string SubscriptionSellingPlanId = "SubscriptionSellingPlanId";
         public const string SubscriptionSellingPlanName = "SubscriptionSellingPlanName";
         public const string SubscriptionSellingPlanDiscountType = "SubscriptionSellingPlanDiscountType";
@@ -214,6 +290,11 @@ public static class Constants
 
         // Payment lifecycle & invoice expiration markers
         public const string NotificationsPublished = "NotificationsPublished";
+
+        /// <summary>
+        /// The invoice was fully paid, and a change to the order then raised its total.
+        /// </summary>
+        public const string PaidBeforeEdit = "Merchello:PaidBeforeEdit";
         public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
         public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
         public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";
@@ -240,8 +321,31 @@ public static class Constants
         public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
         public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
+
+        /// <summary>Set on a basket with goods to deliver that has no delivery cost yet: its shipping of 0 is not free delivery.</summary>
+        public const string IsShippingPending = "IsShippingPending";
+
+        /// <summary>The totals of a basket in the shopper's currency, as its order will have them (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string OrderCurrencyTotals = "OrderCurrencyTotals";
+
+        /// <summary>What price adjusters added to or took off a basket, for its order (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string ShownPriceAdjustments = "ShownPriceAdjustments";
+
+        /// <summary>The delivery charge of each order, when a basket becomes several (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string ShippingCharges = "ShippingCharges";
         public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";
+
+        /// <summary>
+        /// The tax on the payment method fee in store currency (in Basket.ProtectedExtendedDataJson).
+        /// </summary>
+        public const string PaymentFeeTax = "PaymentFeeTax";
         public const string CheckoutChannel = "CheckoutChannel";
+
+        // Auto-added upsell products the shopper took out again (stored in Basket.ProtectedExtendedDataJson)
+        public const string DeclinedAutoAdds = "DeclinedAutoAdds";
+
+        // Set when a recovery link was used, with the units that are copies of a customer's basket (stored in Basket.ProtectedExtendedDataJson)
+        public const string RecoveredItems = "RecoveredItems";
 
         // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
         public const string RawOrderShippingCost = "RawOrderShippingCost";
@@ -338,6 +442,9 @@ public static class Constants
         public static class Aliases
         {
             public const string Manual = "manual";
+
+            /// <summary>A payment that another shop took, saved by an order import.</summary>
+            public const string Imported = "imported";
             public const string PurchaseOrder = "purchaseorder";
             public const string Zero = "zero";
             public const string GiftCard = "gift-card";

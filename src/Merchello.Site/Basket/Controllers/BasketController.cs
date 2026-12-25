@@ -9,7 +9,6 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Site.Shared.Controllers;
 using Merchello.Site.Shared.Helpers;
-using Merchello.Site.Shared.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Cache;
@@ -93,6 +92,7 @@ public class BasketController(
                 displayContext,
                 currencySymbol,
                 availability);
+            await storefrontDtoMapper.PopulateRenewalShippingAsync(basketDto, basket, cancellationToken);
             basketDto.PendingDiscountCode = PeekPendingDiscountCode(
                 basketDto.AppliedDiscounts?.Select(d => d.Code));
             ViewBag.BasketData = basketDto;
@@ -128,15 +128,6 @@ public class BasketController(
                     {
                         imageUrl = mediaCache.GetById(guid)?.GetCropUrl(width: 160, height: 160)
                             ?? mediaUrlResolver.ResolveMediaUrl(guid);
-                    }
-
-                    if (string.IsNullOrEmpty(imageUrl))
-                    {
-                        var variantColor = product.Name?.Split('-', StringSplitOptions.TrimEntries).FirstOrDefault();
-                        imageUrl = StarterProductImageCatalog.GetVariantImagePath(
-                            product.ProductRoot?.RootName ?? product.Name,
-                            variantColor,
-                            product.ProductRoot?.ProductType?.Name);
                     }
 
                     var pathPrefix = StorefrontSiteHelper.GetStorePathPrefix(HttpContext, model.Root());

@@ -47,4 +47,15 @@ public class CreateWidgetOrderDto
     /// Required when a widget method dynamically switches to a redirect vault setup flow for subscriptions.
     /// </summary>
     public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// The order total that the page shows, before gift cards. When the order costs another amount, nothing is charged and
+    /// the response has the new total. Optional: without it the total is not checked.
+    /// </summary>
+    public decimal? OrderTotalShown { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotalShown"/>.
+    /// </summary>
+    public string? OrderCurrencyShown { get; set; }
 }

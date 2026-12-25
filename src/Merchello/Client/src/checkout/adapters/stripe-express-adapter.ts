@@ -7,6 +7,7 @@ import type {
   ExpressAdapterLayoutUpdate,
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressRefusal,
   IMerchelloExpressAdapter,
 } from "../types/payment-adapter.types.js";
 import {
@@ -18,6 +19,7 @@ import {
   type StripeSdkClient,
   type StripeSdkElement,
   type StripeSdkElements,
+  describeExpressRefusal,
   fetchWithTimeout,
   getCurrencyDecimalPlaces,
   getCustomerContext,
@@ -25,12 +27,12 @@ import {
   isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   requestExpressQuote,
+  resolveAdapterCheckoutPath,
+  safeAdapterRedirect,
   toStripeMinorUnits,
 } from "./_shared.js";
 
-// Only enable non-redirect wallets inside Stripe Express Checkout Element because no invoice exists
-// until /api/merchello/checkout/express executes after wallet confirmation (redirect wallets like
-// PayPal/Klarna/Amazon Pay would navigate away to /checkout/return without an invoiceId).
+// Only the wallets that normally finish on this page. PayPal, Klarna and Amazon Pay always leave it.
 const ALIAS_TO_PM_KEY: Record<string, string> = {
   applepay: "applePay",
   googlepay: "googlePay",
@@ -426,8 +428,6 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         checkout.isProcessing = true;
         checkout.error = null;
 
-        let paymentConfirmed = false;
-        let confirmedPaymentIntentId = "";
         try {
           const expressType = String(event.expressPaymentType ?? "");
           const resolvedAlias = EXPRESS_TYPE_TO_ALIAS[expressType] || method.methodAlias;
@@ -453,9 +453,6 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
               return;
             }
             latestSelectedShippingKey = quote.selectedSelectionKey ?? latestSelectedShippingKey;
-            latestQuotedTotal = quote.total;
-            latestQuotedCurrency = (quote.currencyCode || effectiveCurrency).toUpperCase();
-            updateElementsFromQuote(quote.total, latestQuotedCurrency, quote.decimalPlaces);
           }
 
           const submitResult = elementsInstance.submit ? await elementsInstance.submit() : {};
@@ -466,6 +463,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             return;
           }
 
+          await checkout.saveBeforeOrder?.();
           const shippingAddr = customerData.shippingAddress;
           const consentCtx = getCustomerContext();
           const intentResponse = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
@@ -474,8 +472,11 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             body: JSON.stringify({
               providerAlias: "stripe",
               methodAlias: resolvedAlias,
+              // The server refuses when the order costs more now
               amount: latestQuotedTotal,
               currency: latestQuotedCurrency,
+              customerData,
+              acceptsMarketing: checkout.acceptsMarketing,
               selectedShippingKey: latestSelectedShippingKey ?? null,
               countryCode: shippingAddr?.countryCode || lastShippingAddress?.country || config.countryCode || config.country || null,
               regionCode: shippingAddr?.region || lastShippingAddress?.state || null,
@@ -485,32 +486,50 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             }),
           });
 
-          const parsedIntent = await parseJsonResponse<{
+          const parsedIntent = await parseJsonResponse<ExpressRefusal & {
             clientSecret?: string;
             paymentIntentId?: string;
-            errorMessage?: string;
+            invoiceId?: string;
+            amount?: number;
+            currency?: string;
           }>(intentResponse, `Failed to create Stripe PaymentIntent (${intentResponse.status}).`);
 
           const clientSecret = parsedIntent.data?.clientSecret;
           const paymentIntentId = parsedIntent.data?.paymentIntentId;
-          if (!parsedIntent.ok || !clientSecret || !paymentIntentId) {
-            throw new Error(
-              parsedIntent.errorMessage || parsedIntent.data?.errorMessage || "Failed to create Stripe PaymentIntent.",
-            );
+          const invoiceId = parsedIntent.data?.invoiceId;
+          if (!parsedIntent.ok || !clientSecret || !paymentIntentId || !invoiceId) {
+            const message = await describeExpressRefusal(parsedIntent, "Failed to create Stripe PaymentIntent.", checkout);
+            const { total: newTotal, currency: newCurrency } = parsedIntent.data ?? {};
+            if (newTotal && newCurrency) {
+              // The next sheet shows this
+              latestQuotedTotal = newTotal;
+              latestQuotedCurrency = newCurrency;
+              updateElementsFromQuote(newTotal, newCurrency, getCurrencyDecimalPlaces(newCurrency, decimals));
+            }
+            throw new Error(message);
+          }
+
+          // Stripe refuses a payment whose amount is not the one of its form. The server never asks for more than the shopper approved.
+          const { amount: due, currency: dueCurrency } = parsedIntent.data ?? {};
+          if (due && dueCurrency && (due !== latestQuotedTotal || dueCurrency !== latestQuotedCurrency)) {
+            latestQuotedTotal = due;
+            latestQuotedCurrency = dueCurrency;
+            updateElementsFromQuote(due, dueCurrency, getCurrencyDecimalPlaces(dueCurrency, decimals));
+            await elementsInstance.submit?.();
           }
 
           if (!stripeInstance.confirmPayment) {
             throw new Error("Stripe.js confirmPayment is unavailable.");
           }
-          const checkoutBaseUrl = (window.MerchelloPayment?.checkoutBaseUrl?.trim() || "/checkout").replace(/\/+$/, "");
-          const resolvedReturnUrl = /^https?:\/\//i.test(checkoutBaseUrl)
-            ? `${checkoutBaseUrl}/return?provider=stripe`
-            : `${window.location.origin}${checkoutBaseUrl.startsWith("/") ? checkoutBaseUrl : `/${checkoutBaseUrl}`}/return?provider=stripe`;
+          // The order waits for this payment, and the return page finishes it, however the wallet gets there
+          const returnPath = resolveAdapterCheckoutPath(
+            `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
+          );
           const confirmResult = await stripeInstance.confirmPayment({
             elements: elementsInstance,
             clientSecret,
             confirmParams: {
-              return_url: resolvedReturnUrl,
+              return_url: new URL(returnPath, window.location.origin).toString(),
             },
             redirect: "if_required",
           });
@@ -543,33 +562,10 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             return;
           }
 
-          confirmedPaymentIntentId = resolvedIntentId;
-          paymentConfirmed = true;
-
-          const processResult = await checkout.processExpressCheckout(
-            "stripe",
-            resolvedAlias,
-            confirmedPaymentIntentId,
-            customerData,
-            {
-              paymentIntentId: confirmedPaymentIntentId,
-              selectedShippingKey: latestSelectedShippingKey ?? "",
-            },
-          );
-
-          if (!processResult?.success) {
-            const detail = processResult?.errorMessage ? `${processResult.errorMessage} ` : "";
-            checkout.error = `${detail}Your payment may have been authorized or charged (reference: ${confirmedPaymentIntentId}). Please contact support before trying again.`;
-            checkout.isProcessing = false;
-          }
+          safeAdapterRedirect(`${returnPath}&payment_intent=${encodeURIComponent(resolvedIntentId)}`);
         } catch (error) {
-          if (!paymentConfirmed) {
-            notifyWalletPaymentFailed(event, "fail");
-          }
-          const baseMessage = error instanceof Error ? error.message : "Payment failed. Please try again.";
-          checkout.error = paymentConfirmed
-            ? `${baseMessage} Your payment may have been authorized or charged (reference: ${confirmedPaymentIntentId}). Please contact support before trying again.`
-            : baseMessage;
+          notifyWalletPaymentFailed(event, "fail");
+          checkout.error = error instanceof Error ? error.message : "Payment failed. Please try again.";
           checkout.isProcessing = false;
         }
       });
@@ -578,7 +574,8 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
         latestSelectedShippingKey = undefined;
         latestShippingRates = [];
         lastShippingAddress = null;
-        latestQuotedTotal = typeof config.amount === "number" && Number.isFinite(config.amount) ? config.amount : 0;
+        const currentAmount = checkout?.config?.amount ?? config.amount;
+        latestQuotedTotal = typeof currentAmount === "number" && Number.isFinite(currentAmount) ? currentAmount : 0;
         latestQuotedCurrency = effectiveCurrency;
         updateElementsFromQuote(latestQuotedTotal, latestQuotedCurrency, decimals);
         if (checkout) checkout.isProcessing = false;

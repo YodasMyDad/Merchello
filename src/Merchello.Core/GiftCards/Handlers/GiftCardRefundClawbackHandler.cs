@@ -1,73 +1,146 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.GiftCards.Services;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
-using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.GiftCards.Handlers;
 
 /// <summary>
-/// Claws back (cancels or suspends) gift cards purchased on an invoice when that purchasing invoice
-/// is refunded, cancelled, or enters a payment dispute, preventing buyers from spending gift cards
-/// whose purchase funds were reversed.
+/// Takes back bought gift cards when the money for them went back, and tells staff. <see cref="PurchasedGiftCardReview"/>
+/// has the rule. While a payment is disputed its cards are suspended. When the dispute ends, the cards that the store
+/// has the money for can be used again, and the cards that waited for the dispute are issued.
 /// </summary>
 [NotificationHandlerPriority(1560)]
+[method: ActivatorUtilitiesConstructor]
 public class GiftCardRefundClawbackHandler(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IPaymentService paymentService,
     IGiftCardService giftCardService,
     ILogger<GiftCardRefundClawbackHandler> logger,
-    IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null)
+    IStoreContext? storeContext,
+    IMerchelloMultiStoreService? multiStoreService,
+    ICurrencyService currencyService,
+    IAuditTrailService? auditTrailService,
+    IPurchasedGiftCardService? purchasedGiftCardService)
     : INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<PaymentRefundFailedNotification>,
+      INotificationAsyncHandler<PaymentVoidedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
+      INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>
 {
-    private enum ClawbackTrigger
+    /// <summary>
+    /// Without the last services, a dispute that ends leaves no audit entry and issues no waiting card.
+    /// </summary>
+    public GiftCardRefundClawbackHandler(
+        IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
+        IPaymentService paymentService,
+        IGiftCardService giftCardService,
+        ILogger<GiftCardRefundClawbackHandler> logger,
+        IStoreContext? storeContext = null,
+        IMerchelloMultiStoreService? multiStoreService = null)
+        : this(
+            efCoreScopeProvider,
+            paymentService,
+            giftCardService,
+            logger,
+            storeContext,
+            multiStoreService,
+            new CurrencyService(Options.Create(new MerchelloSettings())),
+            null,
+            null)
     {
-        Refund,
-        Cancellation,
-        Dispute,
-        ChargebackLost
     }
 
-    public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
-        => HandleClawbackAsync(notification.OriginalPayment.InvoiceId, ClawbackTrigger.Refund, cancellationToken);
+    public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken) =>
+        RunAsync(notification.OriginalPayment.InvoiceId, "a refund", () =>
+            ReviewAsync(notification.OriginalPayment.InvoiceId, PurchasedGiftCardReviewTrigger.Refund, null, cancellationToken), cancellationToken);
 
-    public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken)
-        => HandleClawbackAsync(notification.Invoice.Id, ClawbackTrigger.Cancellation, cancellationToken);
+    public Task HandleAsync(PaymentRefundFailedNotification notification, CancellationToken cancellationToken) =>
+        RunAsync(notification.RefundPayment.InvoiceId, "a failed refund", async () =>
+        {
+            await TellAboutFailedRefundAsync(notification.RefundPayment, cancellationToken);
+            await IssueWaitingCardsAsync(notification.RefundPayment.InvoiceId, cancellationToken);
+        }, cancellationToken);
 
-    public Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken cancellationToken)
-        => HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.Dispute, cancellationToken);
+    // An authorization that ends has issued no cards.
+    public Task HandleAsync(PaymentVoidedNotification notification, CancellationToken cancellationToken) =>
+        RunAsync(notification.WasCaptured ? notification.Payment.InvoiceId : Guid.Empty, "a denied payment", () =>
+            ReviewAsync(notification.Payment.InvoiceId, PurchasedGiftCardReviewTrigger.PaymentDenied, null, cancellationToken), cancellationToken);
+
+    public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken) =>
+        RunAsync(notification.Invoice.Id, "the cancelled invoice", () =>
+            ReviewAsync(notification.Invoice.Id, PurchasedGiftCardReviewTrigger.InvoiceCancelled, null, cancellationToken), cancellationToken);
+
+    // A cancelled order can say what an earlier refund was for.
+    public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        var isCancelledNow = notification.NewStatus == OrderStatus.Cancelled && notification.OldStatus != OrderStatus.Cancelled;
+        return RunAsync(isCancelledNow ? notification.Order.InvoiceId : Guid.Empty, "a cancelled order", async () =>
+        {
+            await ReviewAsync(notification.Order.InvoiceId, PurchasedGiftCardReviewTrigger.OrderCancelled, null, cancellationToken);
+            await IssueWaitingCardsAsync(notification.Order.InvoiceId, cancellationToken);
+        }, cancellationToken);
+    }
+
+    public Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken cancellationToken) =>
+        RunAsync(notification.Payment.InvoiceId, "an opened dispute", () => SuspendForDisputeAsync(notification.Payment, cancellationToken), cancellationToken);
 
     public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken cancellationToken)
     {
-        if (!string.Equals(notification.Outcome?.Trim(), "lost", StringComparison.OrdinalIgnoreCase))
+        var invoiceId = notification.Payment.InvoiceId;
+        PurchasedGiftCardReviewTrigger? trigger = notification.Outcome?.Trim().ToLowerInvariant() switch
         {
-            return Task.CompletedTask;
-        }
+            "won" => PurchasedGiftCardReviewTrigger.DisputeWon,
+            "lost" => PurchasedGiftCardReviewTrigger.DisputeLost,
+            _ => null
+        };
+        return RunAsync(invoiceId, "the end of a dispute", async () =>
+        {
+            // Nobody knows whether the store has the money.
+            if (trigger == null)
+            {
+                await TellAboutUnknownOutcomeAsync(invoiceId, cancellationToken);
+                return;
+            }
 
-        return HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.ChargebackLost, cancellationToken);
+            await ReviewAsync(invoiceId, trigger.Value, notification.Payment.Id, cancellationToken);
+            if (notification.ReversedChargeback != null)
+            {
+                await TellAboutCancelledCardsAsync(invoiceId, cancellationToken);
+            }
+
+            await IssueWaitingCardsAsync(invoiceId, cancellationToken);
+        }, cancellationToken);
     }
 
-    private async Task HandleClawbackAsync(
-        Guid invoiceId,
-        ClawbackTrigger trigger,
-        CancellationToken cancellationToken)
+    private async Task RunAsync(Guid invoiceId, string cause, Func<Task> work, CancellationToken cancellationToken)
     {
         if (invoiceId == Guid.Empty)
         {
@@ -78,179 +151,321 @@ public class GiftCardRefundClawbackHandler(
         {
             await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
             {
-                // Exclude Store Credit cards (such as RMA-issued store credit refunds):
-                // only genuine purchased gift cards are subject to purchase-invoice refund/dispute clawback.
-                var issuedCards = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
-                    .Where(c => c.CardType != GiftCardType.StoreCredit)
-                    .ToList();
-                if (issuedCards.Count == 0)
+                bool hasGiftCards;
+                Guid? storeId;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (hasGiftCards, storeId) = await scope.ExecuteWithContextAsync(async db => (
+                        await db.GiftCards.AnyAsync(g => g.SourceInvoiceId == invoiceId, cancellationToken) ||
+                        await db.Orders.AnyAsync(
+                            o => o.InvoiceId == invoiceId && o.LineItems!.Any(l => l.LineItemType == LineItemType.GiftCard),
+                            cancellationToken),
+                        await db.Invoices.Where(i => i.Id == invoiceId).Select(i => i.StoreId).FirstOrDefaultAsync(cancellationToken)));
+                    scope.Complete();
+                }
+
+                if (!hasGiftCards)
                 {
                     return;
                 }
 
-                Invoice? invoice;
-                using (var readScope = efCoreScopeProvider.CreateScope())
-                {
-                    invoice = await readScope.ExecuteWithContextAsync(async db =>
-                        await db.Invoices
-                            .AsNoTracking()
-                            .Include(i => i.Payments)
-                            .Include(i => i.Orders!)
-                                .ThenInclude(o => o.LineItems)
-                            .AsSplitQuery()
-                            .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken));
-                    readScope.Complete();
-                }
+                await WaitForCardsBeingIssuedAsync(invoiceId, cancellationToken);
 
-                if (invoice == null)
-                {
-                    return;
-                }
-
-                var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
-                    invoice.StoreId,
-                    multiStoreService,
-                    cancellationToken);
+                // The cards of one invoice belong to its store.
+                var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(storeId, multiStoreService, cancellationToken);
                 using var invoiceStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-
-                var suspendOnly = trigger == ClawbackTrigger.Dispute;
-                if (trigger == ClawbackTrigger.Refund)
-                {
-                    var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-                    {
-                        Payments = invoice.Payments ?? [],
-                        InvoiceTotal = invoice.Total,
-                        CurrencyCode = invoice.CurrencyCode,
-                        StoreCurrencyCode = invoice.StoreCurrencyCode
-                    });
-
-                    if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded)
-                    {
-                        var totalPurchasedGiftCardValue = issuedCards.Sum(c => c.InitialBalance);
-                        // Only suspend on partial refunds when the refund eats into purchased gift card value
-                        // (or when all items on the invoice are gift cards).
-                        var nonGiftCardTotal = Math.Max(0m, invoice.Total - totalPurchasedGiftCardValue);
-                        if (paymentStatus.TotalRefunded <= nonGiftCardTotal)
-                        {
-                            return;
-                        }
-
-                        suspendOnly = true;
-                    }
-                    else if (paymentStatus.Status != InvoicePaymentStatus.Refunded)
-                    {
-                        return;
-                    }
-                }
-
-                var reason = trigger switch
-                {
-                    ClawbackTrigger.Cancellation => "Purchasing invoice was cancelled",
-                    ClawbackTrigger.Dispute => "Payment dispute opened on purchasing invoice",
-                    ClawbackTrigger.ChargebackLost => "Chargeback lost on purchasing invoice",
-                    _ => suspendOnly
-                        ? "Partial refund affected purchased gift card value on purchasing invoice"
-                        : "Purchasing invoice was refunded"
-                };
-
-                var reviewNotes = new List<string>();
-                foreach (var card in issuedCards)
-                {
-                    if (card.Status is GiftCardStatus.Cancelled or GiftCardStatus.Expired)
-                    {
-                        continue;
-                    }
-
-                    var isPartiallyOrFullySpent = card.CurrentBalance < card.InitialBalance;
-                    var maskedCode = giftCardService.MaskCode(card.Code);
-
-                    if (!suspendOnly && !isPartiallyOrFullySpent)
-                    {
-                        var cancelResult = await giftCardService.CancelGiftCardAsync(card.Id, reason, "System", cancellationToken);
-                        if (!cancelResult.Success)
-                        {
-                            logger.LogWarning(
-                                "Failed to cancel purchased gift card {GiftCardId} on invoice {InvoiceId}: {Error}",
-                                card.Id,
-                                invoiceId,
-                                cancelResult.Messages.FirstOrDefault()?.Message);
-                        }
-                        else
-                        {
-                            logger.LogInformation(
-                                "Cancelled unspent purchased gift card {GiftCardId} ({MaskedCode}) on invoice {InvoiceId} due to {Trigger}.",
-                                card.Id,
-                                maskedCode,
-                                invoiceId,
-                                trigger);
-                        }
-                    }
-                    else
-                    {
-                        if (card.Status != GiftCardStatus.Suspended)
-                        {
-                            var suspendReason = isPartiallyOrFullySpent
-                                ? $"{reason} (partially spent; merchant review required)"
-                                : reason;
-                            var suspendResult = await giftCardService.SuspendGiftCardAsync(card.Id, suspendReason, "System", cancellationToken);
-                            if (!suspendResult.Success)
-                            {
-                                logger.LogWarning(
-                                    "Failed to suspend purchased gift card {GiftCardId} on invoice {InvoiceId}: {Error}",
-                                    card.Id,
-                                    invoiceId,
-                                    suspendResult.Messages.FirstOrDefault()?.Message);
-                            }
-                        }
-
-                        if (isPartiallyOrFullySpent)
-                        {
-                            var spentAmount = Math.Max(0m, card.InitialBalance - card.CurrentBalance);
-                            reviewNotes.Add(
-                                $"Purchased gift card {maskedCode} had {spentAmount:0.00} {card.CurrencyCode} already spent (remaining {card.CurrentBalance:0.00} of {card.InitialBalance:0.00} {card.CurrencyCode}) and was suspended for merchant review ({reason}).");
-                        }
-                        else if (trigger == ClawbackTrigger.Dispute)
-                        {
-                            reviewNotes.Add(
-                                $"Purchased gift card {maskedCode} ({card.CurrentBalance:0.00} {card.CurrencyCode}) was suspended pending payment dispute resolution.");
-                        }
-                    }
-                }
-
-                if (reviewNotes.Count > 0)
-                {
-                    using var noteScope = efCoreScopeProvider.CreateScope();
-                    await noteScope.ExecuteWriteWithContextAsync<bool>(async db =>
-                    {
-                        var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
-                        if (trackedInvoice == null)
-                        {
-                            return false;
-                        }
-
-                        var nowUtc = DateTime.UtcNow;
-                        foreach (var noteText in reviewNotes)
-                        {
-                            trackedInvoice.Notes.Add(new InvoiceNote
-                            {
-                                DateCreated = nowUtc,
-                                Author = "System",
-                                VisibleToCustomer = false,
-                                Description = noteText
-                            });
-                        }
-
-                        trackedInvoice.DateUpdated = nowUtc;
-                        await db.SaveChangesAsync(cancellationToken);
-                        return true;
-                    });
-                    noteScope.Complete();
-                }
+                await work();
             }, cancellationToken);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error executing gift card clawback for invoice {InvoiceId} ({Trigger})", invoiceId, trigger);
+            logger.LogError(ex, "Error reviewing the gift cards of invoice {InvoiceId} after {Cause}", invoiceId, cause);
         }
     }
+
+    private Task IssueWaitingCardsAsync(Guid invoiceId, CancellationToken cancellationToken) =>
+        purchasedGiftCardService?.IssueAsync(invoiceId, cancellationToken) ?? Task.CompletedTask;
+
+    /// <summary>
+    /// A card can be on its way at the same moment as the refund, on another server. Its transaction holds the invoice,
+    /// so after this wait the card is either visible, or its transaction sees the refund and issues nothing.
+    /// </summary>
+    private Task WaitForCardsBeingIssuedAsync(Guid invoiceId, CancellationToken cancellationToken) =>
+        TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                await DeadlockPriority.YieldToOthersAsync(db, cancellationToken);
+                await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
+                return true;
+            });
+            scope.Complete();
+        }, logger, "Waiting for gift cards that are being issued", cancellationToken);
+
+    private async Task ReviewAsync(
+        Guid invoiceId,
+        PurchasedGiftCardReviewTrigger trigger,
+        Guid? endedDisputePaymentId,
+        CancellationToken cancellationToken)
+    {
+        PurchasedGiftCardReviewResult? review;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            review = await scope.ExecuteWithContextAsync(async db =>
+                await PurchasedGiftCardReview.DecideAsync(
+                    db, invoiceId, trigger, endedDisputePaymentId, paymentService, currencyService, cancellationToken));
+            scope.Complete();
+        }
+
+        if (review == null)
+        {
+            return;
+        }
+
+        // A card can go through the same change again, for example when a refund failed and was made again.
+        List<string> changes = [];
+        List<string> reminders = [];
+        foreach (var (card, verdict) in review.Cards)
+        {
+            var note = verdict switch
+            {
+                PurchasedGiftCardVerdict.Refunded => await TakeBackAsync(card, trigger, review, cancellationToken),
+                PurchasedGiftCardVerdict.Unclear when trigger == PurchasedGiftCardReviewTrigger.PaymentDenied =>
+                    await SuspendForDeniedPaymentAsync(card, review, cancellationToken),
+                PurchasedGiftCardVerdict.Unclear => await AskStaffAsync(card, review, cancellationToken),
+                PurchasedGiftCardVerdict.Release => await ReleaseAsync(card, trigger, endedDisputePaymentId, cancellationToken),
+                _ => await KeepAsync(card, trigger, endedDisputePaymentId, review, cancellationToken)
+            };
+            if (note != null)
+            {
+                (verdict == PurchasedGiftCardVerdict.Keep ? reminders : changes).Add(note);
+            }
+        }
+
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, changes, onlyOnce: false);
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, reminders, onlyOnce: true);
+    }
+
+    private async Task<string?> TakeBackAsync(
+        GiftCard card,
+        PurchasedGiftCardReviewTrigger trigger,
+        PurchasedGiftCardReviewResult review,
+        CancellationToken cancellationToken)
+    {
+        var reason = trigger == PurchasedGiftCardReviewTrigger.InvoiceCancelled
+            ? "Purchasing invoice was cancelled"
+            : review.ReturnedAs == "chargeback"
+                ? "Chargeback lost on purchasing invoice"
+                : review.CancelledOrderCards.Contains(card.Id) ? "Its order was cancelled and refunded" : "Purchasing invoice was refunded";
+        if (IsSpent(card))
+        {
+            return WasSaved(await giftCardService.SuspendForRefundAsync(
+                    card.Id, review.RefundIds, $"{reason} (partially spent; merchant review required)", cancellationToken), card)
+                ? DescribeSpent(card, reason)
+                : null;
+        }
+
+        return WasSaved(await giftCardService.CancelGiftCardAsync(card.Id, reason, "System", cancellationToken), card)
+            ? $"Purchased {Describe(card)} was cancelled ({reason})."
+            : null;
+    }
+
+    private async Task<string?> AskStaffAsync(GiftCard card, PurchasedGiftCardReviewResult review, CancellationToken cancellationToken)
+    {
+        var what = FormattableString.Invariant($"{review.ReturnedAs} of {review.UnexplainedAmount:0.00} {review.Invoice.CurrencyCode}");
+        var reason = $"It is not clear whether the {what} on the purchasing invoice was for this card";
+        if (!WasSaved(await giftCardService.SuspendForRefundAsync(card.Id, review.RefundIds, reason, cancellationToken), card))
+        {
+            return null;
+        }
+
+        var decide = $"It is not clear what the {what} was for: {Describe(card)}, or something else. If the customer may use the card, activate it under Gift cards. If the {review.ReturnedAs} was for the card, there is nothing to do: it stays suspended.";
+        return IsSpent(card)
+            ? $"{DescribeSpent(card, "Partial refund of the purchasing invoice")} {decide}"
+            : decide;
+    }
+
+    private async Task<string?> SuspendForDeniedPaymentAsync(
+        GiftCard card,
+        PurchasedGiftCardReviewResult review,
+        CancellationToken cancellationToken)
+    {
+        const string reason = "The payment for the card was denied after it had been confirmed";
+        if (!WasSaved(await giftCardService.SuspendForRefundAsync(card.Id, review.RefundIds, reason, cancellationToken), card))
+        {
+            return null;
+        }
+
+        return IsSpent(card)
+            ? DescribeSpent(card, reason)
+            : $"{reason}, so {Describe(card)} was suspended. If the money still comes in, activate the card under Gift cards.";
+    }
+
+    /// <summary>
+    /// Staff refund the customer again, so the cards stay as they are. Only when staff leave it at that, the customer needs them.
+    /// </summary>
+    private async Task TellAboutFailedRefundAsync(Payment refund, CancellationToken cancellationToken)
+    {
+        var amount = FormattableString.Invariant($"{Math.Abs(refund.Amount):0.00} {refund.CurrencyCode}");
+        var notes = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(refund.InvoiceId, cancellationToken))
+            .Where(card => card.CardType != GiftCardType.StoreCredit)
+            .Select(card => card.Status switch
+            {
+                GiftCardStatus.Suspended when GiftCardRefundDecision.Covers(card, [refund.Id]) =>
+                    $"The refund of {amount} failed, and {Describe(card)} is suspended because of it. If you do not refund the customer again, activate the card under Gift cards.",
+                GiftCardStatus.Cancelled =>
+                    $"The refund of {amount} failed, and {Describe(card)} is cancelled. If you do not refund the customer again, and the card was cancelled because of this refund, issue a new card under Gift cards.",
+                _ => null
+            })
+            .OfType<string>()
+            .ToList();
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, refund.InvoiceId, notes, onlyOnce: false);
+    }
+
+    /// <summary>
+    /// A cancelled card is gone for good, and the customer may have been given something else for it, so staff decide.
+    /// </summary>
+    private async Task TellAboutCancelledCardsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        var notes = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
+            .Where(card => card.CardType != GiftCardType.StoreCredit && card.Status == GiftCardStatus.Cancelled)
+            .Select(card => $"The payment dispute was won after it had been lost, and {Describe(card)} is cancelled. If the card was cancelled because of the lost dispute and the customer should have it, issue a new card under Gift cards.")
+            .ToList();
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, notes, onlyOnce: false);
+    }
+
+    private async Task<string?> ReleaseAsync(
+        GiftCard card,
+        PurchasedGiftCardReviewTrigger trigger,
+        Guid? endedDisputePaymentId,
+        CancellationToken cancellationToken)
+    {
+        var ended = trigger == PurchasedGiftCardReviewTrigger.DisputeWon
+            ? "the payment dispute was won"
+            : "the payment dispute has ended, and the money for the card was not lost";
+        var saved = await giftCardService.EndDisputeSuspensionAsync(card.Id, endedDisputePaymentId ?? Guid.Empty, cancellationToken);
+        if (saved is not { Success: true, ResultObject.Status: GiftCardStatus.Active or GiftCardStatus.Depleted })
+        {
+            return DescribeStillSuspended(card, trigger);
+        }
+
+        if (auditTrailService != null)
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = card.StoreId,
+                EntityType = "GiftCard",
+                EntityId = card.Id,
+                EntityReference = GiftCardCodeMask.Mask(card.Code),
+                Action = AuditAction.Activated,
+                ActionDescription = $"Gift card {GiftCardCodeMask.Mask(card.Code)} is active again, because {ended}.",
+                UserName = "System",
+                Source = "System"
+            }, cancellationToken);
+        }
+
+        return $"{char.ToUpperInvariant(ended[0])}{ended[1..]}, so {Describe(card)} is active again.";
+    }
+
+    private async Task<string?> KeepAsync(
+        GiftCard card,
+        PurchasedGiftCardReviewTrigger trigger,
+        Guid? endedDisputePaymentId,
+        PurchasedGiftCardReviewResult review,
+        CancellationToken cancellationToken)
+    {
+        // Another dispute still keeps this card suspended.
+        if (endedDisputePaymentId is { } paymentId && GiftCardDisputeSuspension.Read(card).Contains(paymentId))
+        {
+            await giftCardService.EndDisputeSuspensionAsync(card.Id, paymentId, cancellationToken);
+        }
+
+        if (card.Status == GiftCardStatus.Suspended)
+        {
+            return trigger == PurchasedGiftCardReviewTrigger.DisputeWon ? DescribeStillSuspended(card, trigger) : null;
+        }
+
+        var isOrderCancelled = review.CancelledOrderCards.Contains(card.Id);
+        var refunded = FormattableString.Invariant($"{review.UnexplainedAmount:0.00} {review.Invoice.CurrencyCode}");
+        return trigger switch
+        {
+            PurchasedGiftCardReviewTrigger.OrderCancelled or PurchasedGiftCardReviewTrigger.InvoiceCancelled when isOrderCancelled =>
+                $"The order of {Describe(card)} was cancelled, but the customer can still use the card, because its money was not refunded. When you refund it, the card is taken back.",
+            PurchasedGiftCardReviewTrigger.Refund when isOrderCancelled && review.UnexplainedAmount > 0m =>
+                $"The refund of {refunded} is less than the price of {Describe(card)}, whose order is cancelled, so the customer can still use the card. If the refund was for the card, cancel the card under Gift cards.",
+            PurchasedGiftCardReviewTrigger.Refund when review.SamePriceCards.Contains(card.Id) =>
+                $"A refund has the price of {Describe(card)}, but the customer can still use the card, because the refund can also have been for something else. If it was for the card, cancel the card under Gift cards.",
+            _ => null
+        };
+    }
+
+    private async Task SuspendForDisputeAsync(Payment payment, CancellationToken cancellationToken)
+    {
+        const string reason = "Payment dispute opened on purchasing invoice";
+        List<string> notes = [];
+        foreach (var card in await GetOpenCardsAsync(payment.InvoiceId, cancellationToken))
+        {
+            // Another dispute that suspended the card gets this one next to it.
+            if (card.Status != GiftCardStatus.Suspended || GiftCardDisputeSuspension.IsSuspendedByDispute(card))
+            {
+                WasSaved(await giftCardService.SuspendForDisputeAsync(
+                    card.Id, payment.Id, IsSpent(card) ? $"{reason} (partially spent; merchant review required)" : reason, cancellationToken), card);
+            }
+
+            notes.Add(IsSpent(card)
+                ? DescribeSpent(card, reason)
+                : FormattableString.Invariant(
+                    $"Purchased gift card {giftCardService.MaskCode(card.Code)} ({card.CurrentBalance:0.00} {card.CurrencyCode}) was suspended pending payment dispute resolution."));
+        }
+
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, payment.InvoiceId, notes, onlyOnce: false);
+    }
+
+    private async Task TellAboutUnknownOutcomeAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        var notes = (await GetOpenCardsAsync(invoiceId, cancellationToken))
+            .Where(card => card.Status == GiftCardStatus.Suspended)
+            .Select(card => $"The payment dispute has ended, but not as won or lost, so {Describe(card)} stays suspended. If the customer may use it, activate it under Gift cards.")
+            .ToList();
+        if (purchasedGiftCardService != null &&
+            (await purchasedGiftCardService.GetWaitingAsync(invoiceId, cancellationToken)).Any(card => card.UnclearRefundAmount == null))
+        {
+            notes.Add("The payment dispute has ended, but not as won or lost, so the gift cards that waited for it were not issued. If the customer should get them, press \"Issue gift card\" on this order.");
+        }
+
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, notes, onlyOnce: false);
+    }
+
+    // Store credit, for example for a return, was not bought on this invoice.
+    private async Task<List<GiftCard>> GetOpenCardsAsync(Guid invoiceId, CancellationToken cancellationToken) =>
+        (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
+        .Where(c => c.CardType != GiftCardType.StoreCredit && c.Status is not (GiftCardStatus.Cancelled or GiftCardStatus.Expired))
+        .ToList();
+
+    private bool WasSaved(CrudResult<GiftCard> result, GiftCard card)
+    {
+        if (!result.Success)
+        {
+            logger.LogWarning(
+                "Gift card {GiftCardId} of invoice {InvoiceId} could not be taken back: {Error}",
+                card.Id,
+                card.SourceInvoiceId,
+                result.Messages.FirstOrDefault()?.Message);
+        }
+
+        return result.Success;
+    }
+
+    private static bool IsSpent(GiftCard card) => card.CurrentBalance < card.InitialBalance;
+
+    private string Describe(GiftCard card) =>
+        FormattableString.Invariant($"gift card {giftCardService.MaskCode(card.Code)} ({card.CurrentBalance:0.00} {card.CurrencyCode})");
+
+    private string DescribeSpent(GiftCard card, string reason) =>
+        FormattableString.Invariant(
+            $"Purchased gift card {giftCardService.MaskCode(card.Code)} had {card.InitialBalance - card.CurrentBalance:0.00} {card.CurrencyCode} already spent (remaining {card.CurrentBalance:0.00} of {card.InitialBalance:0.00} {card.CurrencyCode}) and was suspended for merchant review ({reason}).");
+
+    private string DescribeStillSuspended(GiftCard card, PurchasedGiftCardReviewTrigger trigger) =>
+        $"The payment dispute {(trigger == PurchasedGiftCardReviewTrigger.DisputeWon ? "was won" : "has ended")}, but {Describe(card)} stays suspended, because something else suspended it too. If the customer may use it, activate it under Gift cards.";
 }

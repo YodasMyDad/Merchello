@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Controllers;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -9,6 +10,8 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
+using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.GiftCards.Models;
@@ -196,6 +199,165 @@ public class PaymentFeature5AuditRegressionTests
         var result = response.Payload.ShouldBeOfType<CreateWidgetOrderResultDto>();
         result.Success.ShouldBeFalse();
         result.ErrorMessage!.ShouldContain("does not support recurring subscriptions");
+    }
+
+    [Theory]
+    [InlineData(130, false)]
+    [InlineData(129, true)]
+    public async Task CreateWidgetOrderAsync_Quote_RefusesATotalThePageDidNotShow_AndTheOrderOfAnotherBrowser(int shown, bool isRefused)
+    {
+        var basket = CreateSampleBasket(isDigitalOnly: false);
+        basket.SetProtectedExtendedData(new Dictionary<string, string> { [Merchello.Core.Constants.ExtendedDataKeys.DraftOrderId] = Guid.NewGuid().ToString() });
+        QuotedBasket.SetTerms(basket, new QuoteTerms { CurrencyCode = "USD", CountryCode = "US", Payable = new QuoteAmounts { Total = 130m, CountryCode = "US" } });
+        var session = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = new Address { AddressOne = "1 Own Street", CountryCode = "US" },
+            ShippingAddress = new Address { AddressOne = "1 Own Street", CountryCode = "US" },
+            QuoteTotalShown = shown
+        };
+        var harness = CreateExpressHarness(basket, session);
+        var widget = new PaymentMethodDefinition { Alias = "paypal", DisplayName = "PayPal", IntegrationType = PaymentIntegrationType.Widget };
+        var registered = new RegisteredPaymentProvider(
+            Mock.Of<IPaymentProvider>(),
+            new PaymentProviderSetting { ProviderAlias = "paypal", DisplayName = "PayPal", IsEnabled = true });
+        harness.ProviderManager
+            .Setup(m => m.GetProviderAsync("paypal", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registered);
+        harness.GuardService
+            .Setup(g => g.ResolveAuthorizedStorefrontMethod(registered, "paypal", false, false))
+            .Returns((widget, (string?)null));
+        harness.GuardService
+            .Setup(g => g.ValidateCheckoutSessionAsync(session, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((true, (string?)null));
+        var otherAddress = new Address { AddressOne = "2 Other Street", CountryCode = "US" };
+        harness.InvoiceService
+            .Setup(i => i.GetUnpaidInvoiceForBasketAsync(basket.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Invoice { Id = Guid.NewGuid(), Total = 130m, CurrencyCode = "USD", BillingAddress = otherAddress, ShippingAddress = otherAddress });
+        var created = new CrudResult<Invoice>();
+        created.AddErrorMessage("Made for this buyer");
+        harness.InvoiceService
+            .Setup(i => i.CreateOrderFromBasketAsync(basket, session, null, It.IsAny<CancellationToken>(), null, true))
+            .ReturnsAsync(created);
+
+        var response = await harness.Service.CreateWidgetOrderAsync("paypal", new CreateWidgetOrderDto { MethodAlias = "paypal", AcceptedTerms = true });
+
+        var result = response.Payload.ShouldBeOfType<CreateWidgetOrderResultDto>();
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage!.ShouldContain(isRefused ? "Your order total is now" : "Made for this buyer");
+        result.ErrorMessageKey.ShouldBe(isRefused ? "checkout.totalChangedPayAgain" : null);
+        if (isRefused)
+        {
+            result.ErrorMessage!.ShouldContain(result.FormattedTotal.ShouldNotBeNull());
+        }
+        else
+        {
+            result.FormattedTotal.ShouldBeNull();
+        }
+
+        harness.SessionService.Verify(
+            s => s.SaveQuoteTotalRefusedAsync(basket.Id, 130m, null, It.IsAny<CancellationToken>()), isRefused ? Times.Once() : Times.Never());
+    }
+
+    /// <summary>
+    /// The wallet had charged already when the total is refused. The buyer only reads that nothing was charged when the
+    /// money went back.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task ProcessExpressCheckoutAsync_Quote_RefusedAfterTheWalletCharged_SaysWhatHappenedToTheMoney(bool canVoid, bool canRefund, bool isGivenBack)
+    {
+        var basket = CreateSampleBasket(isDigitalOnly: false);
+        basket.SetProtectedExtendedData(new Dictionary<string, string> { [Merchello.Core.Constants.ExtendedDataKeys.DraftOrderId] = Guid.NewGuid().ToString() });
+        QuotedBasket.SetTerms(basket, new QuoteTerms { CurrencyCode = "USD", CountryCode = "US", Payable = new QuoteAmounts { Total = 130m, CountryCode = "US" } });
+        var session = new CheckoutSession { BasketId = basket.Id, QuoteTotalShown = 129m, ActiveExpressOrderId = "pi_1", ActiveExpressOrderProvider = "stripe" };
+        var harness = CreateExpressHarness(basket, session);
+        var gateway = new Mock<IPaymentProvider>();
+        gateway.SetupGet(g => g.Metadata).Returns(new PaymentProviderMetadata { Alias = "stripe", DisplayName = "Wallets", SupportsRefunds = true });
+        gateway.Setup(g => g.VoidPaymentAsync("pi_1", It.IsAny<CancellationToken>())).ReturnsAsync(new PaymentVoidResult { Success = canVoid });
+        gateway.Setup(g => g.RefundPaymentAsync(It.IsAny<RefundRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(canRefund ? RefundResult.Successful("r", 129m) : RefundResult.Failure("no"));
+        var method = new PaymentMethodDefinition { Alias = "applepay", DisplayName = "Apple Pay", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true };
+        var registered = new RegisteredPaymentProvider(gateway.Object, new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Wallets", IsEnabled = true });
+        harness.ProviderManager.Setup(m => m.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>())).ReturnsAsync(registered);
+        harness.GuardService.Setup(g => g.ResolveAuthorizedStorefrontMethod(registered, "applepay", true, It.IsAny<bool>())).Returns((method, (string?)null));
+
+        var answer = (await harness.Service.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe", MethodAlias = "applepay", PaymentToken = "pi_1", AcceptedTerms = true,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = "buyer@example.com",
+                BillingAddress = new ExpressCheckoutAddressDto { AddressOne = "1 High Street", TownCity = "Austin", PostalCode = "73301", CountryCode = "US" }
+            }
+        })).Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+
+        answer.Success.ShouldBeFalse();
+        answer.ErrorMessage!.ShouldContain("Your order total is now");
+        answer.ErrorMessage!.Contains("You haven't been charged").ShouldBe(isGivenBack);
+        answer.ErrorMessage!.Contains("you may have been charged").ShouldBe(!isGivenBack);
+        // The page translates the key, so it may only be there when that text is true
+        answer.ErrorMessageKey.ShouldBe(isGivenBack ? "checkout.totalChangedPayAgain" : null);
+        gateway.Verify(g => g.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    /// <summary>
+    /// A wallet can hide the region, or a rate can change while its sheet is open. Then its total is not that of the order.
+    /// </summary>
+    [Theory]
+    [InlineData(129, null, null, true)]
+    [InlineData(null, null, null, true)] // The session ended
+    [InlineData(130, null, null, false)]
+    [InlineData(133, null, null, false)] // The page has the fee of a payment method, which a wallet does not have
+    [InlineData(129, 130, "US|", false)]
+    [InlineData(129, 131, "US|TX", true)] // The wallet had another address
+    public async Task ProcessExpressCheckoutAsync_Quote_RefusesOnceATotalThatNothingShowed(int? page, int? wallet, string? destination, bool isRefused)
+    {
+        var basket = CreateSampleBasket(isDigitalOnly: false);
+        basket.SetProtectedExtendedData(new Dictionary<string, string> { [Merchello.Core.Constants.ExtendedDataKeys.DraftOrderId] = Guid.NewGuid().ToString() });
+        QuotedBasket.SetTerms(basket, new QuoteTerms { CurrencyCode = "USD", CountryCode = "US", Payable = new QuoteAmounts { Total = 130m, CountryCode = "US" } });
+        var session = new CheckoutSession { BasketId = basket.Id, QuoteTotalShown = page, QuoteTotalInWallet = wallet, QuoteWalletDestination = destination };
+        var harness = CreateExpressHarness(basket, session);
+        harness.SessionService
+            .Setup(s => s.SaveQuoteTotalRefusedAsync(basket.Id, It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((Guid _, decimal total, string? to, CancellationToken _) => (session.QuoteTotalInWallet, session.QuoteWalletDestination) = (total, to))
+            .Returns(Task.CompletedTask);
+        var method = new PaymentMethodDefinition { Alias = "applepay", DisplayName = "Apple Pay", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true };
+        var registered = new RegisteredPaymentProvider(
+            Mock.Of<IPaymentProvider>(), new PaymentProviderSetting { ProviderAlias = "wallets", DisplayName = "Wallets", IsEnabled = true });
+        harness.ProviderManager.Setup(m => m.GetProviderAsync("wallets", true, It.IsAny<CancellationToken>())).ReturnsAsync(registered);
+        harness.GuardService.Setup(g => g.ResolveAuthorizedStorefrontMethod(registered, "applepay", true, It.IsAny<bool>())).Returns((method, (string?)null));
+        var created = new CrudResult<Invoice>();
+        created.AddErrorMessage("Made for this buyer");
+        harness.InvoiceService
+            .Setup(i => i.CreateOrderFromBasketAsync(basket, session, null, It.IsAny<CancellationToken>(), null, true))
+            .ReturnsAsync(created);
+
+        var first = await PayAsync();
+
+        first.ErrorMessageKey.ShouldBe(isRefused ? "checkout.totalChangedPayAgain" : null, first.ErrorMessage);
+        if (isRefused)
+        {
+            first.Success.ShouldBeFalse();
+            first.ErrorMessage!.ShouldContain("Your order total is now");
+            harness.InvoiceService.Verify(i => i.CreateOrderFromBasketAsync(basket, session, null, It.IsAny<CancellationToken>(), null, true), Times.Never());
+            // The page saves its own address again in between
+            session.QuoteTotalShown = 120m;
+        }
+
+        (await PayAsync()).ErrorMessage.ShouldBe("Made for this buyer");
+
+        async Task<ExpressCheckoutResponseDto> PayAsync() => (await harness.Service.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "wallets", MethodAlias = "applepay", PaymentToken = "tok", AcceptedTerms = true,
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = "buyer@example.com",
+                BillingAddress = new ExpressCheckoutAddressDto { AddressOne = "1 High Street", TownCity = "Austin", PostalCode = "73301", CountryCode = "US" }
+            }
+        })).Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
     }
 
     [Fact]

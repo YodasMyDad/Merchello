@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services;
@@ -19,15 +20,19 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Storefront.Helpers;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -36,6 +41,7 @@ using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Filters;
+using Merchello.Routing;
 using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
@@ -62,6 +68,7 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = Core.Constants.StorefrontApiName)]
 [MapToApi(Core.Constants.StorefrontApiName)]
 [ServiceFilter(typeof(CheckoutExceptionFilter))]
+[AgentCheckoutContext]
 public class CheckoutApiController(
     ICheckoutService checkoutService,
     ICheckoutSessionService checkoutSessionService,
@@ -93,7 +100,8 @@ public class CheckoutApiController(
     IGiftCardService? giftCardService = null,
     IDiscountService? discountService = null,
     IOrderStatusLookupService? orderStatusLookupService = null,
-    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
+    ICorsPolicyProvider? corsPolicyProvider = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -131,6 +139,12 @@ public class CheckoutApiController(
     private const int MaxRecoveryAttemptsPerMinute = 10;
     private const int MaxCaptureAttemptsPerMinute = 30;
     private static readonly TimeSpan RecoveryRateLimitWindow = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// The notice about the obsolete GET is logged once, until the site restarts.
+    /// </summary>
+    private static readonly TimeSpan RecoveryGetNoticeInterval = TimeSpan.FromDays(3650);
+
     private const int MaxCheckEmailAttemptsPerMinute = 10;
     private static readonly TimeSpan CheckEmailRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxAddressLookupSuggestionsPerMinute = 30;
@@ -389,6 +403,12 @@ public class CheckoutApiController(
                         "Authenticated member {MemberKey} attempted to access confirmation API for invoice {InvoiceId} owned by another customer",
                         currentMember.Key,
                         invoiceId);
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+                }
+
+                // The browser that placed the order has the token. An account that only has the same address does not see it.
+                if (!hasValidToken && orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct))
+                {
                     return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
                 }
             }
@@ -669,11 +689,14 @@ public class CheckoutApiController(
             });
         }
 
+        var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
+
         // Delegate to service (handles address mapping, calculation, DB save, and session updates)
         var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
         {
             Basket = basket,
-            Email = await ResolveEmailAsync(request.Email, basket, ct),
+            Email = addressEmail.Email,
+            IsEmailOfMember = addressEmail.IsOfMember,
             BillingAddress = request.BillingAddress,
             ShippingAddress = request.ShippingAddress,
             ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -698,21 +721,7 @@ public class CheckoutApiController(
 
         var activeSavedBasket = result.ResultObject!;
         var savedShippingAddress = activeSavedBasket.ShippingAddress;
-        if (savedShippingAddress != null && !string.IsNullOrWhiteSpace(savedShippingAddress.CountryCode))
-        {
-            var availableShippingCountries = await checkoutService.GetAvailableCountriesAsync(
-                new GetAvailableShippingCountriesParameters(),
-                ct);
-            if (availableShippingCountries is not { Count: > 0 } ||
-                availableShippingCountries.Any(c => c.Code.Equals(savedShippingAddress.CountryCode, StringComparison.OrdinalIgnoreCase)))
-            {
-                var resolvedCurrency = await storefrontContext.ResolveCurrencyForCountryAsync(savedShippingAddress.CountryCode, ct);
-                storefrontContext.SetShippingCountry(
-                    savedShippingAddress.CountryCode,
-                    savedShippingAddress.CountyState?.RegionCode,
-                    resolvedCurrency?.CurrencyCode ?? activeSavedBasket.Currency);
-            }
-        }
+        await ShowStorefrontOfSavedAddressAsync(activeSavedBasket, ct);
 
         // Retry any pending shareable discount link now that email and shipping country/market are known
         // (e.g. guest FirstOrderOnly or Market-scoped codes captured before checkout entry).
@@ -739,6 +748,24 @@ public class CheckoutApiController(
                 .Distinct()
                 .ToList()
         });
+    }
+
+    /// <summary>
+    /// After an address is saved the storefront follows the basket, when the store delivers to that country.
+    /// </summary>
+    private async Task ShowStorefrontOfSavedAddressAsync(Basket basket, CancellationToken ct)
+    {
+        var countryCode = basket.ShippingAddress?.CountryCode;
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return;
+        }
+
+        var countries = await checkoutService.GetAvailableCountriesAsync(new GetAvailableShippingCountriesParameters(), ct);
+        if (countries is not { Count: > 0 } || countries.Any(c => c.Code.Equals(countryCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            storefrontContext.ShowInCountryAndCurrencyOf(basket);
+        }
     }
 
     /// <summary>
@@ -916,8 +943,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new ApplyDiscountResponseDto
             {
@@ -1063,8 +1089,7 @@ public class CheckoutApiController(
             });
         }
 
-        var isDraftLocked = basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal);
+        var isDraftLocked = QuotedBasket.IsQuote(basket);
 
         var runtimeCheckout = _storeSettingsService != null
             ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout
@@ -1449,15 +1474,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
-            !string.IsNullOrWhiteSpace(draftLock))
-        {
-            return BadRequest(new InitializeCheckoutResponseDto
-            {
-                Success = false,
-                Message = "This checkout session is locked to a quoted draft order. Fulfillment mode cannot be changed."
-            });
-        }
+        QuotedBasket.KeepCurrency(basket, storefrontContext);
 
         // Only pre-sync basket currency when the shopper explicitly selected a currency cookie;
         // otherwise let InitializeCheckoutAsync resolve the new country's currency and Market/PriceList first.
@@ -1472,6 +1489,7 @@ public class CheckoutApiController(
             }, ct);
         }
 
+        var initEmail = await ResolveEmailAsync(request.Email, basket, ct);
         var result = await checkoutService.InitializeCheckoutAsync(new InitializeCheckoutParameters
         {
             Basket = basket,
@@ -1479,7 +1497,8 @@ public class CheckoutApiController(
             StateCode = resolvedStateCode,
             PostalCode = request.PostalCode,
             AutoSelectShipping = request.AutoSelectShipping,
-            Email = await ResolveEmailAsync(request.Email, basket, ct),
+            Email = initEmail.Email,
+            IsEmailOfMember = initEmail.IsOfMember,
             PreviousShippingSelections = request.PreviousShippingSelections
         }, ct);
 
@@ -1508,7 +1527,7 @@ public class CheckoutApiController(
                 ? checkoutDtoMapper.MapOrderGroupsToDto(
                     errorResult.GroupingResult,
                     errorResult.AutoSelectedShippingOptions,
-                    errorDisplayContext,
+                    errorDisplayContext.ForQuote(errorResult.Basket),
                     errorResult.Basket.EffectiveShippingTaxRate)
                 : [];
 
@@ -1555,7 +1574,7 @@ public class CheckoutApiController(
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             initResult.GroupingResult,
             initResult.AutoSelectedShippingOptions,
-            displayContext,
+            displayContext.ForQuote(activeInitBasket),
             activeInitBasket.EffectiveShippingTaxRate);
         var initPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
             initResult.GroupingResult.AvailablePickupLocations,
@@ -1568,10 +1587,12 @@ public class CheckoutApiController(
             : displayContext with { ShippingTaxRate = activeInitBasket.EffectiveShippingTaxRate };
 
         // Apply same tax-inclusive logic to combined shipping total for consistency
-        var displayCombinedShippingTotal = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
-            initResult.CombinedShippingTotal,
-            effectiveContext,
-            currencyService);
+        var displayCombinedShippingTotal = QuotedBasket.IsQuote(activeInitBasket)
+            ? activeInitBasket.GetDisplayAmounts(effectiveContext, currencyService).Shipping
+            : DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
+                initResult.CombinedShippingTotal,
+                effectiveContext,
+                currencyService);
 
         var initBasketDto = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(activeInitBasket, displayContext, ct));
         return Ok(new InitializeCheckoutResponseDto
@@ -1627,8 +1648,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
-            !string.IsNullOrWhiteSpace(draftLock))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new InitializeCheckoutResponseDto
             {
@@ -1652,7 +1672,7 @@ public class CheckoutApiController(
         var effectiveRegion = result.ResultObject?.Basket?.ShippingAddress?.CountyState?.RegionCode ?? session.ShippingAddress?.CountyState?.RegionCode;
         if (!string.IsNullOrWhiteSpace(effectiveCountry))
         {
-            storefrontContext.SetShippingCountry(effectiveCountry, effectiveRegion);
+            storefrontContext.SetShippingCountry(effectiveCountry, effectiveRegion, (result.ResultObject?.Basket ?? basket).Currency);
         }
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
@@ -1790,7 +1810,7 @@ public class CheckoutApiController(
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             groupingResult,
             session.SelectedShippingOptions,
-            displayContext,
+            displayContext.ForQuote(basket),
             basket.EffectiveShippingTaxRate,
             session.SelectedDeliveryDates);
 
@@ -1851,8 +1871,7 @@ public class CheckoutApiController(
 
         var requestedSelections = request.Selections ?? [];
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
-            !string.IsNullOrWhiteSpace(draftLockVal) &&
+        if (QuotedBasket.IsQuote(basket) &&
             requestedSelections.Values.Any(Core.Shipping.Extensions.SelectionKeyExtensions.IsLocalPickup))
         {
             return BadRequest(new SelectShippingResponseDto
@@ -1924,7 +1943,7 @@ public class CheckoutApiController(
             ShippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
-                displayContext,
+                displayContext.ForQuote(updatedBasket),
                 updatedBasket.EffectiveShippingTaxRate,
                 updatedSession.SelectedDeliveryDates),
             Warnings = saveResult.Messages
@@ -1951,8 +1970,7 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return BadRequest(new ApplyDiscountResponseDto
             {
@@ -2275,20 +2293,25 @@ public class CheckoutApiController(
             return Ok(defaultResult);
         }
 
-        // Verify the authenticated member owns this email
+        // Only the holder of the customer's account who proved that this address is theirs may learn about its credit
         var member = await memberManager.GetCurrentMemberAsync();
-        if (member == null || !string.Equals(member.Email, request.Email, StringComparison.OrdinalIgnoreCase))
+        if (member == null ||
+            !EmailAddressMatch.IsSame(member.Email, request.Email) ||
+            !await checkoutMemberService.HasConfirmedEmailAsync(member.Key, request.Email, ct))
         {
             return Ok(defaultResult);
         }
 
         var customer = await customerService.GetByEmailAsync(request.Email, ct);
-        if (customer is not { HasAccountTerms: true, CreditLimit: not null })
+        if (customer?.MemberKey != member.Key ||
+            customer is not { HasAccountTerms: true, CreditLimit: not null })
         {
             return Ok(defaultResult);
         }
 
-        var balance = await statementService.GetOutstandingBalanceAsync(customer.Id, ct);
+        var balance = creditBasket == null
+            ? await statementService.GetOutstandingBalanceAsync(customer.Id, ct)
+            : await statementService.GetOutstandingBalanceDuringCheckoutAsync(customer.Id, creditBasket.Id, cancellationToken: ct);
         return Ok(new CreditCheckResultDto
         {
             HasCreditLimit = true,
@@ -2381,7 +2404,8 @@ public class CheckoutApiController(
                         ?? await customerService.GetOrCreateByEmailAsync(
                             new GetOrCreateCustomerParameters { Email = request.Email }, ct);
 
-                    if (!customer.MemberKey.HasValue)
+                    // The record of an address that is only almost the same is somebody else's
+                    if (!customer.MemberKey.HasValue && EmailAddressMatch.IsSame(customer.Email, request.Email))
                     {
                         if (await customerService.HasCustomerHistoryAsync(customer.Id, ct))
                         {
@@ -2466,6 +2490,13 @@ public class CheckoutApiController(
                 defaultSameSite: SameSiteMode.Strict));
         Response.Cookies.Delete(
             BasketCookieName,
+            StorefrontCookieHelper.BuildDeleteOptions(
+                _settings.Cookies,
+                HttpContext,
+                httpOnly: true));
+        SetAsideBasketCookie.Delete(HttpContext, _settings.Cookies, storeContext);
+        Response.Cookies.Delete(
+            StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext),
             StorefrontCookieHelper.BuildDeleteOptions(
                 _settings.Cookies,
                 HttpContext,
@@ -2624,10 +2655,15 @@ public class CheckoutApiController(
             return BadRequest(new { success = false, message = "No items in basket." });
         }
 
-        var email = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
+        var (email, isEmailOfMember) = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
 
         // Save email to checkout session for payment initialization
         await checkoutSessionService.SaveEmailAsync(basket.Id, email, ct);
+
+        if (AgentBasket.KeepsEmail(basket, isEmailOfMember))
+        {
+            return Ok(new { success = true });
+        }
 
         // Save email to basket for persistence across sessions (reload & re-apply on concurrent basket edits)
         const int maxConcurrencyRetries = 3;
@@ -2697,11 +2733,13 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message = "No items in basket." });
             }
 
-            var previousCurrency = basket.Currency;
+            var (previousCountry, previousCurrency) = (basket.ShippingAddress?.CountryCode, basket.Currency);
+            var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
                 Basket = basket,
-                Email = await ResolveEmailAsync(request.Email, basket, ct),
+                Email = addressEmail.Email,
+                IsEmailOfMember = addressEmail.IsOfMember,
                 BillingAddress = request.BillingAddress,
                 ShippingAddress = request.ShippingAddress,
                 ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -2715,11 +2753,11 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message });
             }
 
-            if (result.ResultObject != null &&
-                !string.IsNullOrWhiteSpace(result.ResultObject.Currency) &&
-                !string.Equals(previousCurrency, result.ResultObject.Currency, StringComparison.OrdinalIgnoreCase))
+            if (result.ResultObject is { } captured &&
+                (!string.Equals(previousCurrency, captured.Currency, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(previousCountry, captured.ShippingAddress?.CountryCode, StringComparison.OrdinalIgnoreCase)))
             {
-                storefrontContext.SetCurrency(result.ResultObject.Currency);
+                await ShowStorefrontOfSavedAddressAsync(captured, ct);
             }
 
             if (result.ResultObject != null && pendingDiscountCodeService != null)
@@ -2742,49 +2780,73 @@ public class CheckoutApiController(
     }
 
     /// <summary>
-    /// Restore a basket from an abandoned cart recovery token.
+    /// Obsolete, use <c>POST</c>. Restores a basket like <see cref="RestoreRecoveredBasket"/> for the scripts and servers
+    /// of headless shops that call this address. Whoever opens or previews it (a person, a mail scanner, a prefetch)
+    /// changes nothing and goes to the page of the link, which has a button. A page of another address must send
+    /// <c>X-Requested-With</c> or <c>X-Merchello-Csrf</c>, like for the <c>POST</c>.
     /// </summary>
     [HttpGet("recover/{token}")]
     public async Task<IActionResult> RecoverBasket(string token, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(token))
+        Response.Headers.CacheControl = "no-store";
+        var hasCustomHeader = StorefrontCsrfValidator.IsCustomHeaderOfScript(Request);
+        if (!hasCustomHeader && !RecoveryLinkGetRequest.IsFromScriptOrServer(Request))
         {
-            return BadRequest(new { success = false, message = "Recovery token is required." });
+            var (_, error) = await ValidateRecoveryAsync(token, ct);
+            return error ??
+                Redirect(StoreRoutingHelper.BuildCheckoutUrl(HttpContext, $"recover/{Uri.EscapeDataString(token)}"));
         }
 
-        // Rate limit by IP address
-        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var rateLimitKey = $"cart-recovery:{clientIp}";
-        var rateLimitResult = rateLimiter.TryAcquire(rateLimitKey, MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
-
-        if (!rateLimitResult.IsAllowed)
+        if (!hasCustomHeader &&
+            await RecoveryLinkGetRequest.ValidateOriginAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } originError)
         {
-            return StatusCode(429, new
-            {
-                success = false,
-                message = "Too many recovery attempts. Please try again later.",
-                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
-            });
+            return originError;
         }
 
-        if (abandonedCheckoutService == null)
+        if (rateLimiter.TryAcquire("notice:cart-recovery-get", 1, RecoveryGetNoticeInterval).IsAllowed)
         {
-            return StatusCode(503, new { success = false, message = "Cart recovery service is not available." });
+            logger.LogWarning(
+                "A client restores baskets with GET {Address}. That still works, but it is obsolete: send a POST with the " +
+                "X-Requested-With header instead. This is logged once.",
+                "/api/merchello/checkout/recover/{token}");
         }
 
-        // Validate recovery token read-only BEFORE checking ownership so unauthenticated prefetchers/scanners
-        // never overwrite a member's live basket or prematurely mark AbandonedCheckout as Recovered.
-        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
-        if (validationResult?.ResultObject == null)
+        // As before: a customer's checkout does not count as recovered by a GET from a device where they are not signed in.
+        return await RestoreRecoveredBasketAsync(token, countsCopyAsRecovered: false, ct);
+    }
+
+    /// <summary>
+    /// Restore a basket from an abandoned cart recovery token. The items of a basket the visitor already has are kept.
+    /// </summary>
+    [HttpPost("recover/{token}")]
+    public async Task<IActionResult> RestoreRecoveredBasket(string token, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await StorefrontCsrfValidator.ValidateAsync(
+                HttpContext, _storeSettingsService, corsPolicyProvider, ct, isCustomHeaderEnough: true) is { } csrfError)
         {
-            var errorMessage = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
-            return NotFound(new { success = false, message = errorMessage });
+            return csrfError;
         }
 
-        var validatedBasket = validationResult.ResultObject;
+        return await RestoreRecoveredBasketAsync(token, countsCopyAsRecovered: true, ct);
+    }
+
+    /// <param name="token">The token of the recovery link.</param>
+    /// <param name="countsCopyAsRecovered">
+    /// Whether the checkout counts as recovered when the visitor gets a copy of a customer's basket.
+    /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    private async Task<IActionResult> RestoreRecoveredBasketAsync(string token, bool countsCopyAsRecovered, CancellationToken ct)
+    {
+        var (validatedBasket, error) = await ValidateRecoveryAsync(token, ct);
+        if (error != null)
+        {
+            return error;
+        }
+
         var isGuestOnlyRecovery = await IsGuestOnlyCheckoutAsync(validatedBasket, ct: ct);
         var isOwnerAuthenticated = false;
-        if (!isGuestOnlyRecovery && validatedBasket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
+        if (!isGuestOnlyRecovery && validatedBasket!.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
         {
             var currentMember = await memberManager.GetCurrentMemberAsync();
             if (currentMember != null && customerService != null)
@@ -2794,56 +2856,27 @@ public class CheckoutApiController(
             }
         }
 
-        var isUnownedCustomerBasket = validatedBasket.CustomerId.HasValue && !isOwnerAuthenticated;
-
         // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
-        // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
-        // without mutating the original customer basket or marking the abandoned checkout as Recovered.
-        Basket basket;
-        if (isUnownedCustomerBasket)
+        // or different logged-in member opens a customer-owned recovery link: they get a copy of the items
+        // and the original customer basket stays as it is.
+        var isUnownedCustomerBasket = validatedBasket!.CustomerId.HasValue && !isOwnerAuthenticated;
+        var restored = await RecoveryLinkRestorer.RestoreAsync(
+            token,
+            validatedBasket,
+            isUnownedCustomerBasket,
+            countsCopyAsRecovered,
+            abandonedCheckoutService!,
+            checkoutService,
+            checkoutSessionService,
+            ct);
+        if (restored.Basket == null)
         {
-            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(validatedBasket, ct);
-        }
-        else
-        {
-            var result = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
-            if (result.ResultObject == null)
-            {
-                var errorMessage = result.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
-                return NotFound(new { success = false, message = errorMessage });
-            }
-
-            basket = result.ResultObject;
+            return NotFound(new { success = false, message = restored.ErrorMessage });
         }
 
-        // Refresh catalog prices, totals, and promotional discounts
-        var recoveryWarnings = await checkoutService.RefreshRecoveredBasketAsync(basket, ct);
-
-        // Sync restored addresses into session
-        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
-        {
-            BasketId = basket.Id,
-            Billing = basket.BillingAddress ?? new Address(),
-            Shipping = basket.ShippingAddress ?? new Address(),
-            SameAsBilling = string.IsNullOrWhiteSpace(basket.ShippingAddress?.AddressOne) ||
-                            string.Equals(basket.BillingAddress?.AddressOne, basket.ShippingAddress?.AddressOne, StringComparison.OrdinalIgnoreCase),
-            PreserveExistingMarketingPreference = true,
-            HasExplicitMarketingPreference = false
-        }, ct);
-
+        var basket = restored.Basket;
         EnsureBasketCookie(basket);
-        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
-        {
-            storefrontContext.SetShippingCountry(
-                basket.ShippingAddress.CountryCode,
-                basket.ShippingAddress.CountyState?.RegionCode);
-        }
-
-        // Restore the recovered basket's explicit display currency (takes precedence over country default)
-        if (!string.IsNullOrWhiteSpace(basket.Currency))
-        {
-            storefrontContext.SetCurrency(basket.Currency);
-        }
+        storefrontContext.ShowInCountryAndCurrencyOf(basket);
 
         // Check availability of recovered items (stock may have changed since abandonment)
         var availability = await storefrontContext.GetBasketAvailabilityAsync(
@@ -2885,8 +2918,49 @@ public class CheckoutApiController(
             basket = basketDto,
             hasUnavailableItems = unavailableItems.Count > 0,
             unavailableItems,
-            warnings = recoveryWarnings
+            warnings = restored.HasSetAsideBasket
+                ? [.. restored.Warnings, RestoredRecoveryBasket.SetAsideBasketWarning]
+                : restored.Warnings
         });
+    }
+
+    /// <summary>
+    /// Checks a recovery token without changing anything.
+    /// </summary>
+    private async Task<(Basket? Basket, IActionResult? Error)> ValidateRecoveryAsync(string token, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return (null, BadRequest(new { success = false, message = "Recovery token is required." }));
+        }
+
+        // Rate limit by IP address
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire(
+            $"cart-recovery:{clientIp}", MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return (null, StatusCode(429, new
+            {
+                success = false,
+                message = "Too many recovery attempts. Please try again later.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            }));
+        }
+
+        if (abandonedCheckoutService == null)
+        {
+            return (null, StatusCode(503, new { success = false, message = "Cart recovery service is not available." }));
+        }
+
+        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
+        return validationResult?.ResultObject is { } basket
+            ? (basket, null)
+            : (null, NotFound(new
+            {
+                success = false,
+                message = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket."
+            }));
     }
 
     /// <summary>
@@ -2946,6 +3020,11 @@ public class CheckoutApiController(
             !await abandonedCheckoutService.HasValidBasketAsync(abandonedCheckout.BasketId.Value, ct))
         {
             return Ok(new { valid = false, message = "The basket for this checkout no longer exists." });
+        }
+
+        if (await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct) is { ResultObject: null } refused)
+        {
+            return Ok(new { valid = false, message = refused.Messages.FirstOrDefault()?.Message });
         }
 
         var formattedRecoveryTotal = !string.IsNullOrWhiteSpace(abandonedCheckout.CurrencyCode)
@@ -3037,21 +3116,21 @@ public class CheckoutApiController(
     /// For authenticated members (outside strict GuestOnly mode), returns the member's email (defense in depth).
     /// For guests and strict GuestOnly checkouts, returns the request email as-is.
     /// </summary>
-    private async Task<string> ResolveEmailAsync(string? requestEmail, Basket? basket, CancellationToken ct)
+    private async Task<(string Email, bool IsOfMember)> ResolveEmailAsync(string? requestEmail, Basket? basket, CancellationToken ct)
     {
         if (await IsGuestOnlyCheckoutAsync(basket, ct: ct))
         {
-            return requestEmail ?? "";
+            return (requestEmail ?? "", false);
         }
 
         if (memberManager != null && memberManager.IsLoggedIn())
         {
             var member = await memberManager.GetCurrentMemberAsync();
             if (member != null && !string.IsNullOrWhiteSpace(member.Email))
-                return member.Email;
+                return (member.Email, true);
         }
 
-        return requestEmail ?? "";
+        return (requestEmail ?? "", false);
     }
 
     private async Task<bool> IsGuestOnlyCheckoutAsync(
@@ -3104,10 +3183,7 @@ public class CheckoutApiController(
         (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed));
 
     private static bool HasDigitalLineItem(Invoice? invoice) =>
-        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li =>
-            li.ExtendedData.TryGetValue("IsDigital", out var value) &&
-            value.UnwrapJsonElement() is var unwrapped &&
-            (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))) == true;
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li => li.IncludesDownload()) == true;
 
     /// <summary>
     /// Returns saved billing/shipping addresses for the signed-in Umbraco Member so checkout can pre-fill addresses.

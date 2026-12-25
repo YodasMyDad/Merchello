@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Data;
-using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.ExchangeRates.Models;
@@ -102,15 +101,27 @@ public class ExchangeRateProviderManager(
                         continue;
                     }
 
-                    var setting = ProviderStoreScopeHelper.SelectEffectiveSetting(settings, metadata.Alias, cacheKey);
+                    var (setting, settingsSource) = await ProviderCredentialResolver.ResolveAsync(
+                        settings,
+                        metadata.Alias,
+                        cacheKey,
+                        provider.GetConfigurationFieldsAsync,
+                        UnprotectSettingsJson,
+                        followsGlobalSwitch: false,
+                        cancellationToken,
+                        isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
 
                     try
                     {
                         ExchangeRateProviderConfiguration? configuration = null;
-                        if (setting != null && !string.IsNullOrWhiteSpace(setting.SettingsJson))
+                        if (settingsSource != null && !string.IsNullOrWhiteSpace(settingsSource.SettingsJson))
                         {
-                            var decryptedJson = UnprotectSettingsJson(setting.SettingsJson);
-                            setting.SettingsJson = decryptedJson;
+                            var decryptedJson = UnprotectSettingsJson(settingsSource.SettingsJson);
+                            if (setting == settingsSource)
+                            {
+                                setting.SettingsJson = decryptedJson;
+                            }
+
                             configuration = new ExchangeRateProviderConfiguration(decryptedJson);
                         }
 
@@ -170,7 +181,7 @@ public class ExchangeRateProviderManager(
             ?? providers.FirstOrDefault(p => p.IsActive);
         if (active != null)
         {
-            return active;
+            return active.Setting is { CannotRun: true } ? null : active;
         }
 
         // Never overwrite an already-persisted active exchange rate provider (for example, if it failed
@@ -242,11 +253,12 @@ public class ExchangeRateProviderManager(
         var normalizedAlias = alias.Trim().ToLowerInvariant();
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
@@ -256,6 +268,7 @@ public class ExchangeRateProviderManager(
                 var scopedSettings = allSettings.Where(s => s.StoreId == targetStoreId).ToList();
                 foreach (var setting in scopedSettings.Where(s => s.IsEnabled))
                 {
+                    rowWriter.RecordSettingsInUse(setting);
                     setting.IsEnabled = false;
                     setting.UpdateDate = DateTime.UtcNow;
                 }
@@ -278,12 +291,11 @@ public class ExchangeRateProviderManager(
                             {
                                 StoreId = targetStoreId,
                                 ProviderKey = globalSetting.ProviderKey,
-                                // Never clone global credentials into a store shadow or override row.
-                                SettingsJson = null,
                                 IsEnabled = false,
                                 CreateDate = DateTime.UtcNow,
                                 UpdateDate = DateTime.UtcNow
                             };
+                            rowWriter.UseGlobal(shadow);
                             db.ProviderConfigurations.Add(shadow);
                             scopedSettings.Add(shadow);
                         }
@@ -304,21 +316,21 @@ public class ExchangeRateProviderManager(
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        // Never clone global credentials into a store shadow or override row.
-                        SettingsJson = null,
                         IsEnabled = true,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
                     };
+                    rowWriter.UseGlobal(target);
                     db.ProviderConfigurations.Add(target);
                 }
                 else
                 {
+                    rowWriter.RecordSettingsInUse(target);
                     target.IsEnabled = true;
                     target.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -344,6 +356,21 @@ public class ExchangeRateProviderManager(
         return success;
     }
 
+    /// <inheritdoc />
+    public async Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default)
+    {
+        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        if (string.IsNullOrWhiteSpace(alias) || !targetStoreId.HasValue)
+        {
+            return false;
+        }
+
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        await rowWriter.UseGlobalAsync<ExchangeRateProviderSetting>(efCoreScopeProvider, targetStoreId.Value, alias, cancellationToken);
+        await RefreshCacheAsync(targetStoreId, CancellationToken.None);
+        return true;
+    }
+
     public async Task<bool> SaveProviderSettingsAsync(
         string alias,
         Dictionary<string, string> settings,
@@ -356,14 +383,14 @@ public class ExchangeRateProviderManager(
 
         var normalizedAlias = alias.Trim().ToLowerInvariant();
         var json = new ExchangeRateProviderConfiguration(settings).ToJson();
-        var protectedJson = ProtectSettingsJson(json);
 
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
 
         async Task<bool> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var saved = await scope.ExecuteWriteWithContextAsync(async db =>
+            var saved = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var allSettings = await db.ProviderConfigurations
                     .OfType<ExchangeRateProviderSetting>()
@@ -381,23 +408,24 @@ public class ExchangeRateProviderManager(
                             .AsNoTracking()
                             .FirstOrDefaultAsync(s => s.StoreId == null && s.ProviderKey == normalizedAlias, cancellationToken)
                         : null;
-                    db.ProviderConfigurations.Add(new ExchangeRateProviderSetting
+                    var added = new ExchangeRateProviderSetting
                     {
                         StoreId = targetStoreId,
                         ProviderKey = normalizedAlias,
-                        SettingsJson = protectedJson,
                         IsEnabled = inheritedGlobal?.IsEnabled ?? false,
                         CreateDate = DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
-                    });
+                    };
+                    rowWriter.SetSettings(added, json, isNewRow: true);
+                    db.ProviderConfigurations.Add(added);
                 }
                 else
                 {
-                    existing.SettingsJson = protectedJson;
+                    rowWriter.SetSettings(existing, json, isNewRow: false);
                     existing.UpdateDate = DateTime.UtcNow;
                 }
 
-                await db.SaveChangesAsync(cancellationToken);
+                await ProviderRowWriter.SaveAsync(db, cancellationToken);
                 return true;
             });
             scope.Complete();
@@ -422,6 +450,15 @@ public class ExchangeRateProviderManager(
 
         return success;
     }
+
+    private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
+        ProviderRowWriter.CreateAsync(
+            targetStoreId,
+            async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
+                (p.Metadata.Alias, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
+            ProtectSettingsJson,
+            UnprotectSettingsJson,
+            cancellationToken);
 
     private string ProtectSettingsJson(string settingsJson)
     {

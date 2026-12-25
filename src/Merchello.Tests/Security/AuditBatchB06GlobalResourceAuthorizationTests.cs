@@ -27,6 +27,8 @@ using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Factories;
 using Merchello.Core.Mcp.Models;
@@ -477,6 +479,7 @@ public class AuditBatchB06GlobalResourceAuthorizationTests : IClassFixture<Servi
 
         // Seed one of each global entity so IDs exist
         var seededType = (await productTypeService.CreateProductType("Seed Type")).ResultObject!;
+        var localizationService = _fixture.GetService<ICatalogLocalizationService>();
         var seededCollection = (await productCollectionService.CreateProductCollection("Seed Collection")).ResultObject!;
         var seededGroup = (await productFilterService.CreateFilterGroup("Seed Group")).ResultObject!;
         var seededFilter = (await productFilterService.CreateFilter(new Core.Products.Services.Parameters.CreateFilterParameters
@@ -529,6 +532,16 @@ public class AuditBatchB06GlobalResourceAuthorizationTests : IClassFixture<Servi
             (await filtersController.UpdateFilter(seededFilter.Id, new UpdateFilterDto { Name = "Hijack" }, CancellationToken.None)).ShouldBeOfType<ForbidResult>(label);
             (await filtersController.DeleteFilter(seededFilter.Id, CancellationToken.None)).ShouldBeOfType<ForbidResult>(label);
             (await filtersController.ReorderFilters(seededGroup.Id, [seededFilter.Id], CancellationToken.None)).ShouldBeOfType<ForbidResult>(label);
+
+            var localizationController = new LocalizationApiController(
+                localizationService,
+                permissionEvaluator,
+                accessor,
+                multiStoreService);
+            AssignControllerUser(localizationController, principal);
+
+            (await localizationController.SaveCollectionTranslation(seededCollection.Id, "en-GB", new SimpleEntityTranslationDto { Name = "Hijack" }, CancellationToken.None)).ShouldBeOfType<ForbidResult>(label);
+            (await localizationController.SaveFilterTranslation(seededFilter.Id, "en-GB", new SimpleEntityTranslationDto { Name = "Hijack" }, CancellationToken.None)).ShouldBeOfType<ForbidResult>(label);
         }
 
         // Verify Admin, All-Stores human user, and Unrestricted All-Stores API key are ALLOWED
@@ -566,6 +579,18 @@ public class AuditBatchB06GlobalResourceAuthorizationTests : IClassFixture<Servi
 
             (await filtersController.CreateFilterGroup(new CreateFilterGroupDto { Name = $"AllowedGroup-{suffix}" }, CancellationToken.None))
                 .ShouldBeOfType<CreatedResult>();
+
+            var localizationController = new LocalizationApiController(
+                localizationService,
+                permissionEvaluator,
+                accessor,
+                multiStoreService);
+            AssignControllerUser(localizationController, principal);
+
+            (await localizationController.SaveCollectionTranslation(seededCollection.Id, "en-GB", new SimpleEntityTranslationDto { Name = $"Allowed-{suffix}" }, CancellationToken.None))
+                .ShouldBeOfType<OkObjectResult>();
+            (await localizationController.SaveFilterTranslation(seededFilter.Id, "en-GB", new SimpleEntityTranslationDto { Name = $"Allowed-{suffix}" }, CancellationToken.None))
+                .ShouldBeOfType<OkObjectResult>();
         }
     }
 

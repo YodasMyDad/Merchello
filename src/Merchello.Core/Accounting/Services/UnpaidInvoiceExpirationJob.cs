@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -30,6 +31,9 @@ public class UnpaidInvoiceExpirationJob(
     private readonly CheckoutSettings _settings = options.Value;
     private bool _loggedUpgradePause;
 
+    /// <summary>So that tests do not have to wait.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
 
@@ -47,7 +51,7 @@ public class UnpaidInvoiceExpirationJob(
 
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(45), stoppingToken);
+            await Delay(TimeSpan.FromSeconds(45), stoppingToken);
         }
         catch (OperationCanceledException)
         {
@@ -60,7 +64,7 @@ public class UnpaidInvoiceExpirationJob(
             {
                 if (seedDataInstallationState.IsInstalling)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                    await Delay(TimeSpan.FromSeconds(5), stoppingToken);
                     continue;
                 }
 
@@ -73,7 +77,7 @@ public class UnpaidInvoiceExpirationJob(
                         _loggedUpgradePause = true;
                     }
 
-                    await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+                    await Delay(TimeSpan.FromMinutes(1), stoppingToken);
                     continue;
                 }
 
@@ -83,17 +87,17 @@ public class UnpaidInvoiceExpirationJob(
 
                 if (HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(UnpaidInvoiceExpirationJob)))
                 {
-                    var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
-                    checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
-
-                    var maxAge = effectiveSettings.UnpaidInvoiceExpirationHours > 0
-                        ? TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours)
-                        : TimeSpan.FromHours(Math.Max(1, _settings.UnpaidInvoiceExpirationHours));
-
-                    // Evaluate UnpaidInvoiceExpirationHours per active store inside RunExpirationCycleAsync
-                    // so secondary stores still expire ghost invoices when the default store sets hours = 0.
                     try
                     {
+                        var effectiveSettings = await GetEffectiveSettingsAsync(stoppingToken);
+                        checkInterval = TimeSpan.FromMinutes(Math.Max(5, effectiveSettings.UnpaidInvoiceExpirationIntervalMinutes));
+
+                        var maxAge = effectiveSettings.UnpaidInvoiceExpirationHours > 0
+                            ? TimeSpan.FromHours(effectiveSettings.UnpaidInvoiceExpirationHours)
+                            : TimeSpan.FromHours(Math.Max(1, _settings.UnpaidInvoiceExpirationHours));
+
+                        // Evaluate UnpaidInvoiceExpirationHours per active store inside RunExpirationCycleAsync
+                        // so secondary stores still expire ghost invoices when the default store sets hours = 0.
                         await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
                             () => RunExpirationCycleAsync(maxAge, stoppingToken),
                             logger,
@@ -103,6 +107,11 @@ public class UnpaidInvoiceExpirationJob(
                     catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                     {
                         break;
+                    }
+                    catch (StoreSettingsUnavailableException ex)
+                    {
+                        logger.LogWarning(ex, "Skipping this unpaid invoice expiration run because the store settings could not be read. Trying again in a minute.");
+                        checkInterval = TimeSpan.FromMinutes(1);
                     }
                     catch (Exception ex) when (IsDatabaseNotReadyException(ex))
                     {
@@ -114,7 +123,7 @@ public class UnpaidInvoiceExpirationJob(
                     }
                 }
 
-                await Task.Delay(checkInterval, stoppingToken);
+                await Delay(checkInterval, stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -160,22 +169,10 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task<CheckoutSettings> GetEffectiveSettingsAsync(CancellationToken ct)
     {
-        try
-        {
-            using var scope = serviceScopeFactory.CreateScope();
-            var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
-            if (storeSettingsService == null)
-            {
-                return _settings;
-            }
-
-            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.Checkout;
-        }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex, "Failed to resolve runtime CheckoutSettings for UnpaidInvoiceExpirationJob; falling back to appsettings.");
-            return _settings;
-        }
+        using var scope = serviceScopeFactory.CreateScope();
+        var storeSettingsService = scope.ServiceProvider.GetService<IMerchelloStoreSettingsService>();
+        return storeSettingsService == null
+            ? _settings
+            : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout;
     }
 }

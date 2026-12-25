@@ -120,7 +120,7 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
    - **Store Currency:** Base accounting currency for baskets, invoices, and reporting (e.g. `GBP`). *(Remember: currency locks permanently once the store's first invoice is created.)*
    - **Default Shipping Country:** Initial destination country before a shopper picks one (e.g. `GB`).
    - **Store Mode:** `Simple` (single managed warehouse) or `Advanced` (multi-warehouse, suppliers, 3PL).
-   - **Clone Settings From (optional):** Copy non-transactional, non-secret settings and templates (email templates, custom statuses, document templates, policies, branding) from an existing store to jump-start setup.
+   - **Clone Settings From (optional):** Copy settings and templates from an existing store: store settings and policies, branding, discount rule, back-in-stock and UCP settings, email templates with their own texts, custom statuses, and document templates with their PDF settings. The copy also keeps **Per-Store Staff Access**: when only some user groups may open the existing store, only they may open the new one, until an administrator changes it. Orders, secrets and the UCP public address are not copied.
    - **Initial Routing (optional):** Set a **Hostname**, **Path Prefix** (e.g. `/uk`), **Culture** (e.g. `en-GB`), and/or **Umbraco Site Root** right on creation.
 
 ### 2. Configure General Metadata & Staff Access
@@ -157,7 +157,8 @@ Open **Manage → Catalog & Warehouses**:
 - **Warehouses:** Leave **Restrict warehouses to assigned list** unchecked to allow all warehouses, or enable it and check the specific warehouses that fulfil orders for this store.
 - **Catalog:** Leave **Restrict catalog to assigned products** unchecked to share the full master catalog, or enable it and click **Select Products** to pick products using Merchello's built-in **Product Picker** modal (showing product name, SKU, and product type).
   - Products not assigned to a restricted store are automatically excluded from that store's catalog queries, search results, and virtual product routes (visiting `/uk/{unassigned-slug}` returns **`404 Not Found`**).
-  - You can also manage which restricted stores include a product via `GET` / `PUT /umbraco/api/v1/products/{productRootId}/stores`.
+  - You can also manage which restricted stores include a product via `GET` / `PATCH /umbraco/api/v1/products/{productRootId}/stores`.
+- **Saving:** Only the products, warehouses, domains and details you changed are saved, so products a colleague adds to the store while your page is open stay in it. If you both edit the same detail or domain, the second save is refused and shows the current value.
 
 ### 5. Configure Per-Store Settings & Checkout Branding
 
@@ -173,15 +174,27 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 
 - **Global Defaults:** Configure a provider once globally (for example, your shared Frankfurter FX or ShipBob account) and every store inherits it automatically. (**Providers → Search** is always system-wide/Global and shared across all stores.)
 - **Store Overrides:** For Payments, Shipping, Tax, Fulfilment, Exchange Rates, Address Lookup, and Reviews, switch to a specific store (e.g. `UK Flagship`) and save store-specific provider credentials (for example, a UK Stripe merchant account with its own publishable key, secret key, and webhook signing secret). Merchello partitions provider caches by `storeId` and instantiates isolated provider instances so credentials never leak between stores.
-- **Inspect or Revert:** Under **Stores → Manage → Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** anytime to drop a store override.
+- **Editing a shared provider inside one store:** You can change its name, order, on/off switch, payment methods or inventory sync mode for that store and keep the global credentials. **Use the global settings** stays on in the provider's window, and the window shows which settings come from Global without showing their values.
+- **Own settings are a complete set:** When you turn **Use the global settings** off, the store uses only the settings you enter there, including test mode for payments. Merchello never fills a gap with a global value, and it refuses to save an incomplete set. Turn it on again to remove the store's own settings.
+- **Global changes apply at once:** Stores that use the global settings follow a new key, a new test mode or a removal immediately. If you switch a payment, shipping or fulfilment provider off globally, it is also off in those stores until you switch it on in the store itself. Providers that need no credentials (such as Manual Payment, Gift Cards, Flat Rate and Supplier Direct) always follow the store's own switch.
+- **"This store does not use the global settings":** An older version saved this store's row without settings. The store keeps running on the provider's defaults, as before, although the global settings differ. You see this for built-in providers that need no credentials (for example Manual Tax) and for every provider from another package, because Merchello cannot tell whether such a provider really needs a field it calls required. Turn on **Use the global settings** and save to follow the global ones, or fill in every required field and save to keep the store's own settings. The notice then goes away. The [Store Configuration health check](../health-checks/health-checks.md) lists these stores too, and Merchello logs one warning about them when the site starts.
+- **"The saved settings cannot be read":** The settings are damaged, or were encrypted with a key this server does not have. Merchello never replaces them with the global ones. A provider that needs credentials does not run in that store until you enter its settings again or choose the global settings.
+- **Changing a 3PL account:** While a store has open orders at its current 3PL account, Merchello refuses to switch it between the global account and its own, or to delete its own. Ship, complete or cancel those orders first. You can still replace an expired token in the store's own settings.
+    - **A busy store:** Switch the provider off in that store first, so that no new orders are sent. While it is off, Merchello also gets no status updates from it, so ship, complete or cancel the open orders in Merchello yourself. After the change, switch the provider on again. Orders that were paid in the meantime are not sent by themselves: put each one on hold and release it, and Merchello sends it to the new account.
+    - **Orders the 3PL refused:** An order that failed because the 3PL refused it (for example because the account is closed) does not block the change. Retry it afterwards and it goes to the new account. An order whose sending timed out may have arrived, so it does block. An order that failed before you upgraded to this version only counts as refused after a single attempt with a refused sign-in.
+    - **Deleted invoices:** Their orders do not block the change, unless the 3PL reported a parcel that has neither left nor been cancelled there. The message then names the order at the 3PL. Cancel or finish it in the 3PL's own system, and keep the provider switched on until the next status update.
+- **Saved cards belong to the account that saved them:** Stores that use the global settings share the cards customers saved there. A store with its own payment account does not see them.
+- **Inspect or Revert:** Under **Stores → Manage → Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** to drop a store override. Open orders at the store's own 3PL account block this, as described above.
 
-!!! warning "Store-Scoped Inbound Webhook URLs Are Mandatory for Store Overrides"
-    Whenever a store uses a **Store Override** for a payment or 3PL fulfilment provider, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
+!!! warning "Webhook URLs per Store"
+    For each additional store with its own payment account, and for each one that sends orders to a 3PL, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
 
     - **Payment webhooks:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` *(e.g. `/umbraco/merchello/webhooks/payments/stripe/uk`)*
     - **Fulfilment webhooks:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}`
 
     Sending a store-override gateway's events to the global `/webhooks/payments/{providerAlias}` endpoint will fail signature validation because Merchello would check against the global secret instead of the store's isolated secret.
+
+    A store that uses the global payment settings needs no payment webhook of its own. The global URL takes the events of every store that uses the global settings. If you already added the store's own URL as a second webhook in the same account, you can keep it: a payment that arrives at both is recorded once. If your gateway gives every webhook URL its own signing secret (Stripe does), enter both secrets in the global settings, separated by a comma.
 
 ---
 
@@ -202,7 +215,7 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 ### Config Sync (`uSync` & `Deploy`)
 
 - **Core Config Sync (`Developer → Config Sync`):** Exports and imports deterministic, zero-PII, zero-secret JSON configuration per store with dry-run diffs.
-- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable.
+- **`Umbraco.Community.Merchello.uSync`:** Persists one file per store under `uSync/v17/Merchello/{storeKey}.config` (`2.x`), `uSync/v18/Merchello/{storeKey}.config` (`3.x`), or `uSync/v19/Merchello/{storeKey}.config` (`4.x`) alongside `{storeKey}.json`, making multi-store promotions from `Dev → Staging → Prod` clean and Git-diffable. Create the stores with the same store keys on the target site first: an import only creates the first store of an empty site, which becomes the default store (see [Config Sync](../extending/config-sync-and-devops.md)).
 
 ---
 

@@ -166,6 +166,19 @@ public class CustomerFactory
         return customer;
     }
 
+    /// <summary>
+    /// The person on an order that is kept with somebody else's customer record. For messages about the order, never to
+    /// be saved: the id is that of the record.
+    /// </summary>
+    public Customer CreateBuyerOnOrder(Guid customerId, Address? billingAddress) => new()
+    {
+        Id = customerId,
+        Email = billingAddress?.Email?.Trim() ?? string.Empty,
+        FirstName = ExtractFirstName(billingAddress?.Name),
+        LastName = ExtractLastName(billingAddress?.Name),
+        Phone = billingAddress?.Phone
+    };
+
     private static string? NormalizeConsentSource(string? source)
     {
         if (string.IsNullOrWhiteSpace(source))

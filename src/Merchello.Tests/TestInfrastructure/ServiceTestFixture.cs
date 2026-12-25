@@ -64,12 +64,14 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Calculators;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Handlers;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.GiftCards.Factories;
 using Merchello.Testing.Host;
+using Merchello.Tests.TestInfrastructure.Databases;
 using Merchello.Core.GiftCards.Handlers;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services;
@@ -180,8 +182,8 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Locality.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Merchello.Core.Webhooks.Models;
-using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Services;
+using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Handlers;
@@ -189,8 +191,8 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
@@ -208,18 +210,18 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Tests.TestInfrastructure;
 
 /// <summary>
-/// Shared test fixture providing DI container and in-memory database for integration tests.
-/// Uses SQLite in-memory mode for fast, isolated test execution.
-/// Uses Moq to create scope provider that forwards calls to real DbContext.
+/// Shared test fixture providing a DI container of real services over an isolated database.
+/// The database is SQLite set up as a live store runs it (<see cref="SqliteTestDatabase"/>), so scopes overlap and
+/// races are real. <see cref="SqlServerServiceTestFixture"/> runs the same services on SQL Server. To run every
+/// test on SQL Server, set <see cref="DatabaseVariable"/> to <c>sqlserver</c>.
 /// </summary>
 public class ServiceTestFixture : IDisposable
 {
-    private readonly string _databaseFilePath;
-    private readonly string _connectionString;
-    private readonly string[] _tableNames;
+    /// <summary>Environment variable that picks the database of this fixture: <c>sqlite</c> (default) or <c>sqlserver</c>.</summary>
+    public const string DatabaseVariable = "MERCHELLO_TEST_DATABASE";
 
-    // Keep a master connection open so the shared database persists while tests run
-    private SqliteConnection _keepAliveConnection;
+    private readonly TestDatabase _database;
+
     private readonly ServiceProvider _serviceProvider;
     private readonly IServiceScope _rootTestScope;
     private readonly MaxLengthEnforcingSaveChangesInterceptor _maxLengthInterceptor = new();
@@ -242,6 +244,9 @@ public class ServiceTestFixture : IDisposable
 
     // Configurable shipping quote service mock for basket shipping quote testing.
     private Mock<IShippingQuoteService> _shippingQuoteServiceMock = null!;
+
+    /// <summary>Notification handlers of the customer's own site. Only <see cref="SiteHandlersFixture"/> runs them.</summary>
+    private protected SiteHandlers SiteHandlers => _serviceProvider.GetRequiredService<SiteHandlers>();
 
     public MerchelloDbContext DbContext { get; private set; } = null!;
     public IServiceProvider ServiceProvider => _rootTestScope.ServiceProvider;
@@ -280,23 +285,13 @@ public class ServiceTestFixture : IDisposable
     public Mock<IShippingQuoteService> ShippingQuoteServiceMock => _shippingQuoteServiceMock;
 
     public ServiceTestFixture()
+        : this(CreateDefaultDatabase())
     {
-        _databaseFilePath = Path.Combine(Path.GetTempPath(), $"merchello_tests_{Guid.NewGuid():N}.db");
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = _databaseFilePath,
-            Cache = SqliteCacheMode.Shared,
-            Pooling = false
-        }.ToString();
+    }
 
-        if (File.Exists(_databaseFilePath))
-        {
-            File.Delete(_databaseFilePath);
-        }
-
-        // Create and open a SQLite connection (kept alive for DB lifetime)
-        _keepAliveConnection = new SqliteConnection(_connectionString);
-        _keepAliveConnection.Open();
+    private protected ServiceTestFixture(TestDatabase database, bool hasSiteHandlers = false)
+    {
+        _database = database;
 
         var services = new ServiceCollection();
 
@@ -305,27 +300,13 @@ public class ServiceTestFixture : IDisposable
         services.AddMemoryCache();
 
         // DbContext with SQLite + SQL Server MaxLength parity enforcement
-        services.AddDbContext<MerchelloDbContext>(options =>
-            options.UseSqlite(_connectionString).AddInterceptors(_maxLengthInterceptor));
-        services.AddDbContextFactory<MerchelloDbContext>(options =>
-            options.UseSqlite(_connectionString).AddInterceptors(_maxLengthInterceptor));
-
-        // Ensure the schema exists and cache table names for fast reset operations
-        using (var setupContext = CreateDbContext())
-        {
-            setupContext.Database.EnsureCreated();
-            _tableNames = setupContext.Model.GetEntityTypes()
-                .Select(t => t.GetTableName())
-                .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Distinct()
-                .Select(n => n!)
-                .ToArray();
-        }
+        services.AddDbContext<MerchelloDbContext>(ConfigureDbContext);
+        services.AddDbContextFactory<MerchelloDbContext>(ConfigureDbContext);
 
         DbContext = CreateDbContext();
 
         // Real transactional + ambient-nested scope provider (S14-02 / S12-10)
-        var scopeProvider = TestEfCoreScopeProviderProxy.Create(CreateDbContext);
+        var scopeProvider = _database.CreateScopeProvider(CreateDbContext);
         services.AddSingleton(scopeProvider);
 
         // Factories
@@ -435,17 +416,27 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<FulfilmentHoldReleaseHandler>(services);
         RegisterNotificationHandler<FulfilmentAutoShipmentHandler>(services);
         RegisterNotificationHandler<FulfilmentCancellationHandler>(services);
+        RegisterNotificationHandler<FailedRefundFulfilmentHandler>(services);
         RegisterNotificationHandler<AbandonedCheckoutConversionHandler>(services);
         RegisterNotificationHandler<UcpOrderWebhookHandler>(services);
+        RegisterNotificationHandler<UcpOrderPlacedHandler>(services);
         RegisterNotificationHandler<UpsellEmailEnrichmentHandler>(services);
         RegisterNotificationHandler<UpsellConversionHandler>(services);
         RegisterNotificationHandler<AutoAddUpsellHandler>(services);
         RegisterNotificationHandler<AutoAddRemovalTracker>(services);
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
+        RegisterNotificationHandler<PostPurchaseChargeFailedHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
+        RegisterNotificationHandler<GiftCardRefundClawbackHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
+        RegisterNotificationHandler<DraftOrderCheckoutCompletionHandler>(services);
         RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
         RegisterNotificationHandler<ProductUrlHistoryNotificationHandler>(services);
+        services.AddSingleton<SiteHandlers>();
+        if (hasSiteHandlers)
+        {
+            services.AddTransient(typeof(INotificationAsyncHandler<>), typeof(SiteHandler<>));
+        }
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();
@@ -633,7 +624,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<IDataSyncCsvEngine, DataSyncCsvEngine>();
         services.AddSingleton<IDataSyncProgressNotifier, NoOpDataSyncProgressNotifier>();
         services.AddScoped<IDataSyncArtifactService, DataSyncArtifactService>();
-        services.AddScoped<IDataSyncMediaService, StubDataSyncMediaService>();
+        services.AddSingleton<IDataSyncMediaService, StubDataSyncMediaService>();
         services.AddScoped<IDataSyncValidator, DataSyncValidator>();
         services.AddScoped<IImportSourceAdapter, ShopifyCsvSourceAdapter>();
         services.AddScoped<IImportSourceAdapter, MerchelloExtendedCsvSourceAdapter>();
@@ -671,6 +662,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<ICustomerAccountService, CustomerAccountService>();
+        services.AddScoped<ICustomerOrderVisibilityService, CustomerOrderVisibilityService>();
         services.AddScoped<ICustomerMergeService, CustomerMergeService>();
         services.AddScoped<ICustomerPrivacyService, CustomerPrivacyService>();
         services.AddScoped<IDsarExportContributor, GiftCardDsarExportContributor>();
@@ -684,6 +676,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
         services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         services.AddScoped<IGiftCardService, GiftCardService>();
+        services.AddScoped<IPurchasedGiftCardService, PurchasedGiftCardService>();
         services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
             new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
         services.AddSingleton<BackInStockSubscriptionFactory>();
@@ -716,6 +709,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDigitalProductService, DigitalProductService>();
         services.AddScoped<IInvoiceEditService, InvoiceEditService>();
         services.AddScoped<IOrderOpsService, OrderOpsService>();
+        services.AddScoped<IOrderHoldService, OrderHoldService>();
 
         // Upsells
         services.AddSingleton<UpsellFactory>();
@@ -781,6 +775,7 @@ public class ServiceTestFixture : IDisposable
 
         // Payment services
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IUnconfirmedRefundService, UnconfirmedRefundService>();
         services.AddScoped<IPaymentLinkService, PaymentLinkService>();
         services.AddSingleton<SavedPaymentMethodFactory>();
         services.AddScoped<ISavedPaymentMethodService, SavedPaymentMethodService>();
@@ -919,6 +914,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IProtocolSessionStore, ProtocolSessionStore>();
         services.AddScoped<IUcpIdempotencyStore, UcpIdempotencyStore>();
         services.AddScoped<IUcpOrderMapper, UcpOrderMapper>();
+        services.AddScoped<IUcpWebhookDeliveryService, UcpWebhookDeliveryService>();
         services.AddScoped<IUcpCatalogService, UcpCatalogService>();
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
@@ -985,6 +981,8 @@ public class ServiceTestFixture : IDisposable
 
         foreach (var handlerInterface in handlerInterfaces)
         {
+            // A handler that only runs in tests would hide that real sites never run it.
+            StartupNotificationRegistrations.EnsureRegistered(typeof(THandler), handlerInterface.GetGenericArguments()[0]);
             services.AddScoped(handlerInterface, sp => sp.GetRequiredService<THandler>());
         }
     }
@@ -1049,6 +1047,22 @@ public class ServiceTestFixture : IDisposable
     }
 
     /// <summary>
+    /// Gives the shop a payment method in its checkout that an AI agent can use too. Without one, each agent session
+    /// needs the buyer on the checkout page.
+    /// </summary>
+    public void OfferPurchaseOrderInCheckout() =>
+        _paymentProviderManagerMock
+            .Setup(x => x.GetCheckoutPaymentMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PaymentMethodDto
+            {
+                ProviderAlias = "manual",
+                MethodAlias = "purchaseorder",
+                DisplayName = "Purchase Order",
+                IntegrationType = PaymentIntegrationType.DirectForm,
+                ShowInCheckout = true
+            }]);
+
+    /// <summary>
     /// Resets the database to a clean state for test isolation.
     /// Clears the ChangeTracker to prevent stale entity references after database reset.
     /// </summary>
@@ -1056,29 +1070,7 @@ public class ServiceTestFixture : IDisposable
     {
         DbContext.Dispose();
 
-        using var resetContext = CreateDbContext();
-        resetContext.Database.OpenConnection();
-        try
-        {
-            resetContext.Database.ExecuteSqlRaw("PRAGMA foreign_keys = OFF;");
-            try
-            {
-                foreach (var table in _tableNames)
-                {
-#pragma warning disable EF1002 // Table names come from EF metadata, not user input
-                    resetContext.Database.ExecuteSqlRaw($"""DELETE FROM "{table}";""");
-#pragma warning restore EF1002
-                }
-            }
-            finally
-            {
-                resetContext.Database.ExecuteSqlRaw("PRAGMA foreign_keys = ON;");
-            }
-        }
-        finally
-        {
-            resetContext.Database.CloseConnection();
-        }
+        _database.DeleteAllRows();
 
         DbContext = CreateDbContext();
         (_rootTestScope?.ServiceProvider.GetService<ISigningKeyStore>() as SigningKeyStore)?.ClearCache();
@@ -1140,12 +1132,33 @@ public class ServiceTestFixture : IDisposable
     /// </summary>
     public MerchelloDbContext CreateDbContext()
     {
-        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
-            .UseSqlite(_connectionString)
-            .AddInterceptors(_maxLengthInterceptor)
-            .Options;
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>();
+        ConfigureDbContext(options);
+        return new MerchelloDbContext(options.Options);
+    }
 
-        return new MerchelloDbContext(options);
+    /// <summary>
+    /// Creates a scope provider on the shared test database whose DbContexts carry extra EF Core interceptors.
+    /// </summary>
+    internal IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(params IInterceptor[] interceptors)
+        => CreateScopeProvider(options => options.AddInterceptors(interceptors));
+
+    /// <summary>
+    /// Creates a scope provider on the shared test database whose DbContexts have other options.
+    /// </summary>
+    internal IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(Action<DbContextOptionsBuilder> configure)
+        => _database.CreateScopeProvider(() =>
+        {
+            var options = new DbContextOptionsBuilder<MerchelloDbContext>();
+            ConfigureDbContext(options);
+            configure(options);
+            return new MerchelloDbContext(options.Options);
+        });
+
+    private void ConfigureDbContext(DbContextOptionsBuilder options)
+    {
+        _database.Configure(options);
+        options.AddInterceptors(_maxLengthInterceptor);
     }
 
     /// <summary>
@@ -1154,6 +1167,8 @@ public class ServiceTestFixture : IDisposable
     /// </summary>
     public void ResetMocks()
     {
+        SiteHandlers.Clear();
+
         // Reset exchange rate cache to default 1:1 rates
         _exchangeRateCacheMock.Reset();
         _exchangeRateCacheMock
@@ -1207,6 +1222,7 @@ public class ServiceTestFixture : IDisposable
     private void ResetStoreContext()
     {
         _mockHttpContextAccessor?.HttpContext?.Items.Remove(StoreContext.HttpContextItemKey);
+        _mockHttpContextAccessor?.HttpContext?.Items.Remove(InlineDeliveryBudget.RequestItemKey);
         if (_rootTestScope?.ServiceProvider.GetService<IStoreContext>() is StoreContext sc)
         {
             sc.SetStore(Guid.Empty, Core.Constants.MultiStore.DefaultStoreKey, isDefaultStore: true, isMultiStoreActive: false, isAllStoresScope: false);
@@ -1381,23 +1397,20 @@ public class ServiceTestFixture : IDisposable
         _rootTestScope?.Dispose();
         _serviceProvider?.Dispose();
 
-        _keepAliveConnection?.Dispose();
-
-        // Clean up the temp database file
-        try
-        {
-            if (File.Exists(_databaseFilePath))
-            {
-                File.Delete(_databaseFilePath);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup - file may be locked
-        }
+        _database.Dispose();
 
         GC.SuppressFinalize(this);
     }
+
+    /// <summary>Whether <see cref="DatabaseVariable"/> asks for SQL Server.</summary>
+    internal static bool UsesSqlServer => Environment.GetEnvironmentVariable(DatabaseVariable)?.ToLowerInvariant() switch
+    {
+        null or "" or "sqlite" => false,
+        "sqlserver" => true,
+        var other => throw new InvalidOperationException($"{DatabaseVariable} must be 'sqlite' or 'sqlserver', not '{other}'.")
+    };
+
+    private protected static TestDatabase CreateDefaultDatabase() => UsesSqlServer ? new SqlServerTestDatabase() : new SqliteTestDatabase();
 
     private sealed class FixtureOrderGroupingStrategyResolver(IServiceScopeFactory scopeFactory)
         : IOrderGroupingStrategyResolver, IDisposable

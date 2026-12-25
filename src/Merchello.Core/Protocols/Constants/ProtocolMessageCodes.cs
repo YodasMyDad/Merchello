@@ -14,6 +14,15 @@ public static class ProtocolMessageCodes
     public const string PaymentFailed = "payment_failed";
     public const string PaymentDeclined = PaymentFailed;
     public const string NotFound = "not_found";
+
+    // Merchello's own codes. The buyer meets the first five on the shop's checkout page (continue_url).
+    public const string AccountRequired = "account_required";
+    public const string TermsRequired = "terms_required";
+    public const string RecurringBillingConsentRequired = "recurring_billing_consent_required";
+    public const string PaymentMethodUnavailable = "payment_method_unavailable";
+    public const string BuyerIsPaying = "buyer_is_paying";
+    public const string TotalChanged = "total_changed";
+
     public const string EligibilityInvalid = "eligibility_invalid";
     public const string QuantityLimitExceeded = "quantity_limit_exceeded";
     public const string ConsentInvalid = "consent_invalid";

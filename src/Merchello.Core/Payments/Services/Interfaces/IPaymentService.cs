@@ -84,6 +84,18 @@ public interface IPaymentService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Get the refund of a payment that was made with an idempotency key.
+    /// </summary>
+    /// <param name="paymentId">The original payment ID.</param>
+    /// <param name="idempotencyKey">The key that was sent with the refund.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The refund, or null if no refund of this payment has the key.</returns>
+    Task<Payment?> GetRefundByIdempotencyKeyAsync(
+        Guid paymentId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
+
+    /// <summary>
     /// Get a payment by transaction ID.
     /// </summary>
     /// <param name="transactionId">The provider transaction ID.</param>
@@ -208,6 +220,55 @@ public interface IPaymentService
         string providerAlias,
         CancellationToken cancellationToken = default) =>
         MarkInvoicePendingPaymentAsync(invoiceId, providerAlias, transactionId: null, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="MarkInvoicePaymentUnconfirmedAsync(Guid, string, CancellationToken)"/>, but does nothing when the
+    /// gateway reported this attempt as failed while it was running.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="MarkInvoicePaymentUnconfirmedAsync(Guid, string, DateTime, CancellationToken)"/>, and tells staff
+    /// which reference to look up. News from the gateway about another reference then leaves this payment in flight.
+    /// </summary>
+    Task MarkInvoicePaymentUnconfirmedAsync(
+        Guid invoiceId,
+        string providerAlias,
+        DateTime attemptStartedUtc,
+        string? gatewayReference,
+        CancellationToken cancellationToken = default) =>
+        MarkInvoicePaymentUnconfirmedAsync(invoiceId, providerAlias, attemptStartedUtc, cancellationToken);
+
+    /// <summary>
+    /// The open invoice of a basket on which the attempt with this idempotency key ended without a clear answer, or null.
+    /// </summary>
+    Task<Guid?> FindUnclearAttemptInvoiceAsync(
+        Guid basketId,
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// The invoice that has taken over a payment from the invoice the gateway names, because checkout replaced that
+    /// invoice and the shopper then retried the same payment. Null when the gateway names the right one.
+    /// </summary>
+    Task<Guid?> FindCurrentInvoiceAsync(
+        Guid gatewayInvoiceId,
+        string gatewayReference,
+        CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
+
+    /// <summary>
+    /// Saves the charge an earlier attempt with this idempotency key took but could not save, for example because the
+    /// database was down. Call it before anything that can refuse a retry: the invoice may have been cancelled since.
+    /// </summary>
+    /// <returns>The result of saving it, or null when there is no such charge.</returns>
+    Task<CrudResult<Payment>?> RecordUnrecordedChargeAsync(
+        string? idempotencyKey,
+        CancellationToken cancellationToken = default) => Task.FromResult<CrudResult<Payment>?>(null);
 
     /// <summary>
     /// Calculates the full <see cref="PaymentStatusDetails"/> (including <c>TotalAuthorized</c>

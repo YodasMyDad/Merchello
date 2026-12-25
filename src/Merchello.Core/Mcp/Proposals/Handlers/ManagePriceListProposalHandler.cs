@@ -1,12 +1,11 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.Markets.Dtos;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -14,13 +13,6 @@ namespace Merchello.Core.Mcp.Proposals.Handlers;
 public class ManagePriceListProposalHandler(IPriceListService priceListService) : IMcpProposalHandler
 {
     private const int MaxEntriesPerProposal = 100;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public McpActionKind ActionKind => McpActionKind.ManagePriceList;
 
@@ -37,300 +29,148 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        PriceListPayload? payload;
-        try
+        if (!McpProposalArguments<PriceListPayload>.TryRead(arguments, out var args, out var error))
         {
-            payload = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<PriceListPayload>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid price list arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (payload == null)
+        var payload = args.Value;
+        var entries = payload.Entries ?? [];
+        if (entries.Count > MaxEntriesPerProposal)
         {
-            result.AddErrorMessage("Price list arguments are required.");
-            return result;
+            return McpProposalResult.Rejected($"At most {MaxEntriesPerProposal} price list entries may be staged per proposal.");
         }
 
-        var rawEntries = payload.Entries ?? [];
-        if (rawEntries.Count > MaxEntriesPerProposal)
+        if (payload.Id == Guid.Empty)
         {
-            result.AddErrorMessage($"At most {MaxEntriesPerProposal} price list entries may be staged per proposal.");
-            return result;
+            return McpProposalResult.Rejected("id must be a valid non-empty price list UUID.");
         }
 
-        if (payload.Id.HasValue && payload.Id.Value == Guid.Empty)
-        {
-            result.AddErrorMessage("id must be a valid non-empty price list UUID.");
-            return result;
-        }
-
-        var targetIds = new List<string>();
-        var changes = new List<McpProposalChangeItem>();
         PriceList? existing = null;
-
-        string resolvedName;
-        string resolvedCurrencyCode;
-        int resolvedPriority;
-        bool resolvedIsActive;
-        bool? resolvedPricesIncludeTax;
-        DateTime? resolvedStartsAtUtc;
-        DateTime? resolvedEndsAtUtc;
-        List<PriceListAssignmentInputDto> resolvedAssignments;
-
-        var hasCurrencyProp = HasJsonProperty(arguments, "currencyCode", out var currencyEl);
-        var hasPricesIncludeTaxProp = HasJsonProperty(arguments, "pricesIncludeTax", out _);
-        var hasStartsAtProp = HasJsonProperty(arguments, "startsAtUtc", out _);
-        var hasEndsAtProp = HasJsonProperty(arguments, "endsAtUtc", out _);
-        var hasAssignmentsProp = HasJsonProperty(arguments, "assignments", out var assignmentsEl);
-
         if (payload.Id.HasValue)
         {
             existing = await priceListService.GetPriceListByIdAsync(payload.Id.Value, ct);
             if (existing == null)
             {
-                result.AddErrorMessage($"Price list '{payload.Id}' was not found.");
-                return result;
+                return McpProposalResult.Rejected($"Price list '{payload.Id}' was not found.");
             }
 
-            resolvedName = string.IsNullOrWhiteSpace(payload.Name)
-                ? existing.Name
-                : payload.Name.Trim();
-
-            if (hasCurrencyProp && currencyEl.ValueKind != JsonValueKind.Null)
+            if (args.FirstNull("name", "currencyCode", "priority", "isActive") is { } field)
             {
-                if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var normalizedCurrency))
-                {
-                    result.AddErrorMessage("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
-                    return result;
-                }
-                resolvedCurrencyCode = normalizedCurrency;
-            }
-            else
-            {
-                resolvedCurrencyCode = existing.CurrencyCode;
+                return McpProposalResult.Rejected($"{field} cannot be cleared. Leave it out to keep its value.");
             }
 
-            resolvedPriority = payload.Priority ?? existing.Priority;
-            resolvedIsActive = payload.IsActive ?? existing.IsActive;
-            resolvedPricesIncludeTax = hasPricesIncludeTaxProp ? payload.PricesIncludeTax : existing.PricesIncludeTax;
-            resolvedStartsAtUtc = hasStartsAtProp ? payload.StartsAtUtc : existing.StartsAtUtc;
-            resolvedEndsAtUtc = hasEndsAtProp ? payload.EndsAtUtc : existing.EndsAtUtc;
-            resolvedAssignments = hasAssignmentsProp && assignmentsEl.ValueKind != JsonValueKind.Null
-                ? (payload.Assignments ?? []).Where(a => a != null).ToList()
-                : (existing.Assignments ?? []).Select(a => new PriceListAssignmentInputDto
-                {
-                    AssignmentType = a.AssignmentType,
-                    MarketId = a.MarketId,
-                    CustomerSegmentId = a.CustomerSegmentId,
-                    MemberGroupKey = a.MemberGroupKey,
-                    MemberGroupName = a.MemberGroupName
-                }).ToList();
+            if (args.Has("alias") && payload.Alias != existing.Alias)
+            {
+                return McpProposalResult.Rejected("The alias of an existing price list cannot be changed.");
+            }
         }
         else
         {
             if (string.IsNullOrWhiteSpace(payload.Name))
             {
-                result.AddErrorMessage("name is required when creating a price list.");
-                return result;
+                return McpProposalResult.Rejected("name is required when creating a price list.");
             }
 
-            if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var normalizedCurrency))
-            {
-                result.AddErrorMessage("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
-                return result;
-            }
-
-            resolvedName = payload.Name.Trim();
-            resolvedCurrencyCode = normalizedCurrency;
-            resolvedPriority = payload.Priority ?? 1000;
-            resolvedIsActive = payload.IsActive ?? true;
-            resolvedPricesIncludeTax = payload.PricesIncludeTax;
-            resolvedStartsAtUtc = payload.StartsAtUtc;
-            resolvedEndsAtUtc = payload.EndsAtUtc;
-            resolvedAssignments = (payload.Assignments ?? []).Where(a => a != null).ToList();
+            payload.Priority ??= 1000;
+            payload.IsActive ??= true;
         }
 
-        if (resolvedStartsAtUtc.HasValue && resolvedEndsAtUtc.HasValue && resolvedEndsAtUtc.Value <= resolvedStartsAtUtc.Value)
+        if (existing == null || args.Has("currencyCode"))
         {
-            result.AddErrorMessage("endsAtUtc must be later than startsAtUtc.");
-            return result;
+            if (!TryNormalizeIsoCurrencyCode(payload.CurrencyCode, out var currencyCode))
+            {
+                return McpProposalResult.Rejected("A valid 3-letter ISO currencyCode is required (e.g. USD, EUR, GBP).");
+            }
+
+            payload.CurrencyCode = currencyCode;
         }
 
-        var normalizedEntries = new List<PriceListEntryPayload>(rawEntries.Count);
-        foreach (var entry in rawEntries)
+        var startsAt = args.Has("startsAtUtc") ? payload.StartsAtUtc : existing?.StartsAtUtc;
+        var endsAt = args.Has("endsAtUtc") ? payload.EndsAtUtc : existing?.EndsAtUtc;
+        if ((args.Has("startsAtUtc") || args.Has("endsAtUtc")) && startsAt.HasValue && endsAt.HasValue && endsAt.Value <= startsAt.Value)
         {
-            if (entry == null || entry.ProductId == Guid.Empty)
-            {
-                result.AddErrorMessage("Every price list entry requires a valid productId UUID.");
-                return result;
-            }
-
-            if (entry.Price < 0m)
-            {
-                result.AddErrorMessage("Price list entry price cannot be negative.");
-                return result;
-            }
-
-            if (entry.CompareAtPrice.HasValue && entry.CompareAtPrice.Value < 0m)
-            {
-                result.AddErrorMessage("Price list entry compareAtPrice cannot be negative.");
-                return result;
-            }
-
-            string entryCurrency;
-            if (string.IsNullOrWhiteSpace(entry.CurrencyCode))
-            {
-                entryCurrency = resolvedCurrencyCode;
-            }
-            else if (!TryNormalizeIsoCurrencyCode(entry.CurrencyCode, out entryCurrency))
-            {
-                result.AddErrorMessage($"Invalid entry currencyCode '{entry.CurrencyCode}'. Must be a 3-letter ISO code.");
-                return result;
-            }
-
-            normalizedEntries.Add(new PriceListEntryPayload
-            {
-                ProductId = entry.ProductId,
-                CurrencyCode = entryCurrency,
-                Price = entry.Price,
-                CompareAtPrice = entry.CompareAtPrice,
-                MinQuantity = entry.MinQuantity is >= 1 ? entry.MinQuantity.Value : 1,
-                PricesIncludeTax = entry.PricesIncludeTax
-            });
+            return McpProposalResult.Rejected("endsAtUtc must be later than startsAtUtc.");
         }
 
+        payload.Assignments = payload.Assignments == null ? null : SortAssignments(payload.Assignments);
+        foreach (var entry in entries)
+        {
+            var entryError = NormalizeEntry(entry, payload.CurrencyCode ?? existing!.CurrencyCode);
+            if (entryError != null)
+            {
+                return McpProposalResult.Rejected(entryError);
+            }
+        }
+
+        if (entries.GroupBy(e => (e.ProductId, e.CurrencyCode, e.MinQuantity)).Any(g => g.Count() > 1))
+        {
+            return McpProposalResult.Rejected("entries lists the same product, currency and minimum quantity more than once.");
+        }
+
+        var change = existing != null ? args.ToChangePayload("entries") : args.ToCreatePayload();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            // These three identify the entry, so they are always part of it
+            var entryChange = change["entries"]![i]!.AsObject();
+            entryChange["currencyCode"] = entries[i].CurrencyCode;
+            entryChange["minQuantity"] = entries[i].MinQuantity;
+        }
+
+        var name = existing?.Name ?? payload.Name;
+        IReadOnlyList<string> targetIds = existing != null ? [$"price-list:{existing.Id:D}"] : [];
+        var payloadJson = McpProposalJson.Serialize(change);
+        using var payloadDoc = JsonDocument.Parse(payloadJson);
+
+        return new CrudResult<McpStagedProposalData>
+        {
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = existing != null ? $"Update Price List: {McpProposalText.Quote(name)}" : $"Create Price List: {McpProposalText.Quote(name)}",
+                Summary = $"{(existing != null ? "Update" : "Create")} price list {McpProposalText.Quote(name)} with {entries.Count} entry upsert(s).",
+                PayloadJson = payloadJson,
+                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = Math.Max(1, entries.Count) },
+                TargetIds = targetIds,
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
+                RequiresTypedConfirm = false,
+                RequiredPermissions = RequiredPermissions
+            }
+        };
+    }
+
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<PriceListPayload>(McpProposalJson.Options)!;
+        PriceList? existing = null;
+        if (change.Id.HasValue)
+        {
+            existing = await priceListService.GetPriceListByIdAsync(change.Id.Value, ct);
+            if (existing == null)
+            {
+                return null;
+            }
+        }
+
+        var labels = new Dictionary<string, string> { [string.Empty] = $"PriceList: {existing?.Name ?? change.Name}" };
+        var currentEntries = new JsonArray();
+        var entries = change.Entries ?? [];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            labels[$"entries[{i}]"] = $"PriceListEntry: {entries[i].ProductId:D}, {entries[i].CurrencyCode}, from quantity {entries[i].MinQuantity}";
+            var entry = FindEntry(existing, entries[i]);
+            currentEntries.Add(entry == null ? null : McpProposalJson.ToObject(ToPayload(entry)));
+        }
+
+        JsonObject? current = null;
         if (existing != null)
         {
-            targetIds.Add($"price-list:{existing.Id:D}");
-
-            void AddUpdateDiff(string field, string? oldVal, string? newVal)
-            {
-                if (string.Equals(oldVal, newVal, StringComparison.Ordinal))
-                {
-                    return;
-                }
-
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "PriceList",
-                    Field = field,
-                    Operation = "update",
-                    OldValue = oldVal,
-                    NewValue = newVal
-                });
-            }
-
-            AddUpdateDiff("Name", existing.Name, resolvedName);
-            AddUpdateDiff("CurrencyCode", existing.CurrencyCode, resolvedCurrencyCode);
-            AddUpdateDiff("Priority", existing.Priority.ToString(), resolvedPriority.ToString());
-            AddUpdateDiff("IsActive", existing.IsActive.ToString(), resolvedIsActive.ToString());
-            AddUpdateDiff("PricesIncludeTax", FormatNullableBool(existing.PricesIncludeTax), FormatNullableBool(resolvedPricesIncludeTax));
-            AddUpdateDiff("StartsAtUtc", existing.StartsAtUtc?.ToString("O") ?? "(none)", resolvedStartsAtUtc?.ToString("O") ?? "(none)");
-            AddUpdateDiff("EndsAtUtc", existing.EndsAtUtc?.ToString("O") ?? "(none)", resolvedEndsAtUtc?.ToString("O") ?? "(none)");
-
-            var oldAssignmentsSummary = FormatAssignments(
-                (existing.Assignments ?? []).Select(a => new PriceListAssignmentInputDto
-                {
-                    AssignmentType = a.AssignmentType,
-                    MarketId = a.MarketId,
-                    CustomerSegmentId = a.CustomerSegmentId,
-                    MemberGroupKey = a.MemberGroupKey,
-                    MemberGroupName = a.MemberGroupName
-                }));
-            var newAssignmentsSummary = FormatAssignments(resolvedAssignments);
-            AddUpdateDiff("Assignments", oldAssignmentsSummary, newAssignmentsSummary);
-
-            if (changes.Count == 0 && normalizedEntries.Count == 0)
-            {
-                result.AddErrorMessage("No price list changes or entries were provided compared to the current saved values.");
-                return result;
-            }
-        }
-        else
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "PriceList",
-                Field = resolvedName,
-                Operation = "create",
-                NewValue = $"{resolvedName} ({resolvedCurrencyCode}, Priority={resolvedPriority}, IsActive={resolvedIsActive}, PricesIncludeTax={FormatNullableBool(resolvedPricesIncludeTax)}, Assignments={resolvedAssignments.Count}, Entries={normalizedEntries.Count})"
-            });
-
-            if (resolvedStartsAtUtc.HasValue || resolvedEndsAtUtc.HasValue)
-            {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "PriceList",
-                    Field = "Schedule",
-                    Operation = "create",
-                    NewValue = $"Starts={resolvedStartsAtUtc?.ToString("O") ?? "(immediate)"}, Ends={resolvedEndsAtUtc?.ToString("O") ?? "(none)"}"
-                });
-            }
-
-            if (resolvedAssignments.Count > 0)
-            {
-                changes.Add(new McpProposalChangeItem
-                {
-                    Entity = "PriceList",
-                    Field = "Assignments",
-                    Operation = "create",
-                    NewValue = FormatAssignments(resolvedAssignments)
-                });
-            }
+            current = McpProposalJson.ToObject(ToPayload(existing));
+            current["entries"] = currentEntries;
         }
 
-        foreach (var entry in normalizedEntries.Take(20))
-        {
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "PriceListEntry",
-                Field = $"{entry.ProductId:D} (minQty={entry.MinQuantity ?? 1})",
-                Operation = "upsert",
-                NewValue = $"{entry.CurrencyCode} {entry.Price:0.00}"
-            });
-        }
-
-        var mergedPayload = new PriceListPayload
-        {
-            Id = payload.Id,
-            Name = resolvedName,
-            Alias = payload.Alias?.Trim(),
-            CurrencyCode = resolvedCurrencyCode,
-            PricesIncludeTax = resolvedPricesIncludeTax,
-            Priority = resolvedPriority,
-            IsActive = resolvedIsActive,
-            StartsAtUtc = resolvedStartsAtUtc,
-            EndsAtUtc = resolvedEndsAtUtc,
-            Assignments = resolvedAssignments,
-            Entries = normalizedEntries
-        };
-
-        var affectedCount = Math.Max(1, normalizedEntries.Count);
-        var payloadJson = JsonSerializer.Serialize(mergedPayload, JsonOptions);
-        using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct);
-
-        result.ResultObject = new McpStagedProposalData
-        {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = existing != null ? $"Update Price List: {resolvedName}" : $"Create Price List: {resolvedName}",
-            Summary = $"{(existing != null ? "Update" : "Create")} price list '{resolvedName}' ({resolvedCurrencyCode}) with {normalizedEntries.Count} entry upsert(s).",
-            PayloadJson = payloadJson,
-            Preview = new McpProposalPreview { Changes = changes, AffectedCount = affectedCount },
-            TargetIds = targetIds,
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = false,
-            RequiredPermissions = RequiredPermissions
-        };
-
-        return result;
+        return new McpProposalState { Current = current, EntityLabels = labels };
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -358,13 +198,12 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
                     assignmentCount = existing.Assignments?.Count ?? 0,
                     entryCount = existing.Entries?.Count ?? 0
                 };
-            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap, JsonOptions));
+            return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(snap));
         }
 
         var all = await priceListService.GetPriceListsAsync(includeInactive: true, ct);
         return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(
-            all.OrderBy(pl => pl.Id).Select(pl => new { pl.Id, pl.Alias, pl.Name }).ToList(),
-            JsonOptions));
+            all.OrderBy(pl => pl.Id).Select(pl => new { pl.Id, pl.Alias, pl.Name }).ToList()));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -372,43 +211,49 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var payload = JsonSerializer.Deserialize<PriceListPayload>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (payload == null)
-        {
-            result.AddErrorMessage("Invalid price list payload.");
-            return result;
-        }
+        var change = JsonNode.Parse(proposal.PayloadJson ?? "{}")!.AsObject();
+        var payload = McpProposalJson.Read<PriceListPayload>(change);
 
-        var assignments = (payload.Assignments ?? []).Where(a => a != null).ToList();
-        var entries = (payload.Entries ?? []).Where(e => e != null).ToList();
-
-        PriceList savedList;
+        var progress = context.Progress;
+        PriceList? savedList = null;
+        PriceList? existing = null;
         if (payload.Id.HasValue)
         {
-            var upd = await priceListService.UpdatePriceListAsync(payload.Id.Value, new UpdatePriceListDto
+            existing = await priceListService.GetPriceListByIdAsync(payload.Id.Value, ct);
+            if (existing == null)
             {
-                Name = payload.Name ?? string.Empty,
-                CurrencyCode = payload.CurrencyCode ?? string.Empty,
-                PricesIncludeTax = payload.PricesIncludeTax,
-                Priority = payload.Priority ?? 1000,
-                IsActive = payload.IsActive ?? true,
-                StartsAtUtc = payload.StartsAtUtc,
-                EndsAtUtc = payload.EndsAtUtc,
-                Assignments = assignments
-            }, ct);
-
-            if (!upd.Success || upd.ResultObject == null)
-            {
-                foreach (var msg in upd.Messages) result.Messages.Add(msg);
-                if (result.Success) result.AddErrorMessage("Failed to update price list.");
-                return result;
+                return McpProposalResult.NotApplied($"Price list '{payload.Id}' was not found.");
             }
-            savedList = upd.ResultObject;
+
+            savedList = existing;
+            if (change.Any(p => p.Key is not ("id" or "alias" or "entries")))
+            {
+                // The service replaces the whole list, so everything the payload does not name goes back unchanged.
+                var current = ToPayload(existing);
+                var update = McpProposalJson.Overlay(
+                    new UpdatePriceListDto
+                    {
+                        Name = existing.Name,
+                        CurrencyCode = existing.CurrencyCode,
+                        PricesIncludeTax = existing.PricesIncludeTax,
+                        Priority = existing.Priority,
+                        IsActive = existing.IsActive,
+                        StartsAtUtc = existing.StartsAtUtc,
+                        EndsAtUtc = existing.EndsAtUtc,
+                        Assignments = current.Assignments!
+                    },
+                    change);
+                update.Assignments ??= [];
+                progress.AddStep(
+                    $"price list {McpProposalText.Quote(update.Name)}",
+                    "Failed to update price list.",
+                    () => priceListService.UpdatePriceListAsync(existing.Id, update, ct),
+                    saved => savedList = saved);
+            }
         }
         else
         {
-            var create = await priceListService.CreatePriceListAsync(new CreatePriceListDto
+            var create = new CreatePriceListDto
             {
                 Name = payload.Name ?? string.Empty,
                 Alias = payload.Alias,
@@ -418,69 +263,126 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
                 IsActive = payload.IsActive ?? true,
                 StartsAtUtc = payload.StartsAtUtc,
                 EndsAtUtc = payload.EndsAtUtc,
-                Assignments = assignments
-            }, ct);
-
-            if (!create.Success || create.ResultObject == null)
-            {
-                foreach (var msg in create.Messages) result.Messages.Add(msg);
-                if (result.Success) result.AddErrorMessage("Failed to create price list.");
-                return result;
-            }
-            savedList = create.ResultObject;
+                Assignments = payload.Assignments ?? []
+            };
+            progress.AddStep(
+                $"price list {McpProposalText.Quote(create.Name)}",
+                "Failed to create price list.",
+                () => priceListService.CreatePriceListAsync(create, ct),
+                saved => savedList = saved);
         }
 
         var upsertedCount = 0;
-        if (entries.Count > 0)
+        var entryChanges = (change["entries"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (entryChanges.Count > 0)
         {
-            var entryDtos = entries.Select(e => new UpsertPriceListEntryDto
+            var upserts = entryChanges.Select((entryChange, i) =>
             {
-                ProductId = e.ProductId,
-                CurrencyCode = string.IsNullOrWhiteSpace(e.CurrencyCode) ? savedList.CurrencyCode : e.CurrencyCode.Trim().ToUpperInvariant(),
-                Price = e.Price,
-                CompareAtPrice = e.CompareAtPrice,
-                MinQuantity = e.MinQuantity is >= 1 ? e.MinQuantity.Value : 1,
-                PricesIncludeTax = e.PricesIncludeTax
+                var entry = FindEntry(existing, payload.Entries![i]);
+                return McpProposalJson.Overlay(
+                    new UpsertPriceListEntryDto
+                    {
+                        CompareAtPrice = entry?.CompareAtPrice,
+                        PricesIncludeTax = entry?.PricesIncludeTax
+                    },
+                    entryChange);
             }).ToList();
 
-            var entryResult = await priceListService.UpsertEntriesAsync(savedList.Id, entryDtos, ct);
-            if (!entryResult.Success)
-            {
-                foreach (var msg in entryResult.Messages) result.Messages.Add(msg);
-                if (result.Success) result.AddErrorMessage("Failed to upsert price list entries.");
-                return result;
-            }
-            upsertedCount = entryResult.ResultObject?.Count ?? entryDtos.Count;
+            progress.AddStep(
+                $"{upserts.Count} price(s)",
+                "Failed to upsert price list entries.",
+                () => priceListService.UpsertEntriesAsync(savedList!.Id, upserts, ct),
+                entries => upsertedCount = entries.Count);
         }
 
-        result.ResultObject = new
+        return await progress.RunStepsAsync() ?? McpProposalResult.Applied(new
         {
-            id = savedList.Id,
+            id = savedList!.Id,
             name = savedList.Name,
             alias = savedList.Alias,
             currencyCode = savedList.CurrencyCode,
             upsertedEntries = upsertedCount
-        };
-        return result;
+        });
     }
 
-    private static bool HasJsonProperty(JsonElement element, string propertyName, out JsonElement value)
+    private static string? NormalizeEntry(PriceListEntryPayload entry, string listCurrencyCode)
     {
-        if (element.ValueKind == JsonValueKind.Object)
+        if (entry.ProductId == Guid.Empty)
         {
-            foreach (var prop in element.EnumerateObject())
-            {
-                if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = prop.Value;
-                    return true;
-                }
-            }
+            return "Every price list entry requires a valid productId UUID.";
         }
 
-        value = default;
-        return false;
+        if (entry.Price is null)
+        {
+            return "Every price list entry requires a price.";
+        }
+
+        if (entry.Price < 0m)
+        {
+            return "Price list entry price cannot be negative.";
+        }
+
+        if (entry.CompareAtPrice < 0m)
+        {
+            return "Price list entry compareAtPrice cannot be negative.";
+        }
+
+        var currencyCode = listCurrencyCode;
+        if (entry.CurrencyCode != null && !TryNormalizeIsoCurrencyCode(entry.CurrencyCode, out currencyCode))
+        {
+            return $"Invalid entry currencyCode {McpProposalText.Quote(entry.CurrencyCode)}. Must be a 3-letter ISO code.";
+        }
+
+        entry.CurrencyCode = currencyCode;
+        entry.MinQuantity = Math.Max(1, entry.MinQuantity ?? 1);
+        return null;
     }
+
+    private static PriceListEntry? FindEntry(PriceList? priceList, PriceListEntryPayload entry) =>
+        priceList?.Entries?.FirstOrDefault(e =>
+            e.ProductId == entry.ProductId &&
+            string.Equals(e.CurrencyCode, entry.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+            e.MinQuantity == entry.MinQuantity);
+
+    private static PriceListPayload ToPayload(PriceList priceList) => new()
+    {
+        Id = priceList.Id,
+        Name = priceList.Name,
+        Alias = priceList.Alias,
+        CurrencyCode = priceList.CurrencyCode,
+        PricesIncludeTax = priceList.PricesIncludeTax,
+        Priority = priceList.Priority,
+        IsActive = priceList.IsActive,
+        StartsAtUtc = priceList.StartsAtUtc,
+        EndsAtUtc = priceList.EndsAtUtc,
+        Assignments = SortAssignments((priceList.Assignments ?? []).Select(a => new PriceListAssignmentInputDto
+        {
+            AssignmentType = a.AssignmentType,
+            MarketId = a.MarketId,
+            CustomerSegmentId = a.CustomerSegmentId,
+            MemberGroupKey = a.MemberGroupKey,
+            MemberGroupName = a.MemberGroupName
+        }))
+    };
+
+    private static PriceListEntryPayload ToPayload(PriceListEntry entry) => new()
+    {
+        ProductId = entry.ProductId,
+        CurrencyCode = entry.CurrencyCode.ToUpperInvariant(),
+        Price = entry.Price,
+        CompareAtPrice = entry.CompareAtPrice,
+        MinQuantity = entry.MinQuantity,
+        PricesIncludeTax = entry.PricesIncludeTax
+    };
+
+    private static List<PriceListAssignmentInputDto> SortAssignments(IEnumerable<PriceListAssignmentInputDto> assignments) =>
+        assignments
+            .OrderBy(a => a.AssignmentType)
+            .ThenBy(a => a.MarketId)
+            .ThenBy(a => a.CustomerSegmentId)
+            .ThenBy(a => a.MemberGroupKey)
+            .ThenBy(a => a.MemberGroupName, StringComparer.Ordinal)
+            .ToList();
 
     private static bool TryNormalizeIsoCurrencyCode(string? raw, out string normalized)
     {
@@ -498,25 +400,6 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
 
         normalized = trimmed.ToUpperInvariant();
         return true;
-    }
-
-    private static string FormatNullableBool(bool? value) =>
-        value.HasValue ? value.Value.ToString() : "(inherit)";
-
-    private static string FormatAssignments(IEnumerable<PriceListAssignmentInputDto> assignments)
-    {
-        var tokens = assignments
-            .Select(a => a.AssignmentType switch
-            {
-                PriceListAssignmentType.Market => $"Market:{a.MarketId:D}",
-                PriceListAssignmentType.CustomerSegment => $"Segment:{a.CustomerSegmentId:D}",
-                PriceListAssignmentType.MemberGroup => $"MemberGroup:{a.MemberGroupKey?.ToString("D") ?? a.MemberGroupName ?? "(unspecified)"}",
-                _ => a.AssignmentType.ToString()
-            })
-            .OrderBy(t => t, StringComparer.Ordinal)
-            .ToList();
-
-        return tokens.Count == 0 ? "(none)" : string.Join(", ", tokens);
     }
 
     private sealed class PriceListPayload
@@ -538,7 +421,7 @@ public class ManagePriceListProposalHandler(IPriceListService priceListService) 
     {
         public Guid ProductId { get; set; }
         public string? CurrencyCode { get; set; }
-        public decimal Price { get; set; }
+        public decimal? Price { get; set; }
         public decimal? CompareAtPrice { get; set; }
         public int? MinQuantity { get; set; }
         public bool? PricesIncludeTax { get; set; }

@@ -5,8 +5,6 @@
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Checkout.Dtos
 @using Merchello.Core.Checkout.Models
-@using Merchello.Core.Payments.Models
-@using Merchello.Core.Payments.Services.Interfaces
 @using Merchello.Core.Shared.Models
 @using Merchello.Core.Shared.Services.Interfaces
 @using Merchello.Core.Shipping.Models
@@ -118,35 +116,9 @@
             : T("checkout.availableOnBackorder", "Available on Backorder");
     }
 
-    var statusGiftCardPayments = new List<Payment>();
-    var statusCurrencyService = Context.RequestServices?.GetService(typeof(ICurrencyService)) as ICurrencyService;
-    if (order != null && order.InvoiceId != Guid.Empty)
-    {
-        var paymentService = Context.RequestServices?.GetService(typeof(IPaymentService)) as IPaymentService;
-        if (paymentService != null)
-        {
-            var invoicePayments = await paymentService.GetPaymentsForInvoiceAsync(order.InvoiceId, Context.RequestAborted);
-            statusGiftCardPayments = invoicePayments
-                .Where(p => p.PaymentType == PaymentType.Payment &&
-                            p.PaymentSuccess &&
-                            p.CaptureStatus != PaymentCaptureStatus.Voided &&
-                            string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
-                            p.Amount > 0m)
-                .ToList();
-        }
-    }
-    string FormatStatusMoney(decimal amount)
-    {
-        if (order == null) return amount.ToString("N2", formatCulture);
-        if (statusCurrencyService != null)
-        {
-            var decimals = !string.IsNullOrWhiteSpace(order.CurrencyCode)
-                ? statusCurrencyService.GetDecimalPlaces(order.CurrencyCode)
-                : 2;
-            return statusCurrencyService.FormatWithSymbol(amount, order.CurrencySymbol, decimals);
-        }
-        return $"{order.CurrencySymbol}{amount.ToString("N2", formatCulture)}";
-    }
+    // One ordinary payment needs no rows: it is the total
+    var payments = order?.Payments ?? [];
+    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard);
 
     string LocalizeStatus(string? label, string? css)
     {
@@ -650,10 +622,17 @@
                                 <div>
                                     <h3 class="font-medium text-gray-900 mb-1">@T("checkout.contactInformation", "Contact")</h3>
                                     <p class="text-gray-600 break-all">@order.CustomerEmail</p>
-                                    @if (!string.IsNullOrWhiteSpace(order.PaymentMethod))
+                                    @if (!string.IsNullOrWhiteSpace(order.PaymentMethod) || !string.IsNullOrWhiteSpace(order.PurchaseOrder))
                                     {
                                         <h3 class="font-medium text-gray-900 mt-4 mb-1">@T("checkout.paymentMethod", "Payment method")</h3>
-                                        <p class="text-gray-600">@order.PaymentMethod</p>
+                                        @if (!string.IsNullOrWhiteSpace(order.PaymentMethod))
+                                        {
+                                            <p class="text-gray-600">@order.PaymentMethod</p>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(order.PurchaseOrder))
+                                        {
+                                            <p class="text-gray-600 break-words">@T("checkout.purchaseOrder", "Purchase order"): @order.PurchaseOrder</p>
+                                        }
                                     }
                                 </div>
                                 <div>
@@ -740,10 +719,10 @@
                                 {
                                     <li class="py-3 flex items-center justify-between gap-3 text-sm">
                                         <div class="flex items-center gap-3 min-w-0">
-                                            <div class="relative h-12 w-12 shrink-0 rounded-lg border border-gray-200 bg-surface overflow-hidden flex items-center justify-center">
+                                            <div class="relative h-12 w-12 shrink-0 rounded-lg border border-gray-200 bg-surface flex items-center justify-center">
                                                 @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
                                                 {
-                                                    <img src="@item.ImageUrl" alt="@item.Name" class="h-full w-full object-cover" loading="lazy" />
+                                                    <img src="@item.ImageUrl" alt="@item.Name" class="h-full w-full rounded-lg object-cover" loading="lazy" />
                                                 }
                                                 else
                                                 {
@@ -830,30 +809,32 @@
                                         <dd class="font-medium text-gray-900">@order.FormattedTax</dd>
                                     </div>
                                 }
+                                @if (order.AdjustmentsAfterTax != 0m)
+                                {
+                                    <div class="flex justify-between text-gray-600">
+                                        <dt>@T("checkout.adjustments", "Adjustments")</dt>
+                                        <dd class="font-medium text-gray-900">@order.FormattedAdjustmentsAfterTax</dd>
+                                    </div>
+                                }
                                 <div class="flex justify-between border-t border-gray-200 pt-3 text-base font-semibold text-gray-900">
                                     <dt>@T("checkout.total", "Total")</dt>
                                     <dd>@order.FormattedTotal</dd>
                                 </div>
-                                @if (statusGiftCardPayments.Count > 0)
+                                @if (showPayments)
                                 {
-                                    var gcSum = statusGiftCardPayments.Sum(p => p.Amount);
-                                    var remainingBalance = Math.Max(0m, order.Total - gcSum);
                                     <div class="border-t border-gray-200 pt-2.5 space-y-1.5">
-                                        @foreach (var gcPayment in statusGiftCardPayments)
+                                        @foreach (var payment in payments)
                                         {
-                                            var gcLabel = !string.IsNullOrWhiteSpace(gcPayment.PaymentMethod)
-                                                ? gcPayment.PaymentMethod
-                                                : T("checkout.giftCards", "Gift cards");
                                             <div class="flex justify-between text-emerald-700">
-                                                <dt>@gcLabel</dt>
-                                                <dd class="font-medium">-@FormatStatusMoney(gcPayment.Amount)</dd>
+                                                <dt>@payment.Label</dt>
+                                                <dd class="font-medium">-@payment.FormattedAmount</dd>
                                             </div>
                                         }
-                                        @if (remainingBalance > 0m)
+                                        @if (order.AmountDue > 0m)
                                         {
                                             <div class="flex justify-between text-gray-900 font-medium pt-1">
                                                 <dt>@T("checkout.remainingDue", "Remaining due")</dt>
-                                                <dd>@FormatStatusMoney(remainingBalance)</dd>
+                                                <dd>@order.FormattedAmountDue</dd>
                                             </div>
                                         }
                                     </div>

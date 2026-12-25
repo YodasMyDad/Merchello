@@ -9,7 +9,7 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
-  fetchWithTimeout,
+  postCharge,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
   getCustomerContext,
@@ -376,10 +376,8 @@ const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
       const vault = getVaultSettings();
       const consentCtx = getCustomerContext();
 
-      const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const result = await postCharge(
+        {
           invoiceId,
           providerAlias: currentSession?.providerAlias || "braintree",
           methodAlias: currentSession?.methodAlias || "cards",
@@ -394,16 +392,14 @@ const braintreePaymentAdapter: IMerchelloPaymentAdapter = {
           setAsDefaultMethod: options.setAsDefaultMethod ?? vault.setAsDefaultMethod,
           acceptedTerms: options.acceptedTerms ?? consentCtx?.acceptedTerms,
           acceptedRecurringBilling: options.acceptedRecurringBilling ?? consentCtx?.acceptedRecurringBilling,
-        }),
-      });
+        },
+        options,
+      );
 
-      const result = (await response.json().catch(() => ({
-        success: false,
-        errorMessage: `Payment failed (${response.status}).`,
-      }))) as ProcessPaymentResultDto;
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.errorMessage || "Payment processing failed.");
+      if (!result.success) {
+        const msg = result.errorMessage || "Payment processing failed.";
+        setError(msg);
+        return { ...result, error: msg, errorMessage: msg };
       }
       return result;
     } catch (error) {

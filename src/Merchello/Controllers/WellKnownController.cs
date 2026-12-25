@@ -36,7 +36,9 @@ public partial class WellKnownController(
     IOptions<ProtocolSettings> settings,
     IHostEnvironment? hostEnvironment = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
+#pragma warning disable CS9113 // Not read any more. Kept so that the constructor does not change.
     ILogger<WellKnownController>? logger = null) : ControllerBase
+#pragma warning restore CS9113
 {
     private const int MinManifestCacheSeconds = 60;
 
@@ -280,20 +282,7 @@ public partial class WellKnownController(
 
     private async Task<MerchelloStoreRuntimeSettings?> GetRuntimeSettingsSafeAsync(CancellationToken ct)
     {
-        if (storeSettingsService == null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger?.LogWarning(ex, "Failed to load runtime store settings in WellKnownController; falling back to appsettings.");
-            return null;
-        }
+        return storeSettingsService == null ? null : await storeSettingsService.GetRuntimeSettingsAsync(ct);
     }
 
     private UcpSettings BuildEffectiveUcpSettings(MerchelloStoreRuntimeSettings? runtimeSettings)

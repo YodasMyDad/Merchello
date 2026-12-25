@@ -10,6 +10,12 @@ namespace Merchello.Automate.Bridge.Notifications;
 /// </summary>
 public abstract class MerchelloAutomateBridgeNotificationBase : INotification
 {
+    /// <summary>
+    /// Identifies the Merchello event behind this notification. It is the same when one event is handled again or
+    /// published for several stores, and differs for the next event of the same kind.
+    /// </summary>
+    public Guid EventId { get; init; } = Guid.NewGuid();
+
     public DateTime OccurredAtUtc { get; init; } = DateTime.UtcNow;
 
     public Guid? OriginRunId { get; init; }

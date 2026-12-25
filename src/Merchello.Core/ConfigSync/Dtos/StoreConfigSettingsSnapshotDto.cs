@@ -5,12 +5,17 @@ namespace Merchello.Core.ConfigSync.Dtos;
 /// <summary>
 /// Exported non-secret store configuration section (zero PII, zero API secrets) (P6.1).
 /// </summary>
-public class StoreConfigSettingsSnapshotDto
+public class StoreConfigSettingsSnapshotDto : ConfigSyncSectionDto
 {
     public string StoreKey { get; set; } = "default";
     public string? DisplayName { get; set; }
-    public string StoreCurrencyCode { get; set; } = "USD";
-    public string DefaultShippingCountry { get; set; } = "US";
+
+    /// <summary><c>null</c> means that the source has none, and leaves the target alone.</summary>
+    public string? StoreCurrencyCode { get; set; } = "USD";
+
+    /// <summary><c>null</c> means that the source has none, and leaves the target alone.</summary>
+    public string? DefaultShippingCountry { get; set; } = "US";
+
     public bool DisplayPricesIncTax { get; set; }
     public bool PricesIncludeTax { get; set; }
     public bool ShippingPricesIncludeTax { get; set; }

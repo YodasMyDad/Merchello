@@ -18,6 +18,7 @@ using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Reporting.Models;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -65,7 +66,8 @@ public class OrdersApiController(
     Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IOrderOpsService? orderOpsService = null) : MerchelloApiControllerBase
+    IOrderOpsService? orderOpsService = null,
+    IOrderHoldService? orderHoldService = null) : MerchelloApiControllerBase
 {
     internal const int MaxBatchPrintInvoiceIds = 200;
     internal const int MaxBatchExportInvoiceIds = 1000;
@@ -196,12 +198,17 @@ public class OrdersApiController(
             return BadRequest($"Export date range cannot exceed {MaxExportDateRangeDays} days.");
         }
 
-        var exportItems = await reportingService.GetOrdersForExportAsync(
-            request.FromDate,
-            request.ToDate,
-            cancellationToken);
-
-        return Ok(exportItems);
+        try
+        {
+            return Ok(await reportingService.GetOrdersForExportAsync(
+                request.FromDate,
+                request.ToDate,
+                cancellationToken));
+        }
+        catch (OrderExportTooLargeException ex)
+        {
+            return BadRequest(ex.Message);
+        }
     }
 
     /// <summary>
@@ -261,6 +268,11 @@ public class OrdersApiController(
             detail.EmailDeliveries = await orderOpsService.GetInvoiceEmailDeliveriesAsync(id, ct);
         }
 
+        if (orderHoldService != null && detail.Orders.Any(o => o.Status == OrderStatus.OnHold))
+        {
+            detail.AddHolds(await orderHoldService.GetHoldsAsync(id, ct));
+        }
+
         return Ok(detail);
     }
 
@@ -313,11 +325,16 @@ public class OrdersApiController(
             return BadRequest($"Cannot delete more than {MaxBulkBatchSize} orders at once.");
         }
 
-        var deletedCount = await invoiceService.SoftDeleteInvoicesAsync(request.Ids, ct);
+        var result = invoiceService is IInvoiceDeletionService deletionService
+            ? await deletionService.DeleteInvoicesAsync(request.Ids, ct)
+            : new InvoiceDeletionResult { DeletedCount = await invoiceService.SoftDeleteInvoicesAsync(request.Ids, ct) };
 
         return Ok(new DeleteOrdersResultDto
         {
-            DeletedCount = deletedCount
+            DeletedCount = result.DeletedCount,
+            Refused = result.Refused
+                .Select(r => new DeleteOrderRefusalDto { InvoiceId = r.InvoiceId, InvoiceNumber = r.InvoiceNumber, Reason = r.Reason })
+                .ToList()
         });
     }
 
@@ -684,12 +701,21 @@ public class OrdersApiController(
     /// <summary>
     /// Explicitly release an order to Supplier Direct fulfilment.
     /// </summary>
+    /// <param name="orderId">The order to release.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="isConfirmedNotReceived">
+    /// Set to true only after somebody checked that the supplier does not have the order. Needed when an earlier release
+    /// was interrupted.
+    /// </param>
     [HttpPost("orders/{orderId:guid}/fulfillment/release")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ReleaseFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> ReleaseOrderFulfillment(Guid orderId, CancellationToken ct)
+    public async Task<IActionResult> ReleaseOrderFulfillment(
+        Guid orderId,
+        CancellationToken ct,
+        [FromQuery] bool isConfirmedNotReceived = false)
     {
         if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
         {
@@ -701,7 +727,8 @@ public class OrdersApiController(
             {
                 OrderId = orderId,
                 Source = FulfilmentSubmissionSource.ExplicitRelease,
-                RequirePaidInvoice = true
+                RequirePaidInvoice = true,
+                IsConfirmedNotReceived = isConfirmedNotReceived
             },
             ct);
 
@@ -741,19 +768,31 @@ public class OrdersApiController(
     /// <summary>
     /// Retry a failed fulfilment submission for an order.
     /// </summary>
+    /// <param name="orderId">The order to send again.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="isConfirmedNotReceived">
+    /// Set to true only after somebody checked that the provider does not have the order. Needed when an earlier attempt
+    /// was interrupted.
+    /// </param>
     [HttpPost("orders/{orderId:guid}/fulfillment/retry")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<RetryFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> RetryOrderFulfillment(Guid orderId, CancellationToken ct)
+    public async Task<IActionResult> RetryOrderFulfillment(
+        Guid orderId,
+        CancellationToken ct,
+        [FromQuery] bool isConfirmedNotReceived = false)
     {
         if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
         {
             return scopeError;
         }
 
-        var result = await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
+        var result = isConfirmedNotReceived
+            ? await fulfilmentSubmissionService.RetryOrderAsync(
+                new RetryFulfilmentOrderParameters { OrderId = orderId, IsConfirmedNotReceived = true }, ct)
+            : await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
 
         if (CrudError(result) is { } error)
         {
@@ -786,6 +825,89 @@ public class OrdersApiController(
             Message = message ?? string.Empty,
             FulfilmentProviderReference = order.FulfilmentProviderReference
         });
+    }
+
+    /// <summary>
+    /// Release an order that is on hold.
+    /// </summary>
+    [HttpPost("orders/{orderId:guid}/hold/release")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<OrderHoldResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReleaseOrderHold(Guid orderId, [FromBody] ReleaseOrderHoldDto request, CancellationToken ct)
+    {
+        if (orderHoldService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order hold service is not configured.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderHoldService.ReleaseAsync(new ReleaseOrderHoldParameters
+        {
+            OrderId = orderId,
+            HoldVersion = request.HoldVersion,
+            AcknowledgedWarnings = (request.AcknowledgedWarnings ?? [])
+                .Select(name => Enum.TryParse<OrderHoldWarning>(name, out var warning) ? warning : (OrderHoldWarning?)null)
+                .OfType<OrderHoldWarning>()
+                .ToList(),
+            Reason = request.Reason,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        return OrderHoldResponse(orderId, result);
+    }
+
+    /// <summary>
+    /// Put an order on hold until staff release it.
+    /// </summary>
+    [HttpPost("orders/{orderId:guid}/hold")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<OrderHoldResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> PlaceOrderHold(Guid orderId, [FromBody] PlaceOrderHoldDto request, CancellationToken ct)
+    {
+        if (orderHoldService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order hold service is not configured.");
+        }
+
+        if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
+        {
+            return scopeError;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderHoldService.PlaceAsync(new PlaceOrderHoldParameters
+        {
+            OrderId = orderId,
+            Reason = request.Reason,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
+        }, ct);
+
+        return OrderHoldResponse(orderId, result);
+    }
+
+    private IActionResult OrderHoldResponse(Guid orderId, CrudResult<OrderStatus?> result)
+    {
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        return result.ResultObject is { } status
+            ? Ok(new OrderHoldResultDto { OrderId = orderId, Status = status, StatusLabel = status.ToLabel() })
+            : Conflict(result.Messages.FirstOrDefault()?.Message);
     }
 
     /// <summary>

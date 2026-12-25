@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Merchello.Automate.Configuration;
 using Umbraco.Automate.Core.Settings;
 
@@ -16,13 +17,14 @@ public sealed class UpdateSubscriptionQuantityActionSettings
     public string SubscriptionId { get; set; } = string.Empty;
 
     [Required]
-    [Range(1, 10000)]
     [Field(
         Label = "Quantity",
-        Description = "New billed quantity (must be at least 1).",
+        Description = "New billed quantity: a whole number from 1 to 10000, or a ${...} binding.",
         SupportsBindings = true,
+        BindingMustResolve = true,
         SortOrder = 2)]
-    public int Quantity { get; set; } = 1;
+    [JsonConverter(typeof(NumberTextJsonConverter))]
+    public string Quantity { get; set; } = "1";
 
     [Field(
         Label = "Store",

@@ -34,9 +34,14 @@ public sealed class UpdateShipmentStatusAction(
             return err!;
         }
 
-        if (!Enum.TryParse<ShipmentStatus>(settings.NewStatus?.Trim(), ignoreCase: true, out var targetStatus))
+        if (!TryParseOptionalEnum<ShipmentStatus>(settings.NewStatus, nameof(settings.NewStatus), out var parsedStatus, out var statusErr))
         {
-            return FailValidation($"'{settings.NewStatus}' is not a valid Merchello ShipmentStatus.");
+            return statusErr!;
+        }
+
+        if (parsedStatus is not { } targetStatus)
+        {
+            return FailValidation("New status is required.");
         }
 
         using var scope = ServiceScopeFactory.CreateScope();

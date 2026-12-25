@@ -41,6 +41,7 @@ public class FulfilmentWebhookController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> HandleStoreScopedWebhook(
         string providerKey,
         string storeKey,
@@ -75,6 +76,7 @@ public class FulfilmentWebhookController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> HandleWebhook(
         string providerKey,
         CancellationToken cancellationToken = default)
@@ -130,7 +132,7 @@ public class FulfilmentWebhookController(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error validating fulfilment webhook signature for provider: {Provider}", providerKey);
-            return BadRequest("Webhook validation failed.");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook validation failed.");
         }
 
         if (!isValid)
@@ -149,6 +151,15 @@ public class FulfilmentWebhookController(
                 eventType: null,
                 payload: payload,
                 cancellationToken);
+            if (!inserted &&
+                await fulfilmentService.IsWebhookInProgressAsync(providerConfigId.Value, messageId, cancellationToken))
+            {
+                // The first delivery can still fail. The sender must try again, or the event would be lost.
+                logger.LogInformation("Fulfilment webhook {MessageId} is still being processed.", messageId);
+                Response.Headers.RetryAfter = "60";
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Still being processed.");
+            }
+
             if (!inserted)
             {
                 logger.LogInformation("Duplicate fulfilment webhook received. MessageId: {MessageId}", messageId);
@@ -174,7 +185,7 @@ public class FulfilmentWebhookController(
             await ReleaseWebhookLogForRetryAsync(providerConfigId, messageId);
             logger.LogWarning("Fulfilment webhook processing failed for provider: {Provider}. Error: {Error}",
                 providerKey, result.ErrorMessage);
-            return BadRequest(result.ErrorMessage);
+            return StatusCode(StatusCodes.Status500InternalServerError, "Webhook processing failed.");
         }
 
         var processingErrors = new List<string>();

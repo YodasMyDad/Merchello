@@ -2,6 +2,8 @@ using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Processors;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.DataSync.Services;
@@ -29,6 +31,91 @@ internal static class OrderDataSyncResyncHelper
 
         return DataSyncHelpers.Truncate(rawOrderNumber, 50)!;
     }
+
+    /// <summary>
+    /// Reads the status an order should get. A file of our own names it. For an order that exists, such a file may be older
+    /// than its status, so it can only tell that the order was shipped. It never ends a hold or a failure, and never
+    /// releases an order to be sent.
+    /// </summary>
+    /// <param name="current">The status of an order that exists.</param>
+    internal static OrderStatus ReadTargetStatus(IReadOnlyList<DataSyncMappedRow> rows, bool isCancelled, OrderStatus? current = null)
+    {
+        var target = ResolveOrderStatus(FinancialStatus(rows[0]), FulfillmentStatus(rows[0]), isCancelled);
+        if (isCancelled || !OrderExportComparer.IsOwnExport(rows))
+        {
+            return target;
+        }
+
+        var named = ReadNamedStatus(rows[0]) ?? ReadShippedStatus(rows, target, current);
+        if (current is not { } existing)
+        {
+            return named;
+        }
+
+        return existing is OrderStatus.OnHold or OrderStatus.FulfilmentFailed ||
+               named is not (OrderStatus.PartiallyShipped or OrderStatus.Shipped or OrderStatus.Completed)
+            ? existing
+            : named;
+    }
+
+    /// <summary>
+    /// The status that a file of our own names. Files of release 2.14.2 and before have no column for it. An edited
+    /// fulfillment status is easier to see, so then the name next to it does not count.
+    /// </summary>
+    internal static OrderStatus? ReadNamedStatus(DataSyncMappedRow row) =>
+        Enum.TryParse<OrderStatus>(row.GetFromColumn(OrderExportComparer.OrderStatusHeader), ignoreCase: true, out var named) &&
+        Enum.IsDefined(named) &&
+        (row.Get("FulfillmentStatus") == null || FulfillmentStatus(row) == ExportedFulfillmentStatus(named))
+            ? named
+            : null;
+
+    /// <summary>
+    /// True for a paid order that was not shipped in a file of our own without its status. It may have been on hold.
+    /// </summary>
+    internal static bool IsReleaseUncertain(IReadOnlyList<DataSyncMappedRow> rows, bool isCancelled) =>
+        OrderExportComparer.IsOwnExport(rows) &&
+        ReadNamedStatus(rows[0]) == null &&
+        ReadTargetStatus(rows, isCancelled) == OrderStatus.ReadyToFulfill;
+
+    internal static string ExportedFulfillmentStatus(OrderStatus? status) => status switch
+    {
+        OrderStatus.Completed or OrderStatus.Shipped => "fulfilled",
+        OrderStatus.PartiallyShipped => "partial",
+        _ => "unfulfilled"
+    };
+
+    /// <summary>
+    /// Exports write "fulfilled" for shipped and for completed orders, so without another sign it does not mean completed.
+    /// </summary>
+    private static OrderStatus ReadShippedStatus(IReadOnlyList<DataSyncMappedRow> rows, OrderStatus target, OrderStatus? current)
+    {
+        if (target != OrderStatus.Completed)
+        {
+            return target;
+        }
+
+        var shipments = ExtractIncomingFulfillments(rows).Select(e => ParseOwnShipmentStatus(e.Status)).ToList();
+        if (shipments.Count > 0 && shipments.All(s => s.HasValue))
+        {
+            return shipments.All(s => s is ShipmentStatus.Delivered or ShipmentStatus.PickedUp or ShipmentStatus.Cancelled) &&
+                   shipments.Any(s => s != ShipmentStatus.Cancelled)
+                ? OrderStatus.Completed
+                : OrderStatus.Shipped;
+        }
+
+        // Nothing tells the two apart, so an order that exists is not completed
+        return current.HasValue ? OrderStatus.Shipped : OrderStatus.Completed;
+    }
+
+    private static string FinancialStatus(DataSyncMappedRow row) => (row.Get("FinancialStatus") ?? "pending").Trim().ToLowerInvariant();
+
+    private static string FulfillmentStatus(DataSyncMappedRow row) => (row.Get("FulfillmentStatus") ?? "unfulfilled").Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// The status of a shipment in a file of our own. Other systems use other names, such as IN_TRANSIT.
+    /// </summary>
+    internal static ShipmentStatus? ParseOwnShipmentStatus(string? status) =>
+        Enum.TryParse<ShipmentStatus>(status, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
 
     internal static OrderStatus ResolveOrderStatus(string financialStatus, string fulfillmentStatus, bool isCancelled)
     {
@@ -64,85 +151,92 @@ internal static class OrderDataSyncResyncHelper
         // Preserve manual operational holds/failures unless the source store has now shipped or completed the order.
         if (current is OrderStatus.OnHold or OrderStatus.FulfilmentFailed)
         {
-            return target is OrderStatus.Completed or OrderStatus.PartiallyShipped;
+            return target is OrderStatus.Completed or OrderStatus.Shipped or OrderStatus.PartiallyShipped;
         }
 
         return (int)target > (int)current;
     }
 
-    internal static (decimal DesiredPaid, decimal DesiredRefund, bool IsPartialRefund) CalculateDesiredPaymentAmounts(
-        string financialStatus,
+    /// <summary>
+    /// Reads how much the file says was paid and refunded in total. It never reads more than the file tells: when an order
+    /// already has payments, a status alone does not say that the rest was paid too.
+    /// </summary>
+    /// <param name="existingPaid">What was paid on an order that exists.</param>
+    internal static OrderImportPayments ReadPayments(
+        DataSyncMappedRow row,
         decimal invoiceTotal,
-        decimal refundedAmount,
-        decimal outstandingBalance,
+        decimal existingPaid,
         DataSyncPaymentReconciliationMode mode)
     {
-        if (financialStatus is "pending" or "authorized" or "voided" or "unpaid")
+        var status = FinancialStatus(row);
+        if (status is not ("paid" or "partially_paid" or "refunded" or "partially_refunded"))
         {
-            return (0m, 0m, false);
+            return OrderImportPayments.None;
         }
 
-        decimal desiredPaid;
-        if (mode == DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus)
+        // The total of the order may have changed since the file was made, in the shop or in the source store
+        var fileTotal = row.GetDecimal("Total");
+        var total = Math.Min(fileTotal ?? invoiceTotal, invoiceTotal);
+        var refunded = Math.Max(0m, row.GetDecimal("RefundedAmount") ?? 0m);
+        var balance = row.GetDecimal("OutstandingBalance") is { } open ? Math.Max(0m, open) : (decimal?)null;
+        var exactPaid = DataSyncNumberParser.Parse(row.GetFromColumn(OrderExportComparer.AmountPaidHeader)).Value;
+        var isTrustingStatus = mode == DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus;
+        var isUnknown = false;
+
+        decimal paid;
+        if (exactPaid > 0m && (status != "paid" || exactPaid >= (fileTotal ?? 0m)))
         {
-            desiredPaid = financialStatus switch
-            {
-                "paid" or "refunded" or "partially_refunded" => invoiceTotal,
-                "partially_paid" => Math.Max(0m, invoiceTotal - Math.Max(0m, outstandingBalance)),
-                _ => 0m
-            };
+            paid = exactPaid.Value;
+        }
+        else if (existingPaid > 0m && fileTotal == null)
+        {
+            paid = existingPaid;
         }
         else
         {
-            desiredPaid = financialStatus switch
+            switch (status)
             {
-                "paid" or "partially_paid" => Math.Max(0m, invoiceTotal - Math.Max(0m, outstandingBalance)),
-                "refunded" or "partially_refunded" => invoiceTotal,
-                _ => 0m
-            };
-        }
-
-        if (desiredPaid <= 0m)
-        {
-            return (0m, 0m, false);
-        }
-
-        if (financialStatus is not ("refunded" or "partially_refunded"))
-        {
-            return (desiredPaid, 0m, false);
-        }
-
-        decimal desiredRefund;
-        bool isPartial;
-        if (mode == DataSyncPaymentReconciliationMode.TrustSourceFinancialStatus)
-        {
-            if (financialStatus == "refunded")
-            {
-                desiredRefund = desiredPaid;
-                isPartial = false;
-            }
-            else
-            {
-                const decimal minStep = 0.01m;
-                var maxPartial = Math.Max(minStep, desiredPaid - minStep);
-                desiredRefund = refundedAmount > 0m
-                    ? Math.Clamp(refundedAmount, minStep, maxPartial)
-                    : Math.Round(desiredPaid / 2m, 2);
-                isPartial = desiredRefund < desiredPaid;
+                case "paid":
+                    paid = isTrustingStatus ? total : total - (balance ?? 0m);
+                    break;
+                case "partially_paid":
+                    isUnknown = balance == null && existingPaid <= 0m;
+                    paid = balance.HasValue ? Math.Min(invoiceTotal, (fileTotal ?? invoiceTotal) - balance.Value) : existingPaid;
+                    break;
+                case "partially_refunded" when balance.HasValue && (existingPaid > 0m || balance > 0m):
+                    // Shopify does not document whether a refund counts in the balance, so this is the least that was paid
+                    paid = Math.Min(invoiceTotal, (fileTotal ?? invoiceTotal) - balance.Value);
+                    isUnknown = existingPaid <= 0m;
+                    break;
+                default:
+                    // What was refunded was paid before. For the rest the file has only the status.
+                    paid = existingPaid > 0m ? Math.Max(existingPaid, refunded) : total;
+                    isUnknown = existingPaid <= 0m && status == "partially_refunded" && OrderExportComparer.IsOwnExport([row]);
+                    break;
             }
         }
-        else
-        {
-            desiredRefund = Math.Min(desiredPaid, refundedAmount);
-            isPartial = desiredRefund > 0m && desiredRefund < desiredPaid;
-        }
 
-        return (desiredPaid, desiredRefund, isPartial);
+        paid = Math.Max(0m, paid);
+        var refundable = Math.Max(paid, existingPaid);
+        var refund = status switch
+        {
+            "refunded" when isTrustingStatus || refunded >= total => Math.Min(refundable, Math.Max(refunded, total)),
+            "refunded" or "partially_refunded" => Math.Min(refundable, refunded),
+            _ => 0m
+        };
+        return new OrderImportPayments(paid, refund, refund > 0m && refund < refundable, isUnknown);
     }
+
+    /// <summary>
+    /// What was given back on an order, by a refund or by a chargeback.
+    /// </summary>
+    internal static decimal SumRefunds(IEnumerable<Payment> payments) =>
+        payments.Where(p => p.PaymentSuccess && p.PaymentType != PaymentType.Payment).Sum(p => Math.Abs(p.Amount));
 
     internal static bool IsDeliveredFulfillmentStatus(string? status) =>
         !string.IsNullOrWhiteSpace(status) &&
-        status.Contains("DELIVERED", StringComparison.OrdinalIgnoreCase);
+        status.Contains("DELIVERED", StringComparison.OrdinalIgnoreCase) &&
+        !status.Contains("NOT", StringComparison.OrdinalIgnoreCase);
 
     internal static bool ShouldUpdateTrackingField(
         string? existingValue,
@@ -171,30 +265,9 @@ internal static class OrderDataSyncResyncHelper
         }
 
         // 1. Prefer structured Merchello:FulfillmentsJson (produced by Shopify Admin GraphQL API or extended exports)
-        var rawJson = rows.Select(r => r.GetRaw("FulfillmentsJson"))
-            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
-        if (!string.IsNullOrWhiteSpace(rawJson))
+        if (ReadFulfillmentsJson(rows) is { } structured)
         {
-            try
-            {
-                var parsed = JsonSerializer.Deserialize<List<DataSyncFulfillmentEntry>>(rawJson, FulfillmentsJsonOptions);
-                if (parsed is { Count: > 0 })
-                {
-                    foreach (var entry in parsed)
-                    {
-                        entry.TrackingNumber = DataSyncHelpers.Truncate(entry.TrackingNumber?.Trim(), 200);
-                        entry.TrackingCompany = DataSyncHelpers.Truncate(entry.TrackingCompany?.Trim(), 100);
-                        entry.TrackingUrl = DataSyncHelpers.Truncate(entry.TrackingUrl?.Trim(), 1000);
-                        entry.Items ??= [];
-                    }
-
-                    return parsed;
-                }
-            }
-            catch
-            {
-                // Fall back to flat tracking columns if JSON is malformed
-            }
+            return structured;
         }
 
         // 2. Collect tracking/fulfillment entries across all rows in the order group (supports multi-row & delimited tracking)
@@ -261,6 +334,36 @@ internal static class OrderDataSyncResyncHelper
 
         return entries;
     }
+
+    private static List<DataSyncFulfillmentEntry>? ReadFulfillmentsJson(IReadOnlyList<DataSyncMappedRow> rows)
+    {
+        var rawJson = rows.Select(r => r.GetRaw("FulfillmentsJson")).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        if (rawJson == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<DataSyncFulfillmentEntry>>(rawJson, FulfillmentsJsonOptions);
+            foreach (var entry in parsed ?? [])
+            {
+                entry.TrackingNumber = DataSyncHelpers.Truncate(entry.TrackingNumber?.Trim(), 200);
+                entry.TrackingCompany = DataSyncHelpers.Truncate(entry.TrackingCompany?.Trim(), 100);
+                entry.TrackingUrl = DataSyncHelpers.Truncate(entry.TrackingUrl?.Trim(), 1000);
+                entry.Items ??= [];
+            }
+
+            return parsed is { Count: > 0 } ? parsed : null;
+        }
+        catch
+        {
+            // Fall back to flat tracking columns if JSON is malformed
+            return null;
+        }
+    }
+
+    internal static bool HasFulfillmentsJson(IReadOnlyList<DataSyncMappedRow> rows) => ReadFulfillmentsJson(rows) != null;
 
     private static void AddOrMergeFulfillmentEntry(
         List<DataSyncFulfillmentEntry> entries,
@@ -372,154 +475,5 @@ internal static class OrderDataSyncResyncHelper
         }
 
         return [raw.Trim()];
-    }
-
-    internal static bool HasPendingResyncChanges(
-        ExistingOrderSyncSnapshot existing,
-        DataSyncMappedRow primary,
-        DataSyncImportOptionsDto opts) =>
-        HasPendingResyncChanges(existing, [primary], opts);
-
-    internal static bool HasPendingResyncChanges(
-        ExistingOrderSyncSnapshot existing,
-        IReadOnlyList<DataSyncMappedRow> rows,
-        DataSyncImportOptionsDto opts)
-    {
-        if (rows.Count == 0 || opts.UpdateMode == DataSyncUpdateMode.CreateOnly || !existing.IsImported)
-        {
-            return false;
-        }
-
-        var primary = rows[0];
-        var financialStatus = (primary.Get("FinancialStatus") ?? "pending").Trim().ToLowerInvariant();
-        var fulfillmentStatus = (primary.Get("FulfillmentStatus") ?? "unfulfilled").Trim().ToLowerInvariant();
-        var refundedAmount = Math.Max(0m, primary.GetDecimal("RefundedAmount") ?? 0m);
-        var outstandingBalance = primary.GetDecimal("OutstandingBalance") ?? 0m;
-        var isCancelled = primary.GetDateTimeUtc("CancelledAt").HasValue;
-
-        // 1. Cancellation change
-        if (isCancelled && !existing.IsCancelled)
-        {
-            return true;
-        }
-
-        // 2. Forward order status advancement
-        var targetStatus = ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
-        if (existing.HasOrders &&
-            existing.PrimaryOrderStatus.HasValue &&
-            ShouldAdvanceOrderStatus(existing.PrimaryOrderStatus.Value, targetStatus))
-        {
-            return true;
-        }
-
-        // 3. Shipment creation, delivery upgrade, additional multi-fulfillment shipments, or tracking backfill/update
-        if (existing.HasOrders && !isCancelled && !existing.IsCancelled)
-        {
-            var incomingFulfillments = ExtractIncomingFulfillments(rows);
-            var incomingTrackingNumber = DataSyncHelpers.Truncate(primary.Get("TrackingNumber"), 200);
-            var incomingTrackingUrl = DataSyncHelpers.Truncate(primary.Get("TrackingUrl"), 1000);
-            var incomingCarrier = DataSyncHelpers.Truncate(primary.Get("TrackingCompany"), 100);
-
-            if (!existing.HasShipments)
-            {
-                if (targetStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0)
-                {
-                    return true;
-                }
-            }
-            else
-            {
-                if (targetStatus == OrderStatus.Completed &&
-                    (existing.PrimaryShipmentStatus != ShipmentStatus.Delivered || existing.HasUndeliveredShipments))
-                {
-                    return true;
-                }
-
-                var existingTrackingSet = existing.ExistingTrackingNumbers != null
-                    ? new HashSet<string>(existing.ExistingTrackingNumbers.Where(t => !string.IsNullOrWhiteSpace(t)), StringComparer.OrdinalIgnoreCase)
-                    : !string.IsNullOrWhiteSpace(existing.PrimaryTrackingNumber)
-                        ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { existing.PrimaryTrackingNumber }
-                        : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var existingExternalIdSet = existing.ExistingExternalFulfillmentIds != null
-                    ? new HashSet<string>(existing.ExistingExternalFulfillmentIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase)
-                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                if (incomingFulfillments.Count > 1)
-                {
-                    var existingCount = existing.ExistingShipmentCount > 0 ? existing.ExistingShipmentCount : 1;
-                    if (incomingFulfillments.Count > existingCount)
-                    {
-                        return true;
-                    }
-
-                    foreach (var entry in incomingFulfillments)
-                    {
-                        if (!string.IsNullOrWhiteSpace(entry.ExternalId) &&
-                            existingExternalIdSet.Count > 0 &&
-                            !existingExternalIdSet.Contains(entry.ExternalId.Trim()))
-                        {
-                            return true;
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(entry.TrackingNumber) && !existingTrackingSet.Contains(entry.TrackingNumber))
-                        {
-                            return true;
-                        }
-                    }
-                }
-                else
-                {
-                    var singleEntry = incomingFulfillments.FirstOrDefault();
-                    var effTrackingNumber = singleEntry?.TrackingNumber ?? incomingTrackingNumber;
-                    var effTrackingUrl = singleEntry?.TrackingUrl ?? incomingTrackingUrl;
-                    var effCarrier = singleEntry?.TrackingCompany ?? incomingCarrier;
-
-                    if (singleEntry != null &&
-                        (singleEntry.DeliveredAtUtc.HasValue || IsDeliveredFulfillmentStatus(singleEntry.Status)) &&
-                        existing.PrimaryShipmentStatus != ShipmentStatus.Delivered)
-                    {
-                        return true;
-                    }
-
-                    if (singleEntry != null &&
-                        !string.IsNullOrWhiteSpace(singleEntry.ExternalId) &&
-                        existingExternalIdSet.Count == 0)
-                    {
-                        return true;
-                    }
-
-                    if (ShouldUpdateTrackingField(existing.PrimaryTrackingNumber, effTrackingNumber, opts.UpdateMode) ||
-                        ShouldUpdateTrackingField(existing.PrimaryTrackingUrl, effTrackingUrl, opts.UpdateMode) ||
-                        ShouldUpdateTrackingField(existing.PrimaryCarrier, effCarrier, opts.UpdateMode))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        // 4. Payment capture or refund delta
-        var (desiredPaid, desiredRefund, _) = CalculateDesiredPaymentAmounts(
-            financialStatus,
-            existing.Total,
-            refundedAmount,
-            outstandingBalance,
-            opts.PaymentReconciliationMode);
-
-        if (desiredPaid > existing.ExistingPaidTotal + ReconciliationEpsilon)
-        {
-            return true;
-        }
-
-        var effectivePaidAfterSync = Math.Max(existing.ExistingPaidTotal, desiredPaid);
-        var willHavePayment = existing.HasSuccessfulPayment || desiredPaid > existing.ExistingPaidTotal + ReconciliationEpsilon;
-        if (willHavePayment &&
-            desiredRefund > existing.ExistingRefundedTotal + ReconciliationEpsilon &&
-            effectivePaidAfterSync > existing.ExistingRefundedTotal + ReconciliationEpsilon)
-        {
-            return true;
-        }
-
-        return false;
     }
 }

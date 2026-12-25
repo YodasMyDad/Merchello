@@ -1290,6 +1290,102 @@ public class PayPalPaymentProviderTests
         IdempotencyKey = "attempt-1"
     };
 
+    [Theory]
+    [InlineData("\"value\": \"49.00\"", "GBP")]
+    [InlineData("\"value\": \"50.00\"", "USD")]
+    public async Task ProcessExpressCheckoutAsync_CapturedWithAnotherAmountOrCurrency_IsNotCalledFailed(string value, string currency)
+    {
+        var invoiceId = Guid.NewGuid();
+        var captured = OrderJson("COMPLETED", invoiceId.ToString(), "COMPLETED")
+            .Replace("\"payments\": { \"captures\": [ { \"id\": \"CAP-1\", \"status\": \"COMPLETED\", \"amount\": { \"currency_code\": \"GBP\", \"value\": \"50.00\" }",
+                $"\"payments\": {{ \"captures\": [ {{ \"id\": \"CAP-1\", \"status\": \"COMPLETED\", \"amount\": {{ \"currency_code\": \"{currency}\", {value} }}");
+        captured.ShouldContain(value);
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () => JsonResponse(HttpStatusCode.Created, captured));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var process = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        process.IsTransientFailure.ShouldBeTrue("control: " + process.ErrorMessage);
+
+        var express = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBeTrue($"captured, but: {express.Status} '{express.ErrorMessage}'");
+        express.TransactionId.ShouldBe("CAP-1");
+    }
+
+    [Theory]
+    [InlineData("connection-lost")]
+    [InlineData("timeout")]
+    [InlineData("500")]
+    [InlineData("503")]
+    [InlineData("429")]
+    [InlineData("unparseable")]
+    public async Task OneClick_SendsOneCapture(string failure)
+    {
+        var invoiceId = Guid.NewGuid();
+        var captures = 0;
+        using var handler = CreateOrderHandler(
+            OrderJson("APPROVED", invoiceId.ToString()),
+            () =>
+            {
+                captures++;
+                return CreateFailure(failure);
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+        captures.ShouldBe(1);
+        await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(invoiceId));
+        captures.ShouldBe(2);
+    }
+
+    /// <summary>
+    /// An earlier request already took the money, and PayPal does not name an invoice. Asking PayPal to capture again
+    /// would only bring a refusal, which says nothing about the first payment.
+    /// </summary>
+    [Fact]
+    public async Task ProcessExpressCheckoutAsync_AlreadyCapturedOrderWithoutInvoice_IsUnclearAndNotCapturedAgain()
+    {
+        var captures = 0;
+        using var handler = CreateOrderHandler(
+            OrderJson("COMPLETED", customId: null, "COMPLETED"),
+            () =>
+            {
+                captures++;
+                return CreateFailure("422");
+            });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessExpressCheckoutAsync(CreateExpressRequest(Guid.NewGuid()));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBeTrue();
+        result.TransactionId.ShouldBe("CAP-1");
+        captures.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("none", true)]
+    [InlineData("another", false)]
+    [InlineData("ours-other-amount", true)]
+    public async Task ProcessPaymentAsync_AlreadyCapturedOrderThatDoesNotFit_IsOnlyAFailureWhenItNamesAnotherInvoice(string kind, bool isUnclear)
+    {
+        var invoiceId = Guid.NewGuid();
+        var customId = kind switch { "none" => null, "another" => Guid.NewGuid().ToString(), _ => invoiceId.ToString() };
+        var order = OrderJson("COMPLETED", customId, "COMPLETED");
+        using var handler = CreateOrderHandler(
+            kind == "ours-other-amount" ? order.Replace("50.00", "49.00") : order,
+            () => CreateFailure("422"));
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.ProcessPaymentAsync(CreateProcessRequest(invoiceId));
+
+        result.Success.ShouldBeFalse();
+        result.IsTransientFailure.ShouldBe(isUnclear, result.ErrorMessage);
+        result.TransactionId.ShouldBe(isUnclear ? "CAP-1" : null);
+    }
+
     private static ExpressCheckoutRequest CreateExpressRequest(Guid invoiceId) => new()
     {
         BasketId = Guid.NewGuid(),

@@ -514,11 +514,17 @@ public class ShippingDataSyncTests : IClassFixture<ServiceTestFixture>
             opt.AllowsDeliveryDateSelection.ShouldBeTrue();
         }
 
-        // 3. CreateAndUpdate replaces rates with CSV contents while STILL preserving PostcodeRules & delivery dates
-        var replaceRun = await ImportShippingAsync(dataSyncService, "mode-replace.csv", csv, opts =>
+        // 3. CreateAndUpdate replaces rates with CSV contents once a person confirmed it, while STILL preserving PostcodeRules & delivery dates
+        await ImportShippingAsync(dataSyncService, "mode-unconfirmed.csv", csv, opts =>
         {
             opts.UpdateMode = DataSyncUpdateMode.CreateAndUpdate;
         });
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.ShippingOptions.AsNoTracking().SingleAsync(o => o.Id == existing.Id)).ShippingCosts.Count.ShouldBe(2);
+        }
+
+        var replaceRun = await new DataSyncTestRunner(_fixture).ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
         replaceRun.ItemsUpdated.ShouldBe(1);
 
         await using (var db = _fixture.CreateDbContext())

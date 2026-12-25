@@ -381,7 +381,7 @@
     "defaultShippingCountry": "País de envío predeterminado",
     "storeMode": "Modo de tienda",
     "cloneSettingsFrom": "Clonar ajustes desde",
-    "cloneSettingsHint": "Excluye pedidos, clientes y secretos de proveedores.",
+    "cloneSettingsHint": "Los mismos grupos de usuarios que abren la tienda original pueden abrir la copia. No se copian pedidos, clientes ni secretos de proveedores.",
     "initialRoutingHeading": "Enrutamiento inicial del escaparate (opcional)",
     "hostname": "Nombre de host",
     "initialHostname": "Nombre de host inicial",

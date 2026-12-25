@@ -108,6 +108,14 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 !!! warning "Currency lock after your first order"
     All product prices and baskets are stored in `StoreCurrencyCode`. Once at least one invoice exists (`IsCurrencyLocked = true`), Merchello rejects currency changes to protect accounting and reporting integrity.
 
+### Several People Editing at the Same Time
+
+A save changes only the settings you edited. Settings a colleague saved in the meantime stay as they are, and you see them after your own save.
+
+If you both change the **same** setting, the second save is refused: Merchello names the setting and its new value, keeps your edits on the page and saves nothing. Save again to use your value. A list, such as the social links, counts as one setting.
+
+After a Merchello update, reload every Backoffice page that was open before you save. A page from before the update can still send all settings it loaded, and so undo a colleague's change.
+
 ## Simple Mode vs Advanced Mode & Setup Wizard
 
 Merchello adapts its backoffice UI via `MerchelloStore.StoreMode`:
@@ -147,7 +155,7 @@ Switch anytime in **Merchello → Configuration → Store Settings → General &
 ## Reading Settings in Code
 
 - **Storefront views (`IStorefrontContextService`):** Call `await storefrontContext.GetDisplayContextAsync(ct)` for `StorefrontDisplayContext` (display currency, FX rate, `StoreCurrencyCode`, `DisplayPricesIncTax`, `CatalogPricesIncludeTax`, customer tax location, `IsShippingTaxable`, `ShippingTaxRate`, `ShippingTaxMode`).
-- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (use `GetStoreConfigurationAsync`/`SaveStoreConfigurationAsync` to edit DTOs directly; saving invalidates `merchello:store-settings`):
+- **Merchant runtime settings (`IMerchelloStoreSettingsService`):** Always read backoffice-managed settings asynchronously via [IMerchelloStoreSettingsService](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Settings/Services/Interfaces/IMerchelloStoreSettingsService.cs) (to change settings, use `ChangeStoreConfigurationAsync` with only the settings you want to change; saving clears the caches on every server):
 
 ```csharp
 var runtime = await storeSettings.GetRuntimeSettingsAsync(ct);
@@ -156,6 +164,11 @@ var invoicePrefix = runtime.Merchello.InvoiceNumberPrefix;
 var primaryColor = runtime.Checkout.PrimaryColor;
 var ucpEnabled = runtime.Protocols.Ucp.Capabilities.Checkout;
 ```
+
+!!! warning "When the settings cannot be read"
+    If the database does not answer, Merchello tries again and then uses the last settings it read, so the store never continues with another currency or tax basis. If there are none, `GetRuntimeSettingsAsync` throws `StoreSettingsUnavailableException`. Let it surface: do not catch it to use `appsettings.json` values. In code that takes a payment, read the settings before you charge. In code that cannot be async, use `GetCachedOrReadRuntimeSettings()`. A new site whose settings do not exist yet uses the defaults.
+
+`SaveStoreConfigurationAsync` replaces all settings. When the DTO carries a `Version` and the settings changed since you loaded it, the save fails with a conflict message. Set `Version` to `null` to overwrite anyway.
 
 - **Infrastructure settings only (`IOptions<MerchelloSettings>`):** Use `IOptions<MerchelloSettings>` solely for startup/deployment values not persisted in `MerchelloStore` (e.g. `EnableCheckout`, `ProductViewLocations`, `DownloadTokenSecret`).
 

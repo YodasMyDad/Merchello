@@ -171,6 +171,8 @@
     "openOrdersWarning": "Invoices: %0%. Scrubbing shipping details before fulfilment completes may prevent delivery.",
     "acknowledgeOpenOrdersLabel": "Acknowledge open orders and proceed with erasure",
     "acknowledgeOpenOrdersText": "I understand open orders are in flight and explicitly authorise erasing PII now",
+    "unansweredPaymentsWarning": "Invoices: %0%. The payment provider has not said what became of a payment, capture or refund. Settle it first: after erasure you can't see whose it was.",
+    "acknowledgeUnansweredPayments": "I understand, and authorise erasing the personal data now",
     "deleteLinkedMemberLabel": "Also permanently delete linked Umbraco member account",
     "deleteLinkedMemberText": "Also permanently delete linked Umbraco member account (%0%)",
     "deleteLinkedMemberHint": "Leave unchecked if the Umbraco member is shared with non-commerce areas of the site. The customer's MemberKey link is always cleared.",

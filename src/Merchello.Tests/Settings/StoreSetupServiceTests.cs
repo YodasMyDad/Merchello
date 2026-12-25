@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
@@ -12,6 +13,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
@@ -22,12 +24,16 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Suppliers.Factories;
+using Merchello.Core.Suppliers.Models;
 using Merchello.Core.Suppliers.Services;
+using Merchello.Core.Suppliers.Services.Interfaces;
+using Merchello.Core.Suppliers.Services.Parameters;
 using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -648,6 +654,112 @@ public class StoreSetupServiceTests
         installResult.ResultObject.ShouldNotBeNull();
         installResult.ResultObject!.ItemsImported.ShouldBe(42);
         installResult.ResultObject.StorefrontUrl.ShouldBe("/");
+    }
+
+    [Theory]
+    [InlineData("tax provider")]
+    [InlineData("tax group")]
+    [InlineData("tax settings")]
+    [InlineData("product type")]
+    [InlineData("supplier")]
+    [InlineData("warehouse")]
+    public async Task CompleteSetupAsync_WhenAStepFails_SaysSoAndASecondTryCompletesWithoutDuplicates(string failingStep)
+    {
+        const string cause = "The database is busy.";
+        var taxService = new Mock<ITaxService>();
+        taxService.Setup(x => x.GetTaxGroups(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        taxService
+            .Setup(x => x.CreateTaxGroup(It.IsAny<string>(), It.IsAny<decimal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Failed<TaxGroup>(cause));
+        var productTypeService = new Mock<IProductTypeService>();
+        productTypeService.Setup(x => x.GetProductTypes(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => _productTypeService.GetProductTypes(ct));
+        productTypeService
+            .Setup(x => x.CreateProductType(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string name, CancellationToken ct) => name == "Digital Product"
+                ? Task.FromResult(Failed<ProductType>(cause))
+                : _productTypeService.CreateProductType(name, ct));
+        var supplierService = new Mock<ISupplierService>();
+        supplierService.Setup(x => x.GetSuppliersAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        supplierService
+            .Setup(x => x.CreateSupplierAsync(It.IsAny<CreateSupplierParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Failed<Supplier>(cause));
+        var warehouseService = new Mock<IWarehouseService>();
+        warehouseService.Setup(x => x.GetWarehouses(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        warehouseService
+            .Setup(x => x.CreateWarehouse(It.IsAny<CreateWarehouseParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Failed<Warehouse>(cause));
+        _taxProviderManagerMock
+            .Setup(x => x.SetActiveProviderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(failingStep != "tax provider");
+        _taxProviderManagerMock
+            .Setup(x => x.SaveProviderSettingsAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(failingStep != "tax settings");
+        var failingService = new StoreSetupService(
+            _storeSettingsService,
+            failingStep == "tax group" ? taxService.Object : _fixture.GetService<ITaxService>(),
+            _taxProviderManagerMock.Object,
+            failingStep == "product type" ? productTypeService.Object : _productTypeService,
+            _productService,
+            failingStep == "warehouse" ? warehouseService.Object : _fixture.GetService<IWarehouseService>(),
+            failingStep == "supplier" ? supplierService.Object : _supplierService,
+            _paymentProviderManagerMock.Object,
+            _localityCatalogMock.Object,
+            null!,
+            _seedStateMock.Object,
+            Options.Create(new MerchelloSettings { InstallSeedData = false }),
+            new Mock<ILogger<StoreSetupService>>().Object);
+        var request = new CompleteStoreSetupDto
+        {
+            StoreMode = "advanced",
+            StoreName = "Enterprise Supply",
+            StoreCurrencyCode = "USD",
+            DefaultShippingCountry = "US",
+            ConfigureTax = true,
+            TaxGroupName = "Sales tax",
+            TaxRate = 8m,
+            SupplierName = "Midwest Fulfillment",
+            WarehouseName = "Chicago Hub",
+            WarehouseCode = "CHI-1",
+            ShippingRegionMode = "domestic"
+        };
+
+        var failed = await failingService.CompleteSetupAsync(request, CancellationToken.None);
+
+        failed.Success.ShouldBeFalse();
+        var messages = failed.Messages.Select(x => x.Message ?? string.Empty).ToList();
+        if (failingStep.StartsWith("tax ", StringComparison.Ordinal) && failingStep != "tax group")
+        {
+            messages.ShouldContain(x => x.Contains("tax") && x.Contains("Please try again"));
+        }
+        else
+        {
+            messages.ShouldContain(cause);
+        }
+
+        (await _setupService.GetSetupStatusAsync(CancellationToken.None)).SetupCompleted.ShouldBeFalse();
+
+        _taxProviderManagerMock
+            .Setup(x => x.SetActiveProviderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _taxProviderManagerMock
+            .Setup(x => x.SaveProviderSettingsAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var repeated = await _setupService.CompleteSetupAsync(request, CancellationToken.None);
+
+        repeated.Success.ShouldBeTrue(string.Join(" ", repeated.Messages.Select(x => x.Message)));
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await _fixture.DbContext.TaxGroups.Select(x => x.Name).ToListAsync()).ShouldBe(["Sales tax"]);
+        (await _fixture.DbContext.ProductTypes.Select(x => x.Name).ToListAsync()).ShouldBe(["General", "Digital Product"], ignoreOrder: true);
+        var supplier = await _fixture.DbContext.Suppliers.SingleAsync();
+        (await _fixture.DbContext.Warehouses.SingleAsync()).SupplierId.ShouldBe(supplier.Id);
+        (await _setupService.GetSetupStatusAsync(CancellationToken.None)).SetupCompleted.ShouldBeTrue();
+    }
+
+    private static CrudResult<T> Failed<T>(string cause)
+    {
+        var result = new CrudResult<T>();
+        result.AddErrorMessage(cause);
+        return result;
     }
 
     private StoreSetupService CreateSetupServiceWithContributor(IStarterSiteSetupContributor contributor)

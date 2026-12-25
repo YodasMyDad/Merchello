@@ -13,6 +13,12 @@ public class CreateDiscountParameters
     // =====================================================
 
     /// <summary>
+    /// Optional ID for the new discount. If a discount with this ID exists, it is returned with a warning and nothing is
+    /// created, so a caller that has to try again cannot create a second one.
+    /// </summary>
+    public Guid? RequestedId { get; init; }
+
+    /// <summary>
     /// Display name of the discount (required).
     /// </summary>
     public string Name { get; set; } = string.Empty;

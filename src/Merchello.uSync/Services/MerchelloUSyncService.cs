@@ -4,11 +4,14 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Merchello.Core.ConfigSync.Dtos;
+using Merchello.Core.ConfigSync.Models;
+using Merchello.Core.ConfigSync.Services;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.uSync.Models;
 using Merchello.uSync.Services.Interfaces;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.uSync.Services;
@@ -16,19 +19,26 @@ namespace Merchello.uSync.Services;
 /// <summary>
 /// Exports and imports zero-PII, zero-secret Merchello store configurations to/from <c>uSync/v18/Merchello</c> (P6.1).
 /// Emits both deterministic indented JSON (<c>{storeKey}.json</c>) and a uSync-compatible XML manifest (<c>{storeKey}.config</c>).
+/// An import refuses a JSON file that does not match the hash in its manifest (see <see cref="ConfigSyncContentHash"/>).
 /// </summary>
 public class MerchelloUSyncService(
     IStoreConfigSyncService configSyncService,
     IMerchelloMultiStoreService multiStoreService,
     IStoreContext storeContext,
     IWebHostEnvironment environment,
-    IOptions<MerchelloUSyncOptions> options) : IMerchelloUSyncService
+    IOptions<MerchelloUSyncOptions> options,
+    ILogger<MerchelloUSyncService>? logger = null) : IMerchelloUSyncService
 {
     private const long MaxConfigFileSizeBytes = 10L * 1024 * 1024;
+    private const long MaxManifestFileSizeBytes = 1024 * 1024;
+    private const string ManifestRootElement = "MerchelloStoreConfig";
+    private const string TextHashElement = "Sha256";
+    private const string ContentHashElement = "ContentSha256";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        NewLine = "\n",
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
@@ -85,123 +95,194 @@ public class MerchelloUSyncService(
             return summary;
         }
 
+        // A manifest without its .json file is a store whose configuration went missing, so it is reported as well.
+        var missingFiles = Directory.GetFiles(folder, "*.config", SearchOption.TopDirectoryOnly)
+            .Where(x => !File.Exists(Path.ChangeExtension(x, ".json")) && IsStoreManifest(x))
+            .Select(x => Path.ChangeExtension(x, ".json"));
         var files = Directory.GetFiles(folder, "*.json", SearchOption.TopDirectoryOnly)
+            .Concat(missingFiles)
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var existingStores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
-
         foreach (var file in files)
         {
-            var fileInfo = new FileInfo(file);
-            if (fileInfo.Length > MaxConfigFileSizeBytes)
+            var result = new MerchelloUSyncFileResult { FileName = Path.GetFileName(file) };
+            summary.Files.Add(result);
+            try
             {
-                throw new InvalidOperationException(
-                    $"uSync store config '{Path.GetFileName(file)}' exceeds the maximum allowed size of {MaxConfigFileSizeBytes} bytes.");
+                await SyncFileAsync(file, result, dryRun, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The text of an unknown exception can hold values from the database, so it goes to the log only.
+                logger?.LogError(ex, "Merchello uSync could not process {File}.", result.FileName);
+                result.Error = $"'{result.FileName}' failed with an unexpected error ({ex.GetType().Name}). The Umbraco log has the details.";
             }
 
-            // Require paired .config manifest with valid SHA-256 hash on every .json file (fail closed)
-            var configPath = Path.ChangeExtension(file, ".config");
-            if (!File.Exists(configPath))
+            if (result.Diff != null)
             {
-                throw new InvalidOperationException(
-                    $"Missing required uSync manifest '{Path.GetFileName(configPath)}' for '{Path.GetFileName(file)}'.");
+                summary.StoreDiffs.Add(result.Diff);
+                summary.StoresProcessed++;
             }
-
-            var configInfo = new FileInfo(configPath);
-            if (configInfo.Length > 1024 * 1024)
-            {
-                throw new InvalidOperationException(
-                    $"uSync manifest '{Path.GetFileName(configPath)}' exceeds the maximum allowed size.");
-            }
-
-            var json = await File.ReadAllTextAsync(file, ct);
-            var xmlText = await File.ReadAllTextAsync(configPath, ct);
-
-            XDocument doc;
-            using (var reader = XmlReader.Create(new StringReader(xmlText), new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-                MaxCharactersFromEntities = 0,
-                MaxCharactersInDocument = 1024 * 1024
-            }))
-            {
-                doc = XDocument.Load(reader);
-            }
-
-            var expectedHash = doc.Root?.Element("Info")?.Element("Sha256")?.Value?.Trim();
-            if (string.IsNullOrWhiteSpace(expectedHash))
-            {
-                throw new InvalidOperationException(
-                    $"Missing required SHA-256 hash in uSync manifest '{Path.GetFileName(configPath)}'.");
-            }
-
-            var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
-            if (!CryptographicOperations.FixedTimeEquals(
-                    Encoding.ASCII.GetBytes(actualHash),
-                    Encoding.ASCII.GetBytes(expectedHash.ToLowerInvariant())))
-            {
-                throw new InvalidOperationException(
-                    $"SHA-256 integrity check failed for uSync store config '{Path.GetFileName(file)}'.");
-            }
-
-            var snapshot = JsonSerializer.Deserialize<StoreConfigSnapshotDto>(json, JsonOptions);
-            if (snapshot == null)
-            {
-                continue;
-            }
-
-            var manifestStoreKey = doc.Root?.Element("Info")?.Element("StoreKey")?.Value?.Trim();
-            if (!string.IsNullOrWhiteSpace(manifestStoreKey) &&
-                !string.Equals(manifestStoreKey, snapshot.StoreKey, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"uSync manifest StoreKey '{manifestStoreKey}' does not match payload StoreKey '{snapshot.StoreKey}'.");
-            }
-
-            var targetStore = await multiStoreService.GetStoreByKeyAsync(snapshot.StoreKey, ct);
-            if (targetStore == null && existingStores.Count > 0)
-            {
-                throw new InvalidOperationException(
-                    $"Target store '{snapshot.StoreKey}' does not exist. Create the store before importing its uSync configuration.");
-            }
-
-            using var storeScope = targetStore != null
-                ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
-                : null;
-
-            var req = new ConfigSyncImportRequestDto
-            {
-                Snapshot = snapshot,
-                DryRun = dryRun
-            };
-
-            if (dryRun)
-            {
-                var diff = await configSyncService.PreviewDiffAsync(req, ct);
-                summary.StoreDiffs.Add(diff);
-            }
-            else
-            {
-                var res = await configSyncService.ImportAsync(req, ct);
-                if (!res.Success)
-                {
-                    var err = string.Join("; ", res.Messages.Select(m => m.Message));
-                    throw new InvalidOperationException(
-                        $"uSync import failed for store '{snapshot.StoreKey}': {err}");
-                }
-
-                if (res.ResultObject != null)
-                {
-                    summary.StoreDiffs.Add(res.ResultObject);
-                }
-            }
-
-            summary.StoresProcessed++;
         }
 
-        return summary;
+        return summary.Files.All(x => x.Success) ? summary : throw new MerchelloUSyncException(summary);
+    }
+
+    private async Task SyncFileAsync(string file, MerchelloUSyncFileResult result, bool dryRun, CancellationToken ct)
+    {
+        var (snapshot, error) = await ReadSnapshotAsync(file, ct);
+        if (snapshot == null)
+        {
+            result.Error = error;
+            return;
+        }
+
+        result.StoreKey = snapshot.StoreKey;
+        var targetStore = await multiStoreService.GetStoreByKeyAsync(snapshot.StoreKey, ct);
+        if (targetStore == null && (await multiStoreService.GetAllStoresAsync(includeInactive: true, ct)).Count > 0)
+        {
+            result.Error = $"'{result.FileName}' is for the store '{snapshot.StoreKey}', which does not exist on this site. " +
+                           "Create the store with that key, then import again.";
+            return;
+        }
+
+        using var storeScope = targetStore != null
+            ? storeContext.BeginScope(targetStore.Id, targetStore.StoreKey, targetStore.IsDefault)
+            : null;
+
+        // All rights, whoever clicked: the person who can put files on the server and may use uSync decides what they say.
+        var import = await configSyncService.ImportAsync(
+            new ConfigSyncImportRequestDto
+            {
+                Snapshot = snapshot,
+                DryRun = dryRun,
+                Context = new ConfigSyncImportContext { Source = ConfigSyncImportSources.USync }
+            },
+            ct);
+        if (!import.Success)
+        {
+            result.Error = $"'{result.FileName}' is not valid for the store '{snapshot.StoreKey}': " +
+                           string.Join(" ", import.Messages.Select(m => m.Message));
+            return;
+        }
+
+        result.Diff = import.ResultObject ?? new ConfigSyncDiffResultDto { DryRun = dryRun };
+    }
+
+    /// <summary>Reads a config file and checks it against its manifest. Returns either the snapshot or the reason why it is refused.</summary>
+    private static async Task<(StoreConfigSnapshotDto? Snapshot, string? Error)> ReadSnapshotAsync(string file, CancellationToken ct)
+    {
+        const string exportAgain = "Export it again on the source site and copy both files.";
+        var fileName = Path.GetFileName(file);
+        var manifestFile = Path.ChangeExtension(file, ".config");
+        var manifestName = Path.GetFileName(manifestFile);
+
+        if (!File.Exists(file))
+        {
+            return (null, $"'{fileName}' is missing, but its manifest '{manifestName}' is there. Copy both files from the source site.");
+        }
+
+        if (!File.Exists(manifestFile))
+        {
+            return (null, $"'{fileName}' was not used because its manifest '{manifestName}' is missing. Copy both files from the source site.");
+        }
+
+        if (new FileInfo(file).Length > MaxConfigFileSizeBytes)
+        {
+            return (null, $"'{fileName}' is larger than the maximum of {MaxConfigFileSizeBytes} bytes. {exportAgain}");
+        }
+
+        if (new FileInfo(manifestFile).Length > MaxManifestFileSizeBytes)
+        {
+            return (null, $"'{manifestName}' is larger than the maximum of {MaxManifestFileSizeBytes} bytes. {exportAgain}");
+        }
+
+        XElement? info;
+        try
+        {
+            info = ParseManifest(await File.ReadAllTextAsync(manifestFile, ct)).Root?.Element("Info");
+        }
+        catch (XmlException ex)
+        {
+            return (null, $"'{manifestName}' is not valid XML (line {ex.LineNumber}). {exportAgain}");
+        }
+
+        var json = await File.ReadAllTextAsync(file, ct);
+        StoreConfigSnapshotDto? snapshot;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (ConfigSyncContentHash.HasDuplicateProperties(document.RootElement))
+            {
+                return (null, $"'{fileName}' was changed or damaged after it was exported: it has the same property twice. {exportAgain}");
+            }
+
+            // Releases up to 2.14.2 only wrote the hash of the text. It is used only when there is no content hash, so a
+            // damaged new file cannot pass by the older rule.
+            var contentHash = info?.Element(ContentHashElement);
+            var textHash = info?.Element(TextHashElement)?.Value;
+            if (contentHash == null && string.IsNullOrWhiteSpace(textHash))
+            {
+                return (null, $"'{manifestName}' has no hash, so '{fileName}' cannot be checked. {exportAgain}");
+            }
+
+            var isIntact = contentHash != null
+                ? ConfigSyncContentHash.AreEqual(ConfigSyncContentHash.Compute(document.RootElement), contentHash.Value)
+                : ConfigSyncContentHash.MatchesText(json, textHash!.Trim());
+            if (!isIntact)
+            {
+                return (null, $"'{fileName}' was changed or damaged after it was exported: it does not match '{manifestName}'. {exportAgain}");
+            }
+
+            snapshot = document.Deserialize<StoreConfigSnapshotDto>(JsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            return (null, $"'{fileName}' is not a valid config file (line {ex.LineNumber + 1}). {exportAgain}");
+        }
+
+        if (snapshot == null)
+        {
+            return (null, $"'{fileName}' is empty. {exportAgain}");
+        }
+
+        var manifestStoreKey = info?.Element("StoreKey")?.Value.Trim();
+        return string.IsNullOrWhiteSpace(manifestStoreKey) ||
+               string.Equals(manifestStoreKey, snapshot.StoreKey, StringComparison.OrdinalIgnoreCase)
+            ? (snapshot, null)
+            : (null, $"'{manifestName}' is for the store '{manifestStoreKey}', but '{fileName}' is for the store '{snapshot.StoreKey}'. {exportAgain}");
+    }
+
+    /// <summary>The folder can hold <c>.config</c> files of uSync itself when the site changed <c>FolderPath</c>.</summary>
+    private static bool IsStoreManifest(string file)
+    {
+        try
+        {
+            return new FileInfo(file).Length <= MaxManifestFileSizeBytes &&
+                   ParseManifest(File.ReadAllText(file)).Root?.Name.LocalName == ManifestRootElement;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It may be a store manifest, so it is reported like one. The other files still go on.
+            return true;
+        }
+    }
+
+    private static XDocument ParseManifest(string xml)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersFromEntities = 0,
+            MaxCharactersInDocument = MaxManifestFileSizeBytes
+        });
+        return XDocument.Load(reader);
     }
 
     private static async Task WriteStoreFilesAsync(
@@ -216,24 +297,26 @@ public class MerchelloUSyncService(
         await File.WriteAllTextAsync(jsonPath, json, Encoding.UTF8, ct);
         summary.WrittenFiles.Add(jsonPath);
 
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+        var contentHash = ConfigSyncContentHash.Compute(JsonSerializer.SerializeToElement(snapshot, JsonOptions));
         var configPath = Path.Combine(folder, $"{safeKey}.config");
         var xml = new XDocument(
             new XDeclaration("1.0", "utf-8", null),
-            new XElement("MerchelloStoreConfig",
+            new XElement(ManifestRootElement,
                 new XAttribute("Alias", safeKey),
                 new XAttribute("SchemaVersion", snapshot.SchemaVersion),
                 new XElement("Info",
                     new XElement("StoreKey", snapshot.StoreKey),
                     new XElement("PayloadFile", $"{safeKey}.json"),
-                    new XElement("Sha256", hash),
+                    // Releases up to 2.14.2 read this one and ignore the content hash.
+                    new XElement(TextHashElement, ConfigSyncContentHash.ComputeFromText(json)),
+                    new XElement(ContentHashElement, contentHash),
                     new XElement("TaxGroupCount", snapshot.TaxGroups.Count),
                     new XElement("MarketCount", snapshot.Markets.Count),
                     new XElement("CustomStatusCount", snapshot.CustomOrderStatuses.Count),
                     new XElement("DocumentTemplateCount", snapshot.DocumentTemplates.Count),
                     new XElement("EmailTemplateCount", snapshot.EmailTemplates.Count))));
 
-        await File.WriteAllTextAsync(configPath, xml.ToString(), Encoding.UTF8, ct);
+        await File.WriteAllTextAsync(configPath, xml.ToString().ReplaceLineEndings("\n"), Encoding.UTF8, ct);
         summary.WrittenFiles.Add(configPath);
     }
 

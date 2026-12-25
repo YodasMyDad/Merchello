@@ -30,6 +30,7 @@ public class DraftOrderCheckoutCompletionHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
@@ -37,6 +38,9 @@ public class DraftOrderCheckoutCompletionHandler(
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         TryCompleteDraftOrderAsync(notification.Payment.InvoiceId, notification.Payment.PaymentSuccess, allowPurchaseOrderWithoutPayment: false, cancellationToken);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken) =>
+        TryCompleteDraftOrderAsync(notification.Invoice.Id, paymentSuccess: true, allowPurchaseOrderWithoutPayment: false, cancellationToken);
 
     public Task HandleAsync(InvoiceSavedNotification notification, CancellationToken cancellationToken) =>
         TryCompleteDraftOrderAsync(notification.Invoice.Id, paymentSuccess: true, allowPurchaseOrderWithoutPayment: true, cancellationToken);

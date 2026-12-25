@@ -15,6 +15,7 @@ import {
 import type { CreateShippingWeightTierDto } from "@shipping/types/shipping.types.js";
 import type { ShippingWeightTierModalData, ShippingWeightTierModalValue } from "@shipping/modals/shipping-weight-tier-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CountryOption {
@@ -34,6 +35,8 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
 > {
   @state() private _isSaving = false;
   @state() private _isLoadingCountries = true;
+  @state() private _countriesLoadError: string | null = null;
+  @state() private _regionsLoadError: string | null = null;
   @state() private _isLoadingRegions = false;
   @state() private _countryCode = "";
   @state() private _regionCode = "";
@@ -89,13 +92,15 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
 
     // Use warehouse-filtered destinations if warehouseId is provided
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      const { data, error } = await MerchelloApi.getAvailableDestinationsForWarehouse(this.data.warehouseId);
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
     } else {
       // Fallback to all countries
-      const { data } = await MerchelloApi.getCountries();
+      const { data, error } = await MerchelloApi.getCountries();
+      this._countriesLoadError = error?.message ?? null;
       if (data) {
         this._countries = data;
       }
@@ -107,16 +112,19 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
   private async _loadRegions(countryCode: string): Promise<void> {
     this._isLoadingRegions = true;
     this._regions = [];
+    this._regionsLoadError = null;
 
     // Use warehouse-filtered regions if warehouseId is provided
     if (this.data?.warehouseId) {
-      const { data } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      const { data, error } = await MerchelloApi.getAvailableRegionsForWarehouse(this.data.warehouseId, countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
     } else {
       // Fallback to all regions
-      const { data } = await MerchelloApi.getLocalityRegions(countryCode);
+      const { data, error } = await MerchelloApi.getLocalityRegions(countryCode);
+      this._regionsLoadError = error?.message ?? null;
       if (data) {
         this._regions = data;
       }
@@ -130,6 +138,7 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
     this._countryCode = value;
     this._regionCode = "";
     this._regions = [];
+    this._regionsLoadError = null;
 
     if (value && value !== "*") {
       this._loadRegions(value);
@@ -195,7 +204,20 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
     return options;
   }
 
+  private get _loadError(): string | null {
+    return this._countriesLoadError ?? this._regionsLoadError;
+  }
+
+  private async _retryLoad(): Promise<void> {
+    await Promise.all([
+      this._countriesLoadError !== null ? this._loadCountries() : undefined,
+      this._regionsLoadError !== null ? this._loadRegions(this._countryCode) : undefined,
+    ]);
+  }
+
   private async _save(): Promise<void> {
+    if (this._loadError !== null) return;
+
     if (!this._countryCode) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -309,6 +331,10 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
     return html`
       <umb-body-layout headline=${modalHeadline}>
         <div class="form-content">
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._retryLoad}></merchello-load-error>`
+            : nothing}
+
           <!-- Info section -->
           <div class="info-box">
             <uui-icon name="icon-info"></uui-icon>
@@ -429,7 +455,7 @@ export class MerchelloShippingWeightTierModalElement extends UmbModalBaseElement
             look="primary"
             color="positive"
             label=${submitLabel}
-            ?disabled=${this._isSaving || !this._countryCode}
+            ?disabled=${this._isSaving || this._loadError !== null || !this._countryCode}
             @click=${this._save}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}

@@ -34,6 +34,7 @@ public class GetGiftCardMcpTool(IGiftCardService giftCardService) : IMcpTool
         }
 
         var transactions = await giftCardService.GetTransactionsAsync(gc.Id, ct);
+        var canReadCustomers = McpCustomerDetails.CanRead(context);
         return McpToolResult.Ok(new
         {
             gc.Id,
@@ -47,9 +48,10 @@ public class GetGiftCardMcpTool(IGiftCardService giftCardService) : IMcpTool
             gc.IsReloadable,
             gc.PurchasedByCustomerId,
             gc.IssuedToCustomerId,
-            gc.RecipientName,
+            recipientName = canReadCustomers ? gc.RecipientName : null,
             maskedRecipientEmail = SearchCustomersMcpTool.MaskEmail(gc.RecipientEmail),
-            gc.PersonalMessage,
+            personalMessage = canReadCustomers ? gc.PersonalMessage : null,
+            withheld = McpCustomerDetails.GetWithheldNote(canReadCustomers),
             gc.SourceInvoiceId,
             gc.BatchNumber,
             gc.ActivationDate,

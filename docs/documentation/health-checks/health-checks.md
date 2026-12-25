@@ -24,8 +24,9 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 | Alias | Name | Sort | Failure Status | What It Checks |
 | --- | --- | ---: | --- | --- |
-| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
+| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), store providers whose saved settings cannot be read (`Error`), store providers that an older version saved without settings while the global settings differ (`Warning`, also logged once when the site starts, see [Multi-Store](../global-commerce/multi-store.md)), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
 | `v1-upgrade-readiness` | v1 to v2 Upgrade Readiness | `60` | `Error` / `Warning` | Audits v1 → v2 breaking changes (non-Admin section permissions, plaintext secrets, paused/legacy unpaid invoices, WorldPay/Stripe/Mollie/Braintree/SFTP hardening, outbound webhooks, Data Protection, and custom `Views/Checkout` / `Views/Emails` overrides) and links to the Upgrade Assistant |
+| `usync-store-configuration` | uSync Store Configuration Files | `70` | `Error` / `Warning` | Only with `Umbraco.Community.Merchello.uSync`: Merchello's uSync files that an import would refuse and failures of the last import on this server (`Error`), and files that differ from the database and were not imported at start-up (`Warning`) (see [Config Sync](../extending/config-sync-and-devops.md#integrity-check)) |
 | `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned *(in **Simple Mode**, summaries adapt to "shipping location" wording — e.g. "missing a shipping location" / "linked to your store's shipping location")* |
 | `unpublished-products` | Unpublished Products | `200` | `Warning` | Products/variants where `!AvailableForPurchase \|\| !CanPurchase` (links directly to the variant) |
 | `products-missing-images` | Products Missing Images | `300` | `Warning` | Product roots with no `RootImages` and no variant `Images` |
@@ -33,7 +34,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 **Statuses (`HealthCheckStatus`):** `Success` (no issues), `Warning` (non-critical quality issue), `Error` (critical store functionality issue).
 
-**Multi-store scoping:** Five of the six built-in checks (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, and `option-values-missing-media`) honor the active `IStoreContext`, scoping catalog/warehouse/settings diagnostics to the selected store (via the Backoffice store switcher or `X-Merchello-Store`). `v1-upgrade-readiness` is installation-wide.
+**Multi-store scoping:** Five of the built-in checks (`store-configuration-readiness`, `products-missing-warehouses`, `unpublished-products`, `products-missing-images`, and `option-values-missing-media`) honor the active `IStoreContext`, scoping catalog/warehouse/settings diagnostics to the selected store (via the Backoffice store switcher or `X-Merchello-Store`). `v1-upgrade-readiness` and `usync-store-configuration` are installation-wide.
 
 !!! tip "When to run"
     Run health checks after bulk CSV imports, migrations, or large catalog updates to catch configuration gaps early.

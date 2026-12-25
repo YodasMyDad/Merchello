@@ -40,7 +40,7 @@ public sealed class LowStockTrigger(TriggerInfrastructure infrastructure)
             output,
             notification.ProductId,
             notification.WarehouseId,
-            notification.CurrentStock,
+            notification.EventId,
             notification.StoreId);
     }
 

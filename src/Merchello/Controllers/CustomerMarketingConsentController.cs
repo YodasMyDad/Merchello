@@ -27,7 +27,9 @@ public class CustomerMarketingConsentController(
     ICustomerService customerService,
     IOptions<CheckoutSettings> checkoutSettings,
     IOptions<MerchelloSettings> merchelloSettings,
+#pragma warning disable CS9113 // Not read any more. Kept so that the constructor does not change.
     ILogger<CustomerMarketingConsentController> logger,
+#pragma warning restore CS9113
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IRateLimiter? rateLimiter = null,
     IStoreContext? storeContext = null,
@@ -218,15 +220,8 @@ public class CustomerMarketingConsentController(
     {
         if (storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                return (runtime.Checkout, runtime.Merchello.Store ?? new StoreSettings());
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to resolve runtime store settings for marketing consent confirmation view.");
-            }
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return (runtime.Checkout, runtime.Merchello.Store ?? new StoreSettings());
         }
 
         return (checkoutSettings.Value, merchelloSettings.Value.Store ?? new StoreSettings());

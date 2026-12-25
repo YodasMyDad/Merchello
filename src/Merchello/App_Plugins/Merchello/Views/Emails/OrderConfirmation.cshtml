@@ -199,7 +199,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about your order, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      If you have any questions about your order, please contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

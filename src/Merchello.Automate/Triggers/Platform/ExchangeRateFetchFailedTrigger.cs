@@ -37,7 +37,7 @@ public sealed class ExchangeRateFetchFailedTrigger(TriggerInfrastructure infrast
             output,
             notification.ProviderAlias,
             notification.BaseCurrency,
-            notification.ConsecutiveFailureCount);
+            notification.EventId);
     }
 
     protected override bool CanHandle(

@@ -5,12 +5,14 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Dtos;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
@@ -29,6 +31,7 @@ using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Media;
@@ -103,10 +106,7 @@ public class StorefrontApiController(
 
     private async Task<bool> IsActiveBasketDraftLockedAsync(CancellationToken ct)
     {
-        var existingBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        return existingBasket != null &&
-               existingBasket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-               !string.IsNullOrWhiteSpace(draftVal);
+        return QuotedBasket.IsQuote(await checkoutService.GetBasket(new GetBasketParameters(), ct));
     }
 
     /// <summary>
@@ -275,6 +275,7 @@ public class StorefrontApiController(
                 availability: null,
                 isTaxExempt: isTaxExempt);
             await PopulateLineItemImagesAsync(basket, dto, ct);
+            await storefrontDtoMapper.PopulateRenewalShippingAsync(dto, basket, ct);
 
             // Enrich line items with live backorder/pre-order flags even when full availability map is omitted
             // (so mini-cart and headless consumers display accurate backorder badges without extra query params).
@@ -317,6 +318,7 @@ public class StorefrontApiController(
             availability,
             isTaxExempt);
         await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        await storefrontDtoMapper.PopulateRenewalShippingAsync(dtoWithAvailability, basket, ct);
         dtoWithAvailability.PendingDiscountCode = PeekPendingDiscountCode(dtoWithAvailability.AppliedDiscounts.Select(d => d.Code));
         return Ok(dtoWithAvailability);
     }
@@ -468,8 +470,18 @@ public class StorefrontApiController(
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
-        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
-            ?? basket?.Errors.FirstOrDefault();
+        if (basket == null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                "This basket is no longer there. It may have been paid already.",
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
+        var basketError = basket.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
+            ?? basket.Errors.FirstOrDefault();
         if (basketError != null)
         {
             return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
@@ -767,7 +779,8 @@ public class StorefrontApiController(
 
         // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
         var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        if (activeBasket != null)
+        // (the country and currency of an agent's checkout are not the visitor's choice).
+        if (activeBasket != null && !AgentBasket.IsAgentBasket(activeBasket))
         {
             // Prune any session gift cards denominated in a different currency so checkout state stays clean
             if (checkoutSessionService != null)
@@ -784,8 +797,8 @@ public class StorefrontApiController(
             var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
             var normalizedRegion = normalizedRegionCode;
 
+            // RefreshBasketMarketPricingAsync sets the country: it compares it with the old one to reprice frozen lines
             activeBasket.ShippingAddress ??= new Address();
-            activeBasket.ShippingAddress.CountryCode = normalizedCountry;
             activeBasket.ShippingAddress.CountyState ??= new CountyState();
             activeBasket.ShippingAddress.CountyState.RegionCode = normalizedRegion;
             activeBasket.CurrencySymbol = currency.CurrencySymbol;
@@ -808,10 +821,23 @@ public class StorefrontApiController(
                 normalizedCountry,
                 ct);
 
-            await checkoutService.SaveBasketAsync(new SaveBasketParameters
+            try
             {
-                Basket = activeBasket
-            }, ct);
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters
+                {
+                    Basket = activeBasket
+                }, ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                if (await checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = activeBasket.Id }, ct) != null)
+                {
+                    throw;
+                }
+
+                // Paid meanwhile. The country is chosen, there is only no basket for it any more.
+                return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));
+            }
 
             // Retry any pending shareable discount link now that the shopper's shipping country/market is updated.
             if (pendingDiscountCodeService != null)

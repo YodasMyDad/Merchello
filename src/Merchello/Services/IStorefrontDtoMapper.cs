@@ -38,6 +38,11 @@ public interface IStorefrontDtoMapper
         bool? isTaxExempt) =>
         MapBasket(basket, displayContext, storeCurrencySymbol, availability);
 
+    /// <summary>
+    /// Adds how the renewals of each subscription in the basket are delivered.
+    /// </summary>
+    Task PopulateRenewalShippingAsync(StorefrontBasketDto dto, Basket? basket, CancellationToken ct = default) => Task.CompletedTask;
+
     ShippingCountriesDto MapShippingCountries(
         IReadOnlyCollection<CountryAvailability> countries,
         ShippingLocation currentLocation,

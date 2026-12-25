@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -6,6 +7,7 @@ using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -20,6 +22,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -39,7 +42,9 @@ public class CustomerAccountService(
     ICheckoutService? checkoutService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ISellingPlanService? sellingPlanService = null) : ICustomerAccountService
+    ISellingPlanService? sellingPlanService = null,
+    ICustomerOrderVisibilityService? orderVisibilityService = null,
+    IStorefrontContextService? storefrontContext = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -50,27 +55,37 @@ public class CustomerAccountService(
         }
 
         var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
+        var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customerId, ct);
 
-        List<(decimal Total, string? StoreCurrencyCode)> invoiceTotals;
+        List<(decimal Spent, string? StoreCurrencyCode)> invoices;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var rows = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
+            invoices = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var rows = await db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled)
-                    .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.StoreCurrencyCode })
-                    .ToListAsync(ct));
+                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled && !hiddenInvoiceIds.Contains(i.Id))
+                    .Select(i => new { i.Id, i.Total, i.TotalInStoreCurrency, i.StoreCurrencyCode, i.CurrencyCode })
+                    .ToListAsync(ct);
+
+                // The same amount as staff see: refunds and lost disputes are not spent
+                var refunds = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(db, rows.Select(r => r.Id).ToList(), ct);
+                return rows
+                    .Select(r => (
+                        CustomerSpendMathHelper.ComputeNetInvoiceSpend(r.Total, r.TotalInStoreCurrency, r.StoreCurrencyCode, r.CurrencyCode, refunds.GetValueOrDefault(r.Id)),
+                        (string?)r.StoreCurrencyCode))
+                    .ToList();
+            });
             scope.Complete();
-            invoiceTotals = rows.Select(r => (r.Amount, (string?)r.StoreCurrencyCode)).ToList();
         }
 
         // Only sum totals matching the active store currency so multi-currency stores never add EUR + USD
         var totalSpent = currencyService.Round(
-            invoiceTotals
-                .Where(r => string.IsNullOrWhiteSpace(r.StoreCurrencyCode) ||
-                            string.Equals(r.StoreCurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
-                .Sum(r => r.Total),
+            invoices
+                .Where(i => string.IsNullOrWhiteSpace(i.StoreCurrencyCode) ||
+                            string.Equals(i.StoreCurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                .Sum(i => i.Spent),
             storeCurrency);
 
         var storeDecimals = currencyService.GetDecimalPlaces(storeCurrency);
@@ -79,6 +94,7 @@ public class CustomerAccountService(
         {
             Id = customer.Id,
             Email = customer.Email,
+            IsEmailConfirmed = orderVisibilityService != null && await orderVisibilityService.IsEmailConfirmedAsync(customerId, ct),
             FirstName = customer.FirstName,
             LastName = customer.LastName,
             AcceptsMarketing = customer.AcceptsMarketing,
@@ -86,7 +102,7 @@ public class CustomerAccountService(
             MarketingConsentSource = customer.MarketingConsentSource,
             MarketingOptInLevel = customer.MarketingOptInLevel,
             DateCreated = customer.DateCreated,
-            OrderCount = invoiceTotals.Count,
+            OrderCount = invoices.Count,
             TotalSpent = totalSpent,
             FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol, storeDecimals)
         };
@@ -141,6 +157,7 @@ public class CustomerAccountService(
     {
         var safePage = Math.Max(1, page);
         var safePageSize = Math.Clamp(pageSize, 1, 100);
+        var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customerId, ct);
 
         int totalOrders;
         List<Invoice> invoices;
@@ -151,7 +168,7 @@ public class CustomerAccountService(
                 var baseQuery = db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => i.CustomerId == customerId && !i.IsDeleted);
+                    .Where(i => i.CustomerId == customerId && !i.IsDeleted && !hiddenInvoiceIds.Contains(i.Id));
 
                 var count = await baseQuery.CountAsync(ct);
                 var pageItems = await baseQuery
@@ -237,7 +254,7 @@ public class CustomerAccountService(
             scope.Complete();
         }
 
-        if (invoice == null)
+        if (invoice == null || (orderVisibilityService != null && await orderVisibilityService.IsHiddenAsync(invoice, ct)))
         {
             return null;
         }
@@ -251,14 +268,17 @@ public class CustomerAccountService(
         });
 
         var orders = invoice.Orders ?? [];
-        var shippingTotal = orders.Sum(o => o.ShippingCost);
         var decimals = currencyService.GetDecimalPlaces(invoice.CurrencyCode);
+        var prices = ShownLinePrices.For(invoice, currencyService);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var shippingTotal = charges.Shipping;
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .Select(li =>
             {
-                var lineTotal = currencyService.Round(li.Amount * li.Quantity, invoice.CurrencyCode);
+                var unitPrice = prices.UnitPrice(li);
+                var lineTotal = currencyService.Round(prices.LineTotal(li), invoice.CurrencyCode);
                 string? imageUrl = null;
                 if (li.ExtendedData != null && li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ImageUrl, out var rawImg))
                 {
@@ -272,9 +292,9 @@ public class CustomerAccountService(
                     Name = li.Name ?? li.Sku ?? "Item",
                     Sku = li.Sku,
                     Quantity = li.Quantity,
-                    UnitPrice = li.Amount,
+                    UnitPrice = unitPrice,
                     Total = lineTotal,
-                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol, decimals),
+                    FormattedUnitPrice = currencyService.FormatWithSymbol(unitPrice, invoice.CurrencySymbol, decimals),
                     FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol, decimals),
                     ImageUrl = imageUrl
                 };
@@ -298,7 +318,7 @@ public class CustomerAccountService(
             })
             .ToList();
 
-        var paymentFee = invoice.PaymentFee ?? 0m;
+        var paymentFee = charges.PaymentFee;
         var selfServiceReturnsEnabled = true;
         if (storeSettingsService != null)
         {
@@ -321,19 +341,22 @@ public class CustomerAccountService(
             BillingAddress = MapAddressDto(invoice.BillingAddress),
             ShippingAddress = MapAddressDto(invoice.ShippingAddress),
             LineItems = lineItems,
-            SubTotal = invoice.SubTotal,
-            Discount = invoice.Discount,
+            SubTotal = prices.SubTotal,
+            Discount = prices.Discount,
             Shipping = shippingTotal,
             PaymentFee = paymentFee,
             Tax = invoice.Tax,
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
             Total = invoice.Total,
             CurrencyCode = invoice.CurrencyCode,
             CurrencySymbol = invoice.CurrencySymbol,
-            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol, decimals),
-            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol, decimals),
+            FormattedSubTotal = currencyService.FormatWithSymbol(prices.SubTotal, invoice.CurrencySymbol, decimals),
+            FormattedDiscount = currencyService.FormatWithSymbol(prices.Discount, invoice.CurrencySymbol, decimals),
             FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol, decimals),
             FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol, decimals),
             FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol, decimals),
+            FormattedAdjustmentsAfterTax = currencyService.FormatWithSymbol(charges.AdjustmentsAfterTax, invoice.CurrencySymbol, decimals),
             FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol, decimals),
             PaymentStatus = payStatus.StatusDisplay,
             FulfillmentStatus = ResolveFulfillmentSummary(orders),
@@ -348,6 +371,19 @@ public class CustomerAccountService(
         Guid customerId,
         Guid invoiceId,
         CancellationToken ct = default)
+    {
+        try
+        {
+            return await ReorderOnceAsync(customerId, invoiceId, ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The basket was changed or paid meanwhile: use what is there now, or a new one
+            return await ReorderOnceAsync(customerId, invoiceId, ct);
+        }
+    }
+
+    private async Task<CustomerReorderResultDto> ReorderOnceAsync(Guid customerId, Guid invoiceId, CancellationToken ct)
     {
         if (checkoutService == null || productService == null)
         {
@@ -369,9 +405,7 @@ public class CustomerAccountService(
         }
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customerId }, ct);
-        if (basket != null &&
-            basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
+        if (QuotedBasket.IsQuote(basket))
         {
             return new CustomerReorderResultDto
             {
@@ -380,11 +414,18 @@ public class CustomerAccountService(
             };
         }
 
+        var shopperLocation = storefrontContext == null ? null : await storefrontContext.GetShippingLocationAsync(ct);
         if (basket == null)
         {
-            var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
-            basket = checkoutService.CreateBasket(storeCurrency, storeSymbol, customerId);
+            var (currencyCode, currencySymbol) = await ResolveShopperCurrencyAsync(ct);
+            basket = checkoutService.CreateBasket(currencyCode, currencySymbol, customerId);
+            basket.ShippingAddress.CountryCode = shopperLocation?.CountryCode;
+            basket.ShippingAddress.CountyState.RegionCode = shopperLocation?.RegionCode;
         }
+
+        var countryCode = basket.ShippingAddress?.CountryCode is { Length: > 0 } basketCountry
+            ? basketCountry
+            : shopperLocation?.CountryCode ?? Constants.FallbackCountryCode;
 
         var added = 0;
         var unavailable = new List<string>();
@@ -443,7 +484,7 @@ public class CustomerAccountService(
                 .Sum(li => li.Quantity);
 
             var lineItem = checkoutService.CreateLineItem(product, item.Quantity);
-            await checkoutService.AddToBasketAsync(basket, lineItem, basket.ShippingAddress?.CountryCode ?? Constants.FallbackCountryCode, ct);
+            await checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
 
             var qtyAfter = basket.LineItems
                 .Where(li => li.ProductId == product.Id)
@@ -523,6 +564,16 @@ public class CustomerAccountService(
             };
         }).ToList();
     }
+
+    /// <summary>The currency the shopper sees in the storefront.</summary>
+    private async Task<(string Code, string Symbol)> ResolveShopperCurrencyAsync(CancellationToken ct)
+    {
+        var shown = storefrontContext == null ? null : await storefrontContext.GetCurrencyAsync(ct);
+        return shown == null ? await ResolveStoreCurrencyAsync(ct) : (shown.CurrencyCode, shown.CurrencySymbol);
+    }
+
+    private async Task<List<Guid>> GetHiddenInvoiceIdsAsync(Guid customerId, CancellationToken ct) =>
+        orderVisibilityService == null ? [] : [.. await orderVisibilityService.GetHiddenInvoiceIdsAsync(customerId, ct)];
 
     private async Task<(string Code, string Symbol)> ResolveStoreCurrencyAsync(CancellationToken ct)
     {

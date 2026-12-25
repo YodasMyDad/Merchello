@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Services.Interfaces;
@@ -19,8 +20,11 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Protocols.UCP.Services;
 
@@ -37,7 +41,9 @@ public class UcpCatalogService(
     IExchangeRateCache? exchangeRateCache = null,
     ICatalogLocalizationService? catalogLocalizationService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IUcpCatalogService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null,
+    IProductBundleService? productBundleService = null) : IUcpCatalogService
 {
     private const int DefaultPageSize = 10;
     private const int MaxPageSize = 50;
@@ -60,8 +66,9 @@ public class UcpCatalogService(
         var storeCurrency = GetStoreCurrency(runtimeSettings);
         var (displayCurrency, displayRate) = await ResolveCurrencyAsync(request.Context?.Currency, storeCurrency, ct);
 
-        var limit = Math.Clamp(request.Pagination?.Limit ?? DefaultPageSize, 1, MaxPageSize);
-        var offset = DecodeCursor(request.Pagination?.Cursor);
+        // A cursor belongs to the page size it was made with.
+        var (offset, cursorLimit) = DecodeCursor(request.Pagination?.Cursor);
+        var limit = Math.Clamp(cursorLimit ?? request.Pagination?.Limit ?? DefaultPageSize, 1, MaxPageSize);
         var page = (offset / limit) + 1;
 
         var queryParams = new ProductQueryParameters
@@ -112,24 +119,21 @@ public class UcpCatalogService(
             }
         }
 
-        var pageResult = await productService.QueryProducts(queryParams, ct);
-        var groupedRoots = GroupByProductRoot(pageResult.Items);
-
-        // Apply category filter if specified (OR logic per search_filters.json)
-        if (request.Filters?.Categories is { Count: > 0 } filterCategories)
+        // Category filter, before paging (OR logic per search_filters.json)
+        var categories = (request.Filters?.Categories ?? [])
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (categories.Count > 0)
         {
-            var categorySet = filterCategories
-                .Where(c => !string.IsNullOrWhiteSpace(c))
-                .Select(c => c.Trim())
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            if (categorySet.Count > 0)
-            {
-                groupedRoots = groupedRoots
-                    .Where(g => MatchesAnyCategory(g.Root, categorySet))
-                    .ToList();
-            }
+            queryParams.ProductRootKeys = await FindProductRootsInCategoriesAsync(categories, ct);
         }
+
+        // The product query reads an empty list as no filter.
+        var pageResult = queryParams.ProductRootKeys is { Count: 0 }
+            ? new PaginatedList<Product>([], 0, page, limit)
+            : await productService.QueryProducts(queryParams, ct);
+        var groupedRoots = GroupByProductRoot(pageResult.Items);
 
         var responseCapabilities = UcpCapabilityNegotiator.BuildOperationResponseCapabilities(
             UcpOperationScope.CatalogSearch,
@@ -139,12 +143,14 @@ public class UcpCatalogService(
 
         var products = new List<object>(groupedRoots.Count);
         var requestedLanguage = NormalizeLanguageTag(request.Context?.Language);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
         foreach (var g in groupedRoots)
         {
             var translation = await TryLoadTranslationAsync(g.Root.Id, requestedLanguage, ct);
             products.Add(MapProduct(
                 g.Root,
                 g.Variants,
+                await FindStockAsync(g.Root, g.Variants, allowedWarehouseIds, ct),
                 displayCurrency,
                 storeCurrency,
                 displayRate,
@@ -155,7 +161,7 @@ public class UcpCatalogService(
         }
 
         var hasNextPage = page < pageResult.TotalPages;
-        var nextCursor = hasNextPage ? EncodeCursor(page * limit) : null;
+        var nextCursor = hasNextPage ? EncodeCursor(page * limit, limit) : null;
 
         var responsePayload = new
         {
@@ -252,6 +258,8 @@ public class UcpCatalogService(
 
         var products = new List<object>();
         var lookupLanguage = NormalizeLanguageTag(request.Context?.Language);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+        await LoadStockRecordsAsync(resolvedByRoot.Values.Select(r => r.Root), ct);
         foreach (var (_, (root, correlations)) in resolvedByRoot)
         {
             var variants = (root.Products ?? [])
@@ -267,6 +275,7 @@ public class UcpCatalogService(
             products.Add(MapProduct(
                 root,
                 variants,
+                await FindStockAsync(root, variants, allowedWarehouseIds, ct),
                 displayCurrency,
                 storeCurrency,
                 displayRate,
@@ -356,7 +365,10 @@ public class UcpCatalogService(
         var orderedVariants = new List<Product> { featuredVariant };
         orderedVariants.AddRange(allVariants.Where(v => v.Id != featuredVariant.Id));
 
-        var detailOptions = BuildDetailOptions(variantOptions, allVariants, effectiveSelections);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(multiStoreService, ct);
+        await LoadStockRecordsAsync([root], ct);
+        var stockByVariant = await FindStockAsync(root, allVariants, allowedWarehouseIds, ct);
+        var detailOptions = BuildDetailOptions(variantOptions, allVariants, stockByVariant, effectiveSelections);
         var selectedOutput = effectiveSelections
             .Select(kvp => new
             {
@@ -370,6 +382,7 @@ public class UcpCatalogService(
         var productObj = MapProduct(
             root,
             orderedVariants,
+            stockByVariant,
             displayCurrency,
             storeCurrency,
             displayRate,
@@ -509,6 +522,7 @@ public class UcpCatalogService(
     private object MapProduct(
         ProductRoot root,
         IReadOnlyList<Product> variants,
+        IReadOnlyDictionary<Guid, string> stockByVariant,
         string displayCurrency,
         string storeCurrency,
         decimal displayRate,
@@ -574,6 +588,7 @@ public class UcpCatalogService(
         var mappedVariants = variants.Select(v => MapVariant(
             root,
             v,
+            stockByVariant[v.Id],
             variantOptions,
             displayCurrency,
             storeCurrency,
@@ -607,9 +622,62 @@ public class UcpCatalogService(
         };
     }
 
+    private const string InStock = "in_stock";
+    private const string OnBackorder = "backorder";
+    private const string OutOfStock = "out_of_stock";
+    private const string Discontinued = "discontinued";
+
+    private static bool IsAvailable(string? stock) => stock is InStock or OnBackorder;
+
+    /// <summary>
+    /// Adds the stock records, which a product root that is read by ID comes without.
+    /// </summary>
+    private async Task LoadStockRecordsAsync(IEnumerable<ProductRoot> roots, CancellationToken ct)
+    {
+        var variants = roots.SelectMany(root => root.Products ?? []).ToList();
+        var records = (await productService.GetVariantsByIds(variants.Select(v => v.Id), ct)).ToDictionary(v => v.Id, v => v.ProductWarehouses);
+        foreach (var variant in variants)
+        {
+            variant.ProductWarehouses = records.GetValueOrDefault(variant.Id) ?? [];
+        }
+    }
+
+    /// <summary>
+    /// The availability of each variant, as the shop shows it to shoppers.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, string>> FindStockAsync(
+        ProductRoot root,
+        IReadOnlyList<Product> variants,
+        HashSet<Guid>? allowedWarehouseIds,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, string>();
+        foreach (var variant in variants)
+        {
+            if (!variant.CanPurchase)
+            {
+                result[variant.Id] = Discontinued;
+                continue;
+            }
+
+            if (!variant.AvailableForPurchase)
+            {
+                result[variant.Id] = OutOfStock;
+                continue;
+            }
+
+            var stock = await StorefrontCatalogService.ComputeVariantStockAsync(
+                root, variant, allowedWarehouseIds, productBundleService, ct);
+            result[variant.Id] = stock.InStock ? InStock : stock.IsBackorderAvailable ? OnBackorder : OutOfStock;
+        }
+
+        return result;
+    }
+
     private object MapVariant(
         ProductRoot root,
         Product variant,
+        string stock,
         IReadOnlyList<ProductOption> variantOptions,
         string displayCurrency,
         string storeCurrency,
@@ -628,10 +696,7 @@ public class UcpCatalogService(
             }
             : null;
 
-        var isAvailable = variant.AvailableForPurchase && variant.CanPurchase;
-        var availabilityStatus = !variant.CanPurchase
-            ? "discontinued"
-            : (variant.AvailableForPurchase ? "in_stock" : "out_of_stock");
+        var isAvailable = IsAvailable(stock);
 
         var selectedOpts = ResolveVariantSelectedOptions(variant, variantOptions);
         var variantMedia = BuildMedia(variant.Images, publicBaseUrl, variant.Name ?? root.RootName);
@@ -660,7 +725,7 @@ public class UcpCatalogService(
                         availability = new
                         {
                             available = isAvailable,
-                            status = availabilityStatus
+                            status = stock
                         }
                     }
                 }
@@ -681,7 +746,7 @@ public class UcpCatalogService(
             availability = new
             {
                 available = isAvailable,
-                status = availabilityStatus
+                status = stock
             },
             options = selectedOpts.Count > 0 ? selectedOpts : null,
             media = variantMedia.Count > 0 ? variantMedia : null,
@@ -830,6 +895,7 @@ public class UcpCatalogService(
     private static object? BuildDetailOptions(
         IReadOnlyList<ProductOption> variantOptions,
         IReadOnlyList<Product> variants,
+        IReadOnlyDictionary<Guid, string> stockByVariant,
         Dictionary<string, (string Id, string Label)> effectiveSelections)
     {
         if (variantOptions.Count == 0)
@@ -866,7 +932,7 @@ public class UcpCatalogService(
                     id = val.Id.ToString(),
                     label = val.Name ?? val.Id.ToString(),
                     exists = matching.Count > 0,
-                    available = matching.Any(m => m.AvailableForPurchase && m.CanPurchase)
+                    available = matching.Any(m => IsAvailable(stockByVariant.GetValueOrDefault(m.Id)))
                 };
             }).ToList();
 
@@ -932,28 +998,47 @@ public class UcpCatalogService(
         return categories;
     }
 
-    private static bool MatchesAnyCategory(ProductRoot root, HashSet<string> categories)
+    /// <summary>
+    /// The products with one of these categories, as <see cref="BuildCategories"/> lists them, or with that product type alias.
+    /// The names are compared here, because SQLite only ignores the case of the letters A to Z.
+    /// </summary>
+    private async Task<List<Guid>> FindProductRootsInCategoriesAsync(HashSet<string> categories, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(root.GoogleShoppingFeedCategory) &&
-            categories.Contains(root.GoogleShoppingFeedCategory))
+        if (efCoreScopeProvider == null)
         {
-            return true;
+            throw new InvalidOperationException("The category filter needs the database.");
         }
 
-        if (root.ProductType != null &&
-            ((!string.IsNullOrWhiteSpace(root.ProductType.Name) && categories.Contains(root.ProductType.Name)) ||
-             (!string.IsNullOrWhiteSpace(root.ProductType.Alias) && categories.Contains(root.ProductType.Alias))))
+        using var scope = efCoreScopeProvider.CreateScope();
+        var productRootIds = await scope.ExecuteWithContextAsync(async db =>
         {
-            return true;
-        }
+            var googleCategories = (await db.RootProducts
+                    .Where(r => r.GoogleShoppingFeedCategory != null)
+                    .Select(r => r.GoogleShoppingFeedCategory!)
+                    .Distinct()
+                    .ToListAsync(ct))
+                .Where(categories.Contains)
+                .ToList();
+            var productTypeIds = (await db.ProductTypes.Select(t => new { t.Id, t.Name, t.Alias }).ToListAsync(ct))
+                .Where(t => (t.Name != null && categories.Contains(t.Name)) || (t.Alias != null && categories.Contains(t.Alias)))
+                .Select(t => t.Id)
+                .ToList();
+            var collectionIds = (await db.ProductCollections.Select(c => new { c.Id, c.Name }).ToListAsync(ct))
+                .Where(c => c.Name != null && categories.Contains(c.Name))
+                .Select(c => c.Id)
+                .ToList();
 
-        if (root.Collections != null &&
-            root.Collections.Any(c => !string.IsNullOrWhiteSpace(c.Name) && categories.Contains(c.Name)))
-        {
-            return true;
-        }
-
-        return false;
+            return googleCategories.Count + productTypeIds.Count + collectionIds.Count == 0
+                ? []
+                : await db.RootProducts
+                    .Where(r => (r.GoogleShoppingFeedCategory != null && googleCategories.Contains(r.GoogleShoppingFeedCategory)) ||
+                                productTypeIds.Contains(r.ProductTypeId) ||
+                                r.Collections.Any(c => collectionIds.Contains(c.Id)))
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+        });
+        scope.Complete();
+        return productRootIds;
     }
 
     private static List<object> BuildMedia(IReadOnlyList<string>? imageRefs, string publicBaseUrl, string? altText)
@@ -1043,24 +1128,26 @@ public class UcpCatalogService(
         return currencyService.ToMinorUnits(amount, displayCurrency);
     }
 
-    private static string EncodeCursor(int offset)
-        => Convert.ToBase64String(Encoding.UTF8.GetBytes($"o:{offset}"));
+    private static string EncodeCursor(int offset, int limit)
+        => Convert.ToBase64String(Encoding.UTF8.GetBytes($"o:{offset}:{limit}"));
 
-    private static int DecodeCursor(string? cursor)
+    /// <summary>
+    /// Older cursors have no page size. They still work with the limit of the request.
+    /// </summary>
+    private static (int Offset, int? Limit) DecodeCursor(string? cursor)
     {
         if (string.IsNullOrWhiteSpace(cursor))
         {
-            return 0;
+            return (0, null);
         }
 
         try
         {
             var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(cursor.Trim()));
-            if (decoded.StartsWith("o:", StringComparison.Ordinal) &&
-                int.TryParse(decoded[2..], out var offset) &&
-                offset >= 0)
+            var parts = decoded.Split(':');
+            if (parts.Length is 2 or 3 && parts[0] == "o" && int.TryParse(parts[1], out var offset) && offset >= 0)
             {
-                return offset;
+                return (offset, parts.Length == 3 && int.TryParse(parts[2], out var limit) ? limit : null);
             }
         }
         catch
@@ -1068,7 +1155,7 @@ public class UcpCatalogService(
             // Ignore invalid cursor and start from 0
         }
 
-        return 0;
+        return (0, null);
     }
 
     private static string StripHtml(string html)

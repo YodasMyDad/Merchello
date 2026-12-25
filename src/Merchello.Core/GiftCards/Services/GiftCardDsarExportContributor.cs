@@ -40,6 +40,12 @@ public class GiftCardDsarExportContributor(
                     .OrderByDescending(gc => gc.DateCreated)
                     .ToListAsync(ct));
             scope.Complete();
+
+            // SQL Server compares text by its collation, where straße is strasse. That can be the address of somebody else.
+            cards = cards
+                .Where(gc => gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId ||
+                             string.Equals(gc.RecipientEmail?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
         else
         {

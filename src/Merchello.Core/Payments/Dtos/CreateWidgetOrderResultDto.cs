@@ -28,6 +28,16 @@ public class CreateWidgetOrderResultDto
     public string? ErrorMessage { get; set; }
 
     /// <summary>
+    /// Checkout translation key for <see cref="ErrorMessage"/>, when there is one.
+    /// </summary>
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// The new total, when the order was refused because the shopper has not seen it.
+    /// </summary>
+    public string? FormattedTotal { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>
@@ -42,4 +52,15 @@ public class CreateWidgetOrderResultDto
     /// Optional redirect URL when a widget provider switches to a redirect-based vault setup flow (e.g. PayPal $0 free trial).
     /// </summary>
     public string? RedirectUrl { get; set; }
+
+    /// <summary>
+    /// What the order costs, when it was refused because the page showed another total. Show it, and send it as
+    /// <c>orderTotalShown</c> when the shopper pays again.
+    /// </summary>
+    public decimal? OrderTotal { get; set; }
+
+    /// <summary>
+    /// The currency of <see cref="OrderTotal"/>. Send it as <c>orderCurrencyShown</c>.
+    /// </summary>
+    public string? OrderCurrency { get; set; }
 }

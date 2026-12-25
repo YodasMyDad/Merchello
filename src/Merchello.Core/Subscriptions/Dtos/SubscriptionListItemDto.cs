@@ -38,7 +38,28 @@ public class SubscriptionListItemDto
     public bool IsPaused { get; set; }
     public bool IsDigitalProduct { get; set; }
     public AddressDto? ShippingAddress { get; set; }
+
+    /// <summary>
+    /// What each renewal charges for delivery, tax included. Null when it charges nothing extra.
+    /// </summary>
     public decimal? EstimatedShippingCost { get; set; }
+
+    /// <summary>
+    /// The whole amount of a renewal: price, quantity and delivery.
+    /// </summary>
+    public decimal RenewalTotal { get; set; }
+
+    /// <summary>
+    /// Whether delivery is free on renewals.
+    /// </summary>
+    public bool HasFreeRenewalShipping { get; set; }
+
+    /// <summary>
+    /// The renewal amount after a change that the customer still has to approve at the payment provider. Null when nothing
+    /// waits.
+    /// </summary>
+    public decimal? PendingRenewalTotal { get; set; }
+
     public string? ShippingServiceName { get; set; }
     public int PaymentFailureCount { get; set; }
     public string? ApprovalRedirectUrl { get; set; }

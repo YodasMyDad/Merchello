@@ -17,7 +17,7 @@
     var taxRate = (decimal)(ViewData["TaxRate"] ?? 0m);
     var incTaxRateTemplate = (ViewData["IncTaxRateTemplate"] as string) is { Length: > 0 } tmpl ? tmpl : "inc. {0}% tax";
     var ssrTaxNote = taxRate > 0m
-        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.##", CultureInfo.InvariantCulture))
+        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.####", CultureInfo.InvariantCulture))
         : "";
     var ssrTrackStock = (bool)(ViewData["SsrTrackStock"] ?? false);
     var ssrTotalStock = (int)(ViewData["SsrTotalStock"] ?? 0);
@@ -149,7 +149,7 @@
             <span class="product-badge product-badge-promo"
                   x-show="purchaseMode !== 'subscribe' && hasGoogleAutoDiscount"
                   @(hasGoogleAutoDiscount ? "" : "x-cloak")>
-                <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
+                <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{GoogleAutoDiscountDisplay.GetPercentage(ssrDisplayPrice, ssrEffectivePrice)}% off" : "")</span>
             </span>
             <span class="volume-tier-savings"
                   x-show="purchaseMode !== 'subscribe' && hasVolumeDiscount"
@@ -290,7 +290,7 @@
                                     }
                                     else
                                     {
-                                        <span>@compDisplayName.Substring(0, Math.Min(2, compDisplayName.Length)).ToUpperInvariant()</span>
+                                        @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                     }
                                 </div>
                                 <span class="product-bundle-qty">@(comp.Quantity)&times;</span>
@@ -329,7 +329,7 @@
                                 <img :src="comp.imageUrl" alt="" loading="lazy" />
                             </template>
                             <template x-if="!comp.imageUrl">
-                                <span x-text="(comp.name || 'IT').slice(0, 2).toUpperCase()"></span>
+                                @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                             </template>
                         </div>
                         <span class="product-bundle-qty" x-text="comp.quantity + '×'"></span>
@@ -454,7 +454,7 @@
 
                 @foreach (var option in Model.AddOnOptions.OrderBy(o => o.SortOrder))
                 {
-                    @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate })
+                    @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate, homeTaxRate = ViewData["HomeTaxRate"] as decimal? })
                 }
             </div>
         }
@@ -514,6 +514,12 @@
                         </p>
                         <p class="small text-muted mt-2 mb-0" x-show="!activeSellingPlanPrice || !activeSellingPlanPrice.isZeroUpfrontTrial">
                             @T("widget.subscriptionAutoRenews", "Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.")
+                        </p>
+                        <p class="small text-muted mt-1 mb-0" x-show="activeSellingPlan && activeSellingPlan.renewalShipping === 'Free'" x-cloak>
+                            @T("checkout.renewalFreeShipping", "Free shipping on renewals")
+                        </p>
+                        <p class="small text-muted mt-1 mb-0" x-show="activeSellingPlan && activeSellingPlan.renewalShipping === 'Charged'" x-cloak>
+                            @T("checkout.renewalPlusShipping", "Plus shipping on each renewal")
                         </p>
                     </div>
                 </div>

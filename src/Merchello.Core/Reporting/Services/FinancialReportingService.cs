@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
@@ -146,6 +147,7 @@ public class FinancialReportingService(
                         && !p.Invoice.IsDeleted && !p.Invoice.IsCancelled
                         && p.DateCreated >= start && p.DateCreated <= end)
                     .Select(p => new DimRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Amount,
                         p.AmountInStoreCurrency,
@@ -168,6 +170,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsDeleted
                         && !r.Invoice.IsCancelled)
                     .Select(r => new DimCompletedReturnProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.RefundAmount,
                         r.RefundAmountInStoreCurrency,
@@ -182,6 +185,8 @@ public class FinancialReportingService(
                 {
                     return TaxLiabilityRawData.Empty;
                 }
+
+                (refundPayments, storeCreditReturns) = await KeepReturnedSalesAsync(db, refundPayments, storeCreditReturns, cancellationToken);
 
                 var periodInvoiceIds = periodInvoices.Select(i => i.Id).ToHashSet();
                 var priorRefundedIds = refundPayments.Select(r => r.InvoiceId)
@@ -250,6 +255,7 @@ public class FinancialReportingService(
                                 || li.LineItemType == LineItemType.Discount
                                 || li.LineItemType == LineItemType.PaymentFee))
                         .Select(li => new TaxLineItemProjection(
+                            li.Id,
                             li.Order!.InvoiceId,
                             li.ProductId,
                             li.Sku,
@@ -558,6 +564,8 @@ public class FinancialReportingService(
                         && !rli.Return.Invoice.IsCancelled)
                     .Select(rli => new PerfReturnLineProjection(
                         rli.Id,
+                        rli.ReturnId,
+                        rli.Return!.InvoiceId,
                         rli.OriginalLineItemId,
                         rli.ProductId,
                         rli.Sku,
@@ -574,6 +582,9 @@ public class FinancialReportingService(
                         rli.Return.Invoice.StoreCurrencyCode,
                         rli.Return.Invoice.PricingExchangeRate))
                     .ToListAsync(cancellationToken);
+
+                var returnedSales = await ReturnedSales.LoadAsync(db, returnLines.Select(r => r.InvoiceId), cancellationToken);
+                returnLines = returnLines.ConvertAll(r => r with { RefundAmount = returnedSales.GetForReturn(r.ReturnId, r.RefundAmount, r.CurrencyCode) });
 
                 // Resolve original LineItem tax info so embedded tax can be backed out of tax-inclusive RMA RefundAmount
                 Dictionary<Guid, PerfOriginalLineTaxInfo> returnOriginalLineTax = [];
@@ -864,6 +875,7 @@ public class FinancialReportingService(
                         && !p.Invoice.IsDeleted && !p.Invoice.IsCancelled
                         && p.DateCreated >= start && p.DateCreated <= end)
                     .Select(p => new DimRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Amount,
                         p.AmountInStoreCurrency,
@@ -884,6 +896,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsDeleted
                         && !r.Invoice.IsCancelled)
                     .Select(r => new DimCompletedReturnProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.RefundAmount,
                         r.RefundAmountInStoreCurrency,
@@ -898,6 +911,8 @@ public class FinancialReportingService(
                 {
                     return DimensionalRawData.Empty;
                 }
+
+                (refunds, completedReturns) = await KeepReturnedSalesAsync(db, refunds, completedReturns, cancellationToken);
 
                 var periodInvoiceIdSet = invoices.Select(i => i.Id).ToHashSet();
                 var priorRefundedIds = refunds.Select(r => r.InvoiceId)
@@ -1020,8 +1035,14 @@ public class FinancialReportingService(
                 Dictionary<Guid, string> marketNames = [];
                 if (parameters.Dimension == SalesDimension.Market)
                 {
+                    var marketIds = invoices.Select(i => i.MarketId)
+                        .Concat(priorRefundedInvoices.Select(i => i.MarketId))
+                        .OfType<Guid>()
+                        .Distinct()
+                        .ToList();
                     var markets = await db.Markets
                         .AsNoTracking()
+                        .Where(m => marketIds.Contains(m.Id))
                         .Select(m => new { m.Id, m.Name })
                         .ToListAsync(cancellationToken);
                     marketNames = markets.ToDictionary(m => m.Id, m => m.Name);
@@ -1194,12 +1215,11 @@ public class FinancialReportingService(
         {
             (rawPayments, priorOpenDisputes) = await scope.ExecuteWithContextAsync(async db =>
             {
+                // Money stays in the report when its invoice is cancelled or deleted: it was still taken, refunded or disputed
                 var periodPayments = await db.Payments
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
                     .Where(p => p.PaymentSuccess
-                        && !p.Invoice.IsDeleted
-                        && !p.Invoice.IsCancelled
                         && p.DateCreated >= start
                         && p.DateCreated <= end)
                     .Select(p => new PaymentReconProjection(
@@ -1231,9 +1251,7 @@ public class FinancialReportingService(
                         && p.DateDisputedUtc.HasValue
                         && p.DateDisputedUtc.Value >= start
                         && p.DateDisputedUtc.Value <= end
-                        && (p.DateCreated < start || p.DateCreated > end)
-                        && !p.Invoice.IsDeleted
-                        && !p.Invoice.IsCancelled)
+                        && (p.DateCreated < start || p.DateCreated > end))
                     .Select(p => new PaymentReconProjection(
                         p.PaymentProviderAlias,
                         p.PaymentMethod,
@@ -1614,7 +1632,7 @@ public class FinancialReportingService(
             reportingCurrency,
             cancellationToken);
 
-        // Scope 2: stream historical invoices, refund/chargeback payments, and store-credit RMAs into per-customer accumulators
+        // Scope 2: stream historical invoices into per-customer accumulators, then take off the refunds, chargebacks and store-credit RMAs
         // (avoids materializing the entire historical Invoices table into RAM)
         var customerRecords = new Dictionary<string, CustomerHistoryAccumulator>(StringComparer.OrdinalIgnoreCase);
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1674,7 +1692,7 @@ public class FinancialReportingService(
                 }
 
                 // Subtract successful refunds & lost chargebacks (attributed to the parent invoice's customer & month)
-                var refundStream = db.Payments
+                var refunds = await db.Payments
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
                     .Where(p => p.PaymentSuccess
@@ -1683,6 +1701,7 @@ public class FinancialReportingService(
                         && p.DateCreated <= end
                         && p.Invoice.DateCreated <= end)
                     .Select(p => new CohortRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Invoice.CustomerId,
                         p.Invoice.BillingAddress.Email,
@@ -1692,15 +1711,10 @@ public class FinancialReportingService(
                         string.IsNullOrEmpty(p.Invoice.CurrencyCode) ? p.CurrencyCode : p.Invoice.CurrencyCode,
                         p.Invoice.StoreCurrencyCode,
                         p.Invoice.PricingExchangeRate))
-                    .AsAsyncEnumerable();
-
-                await foreach (var refund in refundStream.WithCancellation(cancellationToken))
-                {
-                    ApplyCohortRefundAdjustment(customerRecords, refund, fx, start, end, reportingCurrency);
-                }
+                    .ToListAsync(cancellationToken);
 
                 // Subtract completed store-credit RMA settlements without a Payment refund row
-                var storeCreditStream = db.Returns
+                var storeCredits = await db.Returns
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, r => r.StoreId)
                     .Where(r => r.Status == ReturnStatus.Completed
@@ -1713,6 +1727,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsCancelled
                         && r.Invoice.DateCreated <= end)
                     .Select(r => new CohortRefundProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.Invoice!.CustomerId,
                         r.Invoice.BillingAddress.Email,
@@ -1722,14 +1737,17 @@ public class FinancialReportingService(
                         string.IsNullOrEmpty(r.CurrencyCode) ? r.Invoice.CurrencyCode : r.CurrencyCode,
                         r.Invoice.StoreCurrencyCode,
                         r.Invoice.PricingExchangeRate))
-                    .AsAsyncEnumerable();
+                    .ToListAsync(cancellationToken);
 
-                await foreach (var credit in storeCreditStream.WithCancellation(cancellationToken))
+                refunds.AddRange(storeCredits.Where(c => c.Amount > 0m));
+                var returnedSales = await ReturnedSales.LoadAsync(db, refunds.Select(r => r.InvoiceId), cancellationToken);
+                foreach (var refund in refunds)
                 {
-                    if (credit.Amount > 0m)
-                    {
-                        ApplyCohortRefundAdjustment(customerRecords, credit, fx, start, end, reportingCurrency);
-                    }
+                    var (amount, inStoreCurrency) = returnedSales.Get(refund.Id, refund.Amount, refund.AmountInStoreCurrency, refund.StoreCurrencyCode);
+                    ApplyCohortRefundAdjustment(
+                        customerRecords,
+                        refund with { Amount = amount, AmountInStoreCurrency = inStoreCurrency },
+                        fx, start, end, reportingCurrency);
                 }
 
                 return 0;
@@ -1740,6 +1758,32 @@ public class FinancialReportingService(
         var result = BuildCustomerCohortReport(customerRecords, start, end, maxCohortMonths, reportingCurrency);
         fx.LogSkipped(logger, "Customer LTV & cohort report");
         return result;
+    }
+
+    /// <summary>
+    /// The same refunds and store credits, with only the part that takes back a sale.
+    /// </summary>
+    private static async Task<(List<DimRefundProjection> Refunds, List<DimCompletedReturnProjection> Returns)> KeepReturnedSalesAsync(
+        MerchelloDbContext db,
+        List<DimRefundProjection> refunds,
+        List<DimCompletedReturnProjection> returns,
+        CancellationToken cancellationToken)
+    {
+        var returnedSales = await ReturnedSales.LoadAsync(
+            db,
+            refunds.Select(r => r.InvoiceId).Concat(returns.Where(r => r.IsStoreCreditWithoutPayment).Select(r => r.InvoiceId)),
+            cancellationToken);
+        return (
+            refunds.ConvertAll(r =>
+            {
+                var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.Amount, r.AmountInStoreCurrency, r.StoreCurrencyCode);
+                return r with { Amount = amount, AmountInStoreCurrency = inStoreCurrency };
+            }),
+            returns.ConvertAll(r =>
+            {
+                var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.RefundAmount, r.RefundAmountInStoreCurrency, r.StoreCurrencyCode);
+                return r with { RefundAmount = amount, RefundAmountInStoreCurrency = inStoreCurrency };
+            }));
     }
 
     // =========================================================================
@@ -1837,32 +1881,30 @@ public class FinancialReportingService(
 
             if (productLines.Count > 0)
             {
-                // Allocate product discounts to lines (targeted by DependantLineItemSku first, then proportional)
+                // Allocate product discounts to lines (those of one line first, then proportional)
+                var lineTaxBases = productLines
+                    .Select(line => LineTaxBasis.Create(line.ExtendedData, line.LineItemType, line.IsTaxable, line.TaxRate, inv.PricesIncludeTax))
+                    .ToArray();
                 var lineGrossList = new List<(TaxLineItemProjection Line, decimal Gross)>(productLines.Count);
                 foreach (var line in productLines)
                 {
-                    var lineGross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity;
-                    lineGrossList.Add((line, lineGross));
+                    var lineGross = ToReportingLineTotal(
+                        inv.CurrencyCode, invStoreCurrency, inv.PricingExchangeRate, line.Amount, line.Quantity, ToReporting(line.AmountInStoreCurrency, line.Amount), fx);
+                    lineGrossList.Add((line, lineGross * lineTaxBases[lineGrossList.Count].AddedTaxFactor));
                 }
 
-                var allocatedDiscounts = AllocateLineDiscounts(lineGrossList, productDiscountLines, productDiscount, inv, invStoreCurrency, fx);
-
-                // If gross pricing & tax-exempt stripped home VAT (or cross-border re-based VAT), scale line gross down to AdjustedSubTotal
-                var vatStripRatio = 1m;
-                if (inv.PricesIncludeTax && inv.AdjustedSubTotal < inv.SubTotal && inv.SubTotal > 0m)
-                {
-                    var rawGrossPostDiscount = lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).Sum();
-                    var adjustedReporting = ToReporting(null, inv.AdjustedSubTotal);
-                    if (rawGrossPostDiscount > 0m && adjustedReporting < rawGrossPostDiscount)
-                    {
-                        vatStripRatio = adjustedReporting / rawGrossPostDiscount;
-                    }
-                }
+                var allocatedDiscounts = AllocateLineDiscounts(lineGrossList, lineTaxBases, productDiscountLines, productDiscount, inv, invStoreCurrency, fx);
+                var vatStripRatios = ResolveVatStripRatios(
+                    inv,
+                    lineTaxBases,
+                    lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).ToList(),
+                    ToReporting(null, inv.AdjustedSubTotal),
+                    isTaxExempt || isReverseCharge);
 
                 for (var idx = 0; idx < lineGrossList.Count; idx++)
                 {
                     var (line, lineGross) = lineGrossList[idx];
-                    var postDiscount = Math.Max(0m, (lineGross - allocatedDiscounts[idx]) * vatStripRatio);
+                    var postDiscount = Math.Max(0m, (lineGross - allocatedDiscounts[idx]) * vatStripRatios[idx]);
 
                     var taxGroupId = line.TaxGroupId is Guid tgId && tgId != Guid.Empty
                         ? tgId
@@ -2151,6 +2193,11 @@ public class FinancialReportingService(
                 }
             }
 
+            if (IsForeignCurrency(inv.CurrencyCode, invStoreCurrency) || IsForeignCurrency(invStoreCurrency, reportingCurrency))
+            {
+                ReconcileConvertedNetSales(invoiceBucketContributions, invTotal - invTax, reportingCurrency);
+            }
+
             // Add positive sales contributions only for invoices created within [start, end]
             if (raw.PeriodInvoiceIds.Contains(inv.Id))
             {
@@ -2360,8 +2407,124 @@ public class FinancialReportingService(
         return (shippingDiscount, paymentFeeDiscount, productDiscounts);
     }
 
+    private static bool IsForeignCurrency(string? currencyCode, string otherCurrencyCode) =>
+        !string.IsNullOrWhiteSpace(currencyCode) &&
+        !string.Equals(currencyCode, otherCurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The total of a line in the reporting currency. Of a foreign price the whole line is converted, not one unit times
+    /// the quantity: the rounding of a single unit would count once for each. Not rounded.
+    /// </summary>
+    private static decimal ToReportingLineTotal(
+        string? currencyCode,
+        string invoiceStoreCurrency,
+        decimal? pricingExchangeRate,
+        decimal unitAmount,
+        int quantity,
+        decimal convertedUnitAmount,
+        ReportingCurrencyConverter fx)
+    {
+        decimal amountInStoreCurrency;
+        if (!IsForeignCurrency(currencyCode, invoiceStoreCurrency))
+        {
+            amountInStoreCurrency = unitAmount * quantity;
+        }
+        else if (pricingExchangeRate is > 0m)
+        {
+            amountInStoreCurrency = unitAmount * quantity * pricingExchangeRate.Value;
+        }
+        else
+        {
+            return convertedUnitAmount * quantity;
+        }
+
+        return fx.GetRate(invoiceStoreCurrency) is { } storeToReportingConversionRate
+            ? amountInStoreCurrency * storeToReportingConversionRate
+            : convertedUnitAmount * quantity;
+    }
+
+    /// <summary>
+    /// Every amount of a foreign invoice is converted and rounded on its own, so its parts can miss its total by a few
+    /// minor units. The largest part takes the difference. A larger one has another cause, such as an adjustment after
+    /// tax, and stays.
+    /// </summary>
+    private void ReconcileConvertedNetSales(
+        List<(TaxBucketKey Key, decimal Net, decimal Taxable, decimal Exempt, decimal Tax)> contributions,
+        decimal netTotal,
+        string reportingCurrency)
+    {
+        var difference = RoundCurrency(netTotal - contributions.Sum(c => c.Net), reportingCurrency);
+        var tolerance = currencyService.FromMinorUnits(contributions.Count + 2, reportingCurrency);
+        if (difference == 0m || contributions.Count == 0 || Math.Abs(difference) > tolerance)
+        {
+            return;
+        }
+
+        var index = contributions.IndexOf(contributions.MaxBy(c => c.Net));
+        var largest = contributions[index];
+        contributions[index] = largest with
+        {
+            Net = largest.Net + difference,
+            Taxable = largest.Taxable == 0m ? 0m : largest.Taxable + difference,
+            Exempt = largest.Exempt == 0m ? 0m : largest.Exempt + difference
+        };
+    }
+
+    /// <summary>
+    /// Scales lines down to what was charged when tax was taken out of the prices for a tax-exempt buyer, or worked out
+    /// again for another country. Lines priced without tax are not scaled: an exempt buyer only skips the tax added to them.
+    /// </summary>
+    private static decimal[] ResolveVatStripRatios(
+        TaxInvoiceProjection inv,
+        LineTaxBasis[] lineTaxBases,
+        List<decimal> discountedTotals,
+        decimal adjustedSubTotal,
+        bool isExempt)
+    {
+        // Where the destination's tax replaced the home tax, each line has its own ratio.
+        if (!isExempt && lineTaxBases.Any(basis => basis.DestinationTaxFactor != 1m))
+        {
+            return lineTaxBases.Select(basis => basis.DestinationTaxFactor).ToArray();
+        }
+
+        var ratios = Enumerable.Repeat(1m, lineTaxBases.Length).ToArray();
+        if (!inv.PricesIncludeTax || inv.AdjustedSubTotal >= inv.SubTotal || inv.SubTotal <= 0m)
+        {
+            return ratios;
+        }
+
+        var taxInclusiveTotal = 0m;
+        var remaining = adjustedSubTotal;
+        for (var i = 0; i < lineTaxBases.Length; i++)
+        {
+            if (lineTaxBases[i].PricesIncludeTax)
+            {
+                taxInclusiveTotal += discountedTotals[i];
+                continue;
+            }
+
+            ratios[i] = isExempt ? 1m / lineTaxBases[i].AddedTaxFactor : 1m;
+            remaining -= discountedTotals[i] * ratios[i];
+        }
+
+        if (taxInclusiveTotal > 0m && remaining < taxInclusiveTotal)
+        {
+            var ratio = Math.Max(0m, remaining) / taxInclusiveTotal;
+            for (var i = 0; i < lineTaxBases.Length; i++)
+            {
+                if (lineTaxBases[i].PricesIncludeTax)
+                {
+                    ratios[i] = ratio;
+                }
+            }
+        }
+
+        return ratios;
+    }
+
     private decimal[] AllocateLineDiscounts<TLine>(
         List<(TLine Line, decimal Gross)> lineGrossList,
+        LineTaxBasis[] lineTaxBases,
         List<TaxLineItemProjection> discountLines,
         decimal invoiceDiscount,
         TaxInvoiceProjection inv,
@@ -2377,12 +2540,16 @@ public class FinancialReportingService(
 
         var remainingDiscount = invoiceDiscount;
 
-        // 1. Targeted discounts matched by DependantLineItemSku
+        // 1. Discounts of one line, matched by its id. Two lines can have one SKU and still include tax or not, so the
+        // SKU only counts for a discount that does not say which line it belongs to.
         if (discountLines.Count > 0)
         {
             foreach (var disc in discountLines)
             {
-                if (string.IsNullOrWhiteSpace(disc.DependantLineItemSku))
+                var parentIndex = Guid.TryParse(ReadExtendedString(disc.ExtendedData, Constants.ExtendedDataKeys.ParentLineItemId), out var parentId)
+                    ? lineGrossList.FindIndex(l => GetIdentity(l.Line).Id == parentId)
+                    : -1;
+                if (parentIndex < 0 && string.IsNullOrWhiteSpace(disc.DependantLineItemSku))
                 {
                     continue;
                 }
@@ -2399,13 +2566,9 @@ public class FinancialReportingService(
                 var matchingGross = 0m;
                 for (var i = 0; i < lineGrossList.Count; i++)
                 {
-                    var sku = lineGrossList[i].Line switch
-                    {
-                        TaxLineItemProjection tl => tl.Sku,
-                        PerfLineItemProjection pl => pl.Sku,
-                        _ => null
-                    };
-                    if (string.Equals(sku, disc.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
+                    if (parentIndex >= 0
+                            ? i == parentIndex
+                            : string.Equals(GetIdentity(lineGrossList[i].Line).Sku, disc.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
                     {
                         matchingIndices.Add(i);
                         matchingGross += Math.Max(0m, lineGrossList[i].Gross - allocated[i]);
@@ -2414,6 +2577,8 @@ public class FinancialReportingService(
 
                 if (matchingIndices.Count > 0 && matchingGross > 0m)
                 {
+                    // The discount is in the terms of the line it belongs to.
+                    discAmt *= lineTaxBases[matchingIndices[0]].AddedTaxFactor;
                     var toApply = Math.Min(discAmt, Math.Min(remainingDiscount, matchingGross));
                     foreach (var idx in matchingIndices)
                     {
@@ -2447,6 +2612,13 @@ public class FinancialReportingService(
         }
 
         return allocated;
+
+        static (Guid Id, string? Sku) GetIdentity(TLine line) => line switch
+        {
+            TaxLineItemProjection taxLine => (taxLine.Id, taxLine.Sku),
+            PerfLineItemProjection performanceLine => (performanceLine.Id, performanceLine.Sku),
+            _ => default
+        };
     }
 
     // =========================================================================
@@ -2516,9 +2688,14 @@ public class FinancialReportingService(
             }
 
             var lineGrossList = new List<(PerfLineItemProjection Line, decimal Gross, decimal Cost)>(productLines.Count);
+            var lineTaxBases = productLines
+                .Select(line => LineTaxBasis.Create(line.ExtendedData, line.LineItemType, line.IsTaxable, line.TaxRate, inv.PricesIncludeTax))
+                .ToArray();
             foreach (var line in productLines)
             {
-                var gross = ToReporting(line.AmountInStoreCurrency, line.Amount) * line.Quantity;
+                var gross = ToReportingLineTotal(
+                    inv.CurrencyCode, invStoreCurrency, inv.PricingExchangeRate, line.Amount, line.Quantity, ToReporting(line.AmountInStoreCurrency, line.Amount), fx)
+                    * lineTaxBases[lineGrossList.Count].AddedTaxFactor;
                 var cost = ToReporting(line.CostInStoreCurrency, line.Cost) * line.Quantity;
                 lineGrossList.Add((line, gross, cost));
             }
@@ -2531,7 +2708,7 @@ public class FinancialReportingService(
 
             var taxStyleDiscountLines = discountLines
                 .Select(d => new TaxLineItemProjection(
-                    d.InvoiceId, d.ProductId, d.Sku, d.DependantLineItemSku, d.LineItemType,
+                    d.Id, d.InvoiceId, d.ProductId, d.Sku, d.DependantLineItemSku, d.LineItemType,
                     d.Quantity, d.Amount, d.AmountInStoreCurrency, d.IsTaxable, d.TaxRate, null, d.ExtendedData))
                 .ToList();
 
@@ -2546,6 +2723,7 @@ public class FinancialReportingService(
 
             var allocatedDiscounts = AllocateLineDiscounts(
                 lineGrossList.Select(x => (x.Line, x.Gross)).ToList(),
+                lineTaxBases,
                 productDiscountLines,
                 productDiscount,
                 taxStyleInv,
@@ -2557,17 +2735,12 @@ public class FinancialReportingService(
             var isReverseCharge = (TryReadExtendedBool(inv.ExtendedData, Constants.ExtendedDataKeys.IsReverseCharge, out var rcFlag) && rcFlag)
                 || (isTaxExempt && !string.IsNullOrWhiteSpace(exemptionNumber));
 
-            // Reconcile VAT-stripped (B2B tax-exempt) or cross-border re-based gross invoices via AdjustedSubTotal
-            var vatStripRatio = 1m;
-            if (inv.PricesIncludeTax && inv.AdjustedSubTotal < inv.SubTotal && inv.SubTotal > 0m)
-            {
-                var rawGrossPostDiscount = lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).Sum();
-                var adjustedReporting = ToReporting(null, inv.AdjustedSubTotal);
-                if (rawGrossPostDiscount > 0m && adjustedReporting < rawGrossPostDiscount)
-                {
-                    vatStripRatio = adjustedReporting / rawGrossPostDiscount;
-                }
-            }
+            var vatStripRatios = ResolveVatStripRatios(
+                taxStyleInv,
+                lineTaxBases,
+                lineGrossList.Select((x, idx) => Math.Max(0m, x.Gross - allocatedDiscounts[idx])).ToList(),
+                ToReporting(null, inv.AdjustedSubTotal),
+                isTaxExempt || isReverseCharge);
 
             allInvoiceIds.Add(inv.Id);
 
@@ -2575,8 +2748,8 @@ public class FinancialReportingService(
             {
                 var (line, rawGross, lineCost) = lineGrossList[idx];
                 var rawDiscount = allocatedDiscounts[idx];
-                var adjustedGross = rawGross * vatStripRatio;
-                var adjustedDiscount = rawDiscount * vatStripRatio;
+                var adjustedGross = rawGross * vatStripRatios[idx];
+                var adjustedDiscount = rawDiscount * vatStripRatios[idx];
 
                 // Under gross pricing, strip embedded VAT only when tax was actually embedded (never double-strip B2B tax-exempt invoices)
                 decimal exVatGross;
@@ -3260,13 +3433,18 @@ public class FinancialReportingService(
             case SalesDimension.Channel:
             {
                 var sourceType = inv.Source?.Type?.Trim().ToLowerInvariant();
+                if (sourceType == Constants.InvoiceSources.Draft)
+                {
+                    // The source of each one has the number of its own draft order
+                    return (sourceType, "Draft Order", null, null, null);
+                }
+
                 var label = !string.IsNullOrWhiteSpace(inv.Source?.DisplayName)
                     ? inv.Source!.DisplayName!.Trim()
                     : sourceType switch
                     {
                         Constants.InvoiceSources.Web => "Online Store",
                         Constants.InvoiceSources.Ucp => "UCP Agent",
-                        Constants.InvoiceSources.Draft => "Draft Order",
                         Constants.InvoiceSources.Pos => "Point of Sale",
                         Constants.InvoiceSources.Api => "API",
                         Constants.InvoiceSources.Mobile => "Mobile",
@@ -4493,6 +4671,7 @@ public class FinancialReportingService(
         string? RegionName);
 
     private sealed record TaxLineItemProjection(
+        Guid Id,
         Guid InvoiceId,
         Guid? ProductId,
         string? Sku,
@@ -4543,6 +4722,28 @@ public class FinancialReportingService(
         public decimal TaxCollected { get; set; }
     }
 
+    /// <param name="PricesIncludeTax">Whether the line was priced with tax.</param>
+    /// <param name="AddedTaxFactor">Takes the line's amount to the terms of its invoice. 1 unless they differ.</param>
+    /// <param name="DestinationTaxFactor">Puts the destination's tax in the place of the home tax. 1 unless it was replaced.</param>
+    private sealed record LineTaxBasis(bool PricesIncludeTax, decimal AddedTaxFactor, decimal DestinationTaxFactor)
+    {
+        public static LineTaxBasis Create(
+            Dictionary<string, object>? extendedData,
+            LineItemType lineItemType,
+            bool isTaxable,
+            decimal taxRate,
+            bool invoicePricesIncludeTax)
+        {
+            var pricesIncludeTax = LineItemTaxBasisExtensions.ReadPricesIncludeTax(extendedData) ?? invoicePricesIncludeTax;
+            return new LineTaxBasis(
+                pricesIncludeTax,
+                invoicePricesIncludeTax && !pricesIncludeTax
+                    ? LineItemTaxBasisExtensions.GetTaxFactor(lineItemType, isTaxable, taxRate)
+                    : 1m,
+                LineItemCrossBorderTaxExtensions.GetDestinationTaxFactor(extendedData, taxRate));
+        }
+    }
+
     private sealed record PerfInvoiceProjection(
         Guid Id,
         decimal SubTotal,
@@ -4574,6 +4775,8 @@ public class FinancialReportingService(
 
     private sealed record PerfReturnLineProjection(
         Guid ReturnLineItemId,
+        Guid ReturnId,
+        Guid InvoiceId,
         Guid OriginalLineItemId,
         Guid? ProductId,
         string? Sku,
@@ -4699,6 +4902,7 @@ public class FinancialReportingService(
         string? ReferringSite = null);
 
     private sealed record DimRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal Amount,
         decimal? AmountInStoreCurrency,
@@ -4707,6 +4911,7 @@ public class FinancialReportingService(
         decimal? PricingExchangeRate);
 
     private sealed record DimCompletedReturnProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal RefundAmount,
         decimal? RefundAmountInStoreCurrency,
@@ -4867,6 +5072,7 @@ public class FinancialReportingService(
         decimal? PricingExchangeRate);
 
     private sealed record CohortRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         Guid CustomerId,
         string? Email,

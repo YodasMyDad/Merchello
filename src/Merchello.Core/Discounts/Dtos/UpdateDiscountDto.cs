@@ -8,6 +8,12 @@ namespace Merchello.Core.Discounts.Dtos;
 /// </summary>
 public class UpdateDiscountDto
 {
+    /// <summary>
+    /// The <c>dateUpdated</c> of the discount that was loaded for editing. The save is refused when the discount has changed
+    /// since. Leave it out to save without that check.
+    /// </summary>
+    public DateTime? DateUpdated { get; set; }
+
     public string? Name { get; set; }
     public string? Description { get; set; }
     public bool? ShowInFeed { get; set; }

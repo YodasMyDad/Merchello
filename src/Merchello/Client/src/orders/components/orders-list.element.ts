@@ -44,6 +44,8 @@ import {
 } from "@stores/services/active-store.store.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import { findDefaultForOrders } from "@orders/utils/default-order-template.js";
+import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
 
 type OrderListTab = "all" | "readyToShip" | "unfulfilled" | "unpaid" | "cancelled";
 type ArchiveViewFilter = "active" | "archived" | "all";
@@ -185,12 +187,8 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     const enabled = data.filter((t) => t.isEnabled);
     this._printTemplates = enabled.filter((t) => t.templateType === DocumentTemplateType.Print);
     this._exportTemplates = enabled.filter((t) => t.templateType === DocumentTemplateType.Export);
-    if (this._printTemplates.length > 0) {
-      this._selectedPrintAlias = (this._printTemplates.find((t) => t.isDefault) ?? this._printTemplates[0]).alias;
-    }
-    if (this._exportTemplates.length > 0) {
-      this._selectedExportAlias = (this._exportTemplates.find((t) => t.isDefault) ?? this._exportTemplates[0]).alias;
-    }
+    this._selectedPrintAlias = findDefaultForOrders(this._printTemplates)?.alias ?? this._selectedPrintAlias;
+    this._selectedExportAlias = findDefaultForOrders(this._exportTemplates)?.alias ?? this._selectedExportAlias;
   }
 
   private async _handleBatchPrintSelected(): Promise<void> {
@@ -590,6 +588,16 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         localizeTerm(this, "merchelloOrders_bulkResultSucceeded", "%0% succeeded", result.succeededCount),
       );
     }
+    if (result.stayedOnHoldCount) {
+      parts.push(
+        localizeTerm(
+          this,
+          "merchelloOrders_bulkResultStayedOnHold",
+          "%0% on hold (only the custom status changed)",
+          result.stayedOnHoldCount,
+        ),
+      );
+    }
     if (result.skippedCount > 0) {
       parts.push(
         localizeTerm(this, "merchelloOrders_bulkResultSkipped", "%0% skipped", result.skippedCount),
@@ -612,7 +620,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ? result.succeededCount > 0
           ? "warning"
           : "danger"
-        : result.succeededCount > 0
+        : result.succeededCount > 0 && !result.stayedOnHoldCount
           ? "positive"
           : "warning";
 
@@ -872,7 +880,20 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     const deletedCount = data?.deletedCount ?? count;
-    if (deletedCount === 0) {
+    if (data?.refused?.length) {
+      this.#notificationContext?.stay("warning", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloOrders_partiallyDeletedMessage",
+            "Deleted %0% of %1% selected orders.",
+            deletedCount,
+            count,
+          ),
+          message: describeRefusals(data.refused),
+        },
+      });
+    } else if (deletedCount === 0) {
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_noOrdersDeleted", "No orders deleted"),

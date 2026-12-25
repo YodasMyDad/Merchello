@@ -35,6 +35,11 @@ public interface ITaxProviderManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Removes the current store's own settings for a provider, so that the store uses the global ones.
+    /// </summary>
+    Task<bool> UseGlobalSettingsAsync(string alias, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Gets shipping tax configuration for a location from the active tax provider.
     /// </summary>
     Task<ShippingTaxConfigurationResult> GetShippingTaxConfigurationAsync(

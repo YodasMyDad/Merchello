@@ -64,6 +64,8 @@ export interface PaymentDto {
   refunds?: PaymentDto[];
   /** Calculated refundable amount (original amount minus existing refunds and lost chargebacks) */
   refundableAmount: number;
+  /** Staff have to answer a refund in the refund window, also when nothing is left to refund */
+  hasUnconfirmedRefund?: boolean;
   /** Total amount already refunded on this payment (excludes lost chargebacks) */
   refundedAmount?: number;
   /** Total amount reversed via lost chargebacks on this payment (excludes merchant refunds) */
@@ -151,6 +153,8 @@ export interface PaymentStatusDto {
   balanceStatusLabel: string;
   /** Whether the invoice is cancelled */
   isCancelled?: boolean;
+  /** Whether staff can record a payment for the order now, and it still owes money */
+  canRecordPayment: boolean;
 }
 
 /** Request to record a manual/offline payment */
@@ -207,6 +211,26 @@ export interface PreviewRefundRequestDto {
   percentage?: number;
 }
 
+/** A refund that was sent to a payment gateway and got no clear answer */
+export interface UnconfirmedRefundDto {
+  id: string;
+  /** The payment that may have been refunded */
+  paymentId: string;
+  providerAlias?: string | null;
+  amount: number;
+  formattedAmount?: string | null;
+  /** When it was first sent */
+  sentUtc: string;
+  /** The gateway is being asked at this moment, so there is nothing to decide yet */
+  isBeingSent: boolean;
+  /** The gateway still recognises the same request, so it can be sent again without paying twice */
+  canSendAgain: boolean;
+  /** A return sent it, so the answer is recorded on the return */
+  isReturnRefund: boolean;
+  /** The current user started it and has a refund limit, so someone else has to state that it was not made */
+  notRefundedNeedsColleague?: boolean;
+}
+
 /** Result of a refund preview calculation */
 export interface RefundPreviewDto {
   /** The payment ID being previewed */
@@ -243,6 +267,10 @@ export interface RefundPreviewDto {
   isRefundLimitExceeded?: boolean;
   /** Human-readable reason when the refund cap is exceeded */
   refundLimitExceededReason?: string | null;
+  /** Refunds of this order without a clear answer from the gateway: they count as refunded until staff answer */
+  unconfirmedRefunds?: UnconfirmedRefundDto[];
+  /** A return of this order whose refund may have been made, in words for staff */
+  unconfirmedReturn?: string | null;
 }
 
 /** Custom event detail for payment-recorded event */
@@ -368,12 +396,17 @@ export interface OrderDetailDto {
   shippingCost: number;
   paymentFee?: number | null;
   tax: number;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax?: number;
   total: number;
   subTotalInStoreCurrency?: number | null;
   discountTotalInStoreCurrency?: number | null;
   shippingCostInStoreCurrency?: number | null;
   paymentFeeInStoreCurrency?: number | null;
   taxInStoreCurrency?: number | null;
+  adjustmentsAfterTaxInStoreCurrency?: number | null;
   totalInStoreCurrency?: number | null;
   amountPaid: number;
   totalRefunded?: number;
@@ -402,6 +435,8 @@ export interface OrderDetailDto {
    * Calculated by backend to avoid frontend logic duplication.
    */
   balanceStatusLabel: string;
+  /** Whether staff can record a payment for the order now, and it still owes money */
+  canRecordPayment: boolean;
   paymentStatus: InvoicePaymentStatus;
   paymentStatusDisplay: string;
   paymentStatusCssClass: string;
@@ -411,6 +446,8 @@ export interface OrderDetailDto {
   maxRiskScoreSource?: string | null;
   /** Risk level: "high", "medium", "low", "minimal", or null. Backend-calculated. */
   riskLevel?: string | null;
+  /** Gateway references of payments that were taken while the gateway was in test mode. */
+  testModePaymentReferences?: string[];
   fulfillmentStatus: string;
   /**
    * CSS class for fulfillment status styling (e.g., "unfulfilled", "partial", "fulfilled").
@@ -527,6 +564,8 @@ export interface FulfillmentOrderDto {
   canReleaseSupplierDirect: boolean;
   /** Whether a failed fulfilment submission can be retried. */
   canRetryFulfilment?: boolean;
+  /** Whether the provider may already have the order: staff must confirm that it does not before it is sent again. */
+  fulfilmentNeedsConfirmation?: boolean;
   /** Optional merchant-defined custom order sub-status ID */
   customOrderStatusId?: string | null;
   /** Optional merchant-defined custom order sub-status alias */
@@ -535,6 +574,60 @@ export interface FulfillmentOrderDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** The hold the order is on. Null when it is not on hold. */
+  hold?: OrderHoldDto | null;
+  /** Whether staff can put the order on hold. Also true while a hold that ends by itself is on it. */
+  canPlaceHold?: boolean;
+}
+
+/** What put an order on hold. */
+export type OrderHoldSource =
+  | "Unknown"
+  | "Staff"
+  | "Dispute"
+  | "LatePayment"
+  | "FulfilmentProvider"
+  | "PostPurchase"
+  | "System";
+
+/** What makes releasing an order risky. */
+export type OrderHoldWarning =
+  | "OpenDispute"
+  | "NotFullyPaid"
+  | "Refunded"
+  | "MissingStock"
+  | "PendingPostPurchaseCharge"
+  | "PostPurchaseItemMissing";
+
+export interface OrderHoldDto {
+  /** Identifies this hold. Send it back when releasing. */
+  version: string;
+  source: OrderHoldSource;
+  placedByName?: string | null;
+  placedAtUtc?: string | null;
+  reason?: string | null;
+  /** The status the order returns to when it is released. */
+  releaseStatus: OrderStatus;
+  releaseStatusLabel: string;
+  /** Whether releasing the order sends it to its fulfilment provider at once. */
+  submitsToFulfilmentProvider: boolean;
+  warnings: OrderHoldWarning[];
+}
+
+export interface PlaceOrderHoldDto {
+  reason: string;
+}
+
+export interface ReleaseOrderHoldDto {
+  holdVersion: string;
+  acknowledgedWarnings: OrderHoldWarning[];
+  reason: string;
+}
+
+export interface OrderHoldResultDto {
+  orderId: string;
+  status: OrderStatus;
+  statusLabel: string;
 }
 
 export interface CustomOrderStatusDto {
@@ -550,6 +643,8 @@ export interface CustomOrderStatusDto {
   triggerWebhookTopic?: string | null;
   dateCreated: string;
   dateUpdated: string;
+  /** Only after an assignment with syncMappedOrderStatus: the order was on hold, so only the label changed. */
+  orderStayedOnHold?: boolean | null;
 }
 
 export interface CreateCustomOrderStatusDto {
@@ -570,6 +665,8 @@ export interface AssignCustomOrderStatusDto {
   customOrderStatusAlias?: string | null;
   reason?: string | null;
   syncMappedOrderStatus?: boolean;
+  /** The order status staff saw. The order status is not changed when it is another one by now. */
+  expectedOrderStatus?: OrderStatus;
 }
 
 export enum DocumentTemplateType {
@@ -917,6 +1014,7 @@ export interface BulkOrderActionItemResultDto {
   succeeded: boolean;
   skipped: boolean;
   message?: string | null;
+  stayedOnHold?: boolean;
 }
 
 export interface BulkOrderActionResultDto {
@@ -924,6 +1022,8 @@ export interface BulkOrderActionResultDto {
   succeededCount: number;
   skippedCount: number;
   failedCount: number;
+  /** How many of the succeeded ones only got the custom status, because an order is on hold. */
+  stayedOnHoldCount?: number;
   items: BulkOrderActionItemResultDto[];
 }
 
@@ -1174,15 +1274,24 @@ export interface OrderExportItemDto {
   invoiceDate: string;
   paymentStatus: string;
   billingName: string;
+  /** Whether the tax is already part of the subtotal, so it does not come on top */
+  pricesIncludeTax: boolean;
   subTotal: number;
+  discount: number;
+  paymentFee: number;
   tax: number;
   shipping: number;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   total: number;
   currencyCode: string;
   storeCurrencyCode: string;
   subTotalInStoreCurrency: number | null;
+  discountInStoreCurrency: number | null;
+  paymentFeeInStoreCurrency: number | null;
   taxInStoreCurrency: number | null;
   shippingInStoreCurrency: number | null;
+  adjustmentsAfterTaxInStoreCurrency: number | null;
   totalInStoreCurrency: number | null;
 }
 
@@ -1228,6 +1337,17 @@ export interface InvoiceForEditDto {
   discountTotal: number;
   /** Subtotal after discounts (SubTotal - DiscountTotal) */
   adjustedSubTotal: number;
+  /** Subtotal in the terms of the shown line prices. Differs from subTotal when tax was taken out of the prices. */
+  shownSubTotal: number;
+  /** Discount that goes with shownSubTotal (always positive) */
+  shownDiscountTotal: number;
+  /** shownSubTotal less shownDiscountTotal */
+  shownAdjustedSubTotal: number;
+  /** The shipping and payment fee that make the summary rows add up to the total. */
+  shownShippingTotal: number;
+  shownPaymentFee: number;
+  /** What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount */
@@ -1275,7 +1395,10 @@ export interface LineItemForEditDto {
   selectedOptions: SelectedOptionDto[];
   productId: string | null;
   quantity: number;
+  /** The stored price, which edits and discounts work with */
   amount: number;
+  /** The price to show, so that the lines add up to the subtotal shown */
+  shownAmount: number;
   originalAmount: number | null;
   imageUrl: string | null;
   isTaxable: boolean;
@@ -1507,10 +1630,25 @@ export interface PreviewEditResultDto {
   discountTotal: number;
   /** Subtotal after discounts (SubTotal - DiscountTotal) */
   adjustedSubTotal: number;
+  /** Subtotal in the terms of the shown line prices. Differs from subTotal when tax was taken out of the prices. */
+  shownSubTotal: number;
+  /** Discount that goes with shownSubTotal (always positive) */
+  shownDiscountTotal: number;
+  /** shownSubTotal less shownDiscountTotal */
+  shownAdjustedSubTotal: number;
+  /** The shipping and payment fee that make the summary rows add up to the total. */
+  shownShippingTotal: number;
+  shownPaymentFee: number;
+  /** What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount calculated on discounted amounts */
   tax: number;
+  /** The tax provider gave no answer: the edit cannot be saved until it does, and the total can then be another one. */
+  isTaxEstimated?: boolean;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
   /** Grand total (AdjustedSubTotal + Tax + ShippingTotal) */
   total: number;
   totalInStoreCurrency?: number | null;
@@ -1522,8 +1660,25 @@ export interface PreviewEditResultDto {
   creditDue?: number;
   /** Per-line-item calculated totals for display */
   lineItems: LineItemPreviewDto[];
+  /** What the edit does to each discount that is already on the invoice. An older server does not send it. */
+  discounts?: DiscountPreviewDto[] | null;
   /** Validation warnings (e.g., discount exceeds item value) */
   warnings: string[];
+}
+
+/** What a discount that is already on the invoice becomes when the previewed edit is saved */
+export interface DiscountPreviewDto {
+  id: string;
+  /** Amount after the edit (always positive), in the invoice currency */
+  amount: number;
+  /** Percentage or fixed amount after the edit */
+  value: number;
+  /** amount in the terms of the shown line prices */
+  shownAmount: number;
+  /** value in the terms of the shown line prices. A percentage stays the same. */
+  shownValue: number;
+  /** Whether saving the edit takes this discount off the invoice */
+  isRemoved: boolean;
 }
 
 /** Calculated values for a single line item */
@@ -1534,6 +1689,12 @@ export interface LineItemPreviewDto {
   calculatedTotal: number;
   /** Discounted unit price (original price - per-unit discount) */
   discountedUnitPrice: number;
+  /** Unit price to show, so that the lines add up to the subtotal shown */
+  shownUnitPrice: number;
+  /** calculatedTotal in the same terms as shownUnitPrice */
+  shownTotal: number;
+  /** discountedUnitPrice in the same terms as shownUnitPrice */
+  shownDiscountedUnitPrice: number;
   /** Calculated discount amount for this line item */
   discountAmount: number;
   /** Tax amount for this line item */

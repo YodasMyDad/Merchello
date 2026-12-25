@@ -9,7 +9,7 @@ public class ProductFeedDiscountPercentResolver : IProductFeedValueResolver, IPr
     public string Alias => "discount-percent";
     public string Description => "Calculates the sale discount percentage when a product is on sale.";
     public string DisplayName => "Discount Percentage";
-    public string? HelpText => "Computes percentage off from PreviousPrice and Price when a product is actively on sale (omitted when not on sale).";
+    public string? HelpText => "Computes the percentage off from the feed price and the price before the sale, including Market and price list prices (omitted when not on sale).";
     public bool SupportsArgs => true;
     public string? ArgsHelpText => "Optional: 'mode' ('percent' e.g. '25%', 'number' e.g. '25', or 'bucket' e.g. '25_to_50_off'), 'minPercent' (minimum discount % required to emit a value).";
     public string? ArgsExampleJson => """{"mode": "bucket", "minPercent": "10"}""";
@@ -19,13 +19,13 @@ public class ProductFeedDiscountPercentResolver : IProductFeedValueResolver, IPr
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        if (!ProductFeedValueHelpers.HasValidSale(context.Product))
+        if (!(context.Price?.IsOnSale ?? ProductFeedValueHelpers.HasValidSale(context.Product)))
         {
             return Task.FromResult<string?>(null);
         }
 
-        var previous = context.Product.PreviousPrice!.Value;
-        var current = context.Product.Price;
+        var previous = context.Price?.CompareAtPrice ?? context.Product.PreviousPrice!.Value;
+        var current = context.Price?.UnitPrice ?? context.Product.Price;
         var percentOff = Math.Round((previous - current) / previous * 100m, 0, MidpointRounding.AwayFromZero);
         if (percentOff <= 0m)
         {

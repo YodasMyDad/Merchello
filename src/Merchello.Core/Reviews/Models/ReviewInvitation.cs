@@ -5,7 +5,7 @@ namespace Merchello.Core.Reviews.Models;
 
 /// <summary>
 /// Scheduled or dispatched post-purchase review invitation for an order/invoice.
-/// Raw tokens are never stored; only SHA-256 <see cref="TokenHash"/> is persisted.
+/// Raw tokens are never stored; only their SHA-256 hashes are persisted.
 /// </summary>
 public class ReviewInvitation
 {
@@ -27,12 +27,20 @@ public class ReviewInvitation
 
     public string TokenHash { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Hash of the link in the reminder. The link of the first e-mail (<see cref="TokenHash"/>) works next to it.
+    /// </summary>
+    public string? ReminderTokenHash { get; set; }
+
     public DateTime TokenExpiresUtc { get; set; }
 
     public string ProviderAlias { get; set; } = Constants.ReviewProviders.Aliases.Merchello;
 
     public ReviewInvitationStatus Status { get; set; } = ReviewInvitationStatus.Scheduled;
 
+    /// <summary>
+    /// When the next e-mail may go out. Moved on while an e-mail is being sent, and between tries of a reminder.
+    /// </summary>
     public DateTime ScheduledForUtc { get; set; }
 
     public DateTime? SentAtUtc { get; set; }

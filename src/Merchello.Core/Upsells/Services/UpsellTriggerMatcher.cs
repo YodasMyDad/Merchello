@@ -78,6 +78,42 @@ public static class UpsellTriggerMatcher
     }
 
     /// <summary>
+    /// The filter values of the trigger products that a recommended product must share, by filter group.
+    /// </summary>
+    public static List<(Guid FilterGroupId, HashSet<Guid> FilterIds)> GetFiltersToMatch(
+        UpsellRecommendationRule recommendationRule,
+        Dictionary<Guid, HashSet<Guid>> extractedFilters)
+    {
+        var matchFilterIds = recommendationRule.GetMatchFilterIdsList();
+        return matchFilterIds.Count == 0
+            ? extractedFilters.Select(kvp => (kvp.Key, kvp.Value)).ToList()
+            : extractedFilters
+                .Select(kvp => (kvp.Key, FilterIds: kvp.Value.Where(matchFilterIds.Contains).ToHashSet()))
+                .Where(x => x.FilterIds.Count > 0)
+                .ToList();
+    }
+
+    /// <summary>
+    /// Whether the shopper's items still bring a product that a rule added for another item. Only a rule that matches
+    /// the filters of its triggers can say no.
+    /// </summary>
+    public static bool StillRecommends(
+        UpsellRule rule,
+        List<UpsellContextLineItem> shopperItems,
+        UpsellContextLineItem addedProduct)
+    {
+        if (rule.RecommendationRules.Count == 0 || rule.RecommendationRules.Any(r => !r.MatchTriggerFilters))
+        {
+            return true;
+        }
+
+        var extractedFilters = ExtractFilterValues(GetMatchingLineItems(shopperItems, rule.TriggerRules), rule.TriggerRules);
+        return rule.RecommendationRules.Any(r => GetFiltersToMatch(r, extractedFilters)
+            .All(group => addedProduct.FiltersByGroup.TryGetValue(group.FilterGroupId, out var filterIds) &&
+                          filterIds.Any(group.FilterIds.Contains)));
+    }
+
+    /// <summary>
     /// Checks if the basket meets a cart value trigger condition.
     /// Fails closed if the trigger configuration is missing or malformed.
     /// </summary>

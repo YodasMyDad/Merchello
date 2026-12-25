@@ -57,6 +57,56 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
         _fixture.ResetMocks();
     }
 
+    /// <summary>Shopify's webhook was faster than the answer to the charge, which has the ID that refunds need.</summary>
+    [Fact]
+    public async Task S06_05_ShopPay_WebhookBeforeTheCheckoutAnswer_IsTheSamePayment()
+    {
+        var payments = _fixture.GetService<IPaymentService>();
+        var builder = _fixture.CreateDataBuilder();
+        var invoice = builder.CreateInvoice(total: 100m);
+        await builder.SaveChangesAsync();
+
+        await RecordAsync("chk_1", isWebhook: true, order: "gid://shopify/Order/1");
+        await RecordAsync("rcpt_1", isWebhook: false, order: "gid://shopify/Order/1");
+        await RecordAsync("chk_1", isWebhook: true, order: "gid://shopify/Order/1"); // The same news again
+        (await PaymentsAsync()).ShouldHaveSingleItem().TransactionId.ShouldBe("rcpt_1");
+
+        // A second charge stays visible
+        await RecordAsync("rcpt_2", isWebhook: false, order: "gid://shopify/Order/2");
+        (await PaymentsAsync()).Select(p => p.TransactionId).ShouldBe(["rcpt_1", "rcpt_2"], ignoreOrder: true);
+
+        // Without an Admin API token the answer does not name the order. Nothing proves that the two are one charge.
+        await RecordAsync("chk_3", isWebhook: true, order: "gid://shopify/Order/3");
+        await RecordAsync("rcpt_3", isWebhook: false, order: null);
+        (await PaymentsAsync()).Select(p => p.TransactionId).ShouldBe(["rcpt_1", "rcpt_2", "chk_3", "rcpt_3"], ignoreOrder: true);
+        await using var context = _fixture.CreateDbContext();
+        (await context.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id)).Notes
+            .ShouldContain(n => n.Description!.Contains("chk_3 and rcpt_3") && n.Description.Contains("one charge that was reported twice"));
+
+        async Task RecordAsync(string transactionId, bool isWebhook, string? order)
+        {
+            _fixture.DbContext.ChangeTracker.Clear();
+            var result = await payments.RecordPaymentAsync(new RecordPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = "shoppay",
+                TransactionId = transactionId,
+                GatewayReference = order,
+                WebhookEventId = isWebhook ? $"evt-{Guid.NewGuid()}" : null,
+                IdempotencyKey = isWebhook ? null : $"key-{transactionId}",
+                Amount = 100m,
+                CurrencyCode = invoice.CurrencyCode
+            });
+            result.Success.ShouldBeTrue(result.Messages.FirstOrDefault()?.Message);
+        }
+
+        async Task<List<Payment>> PaymentsAsync()
+        {
+            await using var db = _fixture.CreateDbContext();
+            return await db.Payments.AsNoTracking().Where(p => p.InvoiceId == invoice.Id).ToListAsync();
+        }
+    }
+
     [Fact]
     public async Task S06_01_ShopPay_SyncPaymentFollowedByOrdersPaidWebhook_ReconcilesSinglePaymentWithoutOverpaying()
     {
@@ -286,9 +336,11 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
     [InlineData("CancelAuthorize", 891, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 490, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 190, WebhookEventType.PaymentCancelled)]
-    [InlineData("Refund", 490, WebhookEventType.Unknown)]
-    [InlineData("Refund", 890, WebhookEventType.Unknown)]
+    [InlineData("Refund", 490, WebhookEventType.RefundFailed)]
+    [InlineData("Refund", 890, WebhookEventType.RefundFailed)]
     [InlineData("Refund", 190, WebhookEventType.RefundCompleted)]
+    [InlineData("Refund", 791, WebhookEventType.Unknown)]
+    [InlineData("Refund", 999, WebhookEventType.RefundUnclear)]
     public async Task S06_04_Buckaroo_SecondaryOperationNon190Pushes_MapToUnknownWithoutVoidingOrFailing(
         string action,
         int statusCode,

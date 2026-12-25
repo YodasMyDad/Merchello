@@ -8,11 +8,16 @@ import {
   hasProviderConnectionTargetChanged,
   isCreatingProviderStoreOverride,
   isMaskedProviderSecret,
+  isUsingGlobalProviderSettings,
+  toProviderSettingsPayload,
 } from "@shared/utils/provider-secret.js";
 import type {
   ExchangeRateProviderConfigModalData,
   ExchangeRateProviderConfigModalValue,
 } from "@exchange-rate-providers/modals/exchange-rate-provider-config-modal.token.js";
+import type { ProviderSettingsSourceChangeDetail } from "@shared/components/provider-settings-source.element.js";
+import "@shared/components/provider-settings-source.element.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-exchange-rate-provider-config-modal")
@@ -25,6 +30,8 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
   @state() private _isLoading = true;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
+  @state() private _hasLoadFailed = false;
+  @state() private _useGlobalSettings = false;
   @state() private _visibleSecrets: Set<string> = new Set();
   @state() private _savedSecretKeys: Set<string> = new Set();
 
@@ -45,6 +52,7 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
   private async _loadFields(): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._hasLoadFailed = false;
 
     const provider = this.data?.provider;
 
@@ -54,6 +62,7 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
         "merchelloProviders_noProviderSpecified",
         "No provider specified",
       );
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -65,6 +74,7 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
 
     if (error) {
       this._errorMessage = error.message;
+      this._hasLoadFailed = true;
       this._isLoading = false;
       return;
     }
@@ -90,6 +100,7 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
     }
     this.#initialValues = { ...this._values };
     this._savedSecretKeys = savedSecrets;
+    this._useGlobalSettings = isUsingGlobalProviderSettings(provider, this._fields);
 
     this._isLoading = false;
   }
@@ -123,13 +134,13 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
   private async _handleSave(): Promise<void> {
     const provider = this.data?.provider;
 
-    if (!provider) return;
+    if (!provider || this._isLoading || this._hasLoadFailed) return;
 
     this._isSaving = true;
     this._errorMessage = null;
 
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
-    for (const field of this._fields) {
+    for (const field of this._useGlobalSettings ? [] : this._fields) {
       if (field.isRequired && !this._values[field.key] && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(
           this,
@@ -143,9 +154,10 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
     }
 
     try {
-      const { error } = await MerchelloApi.saveExchangeRateProviderSettings(provider.alias, {
-        configuration: this._values,
-      });
+      const { error } = await MerchelloApi.saveExchangeRateProviderSettings(
+        provider.alias,
+        toProviderSettingsPayload(provider, this._fields, this._useGlobalSettings, this._values),
+      );
 
       if (!this.#isConnected) return;
 
@@ -381,36 +393,19 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
                   </span>
                 </div>
               `
-            : html`
+            : this._hasLoadFailed
+              ? html`
+                  <merchello-load-error
+                    .message=${this._errorMessage ?? ""}
+                    @retry=${this._loadFields}
+                  ></merchello-load-error>
+                `
+              : html`
                 ${this._errorMessage
                   ? html`
                       <div class="error-message">
                         <uui-icon name="icon-alert"></uui-icon>
                         ${this._errorMessage}
-                      </div>
-                    `
-                  : nothing}
-
-                ${isCreatingProviderStoreOverride(provider)
-                  ? html`
-                      <div class="info-banner" role="note">
-                        <uui-icon name="icon-info"></uui-icon>
-                        <div>
-                          <strong>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsHeadline",
-                              "Creating a store override",
-                            )}
-                          </strong>
-                          <p>
-                            ${localizeTerm(
-                              this,
-                              "merchelloProviders_storeOverrideSecretsMessage",
-                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
-                            )}
-                          </p>
-                        </div>
                       </div>
                     `
                   : nothing}
@@ -425,7 +420,14 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
                           providerTarget,
                         )}
                       </p>
-                      ${this._fields.map((field) => this._renderField(field))}
+                      <merchello-provider-settings-source
+                        .scope=${provider}
+                        .fields=${this._fields}
+                        ?use-global-settings=${this._useGlobalSettings}
+                        @settings-source-change=${(e: CustomEvent<ProviderSettingsSourceChangeDetail>) =>
+                          (this._useGlobalSettings = e.detail.useGlobalSettings)}
+                      ></merchello-provider-settings-source>
+                      ${this._useGlobalSettings ? nothing : this._fields.map((field) => this._renderField(field))}
                     `
                   : html`
                       <p class="no-fields">
@@ -453,7 +455,7 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
             look="primary"
             color="positive"
             @click=${this._handleSave}
-            ?disabled=${this._isLoading || this._isSaving || this._fields.length === 0}
+            ?disabled=${this._isLoading || this._hasLoadFailed || this._isSaving || this._fields.length === 0}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
             ${localizeTerm(this, "merchelloCommon_save", "Save")}
@@ -468,27 +470,6 @@ export class MerchelloExchangeRateProviderConfigModalElement extends UmbModalBas
     css`
     :host {
       display: block;
-    }
-
-    .info-banner {
-      display: flex;
-      gap: var(--uui-size-space-3);
-      padding: var(--uui-size-space-3);
-      background: var(--uui-color-surface-alt);
-      border-radius: var(--uui-border-radius);
-      margin-bottom: var(--uui-size-space-4);
-      color: var(--uui-color-text);
-    }
-
-    .info-banner uui-icon {
-      font-size: 1.2rem;
-      color: var(--uui-color-interactive);
-    }
-
-    .info-banner p {
-      margin: 4px 0 0 0;
-      color: var(--uui-color-text-alt);
-      font-size: 0.875rem;
     }
 
     .loading {

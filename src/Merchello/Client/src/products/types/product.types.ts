@@ -363,6 +363,14 @@ export interface UpdateShippingExclusionsDto {
   excludedShippingOptionIds: string[];
 }
 
+/** Request to exclude or allow single shipping options; options that are not named keep their setting */
+export interface ChangeShippingExclusionsDto {
+  /** Leave out to change every variant */
+  variantId?: string;
+  excludeShippingOptionIds: string[];
+  allowShippingOptionIds: string[];
+}
+
 export interface VariantWarehouseStockDto {
   warehouseId: string;
   warehouseName: string | null;
@@ -434,6 +442,19 @@ export interface CreateProductRootDto {
   payPalPlanId?: string | null;
   /** Optional pre-configured Braintree Plan ID */
   braintreePlanId?: string | null;
+  /** Publishing status (Active when left out) */
+  status?: ProductRootDetailDto["status"];
+  publishAtUtc?: string | null;
+  unpublishAtUtc?: string | null;
+  description?: string | null;
+  /** URL path of the product page (generated from the name when left out) */
+  rootUrl?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  canonicalUrl?: string | null;
+  noIndex?: boolean;
+  openGraphImage?: string | null;
+  viewAlias?: string | null;
   defaultVariant: CreateVariantDto;
 }
 
@@ -542,9 +563,20 @@ export interface UpdateVariantDto {
   warehouseStock?: UpdateWarehouseStockDto[];
 }
 
+/** A stock figure that was not saved because the live figure moved after the page loaded it. */
+export interface StockConflictDto {
+  variantId: string;
+  warehouseId: string;
+  expectedStock: number;
+  liveStock: number;
+}
+
+/** Only the values that are present change; anything left out keeps its current value. */
 export interface UpdateWarehouseStockDto {
   warehouseId: string;
   stock?: number;
+  /** The figure the user was looking at when editing stock; the server refuses the save if stock has moved since */
+  expectedStock?: number;
   reorderPoint?: number | null;
   trackStock?: boolean;
   allowBackorder?: boolean;
@@ -906,5 +938,7 @@ export interface BulkEditProductsResultDto {
   processedRootCount: number;
   updatedVariantCount: number;
   skippedCount: number;
+  /** Products whose past publish or unpublish date was removed by the status change */
+  removedScheduleDateCount: number;
   errors: string[];
 }

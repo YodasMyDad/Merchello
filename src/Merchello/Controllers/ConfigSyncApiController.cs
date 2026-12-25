@@ -2,8 +2,10 @@ using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.ConfigSync.Dtos;
+using Merchello.Core.ConfigSync.Models;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -26,7 +28,8 @@ public class ConfigSyncApiController(
     IMerchelloMultiStoreService? multiStoreService = null,
     IAuthorizationHelper? authorizationHelper = null,
     IStoreContext? storeContext = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : MerchelloApiControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IAuthorizationService? authorizationService = null) : MerchelloApiControllerBase
 {
     private Task<bool> CanMutateGlobalTaxGroupsAsync(CancellationToken ct) =>
         GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
@@ -37,12 +40,56 @@ public class ConfigSyncApiController(
             User,
             ct);
 
+    /// <summary>
+    /// The rights to make the same changes by hand. An import asks for them only when the file changes something, so a file
+    /// with unchanged markets still imports without the right to change markets.
+    /// </summary>
+    private async Task<ConfigSyncImportContext> CreateImportContextAsync(CancellationToken ct) => new()
+    {
+        CanChangeSettings = await IsAllowedAsync(MerchelloAuthorizationPolicies.SettingsWrite),
+        CanSeeMarkets = await IsAllowedAsync(MerchelloAuthorizationPolicies.CatalogRead),
+        CanChangeMarkets = await IsAllowedAsync(MerchelloAuthorizationPolicies.CatalogWrite),
+        CanChangeTaxGroups = await CanMutateGlobalTaxGroupsAsync(ct),
+        CanChangeAdministratorSettings = GlobalResourceAuthorizationHelper.IsAdministrator(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            authorizationHelper,
+            User)
+    };
+
+    private async Task<bool> IsAllowedAsync(string policy) =>
+        authorizationService != null &&
+        (await authorizationService.AuthorizeAsync(User, resource: null, policy)).Succeeded;
+
+    /// <summary>Returns every error, so that a person does not have to fix a file one error at a time.</summary>
+    private IActionResult ImportError(CrudResult<ConfigSyncDiffResultDto> result)
+    {
+        var text = string.Join(" ", result.Messages.Select(m => m.Message));
+        if (result.Messages.OfType<ConfigSyncPermissionMessage>().Any())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, text);
+        }
+
+        return result.Messages.Count == 1 ? CrudError(result)! : BadRequest(text);
+    }
+
+    /// <summary>
+    /// Exports the configuration of the store. Markets need the right to see markets, as in the rest of the Backoffice.
+    /// Without it the export still works, and names what it left out.
+    /// </summary>
     [HttpGet("config-sync/export")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
     [ProducesResponseType<StoreConfigSnapshotDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ExportConfig(CancellationToken ct = default)
     {
-        return Ok(await configSyncService.ExportAsync(ct));
+        var snapshot = await configSyncService.ExportAsync(ct);
+        if (snapshot.Markets.Count > 0 && !await IsAllowedAsync(MerchelloAuthorizationPolicies.CatalogRead))
+        {
+            snapshot.Markets = [];
+            snapshot.LeftOut = ["markets"];
+        }
+
+        return Ok(snapshot);
     }
 
     [HttpPost("config-sync/preview")]
@@ -63,12 +110,12 @@ public class ConfigSyncApiController(
             IncludeCustomOrderStatuses = request.IncludeCustomOrderStatuses,
             IncludeDocumentTemplates = request.IncludeDocumentTemplates,
             IncludeEmailTemplates = request.IncludeEmailTemplates,
-            IncludeReturnReasons = request.IncludeReturnReasons
+            IncludeReturnReasons = request.IncludeReturnReasons,
+            Context = await CreateImportContextAsync(ct)
         };
 
         var result = await configSyncService.ImportAsync(dryRequest, ct);
-        if (CrudError(result) is { } err) return err;
-        return Ok(result.ResultObject);
+        return result.Success ? Ok(result.ResultObject) : ImportError(result);
     }
 
     [HttpPost("config-sync/import")]
@@ -104,7 +151,8 @@ public class ConfigSyncApiController(
         // authenticated human Umbraco Administrator (rejects non-admin Settings.Write users and all M2M API keys).
         if (!request.DryRun &&
             request.IncludeStoreSettings &&
-            request.Snapshot?.StoreSettings?.Checkout != null)
+            request.Snapshot?.StoreSettings?.Checkout != null &&
+            request.Snapshot.StoreSettings.IsInFile("checkout.customScriptUrl"))
         {
             string? existingScriptUrl;
             if (storeSettingsService != null)
@@ -129,8 +177,8 @@ public class ConfigSyncApiController(
             }
         }
 
+        request.Context = await CreateImportContextAsync(ct);
         var result = await configSyncService.ImportAsync(request, ct);
-        if (CrudError(result) is { } err) return err;
-        return Ok(result.ResultObject);
+        return result.Success ? Ok(result.ResultObject) : ImportError(result);
     }
 }

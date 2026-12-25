@@ -1,4 +1,5 @@
 import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+import type { StoreSettingChangeDto } from "@settings/types/setting-change.types.js";
 
 export type StoreModeNumericOrString = 0 | 1 | "Simple" | "Advanced" | "simple" | "advanced";
 
@@ -84,13 +85,11 @@ export interface CreateStoreDto {
   culture?: string | null;
 }
 
-export interface UpdateStoreMetadataDto {
-  displayName: string;
-  isActive: boolean;
-  isDefault: boolean;
-  sortOrder: number;
-  storeMode?: 0 | 1 | null;
-  allowedUserGroupKeys?: string[] | null;
+/** Changes only what is named; all other store details stay as they are. */
+export interface ChangeStoreMetadataDto {
+  changes: StoreSettingChangeDto[];
+  addAllowedUserGroupKeys?: string[];
+  removeAllowedUserGroupKeys?: string[];
 }
 
 export interface StoreDomainInputDto {
@@ -101,18 +100,32 @@ export interface StoreDomainInputDto {
   isPrimary: boolean;
 }
 
-export interface UpdateStoreCatalogDto {
-  restrictCatalogToAssignedProducts: boolean;
-  productRootIds: string[];
+/** Adds a binding (no id), edits it, or removes it (no value). */
+export interface StoreDomainChangeDto {
+  id?: string;
+  value?: StoreDomainInputDto;
+  expectedValue?: StoreDomainInputDto;
 }
 
-export interface UpdateStoreWarehousesDto {
-  restrictWarehousesToAssigned: boolean;
-  warehouseIds: string[];
+export interface ChangeStoreDomainsDto {
+  changes: StoreDomainChangeDto[];
 }
 
-export interface UpdateProductStoresDto {
-  storeIds: string[];
+export interface ChangeStoreCatalogDto {
+  restrictCatalogToAssignedProducts?: boolean;
+  addProductRootIds: string[];
+  removeProductRootIds: string[];
+}
+
+export interface ChangeStoreWarehousesDto {
+  restrictWarehousesToAssigned?: boolean;
+  addWarehouseIds: string[];
+  removeWarehouseIds: string[];
+}
+
+export interface ChangeProductStoresDto {
+  addStoreIds: string[];
+  removeStoreIds: string[];
 }
 
 export interface StoreUserGroupOptionDto {

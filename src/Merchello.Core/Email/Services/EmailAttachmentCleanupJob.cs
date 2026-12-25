@@ -1,12 +1,16 @@
+using Merchello.Core.Data;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Sync;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Email.Services;
 
@@ -93,7 +97,7 @@ public class EmailAttachmentCleanupJob(
         logger.LogInformation("EmailAttachmentCleanupJob stopped");
     }
 
-    private Task CleanupOrphanedAttachmentsAsync(CancellationToken stoppingToken)
+    internal async Task CleanupOrphanedAttachmentsAsync(CancellationToken stoppingToken)
     {
         using var scope = serviceScopeFactory.CreateScope();
         var storageService = scope.ServiceProvider.GetRequiredService<IEmailAttachmentStorageService>();
@@ -102,8 +106,10 @@ public class EmailAttachmentCleanupJob(
 
         if (expiredFolders.Count == 0)
         {
-            return Task.CompletedTask;
+            return;
         }
+
+        var waitingDeliveryIds = await GetWaitingDeliveryIdsAsync(scope.ServiceProvider, expiredFolders, stoppingToken);
 
         var deletedCount = 0;
         foreach (var folderName in expiredFolders)
@@ -111,7 +117,7 @@ public class EmailAttachmentCleanupJob(
             if (stoppingToken.IsCancellationRequested)
                 break;
 
-            if (Guid.TryParse(folderName, out var deliveryId))
+            if (Guid.TryParse(folderName, out var deliveryId) && !waitingDeliveryIds.Contains(deliveryId))
             {
                 storageService.DeleteDeliveryAttachments(deliveryId);
                 deletedCount++;
@@ -124,7 +130,37 @@ public class EmailAttachmentCleanupJob(
                 "Cleaned up {Count} orphaned email attachment folders older than {Hours} hours",
                 deletedCount, _settings.AttachmentRetentionHours);
         }
+    }
 
-        return Task.CompletedTask;
+    /// <summary>
+    /// An email that is still waiting to be sent needs its files, however old they are.
+    /// </summary>
+    private static async Task<HashSet<Guid>> GetWaitingDeliveryIdsAsync(
+        IServiceProvider services,
+        List<string> folderNames,
+        CancellationToken ct)
+    {
+        var folderIds = folderNames.Select(name => Guid.TryParse(name, out var id) ? id : Guid.Empty).ToList();
+
+        using var dbScope = services.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>().CreateScope();
+        var waiting = await dbScope.ExecuteWithContextAsync(async db =>
+        {
+            HashSet<Guid> found = [];
+            foreach (var chunk in folderIds.Chunk(500))
+            {
+                var ids = chunk.ToList();
+                found.UnionWith(await db.OutboundDeliveries
+                    .Where(d => ids.Contains(d.Id) &&
+                                (d.Status == OutboundDeliveryStatus.Pending ||
+                                 d.Status == OutboundDeliveryStatus.Retrying ||
+                                 d.Status == OutboundDeliveryStatus.Sending))
+                    .Select(d => d.Id)
+                    .ToListAsync(ct));
+            }
+
+            return found;
+        });
+        dbScope.Complete();
+        return waiting;
     }
 }

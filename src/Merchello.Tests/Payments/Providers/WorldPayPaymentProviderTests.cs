@@ -64,6 +64,7 @@ public class WorldPayPaymentProviderTests
         string? merchantId = "access-checkout-id",
         string? webhookSecret = "wp_hmac_secret",
         string? captureMode = "automatic",
+        string? mismatchAction = null,
         string? narrativeLine1 = "Merchello Store",
         string? appleMerchantId = "merchant.com.merchello",
         string? appleMerchantDomain = "shop.merchello.test",
@@ -80,6 +81,7 @@ public class WorldPayPaymentProviderTests
         if (merchantId is not null) values["merchantId"] = merchantId;
         if (webhookSecret is not null) values["webhookSecret"] = webhookSecret;
         if (captureMode is not null) values["captureMode"] = captureMode;
+        if (mismatchAction is not null) values["mismatchAction"] = mismatchAction;
         if (narrativeLine1 is not null) values["narrativeLine1"] = narrativeLine1;
         if (appleMerchantId is not null) values["appleMerchantId"] = appleMerchantId;
         if (appleMerchantDomain is not null) values["appleMerchantDomain"] = appleMerchantDomain;
@@ -219,7 +221,7 @@ public class WorldPayPaymentProviderTests
             invoiceId));
         third.Success.ShouldBeTrue();
         third.Status.ShouldBe(PaymentResultStatus.Completed);
-        third.TransactionId.ShouldBe("settledLink==");
+        third.TransactionId.ShouldBe("api:settledLink==");
         third.Amount.ShouldBe(20m);
 
         calls.Select(c => c.Path).ShouldBe(
@@ -351,12 +353,12 @@ public class WorldPayPaymentProviderTests
         var card = await provider.ProcessPaymentAsync(CreateCardRequest());
         card.Success.ShouldBeTrue();
         card.Status.ShouldBe(expected);
-        card.TransactionId.ShouldBe("link123");
+        card.TransactionId.ShouldBe("api:link123");
 
         var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
         express.Success.ShouldBeTrue();
         express.Status.ShouldBe(expected);
-        express.TransactionId.ShouldBe("link123");
+        express.TransactionId.ShouldBe("api:link123");
         express.Amount.ShouldBe(20m);
 
         foreach (var body in bodies)
@@ -365,6 +367,37 @@ public class WorldPayPaymentProviderTests
             var settlement = doc.RootElement.GetProperty("instruction").GetProperty("settlement");
             settlement.GetProperty("auto").GetBoolean().ShouldBe(captureMode == "automatic");
             settlement.TryGetProperty("cancelOn", out _).ShouldBe(captureMode == "automatic");
+        }
+    }
+
+    [Theory]
+    [InlineData("accept", "disabled", "disabled")]
+    [InlineData("cancelSecurityCode", "enabled", "disabled")]
+    [InlineData("cancelAny", "enabled", "enabled")]
+    public async Task Payment_MismatchAction_DecidesWhatWorldPayCancels(string mismatchAction, string cvcNotMatched, string avsNotMatched)
+    {
+        List<string> bodies = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (req, _) =>
+        {
+            bodies.Add(await req.Content!.ReadAsStringAsync());
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.Created, """{ "outcome": "sentForCancellation", "paymentId": "payI-1" }""");
+        }));
+        await provider.ConfigureAsync(CreateConfig(mismatchAction: mismatchAction));
+
+        var card = await provider.ProcessPaymentAsync(CreateCardRequest());
+        var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
+
+        card.Success.ShouldBeFalse();
+        card.IsTransientFailure.ShouldBeFalse();
+        express.Success.ShouldBeFalse();
+        express.IsTransientFailure.ShouldBeFalse();
+        bodies.Count.ShouldBe(2);
+        foreach (var body in bodies)
+        {
+            using var doc = JsonDocument.Parse(body);
+            var cancelOn = doc.RootElement.GetProperty("instruction").GetProperty("settlement").GetProperty("cancelOn");
+            cancelOn.GetProperty("cvcNotMatched").GetString().ShouldBe(cvcNotMatched);
+            cancelOn.GetProperty("avsNotMatched").GetString().ShouldBe(avsNotMatched);
         }
     }
 
@@ -441,13 +474,13 @@ public class WorldPayPaymentProviderTests
         }));
         await provider.ConfigureAsync(CreateConfig());
 
-        var full = await provider.CapturePaymentAsync("authorizedLink");
+        var full = await provider.CapturePaymentAsync("api:authorizedLink");
         full.Success.ShouldBeTrue();
-        full.TransactionId.ShouldBe("settledLink");
+        full.TransactionId.ShouldBe("api:settledLink");
         full.ReplacePaymentTransactionId.ShouldBeTrue();
         calls[0].ShouldBe(("/api/payments/authorizedLink/settlements", null));
 
-        var partial = await provider.CapturePaymentAsync("authorizedLink", 35.50m, "GBP");
+        var partial = await provider.CapturePaymentAsync("api:authorizedLink", 35.50m, "GBP");
         partial.Success.ShouldBeTrue();
         partial.AmountCaptured.ShouldBe(35.50m);
         calls[1].Path.ShouldBe("/api/payments/authorizedLink/partialSettlements");
@@ -466,10 +499,10 @@ public class WorldPayPaymentProviderTests
             StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForSettlement"}"""))));
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.CapturePaymentAsync("authorizedLink");
+        var result = await provider.CapturePaymentAsync("api:authorizedLink");
 
         result.Success.ShouldBeTrue();
-        result.TransactionId.ShouldBe("authorizedLink");
+        result.TransactionId.ShouldBe("api:authorizedLink");
         result.ReplacePaymentTransactionId.ShouldBeFalse();
     }
 
@@ -486,7 +519,7 @@ public class WorldPayPaymentProviderTests
         }));
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.VoidPaymentAsync("authorizedLink");
+        var result = await provider.VoidPaymentAsync("api:authorizedLink");
 
         result.Success.ShouldBeTrue();
         path.ShouldBe("/api/payments/authorizedLink/cancellations");
@@ -510,7 +543,7 @@ public class WorldPayPaymentProviderTests
         var full = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             OriginalAmount = 80m,
             CurrencyCode = "GBP"
         });
@@ -523,7 +556,7 @@ public class WorldPayPaymentProviderTests
         var partial = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             Amount = 15.25m,
             OriginalAmount = 80m,
             IsPartialRefund = true,
@@ -542,7 +575,7 @@ public class WorldPayPaymentProviderTests
         var unsettled = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "unsettledLink",
+            TransactionId = "api:unsettledLink",
             Amount = 50m,
             OriginalAmount = 50m,
             CurrencyCode = "GBP"
@@ -621,7 +654,8 @@ public class WorldPayPaymentProviderTests
     [InlineData("cancelled", WebhookEventType.PaymentCancelled, false)]
     [InlineData("sentForCancellation", WebhookEventType.PaymentCancelled, false)]
     [InlineData("refused", WebhookEventType.PaymentFailed, false)]
-    [InlineData("chargedBack", WebhookEventType.DisputeOpened, false)]
+    [InlineData("chargedBack", WebhookEventType.DisputeResolved, false)]
+    [InlineData("chargebackOpened", WebhookEventType.DisputeOpened, false)]
     [InlineData("refundFailed", WebhookEventType.RefundFailed, false)]
     public async Task ProcessWebhookAsync_MapsOfficialEventDetailsTypeAccurately(
         string worldPayEventType,
@@ -660,11 +694,32 @@ public class WorldPayPaymentProviderTests
         result.Amount.ShouldBe(49.99m);
         result.CurrencyCode.ShouldBe("GBP");
 
-        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened)
+        result.DisputeOutcome.ShouldBe(expectedEventType == WebhookEventType.DisputeResolved ? "lost" : null);
+        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved)
         {
             result.OriginalTransactionId.ShouldBe("pay_orig_123");
             result.TransactionId.ShouldBe("cmd_act_456");
         }
+    }
+
+    [Theory]
+    [InlineData("chargeback", WebhookEventType.DisputeOpened)]
+    [InlineData("payment", WebhookEventType.Unknown)]
+    public async Task ProcessWebhookAsync_InformationRequested_IsAnOpenDisputeOnlyForAChargeback(string classification, WebhookEventType expected)
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync($$"""
+            {
+              "eventId": "evt-info",
+              "eventTimestamp": "2026-01-01T12:00:00Z",
+              "eventDetails": { "classification": "{{classification}}", "type": "informationRequested", "transactionReference": "{{Guid.NewGuid()}}", "paymentId": "pay_1" }
+            }
+            """, new Dictionary<string, string>());
+
+        result.EventType.ShouldBe(expected);
+        result.DisputeOutcome.ShouldBeNull();
     }
 
     [Fact]
@@ -676,7 +731,7 @@ public class WorldPayPaymentProviderTests
         var templates = await provider.GetWebhookEventTemplatesAsync();
         templates.ShouldContain(t => t.EventType == "sentForRefund" && t.MerchelloEventType == WebhookEventType.RefundCompleted);
         templates.ShouldContain(t => t.EventType == "cancelled" && t.MerchelloEventType == WebhookEventType.PaymentCancelled);
-        templates.ShouldContain(t => t.EventType == "chargedBack" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "chargedBack" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
         templates.ShouldContain(t => t.EventType == "refundFailed" && t.MerchelloEventType == WebhookEventType.RefundFailed);
 
         var invoiceId = Guid.NewGuid();
@@ -843,7 +898,7 @@ public class WorldPayPaymentProviderTests
         async Task<string> RefundAsync() => (await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             Amount = 10m,
             CurrencyCode = "GBP"
         })).RefundTransactionId!;

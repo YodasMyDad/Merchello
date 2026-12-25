@@ -101,9 +101,24 @@ public class OrderConfirmationDto
     public decimal PaymentFee { get; set; }
 
     /// <summary>
+    /// Tax rate (percentage) of the payment method fee, or null when it has no tax.
+    /// </summary>
+    public decimal? PaymentFeeTaxRate { get; set; }
+
+    /// <summary>
     /// Formatted payment method fee.
     /// </summary>
     public string FormattedPaymentFee { get; set; } = "";
+
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
+
+    /// <summary>
+    /// Formatted adjustments after tax.
+    /// </summary>
+    public string FormattedAdjustmentsAfterTax { get; set; } = "";
 
     /// <summary>
     /// Order total.
@@ -188,6 +203,16 @@ public class OrderConfirmationDto
     public string FormattedDisplayPaymentFee { get; set; } = "";
 
     /// <summary>
+    /// Adjustments after tax in display currency.
+    /// </summary>
+    public decimal DisplayAdjustmentsAfterTax { get; set; }
+
+    /// <summary>
+    /// Formatted adjustments after tax in display currency.
+    /// </summary>
+    public string FormattedDisplayAdjustmentsAfterTax { get; set; } = "";
+
+    /// <summary>
     /// Whether this invoice was tax-exempt (B2B tax exemption).
     /// </summary>
     public bool IsTaxExempt { get; set; }
@@ -218,6 +243,12 @@ public class OrderConfirmationDto
     /// Whether shipping prices on this invoice already included tax.
     /// </summary>
     public bool ShippingPricesIncludeTax { get; set; }
+
+    /// <summary>
+    /// Shipping including its tax, when this is known from the amounts of the invoice. Null when shipping has no tax or
+    /// was priced without tax; <see cref="EffectiveShippingTaxRate"/> then gives the rate, if any.
+    /// </summary>
+    public decimal? ShippingIncludingTax { get; set; }
 
     /// <summary>
     /// Subtotal including tax in display currency (for tax-inclusive display).
@@ -340,5 +371,22 @@ public class OrderConfirmationDto
     /// True when any order on this invoice is Click &amp; Collect local pickup.
     /// </summary>
     public bool IsLocalPickup { get; set; }
+
+    /// <summary>
+    /// The successful payments of this order, oldest first.
+    /// </summary>
+    public List<ShownPaymentDto> Payments { get; set; } = [];
+
+    /// <summary>
+    /// What the customer still has to pay after <see cref="Payments"/>. Zero when nothing is asked for any more.
+    /// </summary>
+    public decimal AmountDue { get; set; }
+
+    public string FormattedAmountDue { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The customer's purchase order number, when the order was placed with one.
+    /// </summary>
+    public string? PurchaseOrder { get; set; }
 }
 

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.ProductFeeds.Services;
@@ -83,9 +84,12 @@ public static partial class ProductFeedValueHelpers
         bool scopeToTargetCountry,
         HashSet<Guid>? allowedWarehouseIds)
     {
-        var all = allowedWarehouseIds != null
-            ? product.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList()
-            : product.ProductWarehouses.ToList();
+        // Checkout sells a physical product only from the warehouses that are linked to it.
+        var linkedWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var all = product.ProductWarehouses
+            .Where(pw => (allowedWarehouseIds == null || allowedWarehouseIds.Contains(pw.WarehouseId)) &&
+                         (root.IsDigitalProduct || SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, linkedWarehouseIds)))
+            .ToList();
 
         var rootWarehouses = allowedWarehouseIds != null
             ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId)).ToList()
@@ -140,37 +144,19 @@ public static partial class ProductFeedValueHelpers
             return product.IsPreOrder ? "preorder" : "in_stock";
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _, out var bundleCanBackorder))
         {
             return bundleHasUntracked || bundleTotalStock > 0
                 ? (product.IsPreOrder ? "preorder" : "in_stock")
-                : "out_of_stock";
+                : bundleCanBackorder ? (product.IsPreOrder ? "preorder" : "backorder") : "out_of_stock";
         }
 
         var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         if (relevantWarehouses.Count == 0)
         {
-            if (allowedWarehouseIds != null &&
-                (allowedWarehouseIds.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
-            {
-                return "out_of_stock";
-            }
-
-            // When scoped warehouses were explicitly excluded by region, check if any warehouse had regions blocking the country.
-            var scopedRootWarehouses = allowedWarehouseIds != null
-                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
-                : root.ProductRootWarehouses;
-            if (scopeToTargetCountry &&
-                !string.IsNullOrWhiteSpace(countryCode) &&
-                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
-            {
-                return "out_of_stock";
-            }
-
-            return product.IsPreOrder ? "preorder" : "in_stock";
+            // Checkout sells a physical product only from a warehouse that has a stock record for the variant.
+            return "out_of_stock";
         }
 
         // Any untracked warehouse OR any tracked warehouse with positive sellable stock fulfills orders immediately.
@@ -220,7 +206,7 @@ public static partial class ProductFeedValueHelpers
             return null;
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _, out _))
         {
             return bundleHasUntracked ? null : bundleTotalStock;
         }
@@ -229,25 +215,7 @@ public static partial class ProductFeedValueHelpers
         var relevantWarehouses = ResolveRelevantProductWarehousesCore(product, root, countryCode, scopeToTargetCountry, allowedWarehouseIds);
         if (relevantWarehouses.Count == 0)
         {
-            if (allowedWarehouseIds != null &&
-                (allowedWarehouseIds.Count == 0 ||
-                 product.ProductWarehouses.Count > 0 ||
-                 (root.ProductRootWarehouses.Count > 0 && !root.ProductRootWarehouses.Any(prw => allowedWarehouseIds.Contains(prw.WarehouseId)))))
-            {
-                return 0;
-            }
-
-            var scopedRootWarehouses = allowedWarehouseIds != null
-                ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId))
-                : root.ProductRootWarehouses;
-            if (scopeToTargetCountry &&
-                !string.IsNullOrWhiteSpace(countryCode) &&
-                scopedRootWarehouses.Any(prw => prw.Warehouse != null && prw.Warehouse.ServiceRegions.Count > 0))
-            {
-                return 0;
-            }
-
-            return null;
+            return 0;
         }
 
         if (relevantWarehouses.Any(w => !w.TrackStock))
@@ -295,7 +263,7 @@ public static partial class ProductFeedValueHelpers
             return "in_stock";
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out _, out var maxWarehouseBundleStock))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out _, out var maxWarehouseBundleStock, out _))
         {
             if (bundleHasUntracked)
             {
@@ -332,8 +300,10 @@ public static partial class ProductFeedValueHelpers
         ProductFeedRunContext? runContext,
         out bool hasUntrackedWarehouse,
         out int totalTrackedStock,
-        out int maxTrackedWarehouseStock)
+        out int maxTrackedWarehouseStock,
+        out bool canBackorder)
     {
+        canBackorder = false;
         hasUntrackedWarehouse = false;
         totalTrackedStock = 0;
         maxTrackedWarehouseStock = 0;
@@ -343,7 +313,7 @@ public static partial class ProductFeedValueHelpers
             return false;
         }
 
-        var bundleStockMap = runContext?.GetState<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>>(
+        var bundleStockMap = runContext?.GetState<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>>>(
             ExplodedBundleStockStateKey);
         if (bundleStockMap == null || !bundleStockMap.TryGetValue(product.Id, out var perWarehouse))
         {
@@ -376,7 +346,7 @@ public static partial class ProductFeedValueHelpers
             }
         }
 
-        IEnumerable<KeyValuePair<Guid, (int AvailableStock, bool IsTracked)>> filtered = perWarehouse;
+        IEnumerable<KeyValuePair<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>> filtered = perWarehouse;
         if (allowedWarehouseIds != null)
         {
             filtered = filtered.Where(kvp => allowedWarehouseIds.Contains(kvp.Key));
@@ -394,7 +364,8 @@ public static partial class ProductFeedValueHelpers
             return true;
         }
 
-        foreach (var (availableStock, isTracked) in entries)
+        canBackorder = entries.Any(entry => entry.CanBackorder);
+        foreach (var (availableStock, isTracked, _) in entries)
         {
             if (!isTracked)
             {
@@ -767,6 +738,23 @@ public static partial class ProductFeedValueHelpers
         return expectedCheckDigit == actualCheckDigit;
     }
 
+    /// <summary>
+    /// Adds the feed's country to a product link, so the page shows a new visitor the price of the feed.
+    /// </summary>
+    public static string AppendShippingCountry(string url, string countryCode)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return url;
+        }
+
+        var builder = new UriBuilder(uri);
+        var parameter = $"{Constants.QueryParameters.ShippingCountry}={Uri.EscapeDataString(countryCode.Trim().ToUpperInvariant())}";
+        var existingQuery = builder.Query.TrimStart('?');
+        builder.Query = string.IsNullOrEmpty(existingQuery) ? parameter : $"{existingQuery}&{parameter}";
+        return builder.Uri.AbsoluteUri;
+    }
+
     public static string? AppendUtmParameters(string? url, string? utmSource, string? utmMedium, string? utmCampaign)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -800,6 +788,6 @@ public static partial class ProductFeedValueHelpers
         if (hasCampaign) parts.Add($"utm_campaign={Uri.EscapeDataString(utmCampaign!.Trim())}");
 
         builder.Query = string.Join("&", parts);
-        return builder.Uri.ToString();
+        return builder.Uri.AbsoluteUri;
     }
 }

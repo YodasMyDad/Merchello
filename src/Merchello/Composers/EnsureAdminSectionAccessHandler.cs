@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Notifications;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Services;
 
 namespace Merchello.Composers;
@@ -21,12 +22,24 @@ public class EnsureAdminSectionAccessHandler(
     IKeyValueService keyValueService,
     IRuntimeState runtimeState,
     ILogger<EnsureAdminSectionAccessHandler> logger,
-    IMerchelloStartupState? startupState = null)
+    IMerchelloStartupState? startupState,
+    ICoreScopeProvider? coreScopeProvider)
     : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
       INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
     private const string KeyValueKey = "Merchello.AdminSectionAccessGranted";
     internal const string StepName = "EnsureAdminSectionAccess";
+
+    /// <summary>Kept for code that constructs this handler. The container uses the other constructor.</summary>
+    public EnsureAdminSectionAccessHandler(
+        IUserGroupService userGroupService,
+        IKeyValueService keyValueService,
+        IRuntimeState runtimeState,
+        ILogger<EnsureAdminSectionAccessHandler> logger,
+        IMerchelloStartupState? startupState = null)
+        : this(userGroupService, keyValueService, runtimeState, logger, startupState, null)
+    {
+    }
 
     public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
     {
@@ -63,45 +76,12 @@ public class EnsureAdminSectionAccessHandler(
                         return true;
                     }
 
-                    var adminGroup = await userGroupService.GetAsync(Umbraco.Cms.Core.Constants.Security.AdminGroupAlias);
-                    if (adminGroup == null)
+                    using (MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope())
                     {
-                        logger.LogWarning("Administrators user group not found; deferring automatic Merchello section grant.");
-                        return false;
-                    }
-
-                    var updated = false;
-                    if (!adminGroup.AllowedSections.Contains(Core.Constants.Sections.Merchello, StringComparer.OrdinalIgnoreCase))
-                    {
-                        adminGroup.AddAllowedSection(Core.Constants.Sections.Merchello);
-                        updated = true;
-                    }
-
-                    if (!adminGroup.Permissions.Any(MerchelloPermissions.IsMerchelloPermission))
-                    {
-                        foreach (var permission in MerchelloPermissions.All)
+                        if (!await StartupUserGroupUpdate.RunAsync(coreScopeProvider, GrantAccessAsync))
                         {
-                            adminGroup.Permissions.Add(permission);
-                        }
-                        updated = true;
-                    }
-
-                    if (updated)
-                    {
-                        using var _ = MerchelloUserGroupPrivilegeGuardHandler.BeginTrustedStartupScope();
-                        var updateAttempt = await userGroupService.UpdateAsync(
-                            adminGroup,
-                            Umbraco.Cms.Core.Constants.Security.SuperUserKey);
-
-                        if (!updateAttempt.Success)
-                        {
-                            logger.LogWarning(
-                                "Failed to grant Merchello section access to Administrators user group: {Status}",
-                                updateAttempt.Status);
                             return false;
                         }
-
-                        logger.LogInformation("Granted Merchello section access and permissions to Administrators user group.");
                     }
 
                     keyValueService.SetValue(KeyValueKey, "true");
@@ -117,5 +97,50 @@ public class EnsureAdminSectionAccessHandler(
         {
             startupState?.MarkStepCompleted(StepName);
         }
+    }
+
+    private async Task<bool> GrantAccessAsync()
+    {
+        var adminGroup = await userGroupService.GetAsync(Umbraco.Cms.Core.Constants.Security.AdminGroupAlias);
+        if (adminGroup == null)
+        {
+            logger.LogWarning("Administrators user group not found; deferring automatic Merchello section grant.");
+            return false;
+        }
+
+        var updated = false;
+        if (!adminGroup.AllowedSections.Contains(Core.Constants.Sections.Merchello, StringComparer.OrdinalIgnoreCase))
+        {
+            adminGroup.AddAllowedSection(Core.Constants.Sections.Merchello);
+            updated = true;
+        }
+
+        if (!adminGroup.Permissions.Any(MerchelloPermissions.IsMerchelloPermission))
+        {
+            foreach (var permission in MerchelloPermissions.All)
+            {
+                adminGroup.Permissions.Add(permission);
+            }
+            updated = true;
+        }
+
+        if (updated)
+        {
+            var updateAttempt = await userGroupService.UpdateAsync(
+                adminGroup,
+                Umbraco.Cms.Core.Constants.Security.SuperUserKey);
+
+            if (!updateAttempt.Success)
+            {
+                logger.LogWarning(
+                    "Failed to grant Merchello section access to Administrators user group: {Status}",
+                    updateAttempt.Status);
+                return false;
+            }
+
+            logger.LogInformation("Granted Merchello section access and permissions to Administrators user group.");
+        }
+
+        return true;
     }
 }

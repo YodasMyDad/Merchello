@@ -37,6 +37,7 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 
 - **PDF rendering:** Uses `IPdfService` (PDFsharp), reading store branding (`Name`, `Address`) from `IMerchelloStoreSettingsService` (fallback `MerchelloSettings.Store`), and renders customer details, summary boxes (opening balance, closing balance, credit limit), transaction table, and an **Aging Summary** table whenever `statement.Aging.Total > 0`.
 - **Admin API:** `GET /umbraco/api/v1/customers/{id}/statement?periodStart=...&periodEnd=...` downloads the PDF.
+- **Orders of somebody else:** An order that was placed without signing in, with an email address that was not exactly the customer's at that time (`jo@straße.example` is not `jo@strasse.example`), is not on the statement, because it may be another person's. A later change of the customer's address has no effect. Staff see how many invoices were left out after the download; the PDF does not mention them. In code the number is `statement.OmittedInvoiceCount` (also returned by `GenerateStatementAsync()`), and the admin API sends it in the `X-Merchello-Statement-Omitted-Invoices` header. The outstanding balance, the credit limit and `GetOutstandingInvoicesForCustomerAsync()` leave out the same invoices. The list of all outstanding invoices still shows them, so that staff can collect them.
 
 ## `CustomerStatementDto` & Balance Math
 
@@ -44,15 +45,17 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 |----------|-------------|
 | `CustomerId`, `CustomerName`, `CustomerEmail`, `BillingAddress` | Customer details (`BillingAddress` from most recent invoice) |
 | `StatementDate`, `PeriodStart`, `PeriodEnd` | Generation timestamp and covered window |
-| `OpeningBalance`, `ClosingBalance` | Unpaid balance entering and leaving the period |
+| `OpeningBalance`, `ClosingBalance` | What is due at the start and the end of the period, less what was paid too much. A statement opens with the closing balance of the one before |
 | `Lines` | Chronological `List<StatementLineDto>` (`Date`, `Type`, `Reference`, `Description`, `Debit`, `Credit`, `Balance`) |
 | `Aging` | `StatementAgingDto` (`Current` 0–30d, `ThirtyPlus` 31–60d, `SixtyPlus` 61–90d, `NinetyPlus` >90d, `Total`) |
 | `CurrencyCode`, `PaymentTermsDays`, `CreditLimit` | Statement currency and account terms (`CreditLimitCurrencyCode` carries the store reporting currency) |
+| `OmittedInvoiceCount` | Invoices left out because they may be somebody else's (for staff only) |
 
 Deleted and cancelled invoices are excluded, and only settled payments are included (uncaptured **`Authorized`** and **`Voided`** payments are excluded):
 
-- **Opening balance:** sum of unsettled `BalanceDue` as of `PeriodStart` for invoices created before `PeriodStart` (settled, fully refunded, and charged-back invoices are excluded).
-- **Running balance:** period invoices (`Invoice`, debit: `+Total`), captured payments (`Payment`, credit: `-Amount`), refunds (`Refund`, debit: `+|Amount|`, paired with an offsetting **`Credit Note`** credit for the portion reducing payment against the invoice debt so settled/refunded invoices are not re-billed), and lost chargebacks (`Chargeback`, debit: `+|Amount|`, paired with an offsetting **`Dispute Adjustment`** credit matching aging and outstanding balances), sorted chronologically.
+- **Opening balance:** what was due as of `PeriodStart` on invoices from before it, less what was paid too much. Settled, fully refunded, and charged-back invoices count as zero.
+- **Running balance:** period invoices (`Invoice`, debit: `+Total`), captured payments (`Payment`, credit: `-Amount`), refunds (`Refund`, debit: `+|Amount|`), and lost chargebacks (`Chargeback`, debit: `+|Amount|`), sorted chronologically.
+- **Closing balance:** always what the invoices say is due. A refund on a paid invoice is not owed again, so a **`Credit Note`** takes it off (for a chargeback a **`Dispute Adjustment`**). When the customer then pays once more, a **`Credit Reversal`** takes that credit back. A refund on an invoice that was never paid in full is due again and gets no credit note, unless everything was refunded or later payments make up the total. A **`Rounding`** line takes off the last digits that a payment provider cannot charge.
 - **Mixed-currency statements:** When a customer's invoices span multiple currencies, `GetStatementDataAsync()` renders the entire statement in the store's reporting currency (converting via stored `*InStoreCurrency` amounts and `ReportingCurrencyConverter`; any invoice that cannot be converted is omitted as a whole rather than mixed 1:1).
 - **Aging buckets:** evaluated per invoice via `IPaymentService.CalculatePaymentStatus()` against `invoice.DueDate ?? invoice.DateCreated`.
 

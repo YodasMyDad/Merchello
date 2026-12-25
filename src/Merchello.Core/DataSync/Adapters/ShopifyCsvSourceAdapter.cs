@@ -1,6 +1,7 @@
 using Merchello.Core.DataSync.Adapters.Interfaces;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Processors;
 
 namespace Merchello.Core.DataSync.Adapters;
 
@@ -8,7 +9,7 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
 {
     public const string AdapterAlias = "shopify-csv";
 
-    private static readonly Dictionary<string, string> ProductHeaderMap = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> ProductHeaderMap = WithCurrentNames(new(StringComparer.OrdinalIgnoreCase)
     {
         ["Handle"] = "Handle",
         ["Title"] = "Title",
@@ -51,8 +52,14 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["SEO Title"] = "SeoTitle",
         ["SEO Description"] = "SeoDescription",
         ["Google Shopping / Google Product Category"] = "GoogleProductCategory",
-        ["Google Shopping / Condition"] = "GoogleCondition"
-    };
+        ["Google Shopping / Condition"] = "GoogleCondition",
+        [ProductExportCells.SalePriceHeader] = "SalePrice",
+        [ProductExportCells.SaleStartHeader] = "SaleStartUtc",
+        [ProductExportCells.SaleEndHeader] = "SaleEndUtc",
+        [ProductExportCells.ProductIdHeader] = "ProductId",
+        [ProductExportCells.VariantIdHeader] = "VariantId",
+        [ProductExportCells.OnHandHeader] = "ExportedOnHand"
+    });
 
     private static readonly Dictionary<string, string> InventoryHeaderMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -71,6 +78,10 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["On hand"] = "OnHand",
         ["Committed (not editable)"] = "Committed",
         ["Committed"] = "Committed",
+        ["Tracked"] = "Tracked",
+        [InventoryDataSyncProcessor.ExportedOnHandHeader] = "ExportedOnHand",
+        [InventoryDataSyncProcessor.VariantIdHeader] = "VariantId",
+        [InventoryDataSyncProcessor.WarehouseIdHeader] = "WarehouseId",
         ["HS Code"] = "HsCode",
         ["COO"] = "CountryOfOrigin",
         ["Packed Length"] = "PackedLength",
@@ -340,7 +351,29 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
             return true;
         }
 
+        // Shopify's current product file names the same columns differently.
+        if (headerSet.Contains(ShopifyProductHeaders.CurrentHandle) &&
+            (headerSet.Contains("Title") || headerSet.Contains("SKU") || headerSet.Contains("Price")))
+        {
+            detectedEntityType = DataSyncEntityType.Products;
+            confidence = 0.96;
+            return true;
+        }
+
         return false;
+    }
+
+    private static Dictionary<string, string> WithCurrentNames(Dictionary<string, string> map)
+    {
+        foreach (var (current, older) in ShopifyProductHeaders.OlderNames)
+        {
+            if (map.TryGetValue(older, out var target))
+            {
+                map.TryAdd(current, target);
+            }
+        }
+
+        return map;
     }
 
     public virtual List<DataSyncColumnMappingDto> SuggestMappings(

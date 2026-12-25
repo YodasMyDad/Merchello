@@ -13,7 +13,6 @@ using Merchello.Core.Upsells.Extensions;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -37,7 +36,6 @@ public class UpsellService(
 {
     private const string CacheKey = "merchello:upsells:active";
     private const string CacheTag = "upsells";
-    private const int SqliteLockRetryAttempts = 4;
     private readonly UpsellSettings _settings = upsellSettings.Value;
 
     #region CRUD Operations
@@ -446,12 +444,24 @@ public class UpsellService(
     public async Task UpdateExpiredUpsellsAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
-        var transitions = await ExecuteWithSqliteLockRetryAsync(async () =>
+        var transitions = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             var attemptTransitions = new List<(UpsellRule Rule, UpsellStatus OldStatus, UpsellStatus NewStatus)>();
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                // Another server can be doing the same. With the lock only one of them finds the old status.
+                var dueIds = await db.UpsellRules
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Where(r => (r.Status == UpsellStatus.Scheduled && r.StartsAt <= now) ||
+                                (r.Status == UpsellStatus.Active && r.EndsAt.HasValue && r.EndsAt <= now))
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+                foreach (var id in dueIds.Order())
+                {
+                    await SqlServerRowLock.AcquireAsync<UpsellRule>(db, id, ct);
+                }
+
                 // Transition Scheduled -> Active when StartsAt is reached
                 var scheduledToActivate = await db.UpsellRules
                     .ApplyStoreScope(storeContext, r => r.StoreId)
@@ -498,7 +508,7 @@ public class UpsellService(
 
             scope.Complete();
             return attemptTransitions;
-        }, ct);
+        }, logger, "Updating upsell rule statuses", ct);
 
         if (transitions.Count > 0)
         {
@@ -724,55 +734,6 @@ public class UpsellService(
 
         return null;
     }
-
-    private async Task<T> ExecuteWithSqliteLockRetryAsync<T>(
-        Func<Task<T>> operation,
-        CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            try
-            {
-                return await operation();
-            }
-            catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < SqliteLockRetryAttempts)
-            {
-                var delay = GetSqliteLockRetryDelay(attempt);
-                logger.LogWarning(
-                    ex,
-                    "SQLite lock contention during upsell status updates (attempt {Attempt}/{MaxAttempts}). Retrying in {DelayMs}ms.",
-                    attempt,
-                    SqliteLockRetryAttempts,
-                    (int)delay.TotalMilliseconds);
-                await Task.Delay(delay, ct);
-            }
-        }
-    }
-
-    private static bool IsTransientSqliteLockException(Exception exception)
-    {
-        if (exception is DbUpdateException dbUpdateException &&
-            dbUpdateException.InnerException is SqliteException dbUpdateSqliteException)
-        {
-            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 ||
-                   dbUpdateSqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   dbUpdateSqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (exception is SqliteException sqliteException)
-        {
-            return sqliteException.SqliteErrorCode is 5 or 6 ||
-                   sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return exception.InnerException is not null && IsTransientSqliteLockException(exception.InnerException);
-    }
-
-    private static TimeSpan GetSqliteLockRetryDelay(int attempt)
-        => TimeSpan.FromMilliseconds(Math.Min(1200, 200 * attempt));
 
     private async Task InvalidateCacheAsync(CancellationToken ct)
     {

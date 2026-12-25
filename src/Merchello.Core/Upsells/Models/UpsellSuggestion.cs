@@ -14,4 +14,9 @@ public class UpsellSuggestion
     public bool AutoAddToBasket { get; set; }
     public UpsellDisplayStyles? DisplayStyles { get; set; }
     public List<UpsellProduct> Products { get; set; } = [];
+
+    /// <summary>
+    /// The products in the basket that made the rule match. Empty for a rule on the basket's value.
+    /// </summary>
+    public List<Guid> TriggerProductIds { get; set; } = [];
 }

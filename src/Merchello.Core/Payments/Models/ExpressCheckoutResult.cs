@@ -27,6 +27,11 @@ public class ExpressCheckoutResult
     public bool IsTransientFailure { get; set; }
 
     /// <summary>
+    /// Whether the gateway said that this very payment failed. See <see cref="PaymentResult.IsDefinitive"/>.
+    /// </summary>
+    public bool IsDefinitive { get; set; }
+
+    /// <summary>
     /// The payment status after processing.
     /// </summary>
     public PaymentResultStatus Status { get; set; }
@@ -35,6 +40,12 @@ public class ExpressCheckoutResult
     /// The transaction ID from the payment provider.
     /// </summary>
     public string? TransactionId { get; set; }
+
+    /// <summary>
+    /// Optional reference the gateway uses for this payment, when that is not <see cref="TransactionId"/>. Set it also when
+    /// the outcome could not be confirmed, so that staff can look the payment up.
+    /// </summary>
+    public string? GatewayReference { get; set; }
 
     /// <summary>
     /// The amount that was charged.

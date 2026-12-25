@@ -52,6 +52,8 @@ Auto-discovered by `ExtensionManager` and executed in ascending `SortOrder` (def
 - **`IPriceAdjuster` (pre-tax):** Runs before tax calculation — ideal for eco-levies, packaging surcharges, or member rebates that affect taxable subtotal.
 - **`IAmountAdjuster` (post-tax):** Runs after tax calculation — ideal for rounding adjustments, charitable round-ups, or non-taxable fees.
 
+With an external tax provider, `context.Tax` and `context.Total` of an `IPriceAdjuster` hold the shop's own tax rates, because the provider is asked afterwards, with your adjustments included. The order takes over the adjustments that the shopper saw. An order discount reduces the goods first, and a taxable charge of an adjuster only when the goods are fully discounted.
+
 ```csharp
 using Merchello.Core.Accounting.Providers.Interfaces;
 using Merchello.Core.Accounting.Providers.Models;

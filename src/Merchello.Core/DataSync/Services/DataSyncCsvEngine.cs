@@ -44,7 +44,7 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
     [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.Compiled)]
     private static partial Regex LowercaseSlugRegex();
 
-    [GeneratedRegex(@"^[\s\p{Sc}]*(-?\d[\d,\s]*\.?\d*)\s*[\p{Sc}]*$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[\s\p{Sc}]*(-?\d[\d.,\s'\u2019]*)[\p{Sc}]*\s*$", RegexOptions.Compiled)]
     private static partial Regex CurrencyAmountRegex();
 
     public async Task<DataSyncTableDocument> ParseAndInspectAsync(
@@ -148,6 +148,7 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             }
 
             var values = new Dictionary<string, string?>(headers.Count, StringComparer.OrdinalIgnoreCase);
+            List<string>? withoutApostrophe = null;
             for (var c = 0; c < headers.Count; c++)
             {
                 var header = headers[c];
@@ -178,12 +179,13 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
                     }
 
                     // Leading apostrophe inspection & optional repair (e.g. Shopify Excel-safe phones/zips)
-                    if (cell.Length >= 2 && cell[0] == '\'' && (char.IsDigit(cell[1]) || cell[1] == '+' || cell[1] == '('))
+                    if (IsExcelSafeNumber(header, cell))
                     {
                         health.LeadingApostropheCount++;
                         if (stripLeadingApostrophe)
                         {
                             cell = cell[1..];
+                            (withoutApostrophe ??= []).Add(header);
                         }
                     }
 
@@ -217,7 +219,9 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             }
 
             // Spreadsheet row number: row 1 is header, row 2 is first data record
-            rows.Add(new DataSyncTableRow(r + 1, values));
+            var row = new DataSyncTableRow(r + 1, values);
+            withoutApostrophe?.ForEach(row.MarkWithoutApostrophe);
+            rows.Add(row);
         }
 
         health.EmbeddedShopifyCdnImageCount = embeddedCdnUrls.Count;
@@ -473,12 +477,7 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             return string.Empty;
         }
 
-        var output = value;
-
-        if (sanitizeFormulas && ShouldNeutralizeFormula(output))
-        {
-            output = "'" + output;
-        }
+        var output = sanitizeFormulas ? DataSyncCellEscaping.Escape(value) : value;
 
         var requiresQuotes = output.IndexOfAny([',', '"', '\r', '\n']) >= 0;
         if (!requiresQuotes)
@@ -487,38 +486,6 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
         }
 
         return "\"" + output.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
-    }
-
-    private static bool ShouldNeutralizeFormula(string value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return false;
-        }
-
-        var first = value[0];
-        if (first is '=' or '@' or '\t' or '\r' or '\n')
-        {
-            return true;
-        }
-
-        var trimmedStart = value.TrimStart();
-        if (trimmedStart.Length > 0)
-        {
-            var trimmedFirst = trimmedStart[0];
-            if (trimmedFirst is '=' or '@')
-            {
-                return true;
-            }
-
-            if (trimmedFirst is '+' or '-')
-            {
-                // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
-                return !decimal.TryParse(trimmedStart, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
-            }
-        }
-
-        return false;
     }
 
     private static string DecodeBytes(byte[] bytes, DataSyncFileHealthDto health)
@@ -871,6 +838,14 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
     private static bool IsIdentifierHeader(string header) =>
         IdentifierHeaderHints.Any(hint => header.Contains(hint, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// True for "'+44 7700 900123" or "'02139", where a spreadsheet user added the apostrophe to keep the digits.
+    /// False for text such as "'90s band tee", where the apostrophe is part of the words.
+    /// </summary>
+    private static bool IsExcelSafeNumber(string header, string cell) =>
+        cell.Length >= 2 && cell[0] == '\'' && (char.IsDigit(cell[1]) || cell[1] is '+' or '(') &&
+        (IsIdentifierHeader(header) || !cell.Any(char.IsLetter));
+
     private static bool IsHtmlHeader(string header) =>
         HtmlHeaderHints.Any(hint => header.Equals(hint, StringComparison.OrdinalIgnoreCase)) ||
         header.Contains("html", StringComparison.OrdinalIgnoreCase);
@@ -893,10 +868,15 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             return value;
         }
 
-        var numeric = match.Groups[1].Value.Replace(",", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal);
-        return decimal.TryParse(numeric, NumberStyles.Number, CultureInfo.InvariantCulture, out _)
-            ? numeric
-            : value;
+        var amount = match.Groups[1].Value.Trim();
+        var parsed = DataSyncNumberParser.Parse(amount);
+        if (!parsed.IsValid)
+        {
+            return value;
+        }
+
+        // An amount that can be read two ways keeps its separators, so that validation still reports it
+        return parsed.IsAmbiguous ? amount : parsed.Value!.Value.ToString(CultureInfo.InvariantCulture);
     }
 
     private static void BuildSuggestions(

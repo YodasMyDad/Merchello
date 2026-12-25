@@ -171,6 +171,8 @@
     "openOrdersWarning": "Factures : %0%. L'effacement des informations de livraison avant la fin de l'exécution peut empêcher la livraison.",
     "acknowledgeOpenOrdersLabel": "Confirmer les commandes ouvertes et procéder à l'effacement",
     "acknowledgeOpenOrdersText": "Je comprends que des commandes sont actuellement en cours et j'autorise explicitement l'effacement immédiat des données personnelles",
+    "unansweredPaymentsWarning": "Factures : %0%. Le prestataire de paiement n'a pas indiqué ce qu'est devenu un paiement, une capture ou un remboursement. Réglez-le d'abord : après l'effacement, vous ne pourrez plus voir à qui il appartenait.",
+    "acknowledgeUnansweredPayments": "Je comprends et j'autorise l'effacement des données personnelles maintenant",
     "deleteLinkedMemberLabel": "Supprimer également définitivement le compte de membre Umbraco associé",
     "deleteLinkedMemberText": "Supprimer également définitivement le compte de membre Umbraco associé (%0%)",
     "deleteLinkedMemberHint": "Laissez décoché si le membre Umbraco est partagé avec des sections non commerciales du site. Le lien MemberKey du client est toujours effacé.",

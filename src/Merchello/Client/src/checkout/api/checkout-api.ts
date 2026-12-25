@@ -20,6 +20,7 @@ import type {
   UpsellSuggestionDto,
 } from "../types/checkout.types.js";
 import type { ExpressCustomerData } from "../types/payment-adapter.types.js";
+import { CHARGE_TIMEOUT_MS } from "../utils/charge-result.js";
 
 const CHECKOUT_BASE_URL = "/api/merchello/checkout";
 const STOREFRONT_BASE_URL = "/api/merchello/storefront";
@@ -177,6 +178,8 @@ export interface ExpressProcessPayload {
   paymentToken: string;
   customerData: ExpressCustomerData;
   providerData?: Record<string, unknown>;
+  approvedTotal?: number;
+  approvedCurrency?: string;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
   acceptsMarketing?: boolean;
@@ -188,6 +191,11 @@ export interface ExpressProcessResponse {
   redirectUrl?: string;
   hasPostPurchaseOffers?: boolean;
   errorMessage?: string;
+  errorMessageKey?: string | null;
+  /** The total for the address in the wallet, when the shopper had not seen it. */
+  formattedTotal?: string | null;
+  total?: number | null;
+  currency?: string | null;
   message?: string;
 }
 
@@ -603,6 +611,7 @@ export class CheckoutApiClient {
 
   public async recoverBasket(token: string, signal?: AbortSignal): Promise<RecoverBasketResponse> {
     return fetchJson<RecoverBasketResponse>(`${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}`, {
+      method: "POST",
       signal,
     });
   }
@@ -761,6 +770,9 @@ export class CheckoutApiClient {
       savePaymentMethod?: boolean;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<PaymentSessionResultDto> {
@@ -779,14 +791,21 @@ export class CheckoutApiClient {
       confirmedPaymentIntentId?: string | null;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto & ApiFailureInfo> {
-    return fetchJson<ProcessPaymentResultDto & ApiFailureInfo>(`${CHECKOUT_BASE_URL}/process-saved-payment`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    });
+    return fetchJson<ProcessPaymentResultDto & ApiFailureInfo>(
+      `${CHECKOUT_BASE_URL}/process-saved-payment`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      CHARGE_TIMEOUT_MS,
+    );
   }
 
   public async processDirectPayment(
@@ -798,14 +817,21 @@ export class CheckoutApiClient {
       idempotencyKey?: string;
       acceptedTerms?: boolean;
       acceptedRecurringBilling?: boolean;
+      quoteTotalShown?: number | null;
+      orderTotalShown?: number;
+      orderCurrencyShown?: string;
     },
     signal?: AbortSignal,
   ): Promise<ProcessPaymentResultDto> {
-    return fetchJson<ProcessPaymentResultDto>(`${CHECKOUT_BASE_URL}/process-direct-payment`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    });
+    return fetchJson<ProcessPaymentResultDto>(
+      `${CHECKOUT_BASE_URL}/process-direct-payment`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      CHARGE_TIMEOUT_MS,
+    );
   }
 
   public async checkPaymentReturn(search: string, signal?: AbortSignal): Promise<PaymentReturnResponse> {

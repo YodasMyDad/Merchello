@@ -26,7 +26,7 @@ public class PaymentSessionVaultUpdateRequest
     public bool SavePaymentMethod { get; init; }
 
     /// <summary>
-    /// The Merchello customer the payment method would be saved for.
+    /// The Merchello customer the payment method would be saved for, or the invoice ID when it is for this order only.
     /// </summary>
     public Guid? CustomerId { get; init; }
 

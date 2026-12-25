@@ -4,6 +4,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
@@ -11,12 +12,14 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -46,14 +49,20 @@ public class FulfilmentService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null) : IFulfilmentService
 {
-    private const string ExplodedBundleComponentsExtendedDataKey = "Fulfilment:ExplodedBundleComponents";
     private readonly FulfilmentSettings _settings = settings.Value;
     internal static readonly TimeSpan StaleSubmissionLease = TimeSpan.FromMinutes(15);
     private const int MaxOutcomePersistAttempts = 3;
 
     /// <inheritdoc />
-    public async Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+    public Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+        SubmitOrderAsync(new SendOrderToProviderParameters { OrderId = orderId }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Order>> SubmitOrderAsync(
+        SendOrderToProviderParameters parameters,
+        CancellationToken cancellationToken = default)
     {
+        var orderId = parameters.OrderId;
         var result = new CrudResult<Order>();
         var staleCutoffUtc = DateTime.UtcNow - StaleSubmissionLease;
 
@@ -106,21 +115,11 @@ public class FulfilmentService(
         }
 
         // Guard: Already processing (fresh submission in progress).
-        // Allow retries when a previous attempt recorded an error or the in-flight claim lease has expired.
         if (IsSubmissionInProgress(order, staleCutoffUtc))
         {
             result.AddWarningMessage("Order submission is already in progress.");
             result.ResultObject = order;
             return result;
-        }
-
-        if (IsStaleSubmissionClaim(order, staleCutoffUtc))
-        {
-            logger.LogWarning(
-                "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
-                orderId,
-                order.DateUpdated,
-                StaleSubmissionLease.TotalMinutes);
         }
 
         // If no provider configured, this is manual fulfilment - not an error
@@ -173,14 +172,67 @@ public class FulfilmentService(
 
         // Phase 1b: Short claim transaction - atomically mark Processing & build fulfilment request, then commit BEFORE external I/O
         FulfilmentOrderRequest? request = null;
+        Order? claimedOrder = null;
+        OrderStatus statusBeforeClaim = default;
         Order? unclaimableOrder = null;
+        Order? unclearOrder = null;
+        Order? orderBeforeClaim = null;
+        var isStoppedNow = false;
+        var hasShipment = false;
         var claimMissingOrder = false;
+        var attemptId = Guid.NewGuid();
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             var claimTimestamp = DateTime.UtcNow;
             var claimStaleCutoff = claimTimestamp - StaleSubmissionLease;
             await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
+                await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
+                orderBeforeClaim = await db.Orders
+                    .Include(o => o.Invoice)
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                if (orderBeforeClaim == null)
+                {
+                    claimMissingOrder = true;
+                    return false;
+                }
+
+                statusBeforeClaim = orderBeforeClaim.Status;
+                hasShipment = IsSendable(orderBeforeClaim) &&
+                              string.IsNullOrEmpty(orderBeforeClaim.FulfilmentProviderReference) &&
+                              await UnsentOrder.HasShipmentAsync(db, orderId, cancellationToken);
+
+                // An earlier attempt may have arrived. Sending again without a check could ship the order twice. A provider
+                // can only recognise what was sent to the same account.
+                var isRecognised = registeredProvider.Metadata.RecognisesRepeatedOrders &&
+                                   orderBeforeClaim.FulfilmentProviderConfigurationId == effectiveProviderConfig.Id &&
+                                   !hasShipment;
+                if (!parameters.IsConfirmedNotReceived &&
+                    !isRecognised &&
+                    IsSendable(orderBeforeClaim) &&
+                    (UnclearSubmission.NeedsConfirmation(orderBeforeClaim) ||
+                     IsStaleAttempt(orderBeforeClaim, claimStaleCutoff)))
+                {
+                    unclearOrder = await db.Orders
+                        .Include(o => o.Invoice)
+                        .FirstAsync(o => o.Id == orderId, cancellationToken);
+                    isStoppedNow = IsStaleAttempt(orderBeforeClaim, claimStaleCutoff);
+                    if (isStoppedNow)
+                    {
+                        await StopUntilConfirmedAsync(db, unclearOrder, registeredProvider.Metadata.DisplayName, error: null, canFail: true);
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+
+                    return true;
+                }
+
+                if (hasShipment && !parameters.AllowsExistingShipment)
+                {
+                    return false;
+                }
+
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
                         && o.FulfillmentType != ShipmentType.LocalPickup
@@ -190,8 +242,7 @@ public class FulfilmentService(
                         && o.Status != OrderStatus.Completed
                         && !db.Invoices.Any(i => i.Id == o.InvoiceId && (i.IsCancelled || i.IsDeleted))
                         && (o.FulfilmentProviderReference == null || o.FulfilmentProviderReference == "")
-                        && !(o.Status == OrderStatus.Processing
-                             && o.FulfilmentProviderConfigurationId != null
+                        && !(o.FulfilmentProviderConfigurationId != null
                              && (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == "")
                              && o.DateUpdated > claimStaleCutoff))
                     .ExecuteUpdateAsync(setters => setters
@@ -214,7 +265,10 @@ public class FulfilmentService(
                     return false;
                 }
 
-                var claimedOrder = await db.Orders
+                SubmissionAttempt.Start(await db.Orders.FirstAsync(o => o.Id == orderId, cancellationToken), attemptId);
+                await db.SaveChangesAsync(cancellationToken);
+
+                claimedOrder = await db.Orders
                     .Include(o => o.Invoice)
                     .Include(o => o.LineItems)
                     .AsNoTracking()
@@ -227,6 +281,10 @@ public class FulfilmentService(
                 }
 
                 request = await BuildFulfilmentRequestInternalAsync(db, claimedOrder, effectiveProviderConfig, cancellationToken);
+                request = request with
+                {
+                    MayHaveArrivedBefore = !parameters.IsConfirmedNotReceived && UnclearSubmission.MayHaveArrived(orderBeforeClaim)
+                };
                 return true;
             });
             claimScope.Complete();
@@ -235,6 +293,31 @@ public class FulfilmentService(
         if (claimMissingOrder)
         {
             result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        if (unclearOrder != null)
+        {
+            result.AddErrorMessage(unclearOrder.FulfilmentErrorMessage ??
+                                   UnclearSubmission.Describe(registeredProvider.Metadata.DisplayName, error: null));
+            if (isStoppedNow)
+            {
+                logger.LogWarning(
+                    "An earlier submission of order {OrderId} to {ProviderKey} was interrupted at {DateUpdated:O}. It is not sent again until somebody confirms that the provider does not have it.",
+                    orderId, registeredProvider.Metadata.Key, orderBeforeClaim!.DateUpdated);
+                result.ResultObject = unclearOrder;
+                await AnnounceStatusChangeAsync(
+                    unclearOrder, statusBeforeClaim, unclearOrder.Status, OrderStatusChangeSource.FulfilmentSubmission);
+            }
+
+            return result;
+        }
+
+        if (hasShipment && !parameters.AllowsExistingShipment)
+        {
+            var providerName = registeredProvider.Metadata.DisplayName;
+            result.AddErrorMessage(
+                $"This order already has a shipment, so it was not sent to {providerName}: they get the whole order and could send the same goods again. Send the rest yourself, or cancel the shipment first if nothing has left yet.");
             return result;
         }
 
@@ -265,6 +348,26 @@ public class FulfilmentService(
             return result;
         }
 
+        var wasInterrupted = UnclearSubmission.IsUnfinished(orderBeforeClaim!);
+        if (wasInterrupted)
+        {
+            logger.LogWarning(
+                "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
+                orderId,
+                orderBeforeClaim!.DateUpdated,
+                StaleSubmissionLease.TotalMinutes);
+        }
+
+        // A retry of a failed submission is announced by its outcome: when it fails again, nothing has changed.
+        var isRetryOfFailure = statusBeforeClaim == OrderStatus.FulfilmentFailed;
+        if (!isRetryOfFailure)
+        {
+            await AnnounceClaimAsync();
+        }
+
+        Task AnnounceClaimAsync() => AnnounceStatusChangeAsync(
+            claimedOrder!, statusBeforeClaim, OrderStatus.Processing, OrderStatusChangeSource.FulfilmentSubmission);
+
         // Phase 2: External provider call with NO database scope held open
         FulfilmentOrderResult? providerResult = null;
         Exception? providerException = null;
@@ -283,6 +386,8 @@ public class FulfilmentService(
         Order? persistedOrder = null;
         Exception? persistException = null;
         var cancelledInFlight = false;
+        var isOvertaken = false;
+        OrderStatus statusBeforeOutcome = default;
         for (var attempt = 1; attempt <= MaxOutcomePersistAttempts; attempt++)
         {
             try
@@ -291,6 +396,8 @@ public class FulfilmentService(
                 {
                     persistedOrder = await persistScope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
+
                         var trackedOrder = await db.Orders
                             .Include(o => o.Invoice)
                             .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
@@ -303,22 +410,98 @@ public class FulfilmentService(
                                           trackedOrder.Invoice?.IsCancelled == true ||
                                           trackedOrder.Invoice?.IsDeleted == true;
                         cancelledInFlight = isCancelled;
+                        statusBeforeOutcome = trackedOrder.Status;
 
-                        if (providerException != null)
+                        // A hold placed while the submission was running stays, unless the window placed it.
+                        var canFail = !isCancelled &&
+                            (trackedOrder.Status != OrderStatus.OnHold ||
+                             await OrderHoldState.CanReleaseAsync(
+                                 db, trackedOrder, OrderHoldOwner.FulfilmentProvider, CancellationToken.None));
+
+                        // Another attempt was started when this one took too long, and it was the first to finish.
+                        if (!string.IsNullOrEmpty(trackedOrder.FulfilmentProviderReference))
+                        {
+                            if (providerResult?.Success == true &&
+                                providerResult.ProviderReference != trackedOrder.FulfilmentProviderReference)
+                            {
+                                trackedOrder.FulfilmentErrorMessage =
+                                    $"{registeredProvider.Metadata.DisplayName} has this order twice, also as {providerResult.ProviderReference}. Ask them to cancel one.";
+                                await db.SaveChangesAsync(CancellationToken.None);
+                                logger.LogCritical(
+                                    "Order {OrderId} is at {ProviderKey} twice: {Reference} and {OtherReference}.",
+                                    orderId, registeredProvider.Metadata.Key, trackedOrder.FulfilmentProviderReference, providerResult.ProviderReference);
+                            }
+
+                            return trackedOrder;
+                        }
+
+                        var isUnclear = providerException != null
+                            ? !registeredProvider.Metadata.RecognisesRepeatedOrders && !UnclearSubmission.NeverConnected(providerException)
+                            : providerResult is { Success: false, IsOutcomeUnknown: true };
+
+                        // This one was given up and another was started. The order now follows the newer attempt.
+                        isOvertaken = false;
+                        if (providerResult?.Success != true && !SubmissionAttempt.IsCurrent(trackedOrder, attemptId))
+                        {
+                            isOvertaken = SubmissionAttempt.IsAnyRunning(trackedOrder) || !isUnclear;
+                            if (isOvertaken)
+                            {
+                                if (isUnclear)
+                                {
+                                    // The newer attempt must not be followed by another one without a check.
+                                    trackedOrder.ExtendedData[UnclearSubmission.ExtendedDataKey] = true;
+                                    await db.SaveChangesAsync(CancellationToken.None);
+                                }
+
+                                return trackedOrder;
+                            }
+                        }
+
+                        // An older attempt ended without a clear answer while this one was running.
+                        isUnclear |= providerResult?.Success != true &&
+                                     UnclearSubmission.NeedsConfirmation(trackedOrder) &&
+                                     UnclearSubmission.IsUnfinished(trackedOrder);
+                        SubmissionAttempt.Finish(trackedOrder);
+                        trackedOrder.ExtendedData.Remove(UnclearSubmission.ExtendedDataKey);
+                        if (isUnclear)
+                        {
+                            trackedOrder.FulfilmentRetryCount++;
+                            FulfilmentRefusal.Record(trackedOrder, orderBeforeClaim!, wasInterrupted, isRefused: false);
+                            await StopUntilConfirmedAsync(
+                                db,
+                                trackedOrder,
+                                registeredProvider.Metadata.DisplayName,
+                                providerException?.Message ?? providerResult?.ErrorMessage,
+                                canFail);
+                        }
+                        else if (providerException != null)
                         {
                             trackedOrder.FulfilmentErrorMessage = providerException.Message;
+                            FulfilmentRefusal.Record(
+                                trackedOrder,
+                                orderBeforeClaim!,
+                                wasInterrupted,
+                                isRefused: UnclearSubmission.NeverConnected(providerException),
+                                parameters.IsConfirmedNotReceived);
                             trackedOrder.FulfilmentRetryCount++;
                             trackedOrder.DateUpdated = DateTime.UtcNow;
 
-                            if (!isCancelled && trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
+                            if (canFail && trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
                             {
-                                trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                             }
                         }
                         else if (providerResult!.Success)
                         {
                             trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
                             trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
+                            trackedOrder.ExtendedData.Remove(FulfilmentRefusal.ExtendedDataKey);
+                            if (trackedOrder.Status == OrderStatus.FulfilmentFailed && !isCancelled)
+                            {
+                                await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.Processing);
+                            }
+
+                            await RememberOrderAsync(db, trackedOrder, CancellationToken.None);
                             trackedOrder.FulfilmentErrorMessage = isCancelled
                                 ? "Order was cancelled while fulfilment submission was in flight; compensating 3PL cancellation triggered."
                                 : null;
@@ -335,6 +518,8 @@ public class FulfilmentService(
                         else
                         {
                             trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
+                            FulfilmentRefusal.Record(
+                                trackedOrder, orderBeforeClaim!, wasInterrupted, providerResult.IsRefused, parameters.IsConfirmedNotReceived);
                             if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
                             {
                                 trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
@@ -345,9 +530,9 @@ public class FulfilmentService(
                             var isRetryableError = IsRetryableFulfilmentError(providerResult.ErrorCode);
                             if (!isRetryableError)
                             {
-                                if (!isCancelled)
+                                if (canFail)
                                 {
-                                    trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                    await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                                 }
                                 // Prevent retry job from re-processing non-retryable failures.
                                 trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
@@ -359,9 +544,9 @@ public class FulfilmentService(
                             }
                             else if (trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
                             {
-                                if (!isCancelled)
+                                if (canFail)
                                 {
-                                    trackedOrder.Status = OrderStatus.FulfilmentFailed;
+                                    await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                                 }
                                 logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
                                     orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
@@ -424,6 +609,28 @@ public class FulfilmentService(
             result.AddErrorMessage($"Order {orderId} not found after submission.");
             return result;
         }
+
+        if (isOvertaken)
+        {
+            logger.LogWarning(
+                "A submission of order {OrderId} to {ProviderKey} failed after a newer one was started, so its result was ignored. Error: {Error}",
+                orderId, registeredProvider.Metadata.Key, providerException?.Message ?? providerResult?.ErrorMessage);
+            result.AddErrorMessage("This attempt took too long and failed. A newer attempt was already started.");
+            result.ResultObject = persistedOrder;
+            return result;
+        }
+
+        if (isRetryOfFailure && statusBeforeOutcome == OrderStatus.Processing)
+        {
+            statusBeforeOutcome = statusBeforeClaim;
+        }
+        else if (isRetryOfFailure)
+        {
+            await AnnounceClaimAsync();
+        }
+
+        await AnnounceStatusChangeAsync(
+            persistedOrder, statusBeforeOutcome, persistedOrder.Status, OrderStatusChangeSource.FulfilmentSubmission);
 
         if (providerException != null)
         {
@@ -490,19 +697,35 @@ public class FulfilmentService(
         return result;
     }
 
-    private static bool HasUnresolvedInFlightClaim(Order order) =>
-        order.Status == OrderStatus.Processing &&
-        order.FulfilmentProviderConfigurationId.HasValue &&
-        string.IsNullOrEmpty(order.FulfilmentProviderReference) &&
-        string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage);
-
     private static bool IsSubmissionInProgress(Order order, DateTime staleCutoffUtc) =>
-        HasUnresolvedInFlightClaim(order) &&
+        UnclearSubmission.IsUnfinished(order) &&
         order.DateUpdated > staleCutoffUtc;
 
-    private static bool IsStaleSubmissionClaim(Order order, DateTime staleCutoffUtc) =>
-        HasUnresolvedInFlightClaim(order) &&
+    private static bool IsStaleAttempt(Order order, DateTime staleCutoffUtc) =>
+        UnclearSubmission.IsUnfinished(order) &&
         order.DateUpdated <= staleCutoffUtc;
+
+    private static bool IsStaleSubmissionClaim(Order order, DateTime staleCutoffUtc) =>
+        order.Status == OrderStatus.Processing &&
+        IsStaleAttempt(order, staleCutoffUtc);
+
+    // The statuses that the claim refuses.
+    private static bool IsSendable(Order order) =>
+        order.FulfillmentType != ShipmentType.LocalPickup &&
+        order.Status is not (OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed) &&
+        order.Invoice is not ({ IsCancelled: true } or { IsDeleted: true });
+
+    /// <summary>Stops the automatic retries and tells staff to ask the provider first.</summary>
+    internal static async Task StopUntilConfirmedAsync(MerchelloDbContext db, Order order, string providerName, string? error, bool canFail)
+    {
+        order.ExtendedData[UnclearSubmission.ExtendedDataKey] = true;
+        order.FulfilmentErrorMessage = UnclearSubmission.Describe(providerName, error);
+        order.DateUpdated = DateTime.UtcNow;
+        if (canFail)
+        {
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.FulfilmentFailed);
+        }
+    }
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> RetrySubmissionAsync(Guid orderId, CancellationToken cancellationToken = default)
@@ -638,7 +861,15 @@ public class FulfilmentService(
         return result;
     }
 
-    private const string StatusAllocatedQuantitiesExtendedDataKey = "Fulfilment:StatusAllocatedQuantities";
+    private static bool IsBehind(OrderStatus reported, OrderStatus current) => current switch
+    {
+        OrderStatus.Completed => reported is not (OrderStatus.Completed or OrderStatus.Cancelled),
+        OrderStatus.Shipped => reported is not (OrderStatus.Shipped or OrderStatus.Completed or OrderStatus.Cancelled),
+        OrderStatus.PartiallyShipped => reported == OrderStatus.Processing,
+        _ => false
+    };
+
+    internal const string StatusAllocatedQuantitiesExtendedDataKey = "Fulfilment:StatusAllocatedQuantities";
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> ProcessStatusUpdateAsync(FulfilmentStatusUpdate update, CancellationToken cancellationToken = default)
@@ -651,6 +882,12 @@ public class FulfilmentService(
         if (!resolvedOrderId.HasValue)
         {
             var notFound = new CrudResult<Order>();
+            if (await IsForAnotherSiteAsync(update.OrderId, update.ProviderReference, cancellationToken))
+            {
+                notFound.AddWarningMessage($"Order '{update.OrderId}' does not belong here; the update was ignored.");
+                return notFound;
+            }
+
             notFound.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
             return notFound;
         }
@@ -672,14 +909,20 @@ public class FulfilmentService(
         OrderStatus oldStatus = default;
         OrderStatus effectiveTargetStatus = update.MappedStatus;
         var transitionRejected = false;
+        var holdKept = false;
+        var isBehind = false;
+        var isNewProviderStatus = false;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStockReleases = [];
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingAllocationReversals = [];
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStatusAllocations = [];
+        IReadOnlyList<OrderGood> leftWithStatus = [];
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             order = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                // A hold placed at the same moment must be seen here or written afterwards, never overwritten.
+                await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                 var tracked = await db.Orders
                     .ApplyStoreScope(storeContext, o => o.StoreId)
                     .Include(o => o.Invoice)
@@ -696,6 +939,7 @@ public class FulfilmentService(
                 }
 
                 oldStatus = tracked.Status;
+                await RememberOrderAsync(db, tracked, cancellationToken);
                 effectiveTargetStatus = update.MappedStatus;
 
                 // If a Shipped status arrives while active shipments only cover part of the order
@@ -704,6 +948,36 @@ public class FulfilmentService(
                 if (effectiveTargetStatus == OrderStatus.Shipped && HasStrictlyPartialShipments(tracked))
                 {
                     effectiveTargetStatus = OrderStatus.PartiallyShipped;
+                }
+
+                var reportedStatus = effectiveTargetStatus;
+
+                // What has been sent stays sent. Only the cancellation of a recorded parcel moves an order back (see
+                // MoveOrderBackAsync), so reading an old order, or one that staff changed, never does.
+                isBehind = IsBehind(effectiveTargetStatus, oldStatus);
+                if (isBehind)
+                {
+                    effectiveTargetStatus = oldStatus;
+                }
+
+                // Everything the provider reports is still recorded below, but a hold that belongs to staff stays.
+                // A cancellation goes through: it stops the order rather than letting it continue.
+                holdKept = oldStatus == OrderStatus.OnHold &&
+                    reportedStatus is not (OrderStatus.OnHold or OrderStatus.Cancelled) &&
+                    !await OrderHoldState.CanReleaseAsync(
+                        db, tracked, OrderHoldOwner.FulfilmentProvider, cancellationToken);
+                if (holdKept)
+                {
+                    effectiveTargetStatus = OrderStatus.OnHold;
+                }
+
+                // A hold the provider reports is its own, unless staff already hold the order.
+                var holdOwner = oldStatus == OrderStatus.OnHold && effectiveTargetStatus == OrderStatus.OnHold
+                    ? await OrderHoldState.GetOwnerAsync(db, tracked, cancellationToken)
+                    : OrderHoldOwner.FulfilmentProvider;
+                if (reportedStatus == OrderStatus.OnHold && holdOwner == OrderHoldOwner.PostPurchase)
+                {
+                    holdOwner = OrderHoldOwner.FulfilmentProvider;
                 }
 
                 if (oldStatus != effectiveTargetStatus && statusHandler != null)
@@ -718,10 +992,14 @@ public class FulfilmentService(
                     await statusHandler.OnStatusChangingAsync(tracked, oldStatus, effectiveTargetStatus, cancellationToken);
                 }
 
-                tracked.Status = effectiveTargetStatus;
+                await OrderHoldState.SetStatusAsync(db, tracked, effectiveTargetStatus, holdOwner, ct: cancellationToken);
                 tracked.DateUpdated = DateTime.UtcNow;
 
                 // Store provider status in extended data for reference
+                isNewProviderStatus = !string.Equals(
+                    tracked.ExtendedData.GetValueOrDefault("Fulfilment:ProviderStatus")?.UnwrapJsonElement()?.ToString(),
+                    update.ProviderStatus,
+                    StringComparison.Ordinal);
                 tracked.ExtendedData["Fulfilment:ProviderStatus"] = update.ProviderStatus;
                 tracked.ExtendedData["Fulfilment:StatusUpdatedAt"] = update.StatusDate.ToString("O", CultureInfo.InvariantCulture);
 
@@ -729,9 +1007,14 @@ public class FulfilmentService(
                 {
                     tracked.FulfilmentErrorMessage = update.ErrorMessage;
                 }
+                else if (update.MappedStatus is OrderStatus.Processing or OrderStatus.PartiallyShipped or OrderStatus.Shipped or OrderStatus.Completed)
+                {
+                    // The provider is moving again: the problem it reported before is over.
+                    tracked.FulfilmentErrorMessage = null;
+                }
 
                 // Update date fields and collect inventory adjustments based on status
-                switch (effectiveTargetStatus)
+                switch (reportedStatus)
                 {
                     case OrderStatus.Processing:
                         tracked.ProcessingStartedDate ??= DateTime.UtcNow;
@@ -742,22 +1025,22 @@ public class FulfilmentService(
                         {
                             // Status-only polling transition to Shipped without shipment webhooks must allocate
                             // remaining unallocated physical reservations so ReservedStock is not permanently stranded.
-                            await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStatusAllocations, cancellationToken);
-                            if (pendingStatusAllocations.Count > 0)
-                            {
-                                RecordStatusAllocatedQuantities(tracked, pendingStatusAllocations);
-                            }
+                            leftWithStatus = await StatusStock.RecordAsync(db, tracked, cancellationToken);
                         }
                         break;
                     case OrderStatus.Completed:
-                        tracked.CompletedDate = DateTime.UtcNow;
+                        if (holdKept)
+                        {
+                            tracked.ShippedDate ??= DateTime.UtcNow;
+                        }
+                        else
+                        {
+                            tracked.CompletedDate ??= DateTime.UtcNow;
+                        }
+
                         if (oldStatus is not (OrderStatus.Shipped or OrderStatus.Completed))
                         {
-                            await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStatusAllocations, cancellationToken);
-                            if (pendingStatusAllocations.Count > 0)
-                            {
-                                RecordStatusAllocatedQuantities(tracked, pendingStatusAllocations);
-                            }
+                            leftWithStatus = await StatusStock.RecordAsync(db, tracked, cancellationToken);
                         }
                         break;
                     case OrderStatus.Cancelled:
@@ -765,7 +1048,10 @@ public class FulfilmentService(
                         if (oldStatus != OrderStatus.Cancelled)
                         {
                             // Collect unshipped reservations FIRST while Preparing shipments are still counted as allocated
-                            await CollectUnshippedStockReleasesInternalAsync(db, tracked, pendingStockReleases, cancellationToken);
+                            var goods = await LoadGoodsAsync(db, tracked, cancellationToken);
+                            pendingStockReleases.AddRange(goods.All.Values
+                                .Where(good => good.Reserved > 0 && tracked.WarehouseId != Guid.Empty)
+                                .Select(good => (good.ProductId, tracked.WarehouseId, good.Reserved, good.LineId)));
 
                             // Cancel any Preparing shipments atomically and collect their allocated stock for reversal
                             var preparingShipments = (tracked.Shipments ?? [])
@@ -792,7 +1078,12 @@ public class FulfilmentService(
                                         prepEntry.Property(x => x.RowVersion).IsModified = false;
                                     }
 
-                                    CollectShipmentAllocationsForReversal(prep, tracked, pendingAllocationReversals);
+                                    var warehouseId = prep.WarehouseId != Guid.Empty ? prep.WarehouseId : tracked.WarehouseId;
+                                    var (reserved, free) = ShipmentStock.TakeBack(goods, tracked, prep);
+                                    pendingAllocationReversals.AddRange(reserved.Concat(free)
+                                        .Where(_ => warehouseId != Guid.Empty)
+                                        .Select(item => (item.ProductId, warehouseId, item.Quantity, item.LineId)));
+                                    goods = goods.Refresh();
                                 }
                             }
                         }
@@ -892,46 +1183,9 @@ public class FulfilmentService(
         }
 
         // Allocate remaining unshipped stock outside write scope on status-only Shipped/Completed transitions
-        if (pendingStatusAllocations.Count > 0 && inventoryService != null)
+        if (leftWithStatus.Count > 0 && inventoryService != null)
         {
-            List<(Guid ProductId, int Quantity, Guid LineItemId)> failedStatusAllocations = [];
-            foreach (var (productId, warehouseId, quantity, lineItemId) in pendingStatusAllocations)
-            {
-                try
-                {
-                    var allocResult = await inventoryService.AllocateStockAsync(
-                        productId,
-                        warehouseId,
-                        quantity,
-                        CancellationToken.None);
-
-                    if (!allocResult.ResultObject)
-                    {
-                        failedStatusAllocations.Add((productId, quantity, lineItemId));
-                        logger.LogWarning(
-                            "Failed to allocate remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}: {Error}",
-                            effectiveTargetStatus,
-                            order.Id,
-                            lineItemId,
-                            allocResult.Messages.FirstOrDefault()?.Message);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    failedStatusAllocations.Add((productId, quantity, lineItemId));
-                    logger.LogError(
-                        ex,
-                        "Error allocating remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}",
-                        effectiveTargetStatus,
-                        order.Id,
-                        lineItemId);
-                }
-            }
-
-            if (failedStatusAllocations.Count > 0)
-            {
-                await RevertFailedStatusAllocationsAsync(order.Id, failedStatusAllocations, CancellationToken.None);
-            }
+            await new StatusStock(efCoreScopeProvider, inventoryService, logger).TakeAsync(order, leftWithStatus, update.MappedStatus);
         }
 
         if (oldStatus != effectiveTargetStatus && statusHandler != null)
@@ -939,15 +1193,11 @@ public class FulfilmentService(
             await statusHandler.OnStatusChangedAsync(order, oldStatus, effectiveTargetStatus, cancellationToken);
         }
 
+        await OrderStatusChangePublisher.PublishAsync(
+            notificationPublisher, order, oldStatus, effectiveTargetStatus, OrderStatusChangeSource.FulfilmentStatus);
+
         if (notificationPublisher != null)
         {
-            if (oldStatus != effectiveTargetStatus)
-            {
-                await notificationPublisher.PublishAsync(
-                    new OrderStatusChangedNotification(order, oldStatus, effectiveTargetStatus),
-                    cancellationToken);
-            }
-
             if (order.Invoice != null)
             {
                 await notificationPublisher.PublishAsync(
@@ -960,8 +1210,34 @@ public class FulfilmentService(
             }
         }
 
-        logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
-            order.Id, oldStatus, effectiveTargetStatus);
+        if (holdKept)
+        {
+            // Polling reports the same status again and again; staff only need to hear about it once.
+            logger.Log(
+                isNewProviderStatus ? LogLevel.Warning : LogLevel.Debug,
+                "Order {OrderId} stays on hold. The fulfilment provider reported {ReportedStatus} (provider status '{ProviderStatus}').",
+                order.Id,
+                update.MappedStatus,
+                update.ProviderStatus);
+            result.AddWarningMessage($"Order {order.Id} stays on hold; the provider status was recorded.");
+        }
+        else if (isBehind)
+        {
+            logger.Log(
+                isNewProviderStatus ? LogLevel.Warning : LogLevel.Debug,
+                "Order {OrderId} stays {Status}. The fulfilment provider reported {ReportedStatus} (provider status '{ProviderStatus}').",
+                order.Id,
+                order.Status,
+                update.MappedStatus,
+                update.ProviderStatus);
+            result.AddWarningMessage(
+                $"Order {order.Id} cannot transition from {oldStatus} to {update.MappedStatus}; the provider status was recorded.");
+        }
+        else
+        {
+            logger.LogInformation("Order {OrderId} status updated from {OldStatus} to {NewStatus} via provider update",
+                order.Id, oldStatus, effectiveTargetStatus);
+        }
 
         result.ResultObject = order;
         return result;
@@ -978,54 +1254,67 @@ public class FulfilmentService(
         if (!resolvedOrderId.HasValue)
         {
             var notFound = new CrudResult<Shipment>();
+            if (await IsForAnotherSiteAsync(update.OrderId, update.ProviderReference, cancellationToken))
+            {
+                notFound.AddWarningMessage($"Order '{update.OrderId}' does not belong here; the update was ignored.");
+                return notFound;
+            }
+
             notFound.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
             return notFound;
         }
 
         return await OrderShipmentLocks.ExecuteLockedAsync(
             resolvedOrderId.Value,
-            () => ProcessShipmentUpdateCoreAsync(resolvedOrderId.Value, update, cancellationToken),
+            () => ProcessParcelsCoreAsync(resolvedOrderId.Value, [update, .. update.OtherShipments ?? []], cancellationToken),
             cancellationToken);
     }
 
-    private async Task<CrudResult<Shipment>> ProcessShipmentUpdateCoreAsync(
+    private sealed record ParcelChange(Shipment Parcel, bool IsNew, ShipmentStatus Before, string? DescribedBefore)
+    {
+        public bool LeftAfterCancellation { get; init; }
+
+        public bool IsDelivered { get; init; }
+
+        public bool IsChanged => IsNew || DescribeParcel(Parcel) != DescribedBefore;
+    }
+
+    /// <summary>
+    /// Applies what the provider says about one or more parcels of an order. The lines of every parcel, the stock and the
+    /// order status all follow from the parcels that count afterwards, never from this update alone.
+    /// </summary>
+    private async Task<CrudResult<Shipment>> ProcessParcelsCoreAsync(
         Guid orderId,
-        FulfilmentShipmentUpdate update,
+        IReadOnlyList<FulfilmentShipmentUpdate> updates,
         CancellationToken cancellationToken)
     {
         var result = new CrudResult<Shipment>();
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations = [];
-        var isNewShipment = false;
-        ShipmentStatus? previousShipmentStatus = null;
-
-        var sanitizedTrackingUrl = SanitizeTrackingUrl(update.TrackingUrl);
-        if (!string.IsNullOrWhiteSpace(update.TrackingUrl) && sanitizedTrackingUrl == null)
-        {
-            logger.LogWarning(
-                "Ignored unsafe tracking URL from fulfilment provider for reference {ProviderReference}",
-                update.ProviderReference);
-        }
-
-        var normalizedProviderShipmentId = string.IsNullOrWhiteSpace(update.ProviderShipmentId)
-            ? null
-            : update.ProviderShipmentId.Trim();
-
         Order? order = null;
-        Shipment? shipment = null;
         string? orderLockError = null;
+        OrderStatus previousOrderStatus = default;
+        var wasSent = false;
+        OrderStatus? movedBackFrom = null;
+        List<ParcelChange> changes = [];
+        Dictionary<string, int> stockChanges = [];
+        Dictionary<string, int> alreadyReleased = [];
+        Dictionary<string, int> reservationChanges = [];
+        Dictionary<string, List<Shipment>> gainedBy = [];
+
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            allocations.Clear();
-            isNewShipment = false;
-            previousShipmentStatus = null;
-            orderLockError = null;
-
             try
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (order, shipment) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    order = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        changes = [];
+                        stockChanges = [];
+                        alreadyReleased = [];
+                        movedBackFrom = null;
+                        orderLockError = null;
+                        await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+
                         // Find the order within active store scope
                         var foundOrder = await db.Orders
                             .ApplyStoreScope(storeContext, o => o.StoreId)
@@ -1039,304 +1328,103 @@ public class FulfilmentService(
                             foundOrder.FulfillmentType == ShipmentType.LocalPickup ||
                             string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference))
                         {
-                            return ((Order?)null, (Shipment?)null);
+                            return null;
                         }
 
-                        var readOrderStatus = foundOrder.Status;
+                        previousOrderStatus = foundOrder.Status;
+                        wasSent = OrderSeenBeforeSent.IsSent(foundOrder.Status, foundOrder.ShippedDate);
+                        await RememberOrderAsync(db, foundOrder, cancellationToken);
 
-                        // Check if shipment already exists (prefer indexed ProviderShipmentId column, with ExtendedData fallback for legacy rows)
-                        var existingShipment = !string.IsNullOrWhiteSpace(normalizedProviderShipmentId)
-                            ? foundOrder.Shipments?.FirstOrDefault(s =>
-                                string.Equals(s.ProviderShipmentId, normalizedProviderShipmentId, StringComparison.Ordinal) ||
-                                (s.ExtendedData.TryGetValue("Fulfilment:ProviderShipmentId", out var id) &&
-                                 string.Equals(id?.UnwrapJsonElement()?.ToString(), normalizedProviderShipmentId, StringComparison.Ordinal)))
-                            : null;
+                        // Cancelling gave the reservation back, so what is reserved now belongs to other orders.
+                        var isOrderCancelled = foundOrder.Status == OrderStatus.Cancelled || foundOrder.Invoice?.IsCancelled == true;
+                        var (lines, bundles) = await LoadShippableLinesAsync(db, foundOrder, cancellationToken);
+                        var goodsBefore = OrderGoods.Create(foundOrder, bundles);
+                        var takenBefore = GetTakenQuantities(foundOrder, lines, bundles);
+                        var takenByParcel = (foundOrder.Shipments ?? [])
+                            .ToDictionary(parcel => parcel.Id, parcel => OrderParcels.GetTaken(parcel, lines, bundles));
+                        changes = (foundOrder.Shipments ?? [])
+                            .Select(parcel => new ParcelChange(parcel, false, parcel.Status, DescribeParcel(parcel)))
+                            .ToList();
 
-                        Shipment targetShipment;
-
-                        if (existingShipment != null)
+                        var cancelled = await CancelParcelsAsync(db, foundOrder, updates, cancellationToken);
+                        if (cancelled.Count > 0 && foundOrder.ExtendedData.ContainsKey(StatusAllocatedQuantitiesExtendedDataKey))
                         {
-                            // Update existing shipment
-                            targetShipment = existingShipment;
-                            previousShipmentStatus = existingShipment.Status;
-                            targetShipment.Order ??= foundOrder;
-                            if (string.IsNullOrWhiteSpace(targetShipment.ProviderShipmentId) && !string.IsNullOrWhiteSpace(normalizedProviderShipmentId))
+                            // What a cancelled parcel took comes back, so it no longer counts as taken by the status.
+                            var takenByStatus = new Dictionary<string, int>(takenBefore, StringComparer.Ordinal);
+                            foreach (var (key, quantity) in cancelled.SelectMany(parcel => takenByParcel[parcel.Id]))
                             {
-                                targetShipment.ProviderShipmentId = normalizedProviderShipmentId;
+                                takenByStatus[key] = Math.Max(0, takenByStatus.GetValueOrDefault(key) - quantity);
                             }
-                            if (string.IsNullOrWhiteSpace(targetShipment.Address?.AddressOne) && foundOrder.Invoice?.ShippingAddress != null)
-                            {
-                                targetShipment.Address = foundOrder.Invoice.ShippingAddress;
-                            }
-                            targetShipment.TrackingNumber = update.TrackingNumber ?? targetShipment.TrackingNumber;
-                            targetShipment.TrackingUrl = sanitizedTrackingUrl ?? targetShipment.TrackingUrl;
-                            targetShipment.Carrier = update.Carrier ?? targetShipment.Carrier;
 
-                            if (update.ShippedDate.HasValue && targetShipment.Status == ShipmentStatus.Preparing)
+                            SaveQuantities(foundOrder, StatusAllocatedQuantitiesExtendedDataKey, takenByStatus);
+                        }
+
+                        var active = updates.Where(update => !update.IsCancelled).ToList();
+                        if (cancelled.Count == 0 && active.Count == 0)
+                        {
+                            // Never recorded here, already cancelled, or delivered: nothing to undo.
+                            changes = [];
+                            await db.SaveChangesAsync(cancellationToken);
+                            return foundOrder;
+                        }
+
+                        foreach (var update in active)
+                        {
+                            var change = RecordParcel(foundOrder, update, isOrderCancelled, updates.Count > 1);
+                            var index = changes.FindIndex(x => x.Parcel.Id == change.Parcel.Id);
+                            if (index >= 0)
                             {
-                                targetShipment.Status = ShipmentStatus.Shipped;
-                                targetShipment.ShippedDate = update.ShippedDate;
+                                changes[index] = change;
+                                continue;
+                            }
+
+                            db.Shipments.Add(change.Parcel);
+                            if (foundOrder.Shipments?.Contains(change.Parcel) != true)
+                            {
+                                (foundOrder.Shipments ??= []).Add(change.Parcel);
+                            }
+
+                            changes.Add(change);
+                        }
+
+                        OrderParcels.AssignLines(foundOrder, lines, bundles, GetTakenByStatus(foundOrder, lines, bundles));
+
+                        var takenAfter = GetTakenQuantities(foundOrder, lines, bundles);
+                        stockChanges = takenBefore.Keys.Union(takenAfter.Keys, StringComparer.Ordinal)
+                            .Select(key => (Key: key, Quantity: takenAfter.GetValueOrDefault(key) - takenBefore.GetValueOrDefault(key)))
+                            .Where(x => x.Quantity != 0 && foundOrder.WarehouseId != Guid.Empty)
+                            .ToDictionary(x => x.Key, x => x.Quantity, StringComparer.Ordinal);
+
+                        gainedBy = stockChanges.Where(x => x.Value > 0).ToDictionary(
+                            x => x.Key,
+                            x => changes
+                                .Select(change => change.Parcel)
+                                .Where(parcel => parcel.Status != ShipmentStatus.Cancelled &&
+                                                 OrderParcels.GetTaken(parcel, lines, bundles).GetValueOrDefault(x.Key) >
+                                                 (takenByParcel.GetValueOrDefault(parcel.Id)?.GetValueOrDefault(x.Key) ?? 0))
+                                .ToList(),
+                            StringComparer.Ordinal);
+                        if (isOrderCancelled)
+                        {
+                            foreach (var (key, parcels) in gainedBy)
+                            {
+                                parcels.ForEach(parcel => OrderParcels.MarkNotTaken(parcel, [OrderParcels.ParseKey(key).LineId]));
+                                stockChanges.Remove(key);
                             }
                         }
                         else
                         {
-                            isNewShipment = true;
+                            alreadyReleased = UpdateReleasedQuantities(foundOrder, stockChanges);
+                            var goodsAfter = goodsBefore.Refresh();
+                            reservationChanges = stockChanges.Keys.Where(goodsBefore.All.ContainsKey).ToDictionary(
+                                key => key,
+                                key => goodsAfter.All[key].Reserved - goodsBefore.All[key].Reserved,
+                                StringComparer.Ordinal);
+                        }
 
-                            // Create new shipment
-                            targetShipment = shipmentFactory.CreateFromWebhook(
-                                foundOrder,
-                                trackingNumber: update.TrackingNumber,
-                                trackingUrl: sanitizedTrackingUrl,
-                                carrier: update.Carrier,
-                                shippedDate: update.ShippedDate);
-
-                            targetShipment.ProviderShipmentId = normalizedProviderShipmentId;
-                            if (!string.IsNullOrWhiteSpace(normalizedProviderShipmentId))
-                            {
-                                targetShipment.ExtendedData["Fulfilment:ProviderShipmentId"] = normalizedProviderShipmentId;
-                            }
-
-                            var priorActiveShipments = (foundOrder.Shipments ?? [])
-                                .Where(s => s.Status != ShipmentStatus.Cancelled)
-                                .ToList();
-
-                            var priorWholeShippedByLineId = new Dictionary<Guid, int>();
-                            foreach (var priorLine in priorActiveShipments.SelectMany(s => s.LineItems ?? []))
-                            {
-                                priorWholeShippedByLineId[priorLine.Id] =
-                                    priorWholeShippedByLineId.GetValueOrDefault(priorLine.Id) + priorLine.Quantity;
-                            }
-
-                            var statusAllocatedQuantities = ReadStatusAllocatedQuantities(foundOrder);
-
-                            int ComputeNewAllocationDelta(Guid lineItemId, Guid productId, int priorQty, int shippedNow)
-                            {
-                                var statusAllocatedQty = statusAllocatedQuantities.GetValueOrDefault(
-                                    BuildStatusAllocatedKey(lineItemId, productId));
-                                var alreadyAllocated = Math.Max(priorQty, statusAllocatedQty);
-                                return Math.Max(0, (priorQty + shippedNow) - alreadyAllocated);
-                            }
-
-                            // Assign line items to shipment
-                            if (update.Items != null && update.Items.Count > 0)
-                            {
-                                var shippableOrderLines = (foundOrder.LineItems ?? [])
-                                    .Where(IsShippableLineItem)
-                                    .ToList();
-                                var shippableProductIds = shippableOrderLines
-                                    .Where(li => li.ProductId.HasValue)
-                                    .Select(li => li.ProductId!.Value)
-                                    .Distinct()
-                                    .ToList();
-                                var explodedBundles = await LoadExplodedBundlesAsync(db, shippableProductIds, cancellationToken);
-
-                                var remainingBySku = update.Items
-                                    .Where(i => !string.IsNullOrWhiteSpace(i.Sku) && i.QuantityShipped > 0)
-                                    .GroupBy(i => i.Sku.Trim(), StringComparer.OrdinalIgnoreCase)
-                                    .ToDictionary(g => g.Key, g => g.Sum(i => i.QuantityShipped), StringComparer.OrdinalIgnoreCase);
-
-                                var componentSkusInBundles = explodedBundles.Values
-                                    .SelectMany(comps => comps)
-                                    .Where(c => !string.IsNullOrWhiteSpace(c.Sku))
-                                    .Select(c => c.Sku.Trim())
-                                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                                // Pass 1: Match direct order line items by SKU (always capping against remaining unshipped quantity)
-                                foreach (var skuKey in remainingBySku.Keys.ToList())
-                                {
-                                    var availableQty = remainingBySku[skuKey];
-                                    if (availableQty <= 0)
-                                    {
-                                        continue;
-                                    }
-
-                                    var matchingLines = shippableOrderLines
-                                        .Where(li => string.Equals(li.Sku?.Trim(), skuKey, StringComparison.OrdinalIgnoreCase))
-                                        .ToList();
-
-                                    if (matchingLines.Count == 0)
-                                    {
-                                        continue;
-                                    }
-
-                                    var skuSharedWithBundleComponent = componentSkusInBundles.Contains(skuKey);
-                                    if (!skuSharedWithBundleComponent && matchingLines.Count == 1)
-                                    {
-                                        var lineItem = matchingLines[0];
-                                        var priorQty = priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id);
-                                        var unshipped = Math.Max(0, lineItem.Quantity - priorQty);
-                                        var take = Math.Min(availableQty, unshipped);
-                                        if (take > 0)
-                                        {
-                                            targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, take));
-                                            if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
-                                            {
-                                                var deltaToAllocate = ComputeNewAllocationDelta(lineItem.Id, lineItem.ProductId.Value, priorQty, take);
-                                                if (deltaToAllocate > 0)
-                                                {
-                                                    allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, lineItem.Id));
-                                                }
-                                            }
-                                            priorWholeShippedByLineId[lineItem.Id] = priorQty + take;
-                                        }
-                                        remainingBySku[skuKey] = Math.Max(0, availableQty - take);
-                                        continue;
-                                    }
-
-                                    foreach (var lineItem in matchingLines)
-                                    {
-                                        if (availableQty <= 0)
-                                        {
-                                            break;
-                                        }
-
-                                        var priorQty = priorWholeShippedByLineId.GetValueOrDefault(lineItem.Id);
-                                        var unshipped = Math.Max(0, lineItem.Quantity - priorQty);
-                                        var take = Math.Min(availableQty, unshipped);
-                                        if (take <= 0)
-                                        {
-                                            continue;
-                                        }
-
-                                        targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(lineItem, take));
-                                        if (lineItem.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
-                                        {
-                                            var deltaToAllocate = ComputeNewAllocationDelta(lineItem.Id, lineItem.ProductId.Value, priorQty, take);
-                                            if (deltaToAllocate > 0)
-                                            {
-                                                allocations.Add((lineItem.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, lineItem.Id));
-                                            }
-                                        }
-
-                                        priorWholeShippedByLineId[lineItem.Id] = priorQty + take;
-                                        availableQty -= take;
-                                    }
-
-                                    remainingBySku[skuKey] = availableQty;
-                                }
-
-                                // Pass 2: Map remaining shipped component SKUs back to ExplodeComponents bundle line items
-                                if (explodedBundles.Count > 0 && remainingBySku.Values.Any(q => q > 0))
-                                {
-                                    var priorBundleCompProgress = ReadPriorExplodedBundleComponentProgress(
-                                        priorActiveShipments,
-                                        shippableOrderLines,
-                                        explodedBundles);
-
-                                    var thisShipmentBundleComponents = new Dictionary<Guid, Dictionary<Guid, int>>();
-
-                                    foreach (var bundleLine in shippableOrderLines)
-                                    {
-                                        if (!bundleLine.ProductId.HasValue ||
-                                            !explodedBundles.TryGetValue(bundleLine.ProductId.Value, out var comps) ||
-                                            comps.Count == 0)
-                                        {
-                                            continue;
-                                        }
-
-                                        var priorWholeBundles = priorWholeShippedByLineId.GetValueOrDefault(bundleLine.Id);
-                                        if (priorWholeBundles >= bundleLine.Quantity)
-                                        {
-                                            continue;
-                                        }
-
-                                        priorBundleCompProgress.TryGetValue(bundleLine.Id, out var priorCompCounts);
-                                        priorCompCounts ??= [];
-
-                                        var shippedNowByCompId = new Dictionary<Guid, int>();
-                                        foreach (var comp in comps)
-                                        {
-                                            if (string.IsNullOrWhiteSpace(comp.Sku))
-                                            {
-                                                continue;
-                                            }
-
-                                            var compSkuKey = comp.Sku.Trim();
-                                            if (!remainingBySku.TryGetValue(compSkuKey, out var availableCompQty) || availableCompQty <= 0)
-                                            {
-                                                continue;
-                                            }
-
-                                            var totalRequiredCompQty = bundleLine.Quantity * Math.Max(1, comp.QtyPerBundle);
-                                            var alreadyShippedCompQty = priorCompCounts.GetValueOrDefault(comp.ComponentId);
-                                            var maxNeeded = Math.Max(0, totalRequiredCompQty - alreadyShippedCompQty);
-                                            var take = Math.Min(availableCompQty, maxNeeded);
-                                            if (take <= 0)
-                                            {
-                                                continue;
-                                            }
-
-                                            remainingBySku[compSkuKey] = availableCompQty - take;
-                                            shippedNowByCompId[comp.ComponentId] = shippedNowByCompId.GetValueOrDefault(comp.ComponentId) + take;
-
-                                            if (foundOrder.WarehouseId != Guid.Empty)
-                                            {
-                                                var deltaToAllocate = ComputeNewAllocationDelta(bundleLine.Id, comp.ComponentId, alreadyShippedCompQty, take);
-                                                if (deltaToAllocate > 0)
-                                                {
-                                                    allocations.Add((comp.ComponentId, foundOrder.WarehouseId, deltaToAllocate, bundleLine.Id));
-                                                }
-                                            }
-                                        }
-
-                                        if (shippedNowByCompId.Count == 0)
-                                        {
-                                            continue;
-                                        }
-
-                                        thisShipmentBundleComponents[bundleLine.Id] = shippedNowByCompId;
-
-                                        var cumulativeCompletedBundles = comps.Min(comp =>
-                                        {
-                                            var cumulativeCompQty =
-                                                priorCompCounts.GetValueOrDefault(comp.ComponentId) +
-                                                shippedNowByCompId.GetValueOrDefault(comp.ComponentId);
-                                            return cumulativeCompQty / Math.Max(1, comp.QtyPerBundle);
-                                        });
-                                        cumulativeCompletedBundles = Math.Min(bundleLine.Quantity, cumulativeCompletedBundles);
-
-                                        var newlyCompletedBundles = Math.Max(0, cumulativeCompletedBundles - priorWholeBundles);
-                                        if (newlyCompletedBundles > 0)
-                                        {
-                                            targetShipment.LineItems.Add(
-                                                LineItemFactory.CreateShipmentTrackingLineItem(bundleLine, newlyCompletedBundles));
-                                            priorWholeShippedByLineId[bundleLine.Id] = priorWholeBundles + newlyCompletedBundles;
-                                        }
-                                    }
-
-                                    if (thisShipmentBundleComponents.Count > 0)
-                                    {
-                                        targetShipment.ExtendedData[ExplodedBundleComponentsExtendedDataKey] =
-                                            JsonSerializer.Serialize(thisShipmentBundleComponents);
-                                    }
-                                }
-                            }
-                            else if (foundOrder.LineItems != null)
-                            {
-                                // Full shipment fallback - cap every shippable item against remaining unshipped quantity
-                                foreach (var li in foundOrder.LineItems.Where(IsShippableLineItem))
-                                {
-                                    var priorQty = priorWholeShippedByLineId.GetValueOrDefault(li.Id);
-                                    var remaining = Math.Max(0, li.Quantity - priorQty);
-                                    if (remaining <= 0)
-                                    {
-                                        continue;
-                                    }
-
-                                    targetShipment.LineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, remaining));
-                                    if (li.ProductId.HasValue && foundOrder.WarehouseId != Guid.Empty)
-                                    {
-                                        var deltaToAllocate = ComputeNewAllocationDelta(li.Id, li.ProductId.Value, priorQty, remaining);
-                                        if (deltaToAllocate > 0)
-                                        {
-                                            allocations.Add((li.ProductId.Value, foundOrder.WarehouseId, deltaToAllocate, li.Id));
-                                        }
-                                    }
-                                    priorWholeShippedByLineId[li.Id] = priorQty + remaining;
-                                }
-                            }
-
-                            db.Shipments.Add(targetShipment);
+                        foreach (var change in changes.Where(change => change.LeftAfterCancellation))
+                        {
+                            foundOrder.FulfilmentErrorMessage = DescribeLeftAfterCancellation(change.Parcel);
                         }
 
                         // Never derive the order status written below from a status this scope did not read
@@ -1344,19 +1432,29 @@ public class FulfilmentService(
                         orderLockError = await ShipmentService.LockOrderStatusForShipmentWriteAsync(
                             db,
                             foundOrder,
-                            readOrderStatus,
+                            previousOrderStatus,
                             cancellationToken);
                         if (orderLockError != null)
                         {
-                            return ((Order?)null, (Shipment?)null);
+                            return null;
+                        }
+
+                        if (!isOrderCancelled && changes.Any(change =>
+                                change.Before == ShipmentStatus.Shipped && change.Parcel.Status == ShipmentStatus.Cancelled))
+                        {
+                            await MoveOrderBackAsync(foundOrder, cancellationToken);
+                            movedBackFrom = foundOrder.Status == previousOrderStatus ? null : previousOrderStatus;
                         }
 
                         await db.SaveChangesAsync(cancellationToken);
 
-                        // Update order status based on shipments
-                        await UpdateOrderShipmentStatusInternalAsync(db, foundOrder, cancellationToken);
+                        // Update order status based on shipments. A cancelled order stays cancelled.
+                        if (!isOrderCancelled)
+                        {
+                            await UpdateOrderShipmentStatusInternalAsync(db, foundOrder, cancellationToken);
+                        }
 
-                        return (foundOrder, targetShipment);
+                        return foundOrder;
                     });
 
                     if (orderLockError == null)
@@ -1368,23 +1466,15 @@ public class FulfilmentService(
                 if (orderLockError != null && attempt == 0)
                 {
                     // The order changed after it was read: re-read it and re-apply the update against its committed state.
-                    logger.LogInformation(
-                        "Order {OrderId} changed while applying fulfilment shipment update '{ProviderShipmentId}'; retrying.",
-                        orderId,
-                        normalizedProviderShipmentId);
+                    logger.LogInformation("Order {OrderId} changed while applying a fulfilment shipment update; retrying.", orderId);
                     continue;
                 }
 
                 break;
             }
-            catch (DbUpdateException ex) when (attempt == 0 &&
-                                               !string.IsNullOrWhiteSpace(normalizedProviderShipmentId) &&
-                                               IsProviderShipmentUniqueConstraintViolation(ex))
+            catch (DbUpdateException ex) when (attempt == 0 && IsProviderShipmentUniqueConstraintViolation(ex))
             {
-                logger.LogInformation(
-                    "Concurrent webhook insert detected for order {OrderId} provider shipment '{ProviderShipmentId}'; retrying as update.",
-                    orderId,
-                    normalizedProviderShipmentId);
+                logger.LogInformation("Concurrent webhook insert detected for order {OrderId}; retrying as update.", orderId);
             }
         }
 
@@ -1394,120 +1484,374 @@ public class FulfilmentService(
             return result;
         }
 
-        if (order == null || shipment == null)
+        if (order == null)
         {
-            result.AddErrorMessage($"Order with provider reference '{update.ProviderReference}' not found.");
+            result.AddErrorMessage($"Order with provider reference '{updates[0].ProviderReference}' not found.");
             return result;
         }
 
-        // Allocate stock for newly created webhook shipments outside write scope.
-        // The shipment is already committed: never observe the request token, isolate each line, and record
-        // any failed line items on the shipment so cancel/delete can never restore unallocated stock.
-        if (isNewShipment && inventoryService != null && allocations.Count > 0)
+        if (changes.Count == 0)
         {
-            var failedAllocationLineIds = new HashSet<Guid>();
-            foreach (var (productId, warehouseId, quantity, lineItemId) in allocations)
-            {
-                string? allocationError = null;
-                try
-                {
-                    var allocationResult = await inventoryService.AllocateStockAsync(
-                        productId,
-                        warehouseId,
-                        quantity,
-                        CancellationToken.None);
-
-                    if (!allocationResult.ResultObject)
-                    {
-                        allocationError = allocationResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
-                        logger.LogWarning(
-                            "Failed to allocate stock for webhook shipment {ShipmentId} line item {LineItemId}: {Error}",
-                            shipment.Id,
-                            lineItemId,
-                            allocationError);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    allocationError = "Stock allocation failed.";
-                    logger.LogError(
-                        ex,
-                        "Stock allocation threw for webhook shipment {ShipmentId} line item {LineItemId}; recording the line as unallocated.",
-                        shipment.Id,
-                        lineItemId);
-                }
-
-                if (allocationError != null)
-                {
-                    failedAllocationLineIds.Add(lineItemId);
-                    result.AddWarningMessage(
-                        $"Shipment {shipment.Id} saved, but stock allocation failed for line item {lineItemId}: {allocationError}");
-                }
-            }
-
-            if (failedAllocationLineIds.Count > 0)
-            {
-                await MarkUnallocatedLineItemsOnShipmentAsync(shipment.Id, failedAllocationLineIds, CancellationToken.None);
-            }
+            return result;
         }
 
-        if (notificationPublisher != null)
-        {
-            if (isNewShipment)
-            {
-                await notificationPublisher.PublishAsync(
-                    new ShipmentCreatedNotification(shipment),
-                    cancellationToken);
+        await ApplyParcelStockAsync(order, gainedBy, stockChanges, reservationChanges, alreadyReleased, result);
+        await TellStaffAboutParcelsAsync(order, changes, previousOrderStatus, movedBackFrom, stockChanges, result);
+        await PublishParcelChangesAsync(
+            order,
+            changes,
+            previousOrderStatus,
+            wasSent,
+            replacesCancelledGoods: alreadyReleased.Values.Any(quantity => quantity > 0),
+            FindProviderShipment(order, updates[0].ProviderShipmentId),
+            cancellationToken);
 
-                if (shipment.Status == ShipmentStatus.Shipped)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new ShipmentStatusChangedNotification(shipment, ShipmentStatus.Preparing, ShipmentStatus.Shipped),
-                        cancellationToken);
-                }
-            }
-            else
-            {
-                await notificationPublisher.PublishAsync(
-                    new ShipmentSavedNotification(shipment),
-                    cancellationToken);
-
-                if (previousShipmentStatus.HasValue && previousShipmentStatus.Value != shipment.Status)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new ShipmentStatusChangedNotification(shipment, previousShipmentStatus.Value, shipment.Status),
-                        cancellationToken);
-                }
-            }
-
-            if (order.Invoice != null)
-            {
-                await notificationPublisher.PublishAsync(
-                    new InvoiceAggregateChangedNotification(
-                        order.Invoice,
-                        isNewShipment ? AggregateChangeType.Created : AggregateChangeType.Updated,
-                        AggregateChangeSource.Shipment,
-                        shipment),
-                    cancellationToken);
-            }
-        }
-
-        logger.LogInformation("Processed shipment update for order {OrderId}. Shipment: {ShipmentId}, Tracking: {TrackingNumber}",
-            order.Id, shipment.Id, shipment.TrackingNumber);
-
-        result.ResultObject = shipment;
+        result.ResultObject = FindProviderShipment(order, updates[0].ProviderShipmentId) ?? changes.LastOrDefault(change => change.IsNew)?.Parcel;
+        logger.LogInformation("Processed {Count} shipment updates for order {OrderId}. Shipment: {ShipmentId}, Tracking: {TrackingNumber}",
+            updates.Count, order.Id, result.ResultObject?.Id, result.ResultObject?.TrackingNumber);
         return result;
+    }
+
+    /// <summary>
+    /// Cancels the recorded parcels that the provider cancelled, and returns them.
+    /// </summary>
+    private static async Task<List<Shipment>> CancelParcelsAsync(
+        MerchelloDbContext db,
+        Order order,
+        IReadOnlyList<FulfilmentShipmentUpdate> updates,
+        CancellationToken cancellationToken)
+    {
+        List<Shipment> cancelled = [];
+        foreach (var update in updates.Where(update => update.IsCancelled))
+        {
+            var parcel = FindProviderShipment(order, update.ProviderShipmentId);
+            if (parcel is { Status: ShipmentStatus.Cancelled })
+            {
+                OrderParcels.MarkCancelledByProvider(parcel);
+            }
+
+            if (parcel is not { Status: ShipmentStatus.Preparing or ShipmentStatus.Shipped })
+            {
+                continue;
+            }
+
+            // Claim the change, so that a cancellation by staff on another node cannot give the stock back as well.
+            var previousStatus = parcel.Status;
+            var newVersion = Guid.NewGuid().ToByteArray();
+            var claimed = await db.Shipments
+                .Where(s => s.Id == parcel.Id && s.Status == previousStatus)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, ShipmentStatus.Cancelled)
+                    .SetProperty(x => x.RowVersion, newVersion), cancellationToken);
+            if (claimed == 0)
+            {
+                continue;
+            }
+
+            parcel.Status = ShipmentStatus.Cancelled;
+            parcel.RowVersion = newVersion;
+            var entry = db.Entry(parcel);
+            entry.Property(x => x.Status).OriginalValue = ShipmentStatus.Cancelled;
+            entry.Property(x => x.Status).IsModified = false;
+            entry.Property(x => x.RowVersion).OriginalValue = newVersion;
+            entry.Property(x => x.RowVersion).IsModified = false;
+            OrderParcels.MarkCancelledByProvider(parcel);
+            cancelled.Add(parcel);
+        }
+
+        return cancelled;
+    }
+
+    /// <summary>
+    /// Records a parcel or updates what is known about it. Its lines are worked out later, with those of the other parcels.
+    /// </summary>
+    private ParcelChange RecordParcel(Order order, FulfilmentShipmentUpdate update, bool isOrderCancelled, bool isOneOfAll)
+    {
+        var trackingUrl = SanitizeTrackingUrl(update.TrackingUrl);
+        if (!string.IsNullOrWhiteSpace(update.TrackingUrl) && trackingUrl == null)
+        {
+            logger.LogWarning(
+                "Ignored unsafe tracking URL from fulfilment provider for reference {ProviderReference}",
+                update.ProviderReference);
+        }
+
+        // Prefer the indexed ProviderShipmentId column, with ExtendedData fallback for legacy rows
+        var providerShipmentId = string.IsNullOrWhiteSpace(update.ProviderShipmentId) ? null : update.ProviderShipmentId.Trim();
+        if (FindProviderShipment(order, providerShipmentId) is not { } parcel)
+        {
+            parcel = shipmentFactory.CreateFromWebhook(
+                order,
+                trackingNumber: update.TrackingNumber,
+                trackingUrl: trackingUrl,
+                carrier: update.Carrier,
+                shippedDate: update.ShippedDate);
+            parcel.ProviderShipmentId = providerShipmentId;
+            if (providerShipmentId != null)
+            {
+                parcel.ExtendedData["Fulfilment:ProviderShipmentId"] = providerShipmentId;
+            }
+
+            OrderParcels.RememberContents(parcel, update.Items);
+            return new ParcelChange(parcel, true, ShipmentStatus.Preparing, null)
+            {
+                LeftAfterCancellation = isOrderCancelled && parcel.Status == ShipmentStatus.Shipped,
+                IsDelivered = update.IsDelivered
+            };
+        }
+
+        var change = new ParcelChange(parcel, false, parcel.Status, DescribeParcel(parcel));
+        parcel.Order ??= order;
+        if (string.IsNullOrWhiteSpace(parcel.ProviderShipmentId))
+        {
+            parcel.ProviderShipmentId = providerShipmentId;
+        }
+
+        if (string.IsNullOrWhiteSpace(parcel.Address?.AddressOne) && order.Invoice?.ShippingAddress != null)
+        {
+            parcel.Address = order.Invoice.ShippingAddress;
+        }
+
+        parcel.TrackingNumber = update.TrackingNumber ?? parcel.TrackingNumber;
+        parcel.TrackingUrl = trackingUrl ?? parcel.TrackingUrl;
+        parcel.Carrier = update.Carrier ?? parcel.Carrier;
+        if (isOneOfAll && update.Items is { Count: > 0 } && OrderParcels.HasContents(parcel))
+        {
+            // Read together with all other parcels, so it can say more than what was reported before.
+            OrderParcels.RememberContents(parcel, update.Items);
+        }
+
+        if (update.ShippedDate.HasValue &&
+            (parcel.Status == ShipmentStatus.Preparing || (isOrderCancelled && parcel.Status == ShipmentStatus.Cancelled)))
+        {
+            parcel.Status = ShipmentStatus.Shipped;
+            parcel.ShippedDate = update.ShippedDate;
+            change = change with { LeftAfterCancellation = isOrderCancelled, IsDelivered = update.IsDelivered };
+        }
+
+        return change;
+    }
+
+    /// <summary>
+    /// Takes the goods of new parcels from stock and gives back those of cancelled ones. The parcels are already
+    /// committed: never observe the request token, isolate each line, and record any failed line on its parcel so
+    /// cancel/delete can never restore unallocated stock.
+    /// </summary>
+    private async Task ApplyParcelStockAsync(
+        Order order,
+        Dictionary<string, List<Shipment>> gainedBy,
+        Dictionary<string, int> stockChanges,
+        Dictionary<string, int> reservationChanges,
+        Dictionary<string, int> takenAgain,
+        CrudResult<Shipment> result)
+    {
+        if (inventoryService == null)
+        {
+            return;
+        }
+
+        // A finished or cancelled order waits for nothing, so its goods are free again. Any other order keeps them reserved.
+        var isReservationOver = order.Status is OrderStatus.Completed or OrderStatus.Cancelled || order.Invoice?.IsCancelled == true;
+        foreach (var (key, change) in stockChanges.Where(x => x.Value < 0))
+        {
+            var (lineId, productId) = OrderParcels.ParseKey(key);
+            var toReserve = isReservationOver ? 0 : Math.Clamp(reservationChanges.GetValueOrDefault(key), 0, -change);
+            await TryChangeStockAsync(lineId, () => toReserve == 0
+                ? Task.FromResult(new CrudResult<bool> { ResultObject = true })
+                : inventoryService.RestoreAllocationToReservationAsync(productId, order.WarehouseId, toReserve, CancellationToken.None));
+            await TryChangeStockAsync(lineId, () => -change == toReserve
+                ? Task.FromResult(new CrudResult<bool> { ResultObject = true })
+                : inventoryService.ReverseAllocationAsync(productId, order.WarehouseId, -change - toReserve, CancellationToken.None));
+        }
+
+        // The parts of one line leave together: what is written down when it fails is the whole line.
+        foreach (var line in stockChanges.Where(x => x.Value > 0).GroupBy(x => OrderParcels.ParseKey(x.Key).LineId))
+        {
+            var items = line
+                .Select(x => new AllocateStockItem
+                {
+                    ProductId = OrderParcels.ParseKey(x.Key).ProductId,
+                    Quantity = x.Value,
+                    UnreservedQuantity = x.Value - Math.Clamp(-reservationChanges.GetValueOrDefault(x.Key), 0, x.Value)
+                })
+                .ToList();
+            var error = await TryChangeStockAsync(line.Key, () => AllocateAsync(inventoryService, order.WarehouseId, items));
+            if (error == null)
+            {
+                continue;
+            }
+
+            await GiveUpAgainAsync(order.Id, line.Select(x => x.Key).Where(key => takenAgain.GetValueOrDefault(key) > 0).ToDictionary(key => key, key => takenAgain[key]));
+            foreach (var parcel in line.SelectMany(x => gainedBy.GetValueOrDefault(x.Key) ?? []).DistinctBy(parcel => parcel.Id))
+            {
+                await MarkUnallocatedLineItemsOnShipmentAsync(parcel.Id, [line.Key], CancellationToken.None);
+                result.AddWarningMessage(
+                    $"Shipment {parcel.Id} saved, but stock allocation failed for line item {line.Key}: {error}");
+            }
+        }
+
+        async Task<string?> TryChangeStockAsync(Guid lineId, Func<Task<CrudResult<bool>>> change)
+        {
+            try
+            {
+                var stockResult = await change();
+                if (stockResult.ResultObject)
+                {
+                    return null;
+                }
+
+                var error = stockResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
+                logger.LogWarning("Failed to change stock for order {OrderId} line item {LineItemId}: {Error}", order.Id, lineId, error);
+                return error;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error changing stock for order {OrderId} line item {LineItemId}", order.Id, lineId);
+                return "Stock allocation failed.";
+            }
+        }
+    }
+
+    internal static Task<CrudResult<bool>> AllocateAsync(IInventoryService inventory, Guid warehouseId, IReadOnlyList<AllocateStockItem> items) =>
+        items is [{ UnreservedQuantity: 0 } item]
+            ? inventory.AllocateStockAsync(item.ProductId, warehouseId, item.Quantity, CancellationToken.None)
+            : inventory.AllocateStockAsync(
+                new AllocateStockParameters { WarehouseId = warehouseId, Items = items }, CancellationToken.None);
+
+    private async Task TellStaffAboutParcelsAsync(
+        Order order,
+        IReadOnlyList<ParcelChange> changes,
+        OrderStatus previousOrderStatus,
+        OrderStatus? movedBackFrom,
+        Dictionary<string, int> stockChanges,
+        CrudResult<Shipment> result)
+    {
+        foreach (var change in changes.Where(change => change.LeftAfterCancellation))
+        {
+            await AddStaffNoteAsync(order.InvoiceId, DescribeLeftAfterCancellation(change.Parcel));
+            result.AddWarningMessage($"Order {order.Id} is cancelled; the shipment was recorded and stock was not changed.");
+        }
+
+        var isShortWhenCompleted = previousOrderStatus == OrderStatus.Completed && stockChanges.Values.Any(quantity => quantity < 0);
+        if (movedBackFrom == null && !isShortWhenCompleted)
+        {
+            return;
+        }
+
+        var parcels = string.Join(", ", changes
+            .Where(change => change.Before != ShipmentStatus.Cancelled && change.Parcel.Status == ShipmentStatus.Cancelled)
+            .Select(change => change.Parcel.TrackingNumber ?? change.Parcel.ProviderShipmentId));
+        await AddStaffNoteAsync(order.InvoiceId, movedBackFrom == null
+            ? $"The fulfilment provider cancelled a recorded parcel ({parcels}) of a completed order. The order stays completed and the " +
+              "goods are back in stock. Check whether the customer still needs them. The customer was not told."
+            : $"The fulfilment provider cancelled a recorded parcel ({parcels}). The order went back from {movedBackFrom} to {order.Status} " +
+              "and the goods are reserved for it again. The customer was not told.");
+    }
+
+    private async Task PublishParcelChangesAsync(
+        Order order,
+        IReadOnlyList<ParcelChange> changes,
+        OrderStatus previousOrderStatus,
+        bool wasSent,
+        bool replacesCancelledGoods,
+        Shipment? reportedParcel,
+        CancellationToken cancellationToken)
+    {
+        await OrderStatusChangePublisher.PublishAsync(
+            notificationPublisher, order, previousOrderStatus, order.Status, OrderStatusChangeSource.Shipment);
+        if (notificationPublisher == null)
+        {
+            return;
+        }
+
+        var isReplacement = replacesCancelledGoods ||
+            changes.Any(change => change.Before != ShipmentStatus.Cancelled && change.Parcel.Status == ShipmentStatus.Cancelled);
+        var isTracked = changes.Any(change => !change.IsNew && !string.IsNullOrWhiteSpace(change.Parcel.ProviderShipmentId));
+
+        // Whoever has the parcel needs no "on its way" message. An earlier version sent an order without the mark and did
+        // not record its parcels, so all of them are old news. Only a parcel that the recorded ones leave no goods for is
+        // new: it replaces one whose cancellation is still to come.
+        bool IsNewsForCustomer(ParcelChange change) => !change.IsDelivered &&
+            (!wasSent || isReplacement || OrderSeenBeforeSent.IsMarked(order) ||
+             (isTracked && OrderParcels.IsSurplus(change.Parcel)));
+
+        // A provider repeats what it already said; only a change is worth announcing.
+        var changed = changes.Where(change => change.IsChanged).ToList();
+        foreach (var change in changed)
+        {
+            var (parcel, isNew, before, _) = change;
+            var isOldNews = isNew ? !IsNewsForCustomer(change) : change.IsDelivered && parcel.Status == ShipmentStatus.Shipped;
+            if (isNew)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentCreatedNotification(parcel) { SuppressCustomerMessages = isOldNews },
+                    cancellationToken);
+            }
+            else if (parcel.Status != ShipmentStatus.Cancelled)
+            {
+                await notificationPublisher.PublishAsync(new ShipmentSavedNotification(parcel), cancellationToken);
+            }
+
+            if (before != parcel.Status)
+            {
+                await notificationPublisher.PublishAsync(
+                    new ShipmentStatusChangedNotification(parcel, before, parcel.Status)
+                    {
+                        SuppressCustomerMessages = parcel.Status == ShipmentStatus.Cancelled || isOldNews
+                    },
+                    cancellationToken);
+            }
+        }
+
+        if (order.Invoice == null)
+        {
+            return;
+        }
+
+        foreach (var (parcel, isNew, _, _) in changed)
+        {
+            await notificationPublisher.PublishAsync(
+                new InvoiceAggregateChangedNotification(
+                    order.Invoice,
+                    isNew ? AggregateChangeType.Created : AggregateChangeType.Updated,
+                    AggregateChangeSource.Shipment,
+                    parcel),
+                cancellationToken);
+        }
+
+        if (changed.Count == 0 && previousOrderStatus != order.Status)
+        {
+            await notificationPublisher.PublishAsync(
+                new InvoiceAggregateChangedNotification(
+                    order.Invoice, AggregateChangeType.Updated, AggregateChangeSource.Order, reportedParcel ?? (object)order),
+                cancellationToken);
+        }
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<Order>> GetOrdersForPollingAsync(Guid providerConfigId, CancellationToken cancellationToken = default)
     {
+        // Orders that a store sent before it had its own row point at the global row. A store row that uses the global
+        // settings is the same 3PL account, so it polls those orders too.
+        var globalAccountRow = (await providerManager.GetProvidersAsync(cancellationToken) ?? [])
+            .Select(p => p.Configuration)
+            .FirstOrDefault(c => c is { StoreId: not null, UsesGlobalConfiguration: true } && c.Id == providerConfigId);
+        var globalStoreId = globalAccountRow?.StoreId;
+        var globalKey = globalAccountRow?.ProviderKey.ToLowerInvariant();
+
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
                 .ApplyStoreScope(storeContext, o => o.StoreId)
-                .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId)
+                .Where(o => o.FulfilmentProviderConfigurationId == providerConfigId ||
+                            (globalStoreId != null &&
+                             o.StoreId == globalStoreId &&
+                             db.ProviderConfigurations
+                                 .OfType<FulfilmentProviderConfiguration>()
+                                 .Any(c => c.Id == o.FulfilmentProviderConfigurationId &&
+                                           c.StoreId == null &&
+                                           c.ProviderKey.ToLower() == globalKey)))
                 .Where(o => o.Status == OrderStatus.Processing ||
+                            o.Status == OrderStatus.OnHold ||
                             o.Status == OrderStatus.PartiallyShipped ||
                             o.Status == OrderStatus.Shipped)
                 .Where(o => !string.IsNullOrEmpty(o.FulfilmentProviderReference))
@@ -1552,6 +1896,7 @@ public class FulfilmentService(
     /// <summary>
     /// Gets orders that are ready for retry based on retry count and delay.
     /// </summary>
+    [CrossStoreQuery("FulfilmentRetryJob retries the orders of every store, each one inside the scope of its own store.")]
     public async Task<IReadOnlyList<Order>> GetOrdersReadyForRetryAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
@@ -1563,21 +1908,35 @@ public class FulfilmentService(
                 .Where(o => o.FulfillmentType != ShipmentType.LocalPickup)
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
-                .Where(o => o.FulfilmentProviderConfigurationId != null)
                 .Where(o => o.Invoice != null && !o.Invoice.IsCancelled && !o.Invoice.IsDeleted)
+                // The address of an erased customer is gone
+                .Where(o => !db.Customers.Any(c => c.Id == o.Invoice!.CustomerId && c.IsAnonymized))
                 .Where(o =>
-                    ((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
-                     !string.IsNullOrEmpty(o.FulfilmentErrorMessage)) ||
-                    (o.Status == OrderStatus.Processing &&
-                     string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
-                     o.DateUpdated <= staleCutoff))
+                    (o.FulfilmentProviderConfigurationId != null &&
+                     (((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
+                       !string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                       !db.Shipments.Any(s => s.OrderId == o.Id && s.Status != ShipmentStatus.Cancelled)) ||
+                      (o.Status == OrderStatus.Processing &&
+                       string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                       o.DateUpdated <= staleCutoff))) ||
+                    // Not sent because something failed before the provider was asked. Its record is checked below.
+                    (o.FulfilmentProviderConfigurationId == null &&
+                     (o.Status == OrderStatus.Pending ||
+                      o.Status == OrderStatus.ReadyToFulfill ||
+                      o.Status == OrderStatus.Processing) &&
+                     !string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                     !db.Shipments.Any(s => s.OrderId == o.Id && s.Status != ShipmentStatus.Cancelled)))
                 .AsNoTracking()
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
         // Filter by delay (done in memory as delay calculation depends on retry count).
         // Stale in-flight claims have already exceeded StaleSubmissionLease and are immediately eligible.
+        // An order that may be at the provider already waits for a person.
         return orders.Where(o =>
+            !UnclearSubmission.NeedsConfirmation(o) &&
+            !UnsentOrder.IsStoppedByRefund(o) &&
+            (o.FulfilmentProviderConfigurationId.HasValue || UnsentOrder.IsForTheJob(o))).Where(o =>
         {
             if (IsStaleSubmissionClaim(o, staleCutoff))
             {
@@ -1629,7 +1988,7 @@ public class FulfilmentService(
         var fulfilmentLineItems = new List<FulfilmentLineItem>();
         foreach (var li in shippableLines)
         {
-            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0)
+            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Any(c => !c.IsDigital))
             {
                 // Allocate the bundle's unit price proportionally across component SKUs for 3PL customs/commercial invoices
                 var bundleStoreUnitPrice = li.AmountInStoreCurrency ?? (
@@ -1668,6 +2027,12 @@ public class FulfilmentService(
                         allocatedStoreValuePerBundle = Math.Min(remainingStoreValue, Math.Round(bundleStoreUnitPrice * share, 2, MidpointRounding.AwayFromZero));
                         remainingBundleValue -= allocatedValuePerBundle;
                         remainingStoreValue -= allocatedStoreValuePerBundle;
+                    }
+
+                    if (comp.IsDigital)
+                    {
+                        // It keeps its share of the price, but there is nothing to pick.
+                        continue;
                     }
 
                     var compUnitPrice = Math.Round(allocatedValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
@@ -1718,7 +2083,9 @@ public class FulfilmentService(
         var shippingAddress = MapToFulfilmentAddress(invoice?.ShippingAddress);
 
         // Resolve 3PL shipping method via fallback chain
-        var shippingServiceCode = ResolveShippingServiceCode(order, providerConfig.SettingsJson);
+        var shippingServiceCode = ResolveShippingServiceCode(
+            order,
+            providerConfig.SettingsJson ?? providerConfig.GlobalSettingsWithoutSecretsJson);
 
         var isSupplierDirect = string.Equals(
             providerConfig.ProviderKey,
@@ -1956,12 +2323,12 @@ public class FulfilmentService(
         return null;
     }
 
-    private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>>> LoadExplodedBundlesAsync(
+    private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>>> LoadExplodedBundlesAsync(
         MerchelloDbContext db,
         IReadOnlyCollection<Guid> productIds,
         CancellationToken cancellationToken)
     {
-        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>> explodedBundles = [];
         if (productIds.Count == 0)
         {
             return explodedBundles;
@@ -2013,7 +2380,7 @@ public class FulfilmentService(
                 var leafMeta = await db.Products
                     .AsNoTracking()
                     .Where(p => leafIds.Contains(p.Id))
-                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
+                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, p.ProductRoot.IsDigitalProduct })
                     .ToDictionaryAsync(p => p.Id, cancellationToken);
 
                 var nowUtc = DateTime.UtcNow;
@@ -2024,7 +2391,7 @@ public class FulfilmentService(
                         var meta = leafMeta[kvp.Key];
                         var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
                             meta.Price, meta.OnSale, meta.PreviousPrice, meta.SaleStartUtc, meta.SaleEndUtc, nowUtc).EffectivePrice;
-                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice);
+                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice, meta.IsDigitalProduct);
                     })
                     .ToList();
             }
@@ -2033,74 +2400,46 @@ public class FulfilmentService(
         return explodedBundles;
     }
 
-    private static Dictionary<Guid, Dictionary<Guid, int>> ReadPriorExplodedBundleComponentProgress(
-        List<Shipment> priorActiveShipments,
-        List<LineItem> shippableOrderLines,
-        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles)
+    /// <summary>
+    /// Whether an update names a Merchello order that is certainly not for this endpoint: no such order exists, or it
+    /// belongs to another store that already knows its provider reference and is polled there. An order that is being
+    /// submitted has no reference yet; its update must be sent again.
+    /// </summary>
+    private async Task<bool> IsForAnotherSiteAsync(Guid? orderId, string providerReference, CancellationToken cancellationToken)
     {
-        var progress = new Dictionary<Guid, Dictionary<Guid, int>>();
-        var orderLineById = shippableOrderLines.ToDictionary(li => li.Id);
-
-        foreach (var shipment in priorActiveShipments)
+        if (orderId is not { } id)
         {
-            if (shipment.ExtendedData.TryGetValue(ExplodedBundleComponentsExtendedDataKey, out var raw) &&
-                raw?.UnwrapJsonElement()?.ToString() is { Length: > 0 } json)
-            {
-                try
-                {
-                    var parsed = JsonSerializer.Deserialize<Dictionary<Guid, Dictionary<Guid, int>>>(json);
-                    if (parsed != null)
-                    {
-                        foreach (var (lineId, compMap) in parsed)
-                        {
-                            if (!progress.TryGetValue(lineId, out var agg))
-                            {
-                                agg = [];
-                                progress[lineId] = agg;
-                            }
-
-                            foreach (var (compId, qty) in compMap)
-                            {
-                                if (qty > 0)
-                                {
-                                    agg[compId] = agg.GetValueOrDefault(compId) + qty;
-                                }
-                            }
-                        }
-
-                        continue;
-                    }
-                }
-                catch (JsonException)
-                {
-                    // Fall through to whole-bundle tracking line items
-                }
-            }
-
-            foreach (var shippedLine in shipment.LineItems ?? [])
-            {
-                if (shippedLine.Quantity <= 0 ||
-                    !orderLineById.TryGetValue(shippedLine.Id, out var orderLine) ||
-                    !orderLine.ProductId.HasValue ||
-                    !explodedBundles.TryGetValue(orderLine.ProductId.Value, out var comps))
-                {
-                    continue;
-                }
-
-                if (!progress.TryGetValue(orderLine.Id, out var agg))
-                {
-                    agg = [];
-                    progress[orderLine.Id] = agg;
-                }
-
-                foreach (var comp in comps)
-                {
-                    agg[comp.ComponentId] = agg.GetValueOrDefault(comp.ComponentId) + (shippedLine.Quantity * Math.Max(1, comp.QtyPerBundle));
-                }
-            }
+            return false;
         }
 
-        return progress;
+        using var scope = efCoreScopeProvider.CreateScope();
+        var (exists, isElsewhere) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var order = await db.Orders.AsNoTracking()
+                .Where(o => o.Id == id)
+                .Select(o => new { o.FulfilmentProviderReference })
+                .FirstOrDefaultAsync(cancellationToken);
+            var isHere = order != null &&
+                await db.Orders.ApplyStoreScope(storeContext, o => o.StoreId).AnyAsync(o => o.Id == id, cancellationToken);
+            return (order != null, !isHere && order?.FulfilmentProviderReference == providerReference);
+        });
+        scope.Complete();
+
+        if (!exists)
+        {
+            logger.LogInformation(
+                "Ignored a fulfilment update for provider reference {ProviderReference}: order {OrderId} does not exist here.",
+                providerReference, id);
+        }
+        else if (isElsewhere)
+        {
+            logger.LogWarning(
+                "Ignored a fulfilment update for provider reference {ProviderReference}: order {OrderId} belongs to another store. " +
+                "Send its webhooks to that store's own webhook address.",
+                providerReference, id);
+        }
+
+        return !exists || isElsewhere;
     }
 
     private async Task<Guid?> ResolveOrderIdByProviderReferenceAsync(
@@ -2196,12 +2535,15 @@ public class FulfilmentService(
         return totalCoveredByActiveShipments > 0 && totalCoveredByActiveShipments < totalOrdered;
     }
 
-    private static string BuildStatusAllocatedKey(Guid lineItemId, Guid productId) =>
-        $"{lineItemId:N}:{productId:N}";
+    /// <summary>
+    /// Goods that were given back to free stock after a completed order lost a parcel. The order has no reservation for
+    /// them any more.
+    /// </summary>
+    internal const string ReleasedQuantitiesExtendedDataKey = "Fulfilment:ReleasedQuantities";
 
-    private static Dictionary<string, int> ReadStatusAllocatedQuantities(Order order)
+    internal static Dictionary<string, int> ReadQuantities(Order order, string extendedDataKey)
     {
-        if (order.ExtendedData.TryGetValue(StatusAllocatedQuantitiesExtendedDataKey, out var raw))
+        if (order.ExtendedData.TryGetValue(extendedDataKey, out var raw))
         {
             var json = raw?.UnwrapJsonElement()?.ToString();
             if (!string.IsNullOrWhiteSpace(json))
@@ -2220,151 +2562,202 @@ public class FulfilmentService(
         return new Dictionary<string, int>(StringComparer.Ordinal);
     }
 
-    private static void RecordStatusAllocatedQuantities(
-        Order order,
-        IReadOnlyList<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations)
+    internal static void SaveQuantities(Order order, string extendedDataKey, Dictionary<string, int> quantities)
     {
-        var map = ReadStatusAllocatedQuantities(order);
-        foreach (var (productId, _, quantity, lineItemId) in allocations)
+        var map = quantities.Where(x => x.Value > 0).ToDictionary();
+        if (map.Count == 0)
         {
-            if (quantity <= 0)
-            {
-                continue;
-            }
+            order.ExtendedData.Remove(extendedDataKey);
+        }
+        else
+        {
+            order.ExtendedData[extendedDataKey] = JsonSerializer.Serialize(map);
+        }
+    }
 
-            var key = BuildStatusAllocatedKey(lineItemId, productId);
-            map[key] = map.GetValueOrDefault(key) + quantity;
+    /// <summary>
+    /// What has left stock per line and product, with each bundle split into its parts: by parcels, or by a "shipped"
+    /// status that came without them.
+    /// </summary>
+    private static Dictionary<string, int> GetTakenQuantities(
+        Order order,
+        IReadOnlyList<LineItem> lines,
+        Dictionary<Guid, List<BundlePart>> bundles)
+    {
+        var taken = OrderParcels.GetTaken(order, lines, bundles);
+        foreach (var (key, quantity) in GetTakenByStatus(order, lines, bundles))
+        {
+            taken[key] = Math.Max(quantity, taken.GetValueOrDefault(key));
         }
 
-        order.ExtendedData[StatusAllocatedQuantitiesExtendedDataKey] = JsonSerializer.Serialize(map);
+        return taken;
     }
 
-    private async Task RevertFailedStatusAllocationsAsync(
-        Guid orderId,
-        IReadOnlyList<(Guid ProductId, int Quantity, Guid LineItemId)> failedAllocations,
+    /// <summary>
+    /// What a "shipped" status took. Earlier versions recorded a bundle under its own product.
+    /// </summary>
+    internal static Dictionary<string, int> GetTakenByStatus(
+        Order order,
+        IReadOnlyList<LineItem> lines,
+        Dictionary<Guid, List<BundlePart>> explodedBundles)
+    {
+        var byStatus = ReadQuantities(order, StatusAllocatedQuantitiesExtendedDataKey);
+        foreach (var line in lines)
+        {
+            if (line.ProductId.HasValue &&
+                explodedBundles.TryGetValue(line.ProductId.Value, out var components) &&
+                components.Count > 0 &&
+                byStatus.Remove(OrderParcels.BuildKey(line.Id, line.ProductId.Value), out var bundles))
+            {
+                foreach (var component in components)
+                {
+                    var key = OrderParcels.BuildKey(line.Id, component.ProductId);
+                    byStatus[key] = byStatus.GetValueOrDefault(key) + (bundles * component.Quantity);
+                }
+            }
+        }
+
+        return byStatus;
+    }
+
+    /// <summary>
+    /// Records what a completed order gives up, and returns how much of what it takes now was given up before.
+    /// </summary>
+    private static Dictionary<string, int> UpdateReleasedQuantities(Order order, Dictionary<string, int> stockChanges)
+    {
+        var released = ReadQuantities(order, ReleasedQuantitiesExtendedDataKey);
+        var takenAgain = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (key, change) in stockChanges)
+        {
+            if (change > 0)
+            {
+                takenAgain[key] = Math.Min(change, released.GetValueOrDefault(key));
+                released[key] = released.GetValueOrDefault(key) - takenAgain[key];
+            }
+            else if (order.Status == OrderStatus.Completed)
+            {
+                released[key] = released.GetValueOrDefault(key) - change;
+            }
+        }
+
+        SaveQuantities(order, ReleasedQuantitiesExtendedDataKey, released);
+        return takenAgain;
+    }
+
+    /// <summary>
+    /// What each product on the order consisted of when this version first handled it. The provider sends, and stock was
+    /// reserved for, those goods: a bundle or SKU that is edited later changes nothing for this order.
+    /// </summary>
+    private const string BundleContentsExtendedDataKey = "Fulfilment:BundleContents";
+
+    /// <summary>
+    /// The remembered contents. An unreadable record is empty, and replaced by what the catalogue says now.
+    /// </summary>
+    internal static Dictionary<Guid, List<BundlePart>> ReadBundleContents(Order order)
+    {
+        if (order.ExtendedData.GetValueOrDefault(BundleContentsExtendedDataKey)?.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<Guid, List<BundlePart>>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<Dictionary<Guid, List<BundlePart>>> LoadBundlesAsync(
+        MerchelloDbContext db,
+        Order order,
+        IEnumerable<Guid> productIds,
         CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db =>
+        var bundles = ReadBundleContents(order);
+        var unknown = productIds.Distinct().Where(id => !bundles.ContainsKey(id)).ToList();
+        if (unknown.Count == 0)
         {
-            var tracked = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
-            if (tracked == null)
-            {
-                return false;
-            }
+            return bundles;
+        }
 
-            var map = ReadStatusAllocatedQuantities(tracked);
-            foreach (var (productId, quantity, lineItemId) in failedAllocations)
-            {
-                var key = BuildStatusAllocatedKey(lineItemId, productId);
-                var updated = Math.Max(0, map.GetValueOrDefault(key) - quantity);
-                if (updated == 0)
-                {
-                    map.Remove(key);
-                }
-                else
-                {
-                    map[key] = updated;
-                }
-            }
+        var current = await LoadExplodedBundlesAsync(db, unknown, cancellationToken);
+        foreach (var productId in unknown)
+        {
+            bundles[productId] = (current.GetValueOrDefault(productId) ?? [])
+                .Where(part => !part.IsDigital)
+                .Select(part => new BundlePart(part.ComponentId, part.Sku.Trim(), Math.Max(1, part.QtyPerBundle)))
+                .ToList();
+        }
 
-            if (map.Count == 0)
-            {
-                tracked.ExtendedData.Remove(StatusAllocatedQuantitiesExtendedDataKey);
-            }
-            else
-            {
-                tracked.ExtendedData[StatusAllocatedQuantitiesExtendedDataKey] = JsonSerializer.Serialize(map);
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+        order.ExtendedData[BundleContentsExtendedDataKey] = JsonSerializer.Serialize(bundles);
+        return bundles;
     }
 
-    private static void CollectShipmentAllocationsForReversal(
-        Shipment shipment,
+    private static async Task<(List<LineItem> Lines, Dictionary<Guid, List<BundlePart>> Bundles)> LoadShippableLinesAsync(
+        MerchelloDbContext db,
         Order order,
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> reversals)
+        CancellationToken cancellationToken)
     {
-        var warehouseId = shipment.WarehouseId != Guid.Empty ? shipment.WarehouseId : order.WarehouseId;
-        if (warehouseId == Guid.Empty)
+        var lines = (order.LineItems ?? []).Where(IsShippableLineItem).ToList();
+        var bundles = await LoadBundlesAsync(
+            db, order, lines.Where(li => li.ProductId.HasValue).Select(li => li.ProductId!.Value), cancellationToken);
+        return (lines, bundles);
+    }
+
+    /// <summary>
+    /// Records what later reports must not depend on: that this version knew the order before it was sent, and what its
+    /// bundles consisted of.
+    /// </summary>
+    private static async Task RememberOrderAsync(MerchelloDbContext db, Order order, CancellationToken cancellationToken)
+    {
+        OrderSeenBeforeSent.Mark(order, order.Status, order.ShippedDate);
+        if (order.ExtendedData.ContainsKey(BundleContentsExtendedDataKey))
         {
             return;
         }
 
-        HashSet<Guid>? unallocatedLineIds = null;
-        if (shipment.ExtendedData.TryGetValue(ShipmentService.UnallocatedLineItemIdsExtendedDataKey, out var rawUnalloc))
+        var productIds = await db.LineItems.AsNoTracking()
+            .Where(li => li.OrderId == order.Id && li.ProductId != null)
+            .Select(li => li.ProductId!.Value)
+            .ToListAsync(cancellationToken);
+        await LoadBundlesAsync(db, order, productIds, cancellationToken);
+    }
+
+    /// <summary>
+    /// Goods that the order had given up could not be taken again, so it still has no reservation for them.
+    /// </summary>
+    private async Task GiveUpAgainAsync(Guid orderId, Dictionary<string, int> quantities)
+    {
+        if (quantities.Count == 0)
         {
-            var unallocJson = rawUnalloc?.UnwrapJsonElement()?.ToString();
-            if (!string.IsNullOrWhiteSpace(unallocJson))
-            {
-                try
-                {
-                    unallocatedLineIds = JsonSerializer.Deserialize<HashSet<Guid>>(unallocJson);
-                }
-                catch (JsonException)
-                {
-                    // Ignore malformed marker
-                }
-            }
+            return;
         }
 
-        var explodedBundleLineIds = new HashSet<Guid>();
-        if (shipment.ExtendedData.TryGetValue(ExplodedBundleComponentsExtendedDataKey, out var rawBundleMap))
+        try
         {
-            var json = rawBundleMap?.UnwrapJsonElement()?.ToString();
-            if (!string.IsNullOrWhiteSpace(json))
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                try
+                await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
+                var tracked = await db.Orders.SingleAsync(o => o.Id == orderId, CancellationToken.None);
+                var released = ReadQuantities(tracked, ReleasedQuantitiesExtendedDataKey);
+                foreach (var (key, quantity) in quantities)
                 {
-                    var parsed = JsonSerializer.Deserialize<Dictionary<Guid, Dictionary<Guid, int>>>(json);
-                    if (parsed != null)
-                    {
-                        foreach (var (bundleLineId, components) in parsed)
-                        {
-                            explodedBundleLineIds.Add(bundleLineId);
-                            if (unallocatedLineIds?.Contains(bundleLineId) == true)
-                            {
-                                continue;
-                            }
+                    released[key] = released.GetValueOrDefault(key) + quantity;
+                }
 
-                            foreach (var (componentProductId, qty) in components)
-                            {
-                                if (componentProductId != Guid.Empty && qty > 0)
-                                {
-                                    reversals.Add((componentProductId, warehouseId, qty, bundleLineId));
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (JsonException)
-                {
-                    // Fall back to shipment.LineItems below
-                }
-            }
+                SaveQuantities(tracked, ReleasedQuantitiesExtendedDataKey, released);
+                await db.SaveChangesAsync(CancellationToken.None);
+                return true;
+            });
+            scope.Complete();
         }
-
-        var orderLinesById = (order.LineItems ?? []).ToDictionary(li => li.Id);
-        foreach (var line in (shipment.LineItems ?? []).Where(li => li.Quantity > 0 && IsShippableLineItem(li)))
+        catch (Exception ex)
         {
-            if (explodedBundleLineIds.Contains(line.Id) || unallocatedLineIds?.Contains(line.Id) == true)
-            {
-                continue;
-            }
-
-            var productId = line.ProductId;
-            if (!productId.HasValue && orderLinesById.TryGetValue(line.Id, out var sourceLine))
-            {
-                productId = sourceLine.ProductId;
-            }
-
-            if (productId.HasValue)
-            {
-                reversals.Add((productId.Value, warehouseId, line.Quantity, line.Id));
-            }
+            logger.LogWarning(ex, "Unable to record goods without a reservation on order {OrderId}", orderId);
         }
     }
 
@@ -2384,8 +2777,7 @@ public class FulfilmentService(
                     return false;
                 }
 
-                tracked.ExtendedData[ShipmentService.UnallocatedLineItemIdsExtendedDataKey] =
-                    JsonSerializer.Serialize(failedLineItemIds);
+                OrderParcels.MarkNotTaken(tracked, failedLineItemIds);
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
             });
@@ -2416,78 +2808,121 @@ public class FulfilmentService(
         return false;
     }
 
-    private static async Task CollectUnshippedStockReleasesInternalAsync(
-        MerchelloDbContext db,
-        Order order,
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> releases,
-        CancellationToken cancellationToken)
+    internal static async Task<OrderGoods> LoadGoodsAsync(MerchelloDbContext db, Order order, CancellationToken cancellationToken)
     {
-        if (order.WarehouseId == Guid.Empty || order.LineItems == null || order.LineItems.Count == 0)
+        var (_, bundles) = await LoadShippableLinesAsync(db, order, cancellationToken);
+        return OrderGoods.Create(order, bundles);
+    }
+
+    /// <summary>
+    /// Announces a change made around the call to the provider. A failing listener must not stop the submission.
+    /// </summary>
+    private async Task AnnounceStatusChangeAsync(
+        Order order,
+        OrderStatus oldStatus,
+        OrderStatus newStatus,
+        OrderStatusChangeSource source)
+    {
+        try
         {
-            return;
+            await OrderStatusChangePublisher.PublishAsync(notificationPublisher, order, oldStatus, newStatus, source);
         }
-
-        var shippableLines = order.LineItems.Where(IsShippableLineItem).ToList();
-        if (shippableLines.Count == 0)
+        catch (Exception ex)
         {
-            return;
+            logger.LogError(ex, "Failed to announce that order {OrderId} changed from {OldStatus} to {NewStatus}",
+                order.Id, oldStatus, newStatus);
         }
+    }
 
-        var activeShipments = (order.Shipments ?? [])
-            .Where(s => s.Status != ShipmentStatus.Cancelled)
-            .ToList();
+    private static string DescribeParcel(Shipment parcel) =>
+        string.Join('|',
+        [
+            parcel.Status.ToString(), parcel.TrackingNumber, parcel.TrackingUrl, parcel.Carrier, parcel.ProviderShipmentId,
+            .. parcel.LineItems.OrderBy(li => li.Id).Select(li => $"{li.Id}x{li.Quantity}"),
+            parcel.ExtendedData.GetValueOrDefault(OrderParcels.BundleComponentsKey)?.UnwrapJsonElement()?.ToString()
+        ]);
 
-        var shippedByLineId = new Dictionary<Guid, int>();
-        foreach (var shippedLine in activeShipments.SelectMany(s => s.LineItems ?? []))
+    private static string DescribeLeftAfterCancellation(Shipment shipment)
+    {
+        var tracking = string.IsNullOrWhiteSpace(shipment.TrackingNumber) ? "" : $" (tracking {shipment.TrackingNumber})";
+        return $"The fulfilment provider sent a parcel{tracking} after this order was cancelled. The shipment was recorded, " +
+               "the order stays cancelled and stock was not changed. Correct the stock, and stop the parcel or settle it with the customer.";
+    }
+
+    private async Task AddStaffNoteAsync(Guid invoiceId, string description)
+    {
+        try
         {
-            shippedByLineId[shippedLine.Id] = shippedByLineId.GetValueOrDefault(shippedLine.Id) + shippedLine.Quantity;
-        }
-
-        var productIds = shippableLines
-            .Where(li => li.ProductId.HasValue)
-            .Select(li => li.ProductId!.Value)
-            .Distinct()
-            .ToList();
-        var explodedBundles = await LoadExplodedBundlesAsync(db, productIds, cancellationToken);
-        var bundleCompProgress = explodedBundles.Count > 0
-            ? ReadPriorExplodedBundleComponentProgress(activeShipments, shippableLines, explodedBundles)
-            : [];
-
-        var statusAllocated = ReadStatusAllocatedQuantities(order);
-
-        foreach (var li in shippableLines)
-        {
-            if (!li.ProductId.HasValue || li.Quantity <= 0)
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                continue;
-            }
+                await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, CancellationToken.None);
 
-            if (explodedBundles.TryGetValue(li.ProductId.Value, out var comps) &&
-                bundleCompProgress.TryGetValue(li.Id, out var shippedComps) &&
-                shippedComps.Count > 0)
-            {
-                foreach (var comp in comps)
+                var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, CancellationToken.None);
+                if (invoice == null)
                 {
-                    var alreadyAllocatedComp = Math.Max(
-                        shippedComps.GetValueOrDefault(comp.ComponentId),
-                        statusAllocated.GetValueOrDefault(BuildStatusAllocatedKey(li.Id, comp.ComponentId)));
-                    var remainingCompQty = Math.Max(0, (li.Quantity * Math.Max(1, comp.QtyPerBundle)) - alreadyAllocatedComp);
-                    if (remainingCompQty > 0)
-                    {
-                        releases.Add((comp.ComponentId, order.WarehouseId, remainingCompQty, li.Id));
-                    }
+                    return false;
                 }
-                continue;
-            }
 
-            var alreadyAllocatedLine = Math.Max(
-                shippedByLineId.GetValueOrDefault(li.Id),
-                statusAllocated.GetValueOrDefault(BuildStatusAllocatedKey(li.Id, li.ProductId.Value)));
-            var unshipped = Math.Max(0, li.Quantity - alreadyAllocatedLine);
-            if (unshipped > 0)
-            {
-                releases.Add((li.ProductId.Value, order.WarehouseId, unshipped, li.Id));
-            }
+                invoice.Notes ??= [];
+                invoice.Notes.Add(new InvoiceNote
+                {
+                    DateCreated = DateTime.UtcNow,
+                    Author = "System",
+                    VisibleToCustomer = false,
+                    Description = description
+                });
+                invoice.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(CancellationToken.None);
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            // The order itself shows the same message.
+            logger.LogError(ex, "Failed to add a staff note to invoice {InvoiceId}: {Note}", invoiceId, description);
+        }
+    }
+
+    private static Shipment? FindProviderShipment(Order order, string? providerShipmentId) =>
+        string.IsNullOrWhiteSpace(providerShipmentId) ? null : order.Shipments?.FirstOrDefault(s =>
+            string.Equals(s.ProviderShipmentId, providerShipmentId.Trim(), StringComparison.Ordinal) ||
+            (s.ExtendedData.TryGetValue("Fulfilment:ProviderShipmentId", out var id) &&
+             string.Equals(id?.UnwrapJsonElement()?.ToString(), providerShipmentId.Trim(), StringComparison.Ordinal)));
+
+    /// <summary>
+    /// Moves a shipped order back when the parcels that are left no longer cover it. Call only when a parcel that was
+    /// recorded as shipped has just been cancelled: a status that staff set later is theirs. Any other status stays.
+    /// </summary>
+    private async Task MoveOrderBackAsync(Order order, CancellationToken cancellationToken)
+    {
+        if (order.Status is not (OrderStatus.Shipped or OrderStatus.PartiallyShipped))
+        {
+            return;
+        }
+
+        var ordered = (order.LineItems ?? []).Where(IsShippableLineItem).Sum(li => li.Quantity);
+        var left = (order.Shipments ?? []).Where(OrderParcels.HasLeft).ToList();
+        var shipped = left.SelectMany(s => s.LineItems).Where(IsShippableLineItem).Sum(li => li.Quantity);
+        var target = left.Count == 0 ? OrderStatus.Processing : OrderStatus.PartiallyShipped;
+        var current = order.Status;
+        if (shipped >= ordered || target == current)
+        {
+            return;
+        }
+
+        if (statusHandler != null)
+        {
+            await statusHandler.OnStatusChangingAsync(order, current, target, cancellationToken);
+        }
+
+        OrderHoldState.SetStatus(order, target);
+        order.ShippedDate = null;
+
+        if (statusHandler != null)
+        {
+            await statusHandler.OnStatusChangedAsync(order, current, target, cancellationToken);
         }
     }
 
@@ -2531,14 +2966,33 @@ public class FulfilmentService(
 
         var oldStatus = order.Status;
 
+        // A late shipment report never takes back a delivered order, nor one that has fully left.
+        if (oldStatus == OrderStatus.Completed || (oldStatus == OrderStatus.Shipped && totalShipped < totalOrdered))
+        {
+            return;
+        }
+
+        // The shipment is recorded, but a hold that belongs to staff stays.
+        if (oldStatus == OrderStatus.OnHold &&
+            !await OrderHoldState.CanReleaseAsync(db, order, OrderHoldOwner.FulfilmentProvider, cancellationToken))
+        {
+            if (totalShipped >= totalOrdered && order.ShippedDate == null)
+            {
+                order.ShippedDate = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return;
+        }
+
         if (totalShipped >= totalOrdered)
         {
-            order.Status = OrderStatus.Shipped;
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.Shipped, ct: cancellationToken);
             order.ShippedDate ??= DateTime.UtcNow;
         }
         else if (totalShipped > 0)
         {
-            order.Status = OrderStatus.PartiallyShipped;
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.PartiallyShipped, ct: cancellationToken);
         }
 
         if (oldStatus != order.Status)
@@ -2575,6 +3029,57 @@ public class FulfilmentService(
             throw new ArgumentException("Webhook message ID cannot be empty.", nameof(messageId));
         }
 
+        // Without an event type the webhook is not finished yet: CompleteWebhookLogAsync takes the mark away.
+        return await InsertWebhookLogAsync(
+                   providerConfigId, messageId, string.IsNullOrWhiteSpace(eventType) ? UnfinishedWebhook : eventType, payload, cancellationToken) ||
+               await TakeOverInterruptedWebhookAsync(providerConfigId, messageId.Trim(), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsWebhookInProgressAsync(Guid providerConfigId, string messageId, CancellationToken cancellationToken = default)
+    {
+        var resolvedMessageId = messageId.Trim();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isFinished = await scope.ExecuteWithContextAsync(async db =>
+            await db.FulfilmentWebhookLogs.AnyAsync(
+                x => x.ProviderConfigurationId == providerConfigId && x.MessageId == resolvedMessageId && x.EventType != UnfinishedWebhook,
+                cancellationToken));
+        scope.Complete();
+
+        // A delivery that fails takes its record away, so without a record it is not done either.
+        return !isFinished;
+    }
+
+    private const string UnfinishedWebhook = "in progress";
+
+    private static readonly TimeSpan InterruptedWebhookAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// A webhook that is unfinished after this long was cut off, for example by a restart, so the next delivery may do it.
+    /// </summary>
+    private async Task<bool> TakeOverInterruptedWebhookAsync(Guid providerConfigId, string messageId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var cutOff = now - InterruptedWebhookAge;
+        using var scope = efCoreScopeProvider.CreateScope();
+        var claimed = await scope.ExecuteWriteWithContextAsync(async db =>
+            await db.FulfilmentWebhookLogs
+                .Where(x => x.ProviderConfigurationId == providerConfigId &&
+                            x.MessageId == messageId &&
+                            x.EventType == UnfinishedWebhook &&
+                            x.ProcessedAt < cutOff)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProcessedAt, now), cancellationToken));
+        scope.Complete();
+        return claimed > 0;
+    }
+
+    private async Task<bool> InsertWebhookLogAsync(
+        Guid providerConfigId,
+        string messageId,
+        string? eventType,
+        string? payload,
+        CancellationToken cancellationToken)
+    {
         var log = new FulfilmentWebhookLog
         {
             ProviderConfigurationId = providerConfigId,
@@ -2627,7 +3132,9 @@ public class FulfilmentService(
                 return false;
             }
 
-            existing.EventType = string.IsNullOrWhiteSpace(eventType) ? existing.EventType : eventType.Trim();
+            existing.EventType = !string.IsNullOrWhiteSpace(eventType)
+                ? eventType.Trim()
+                : existing.EventType == UnfinishedWebhook ? null : existing.EventType;
             if (payload != null)
             {
                 existing.Payload = payload;
@@ -2676,7 +3183,7 @@ public class FulfilmentService(
             ? throw new ArgumentException("Webhook message ID cannot be empty.", nameof(messageId))
             : messageId.Trim();
 
-        var inserted = await TryLogWebhookAsync(providerConfigId, resolvedMessageId, eventType, payload, cancellationToken);
+        var inserted = await InsertWebhookLogAsync(providerConfigId, resolvedMessageId, eventType, payload, cancellationToken);
         if (!inserted)
         {
             throw new InvalidOperationException($"Webhook '{resolvedMessageId}' has already been logged.");
@@ -2706,7 +3213,7 @@ public class FulfilmentService(
         return SupplierDirectErrorClassifier.IsRetryable(classification);
     }
 
-    private static bool IsShippableLineItem(LineItem lineItem) =>
+    internal static bool IsShippableLineItem(LineItem lineItem) =>
         lineItem.LineItemType is LineItemType.Product or LineItemType.Custom &&
         !IsDigitalLineItem(lineItem);
 

@@ -34,7 +34,7 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
         => typeof(IEnumerable<ProductFilterGroup>);
 
     public override PropertyCacheLevel GetPropertyCacheLevel(IPublishedPropertyType propertyType)
-        => PropertyCacheLevel.Element;
+        => PropertyCacheLevel.None; // The page does not change when the shop does. See PickedItems.
 
     public PropertyCacheLevel GetDeliveryApiPropertyCacheLevel(IPublishedPropertyType propertyType)
         => PropertyCacheLevel.None;
@@ -112,31 +112,13 @@ public class FilterGroupPickerValueConverter(IServiceScopeFactory serviceScopeFa
         }).ToList();
     }
 
-    private static List<ProductFilterGroup> LoadOrderedFilterGroups(IServiceProvider serviceProvider, List<Guid> ids)
-    {
-        var productFilterService = serviceProvider.GetRequiredService<IProductFilterService>();
-
-        // Fetch filter groups using batch method to avoid N+1 queries
-        // Use Task.Run to avoid sync-over-async deadlocks in ASP.NET contexts
-        List<ProductFilterGroup> filterGroups;
-        using (System.Threading.ExecutionContext.SuppressFlow())
-        {
-            filterGroups = Task.Run(() => productFilterService.GetFilterGroupsByIds(ids)).GetAwaiter().GetResult();
-        }
-
-        // Preserve the original order from the stored value
-        List<ProductFilterGroup> orderedGroups = new(ids.Count);
-        foreach (var id in ids)
-        {
-            var group = filterGroups.Find(g => g.Id == id);
-            if (group != null)
-            {
-                orderedGroups.Add(group);
-            }
-        }
-
-        return orderedGroups;
-    }
+    private static List<ProductFilterGroup> LoadOrderedFilterGroups(IServiceProvider serviceProvider, List<Guid> ids) =>
+        PickedItems.Load(
+            serviceProvider,
+            "filter-group",
+            ids,
+            item => item.Id,
+            ct => serviceProvider.GetRequiredService<IProductFilterService>().GetFilterGroupsByIds(ids, ct));
 
     private static List<Guid> ParseIds(string? value)
     {

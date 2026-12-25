@@ -21,7 +21,7 @@ description: Contributor and architect map of the 15 Merchello solution projects
 | [Merchello.Search](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Search) | Optional `Umbraco.Community.Merchello.Search` (11th NuGet package): Umbraco Examine/Search index provider (`UmbracoSearchProvider`), product index document builder, and incremental change strategy. |
 | [Merchello.uSync](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.uSync) / [Merchello.Deploy](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Deploy) / [Merchello.Testing](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Testing) | Optional agency DevOps & testing packages: zero-PII uSync config sync, Umbraco Deploy UDI connector, fluent test builders + SQLite `InMemoryMerchelloTestHost`. |
 | [Merchello.Site](https://github.com/YodasMyDad/Merchello/tree/main/src/Merchello.Site) & `StarterSite.Template` | Reference storefront and `dotnet new` Starter Site package (`prepare-starter-template.ps1`). |
-| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **47** Roslyn architecture analyzers (`MERCH001`–`MERCH047`), xUnit/Moq/Shouldly test suite. |
+| `Merchello.ActionExamples`, `Merchello.ArchitectureAnalyzers`, `Merchello.Tests` | **15** reference actions, **48** Roslyn architecture analyzers (`MERCH001`–`MERCH048`), xUnit/Moq/Shouldly test suite. |
 
 ## `Merchello.Core/` Feature Folders (49)
 
@@ -32,7 +32,7 @@ Merchello.Core/
   AddressLookup/    Address autocomplete providers (getAddress.io, Google Places)
   ApiKeys/          Scoped M2M Admin API keys (mk_live_*), salted HMAC hashing, IP CIDR allowlists
   Auditing/         Compliance Audit Trail (AuditTrailEntry, 55 domain notifications, CSV/JSON/PDF export, retention cleanup)
-  Authorization/    20 Merchello.* permissions, refund caps, RBAC policies
+  Authorization/    22 Merchello.* permissions, refund caps, RBAC policies
   BackInStock/      Back-in-Stock Waitlist subscriptions, FIFO restock alerts, RFC 8058 unsubscribe
   Caching/          ICacheService, MerchelloCacheRefresher, StoreCacheKeyHelper
   Checkout/         Basket, checkout session, price freezer, order grouping, Click & Collect, abandoned cart, custom uploads

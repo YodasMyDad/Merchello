@@ -488,8 +488,11 @@ public class TrueLayerPaymentProviderTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task ProcessPaymentAsync_RejectsMismatchedInvoiceCurrencyOrAmount()
+    [Theory]
+    [InlineData("settled", true)]
+    [InlineData("authorizing", true)]
+    [InlineData("failed", false)]
+    public async Task ProcessPaymentAsync_RejectsMismatchedInvoiceCurrencyOrAmount(string status, bool isMoneyTaken)
     {
         var realInvoiceId = Guid.NewGuid();
         var otherInvoiceId = Guid.NewGuid();
@@ -505,7 +508,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
               "id": "tl-pay-tamper",
               "amount_in_minor": 5000,
               "currency": "GBP",
-              "status": "settled",
+              "status": "{{status}}",
               "metadata": { "invoiceId": "{{realInvoiceId}}" }
             }
             """);
@@ -535,6 +538,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
         });
         wrongCurrency.Success.ShouldBeFalse();
         wrongCurrency.ErrorCode.ShouldBe("currency_mismatch");
+        wrongCurrency.IsTransientFailure.ShouldBe(isMoneyTaken);
 
         var wrongAmount = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
         {
@@ -546,6 +550,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
         });
         wrongAmount.Success.ShouldBeFalse();
         wrongAmount.ErrorCode.ShouldBe("amount_mismatch");
+        wrongAmount.IsTransientFailure.ShouldBe(isMoneyTaken);
     }
 
     [Fact]
@@ -1026,6 +1031,13 @@ public class TrueLayerPaymentProviderTests : IDisposable
                 """);
             }
 
+            if (req.RequestUri.AbsolutePath == "/v3/payments/tl-pay-2")
+            {
+                return JsonResponse(HttpStatusCode.OK, $$"""
+                { "id": "tl-pay-2", "status": "failed", "metadata": { "invoiceId": "{{invoiceId}}" } }
+                """);
+            }
+
             return JsonResponse(HttpStatusCode.NotFound, "{}");
         });
 
@@ -1064,6 +1076,85 @@ public class TrueLayerPaymentProviderTests : IDisposable
         failedResult.TransactionId.ShouldBe("tl-pay-2");
         failedResult.InvoiceId.ShouldBe(invoiceId);
         failedResult.Reason.ShouldBe("authorization_failed");
+    }
+
+    /// <summary>
+    /// TrueLayer signs the webhooks of all its customers with the same keys. Another customer can send us a genuine event
+    /// about their own payment, with the ID of one of our invoices in it.
+    /// </summary>
+    [Theory]
+    [InlineData("payment_failed", HttpStatusCode.NotFound, true)]
+    [InlineData("payment_reversed", HttpStatusCode.NotFound, true)]
+    [InlineData("refund_failed", HttpStatusCode.NotFound, true)]
+    [InlineData("payment_settled", HttpStatusCode.NotFound, false)]
+    [InlineData("payment_failed", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("payment_reversed", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("refund_failed", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("payment_settled", HttpStatusCode.ServiceUnavailable, false)]
+    public async Task ProcessWebhookAsync_PaymentThatIsNotOurs_HasNoEffect(string eventType, HttpStatusCode lookup, bool isAcknowledged)
+    {
+        var (provider, headers, payload) = await SignedPaymentEventAsync(eventType, Guid.NewGuid(), () => JsonResponse(lookup, "{}"));
+
+        var result = await provider.ProcessWebhookAsync(payload, headers);
+
+        // A failure makes TrueLayer send the event again
+        result.Success.ShouldBe(isAcknowledged);
+        result.InvoiceId.ShouldBeNull();
+        result.EventType.ShouldBe(isAcknowledged ? WebhookEventType.Unknown : default(WebhookEventType?));
+    }
+
+    [Theory]
+    [InlineData("payment_failed", WebhookEventType.PaymentFailed)]
+    [InlineData("payment_reversed", WebhookEventType.RefundCompleted)]
+    [InlineData("refund_failed", WebhookEventType.RefundFailed)]
+    [InlineData("payment_settled", WebhookEventType.PaymentCompleted)]
+    public async Task ProcessWebhookAsync_TakesTheInvoiceAndAmountFromOurOwnPayment(string eventType, WebhookEventType expected)
+    {
+        var ownInvoiceId = Guid.NewGuid();
+        var (provider, headers, payload) = await SignedPaymentEventAsync(eventType, Guid.NewGuid(), () => JsonResponse(HttpStatusCode.OK, $$"""
+            { "id": "tl-pay-9", "amount_in_minor": 1234, "currency": "GBP", "metadata": { "invoiceId": "{{ownInvoiceId}}" } }
+            """));
+
+        var result = await provider.ProcessWebhookAsync(payload, headers);
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.EventType.ShouldBe(expected);
+        result.InvoiceId.ShouldBe(ownInvoiceId);
+        if (expected == WebhookEventType.PaymentCompleted)
+        {
+            result.Amount.ShouldBe(12.34m);
+        }
+    }
+
+    private async Task<(TrueLayerPaymentProvider Provider, Dictionary<string, string> Headers, string Payload)> SignedPaymentEventAsync(
+        string eventType,
+        Guid invoiceId,
+        Func<HttpResponseMessage> paymentLookup)
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var timestamp = now.ToString("O");
+        const string webhookPath = "/umbraco/merchello/webhooks/payments/truelayer";
+        var provider = CreateProvider(new StubHttpMessageHandler((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/connect/token" => JsonResponse(HttpStatusCode.OK, """{"access_token":"tok","expires_in":3600}"""),
+            "/v3/payments/tl-pay-9" => paymentLookup(),
+            _ => JsonResponse(HttpStatusCode.OK, _webhookJwksJson)
+        }));
+        provider.UtcNowProvider = () => now;
+        await provider.ConfigureAsync(CreateConfig(isTestMode: true));
+
+        var payload = $$"""
+            {
+              "type": "{{eventType}}", "event_id": "evt-9", "payment_id": "tl-pay-9", "amount_in_minor": 999900, "currency": "GBP",
+              "metadata": { "invoiceId": "{{invoiceId}}" }
+            }
+            """;
+        return (provider, new Dictionary<string, string>
+        {
+            ["Tl-Signature"] = SignWebhook(_webhookKey, _webhookKeyId, TrueLayerWebhookVerifier.SandboxJwksUrl, webhookPath, payload, timestamp),
+            ["X-TL-Webhook-Timestamp"] = timestamp,
+            ["X-Merchello-Internal-Request-Path"] = webhookPath
+        }, payload);
     }
 
     [Fact]

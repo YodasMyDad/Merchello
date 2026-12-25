@@ -6,6 +6,7 @@ using Merchello.Automate.Triggers.Inventory;
 using Merchello.Automate.Triggers.Orders;
 using Merchello.Automate.Triggers.Payments;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -234,6 +235,24 @@ public class MerchelloAutomatePhase1TriggersAndBridgeTests
             Amount = 50m
         }), CancellationToken.None);
         published.Count.ShouldBe(2);
+
+        // Paid by an edit -> bridged, unless it was paid before
+        paymentService.Setup(p => p.GetInvoicePaymentStatusAsync(invoiceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+        var payment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoiceId,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment,
+            Amount = 50m,
+            CurrencyCode = "GBP"
+        };
+        var paidInvoice = new Invoice { Id = invoiceId };
+        await handler.HandleAsync(new InvoicePaidByEditNotification(paidInvoice, payment) { WasPaidBefore = true }, CancellationToken.None);
+        published.Count.ShouldBe(2);
+        await handler.HandleAsync(new InvoicePaidByEditNotification(paidInvoice, payment), CancellationToken.None);
+        published.Count.ShouldBe(3);
     }
 
     [Fact]

@@ -1,17 +1,26 @@
+using Merchello.Core.Data;
 using Merchello.Core.Data.Handlers;
 using Merchello.Core.Data.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Sqlite;
+using Merchello.Core.Upgrade.Services;
 using Merchello.Core.Upgrade.Services.Interfaces;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core;
+using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Configuration.Models;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
 
 namespace Merchello.Tests.Data;
@@ -283,6 +292,179 @@ public class RunMerchMigrationTests
         startupState.MigrationFailed.ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task HandleAsync_WhenTheHistoryCannotBeRead_ChangesNothingUntilItCan()
+    {
+        var migrationProvider = CreateMigrationProvider("Microsoft.Data.Sqlite", V1Migrations);
+        migrationProvider.SetupSequence(x => x.GetAppliedMigrationsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("history"))
+            .ReturnsAsync(V1Migrations);
+        var upgradeStateStore = new Mock<IUpgradeStateStore>();
+        var startupState = new MerchelloStartupState();
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            new Mock<ILogger<RunMerchMigration>>(),
+            upgradeStateStore.Object,
+            startupState);
+
+        await sut.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Never);
+        startupState.MigrationFailed.ShouldBeTrue();
+
+        await sut.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        upgradeStateStore.Verify(x => x.RecordV1UpgradeDetected(V1Migrations), Times.Once);
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        startupState.MigrationCompleted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenTheDetectedUpgradeCannotBeSaved_ChangesNothingUntilItCan()
+    {
+        var values = new Dictionary<string, string>();
+        var isBroken = true;
+        var keyValueService = new Mock<IKeyValueService>();
+        keyValueService.Setup(x => x.GetValue(It.IsAny<string>())).Returns((string key) => values.GetValueOrDefault(key));
+        keyValueService.Setup(x => x.SetValue(It.IsAny<string>(), It.IsAny<string>())).Callback((string key, string value) =>
+        {
+            if (isBroken)
+            {
+                throw new TimeoutException("umbracoKeyValue");
+            }
+
+            values[key] = value;
+        });
+        var upgradeStateStore = new UpgradeStateStore(keyValueService.Object, NullLogger<UpgradeStateStore>.Instance);
+        var migrationProvider = CreateMigrationProvider("Microsoft.Data.Sqlite", V1Migrations);
+        var startupState = new MerchelloStartupState();
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            new Mock<ILogger<RunMerchMigration>>(),
+            upgradeStateStore,
+            startupState);
+
+        await sut.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Never);
+        startupState.MigrationFailed.ShouldBeTrue();
+
+        isBroken = false;
+        await sut.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        upgradeStateStore.IsLegacyUnpaidInvoiceExpirationPaused().ShouldBeTrue();
+        upgradeStateStore.GetState().SourceMigrations.ShouldBe(V1Migrations);
+    }
+
+    /// <summary>
+    /// The migrations of an earlier start stopped halfway and the flag is not there. The rows tell an upgrade from a new site.
+    /// After only the v1 migrations a v1 site and a new site have the same history, so there too the rows decide.
+    /// </summary>
+    [Theory]
+    [InlineData(LastV1Migration, 2, null)]
+    [InlineData(LastV1Migration, 2, "merchelloStores")]
+    [InlineData(LastV1Migration, 2, "merchelloProductRoots")]
+    [InlineData(LastV1Migration, 2, "merchelloWarehouses")]
+    [InlineData(LastV1Migration, 2, "merchelloSuppliers")]
+    [InlineData(LastV1Migration, 2, "merchelloInvoices")]
+    [InlineData(LastV1Migration, 2, "merchelloCustomers")]
+    [InlineData(LastV1Migration, 2, "merchelloTaxGroups")]
+    [InlineData(LastV1Migration, 2, "merchelloProviderConfigurations")]
+    [InlineData(LastV1Migration, 2, "merchelloEmailConfigurations")]
+    [InlineData(LastV1Migration, 2, "merchelloDiscounts")]
+    [InlineData("AddStoreModeAndSetupSettings", 4, null)]
+    [InlineData("AddStoreModeAndSetupSettings", 4, "merchelloWarehouses")]
+    public async Task HandleAsync_WhenAnEarlierStartStoppedHalfway_TheDataShowsWhetherItIsAnUpgrade(
+        string lastMigration,
+        int migrationCount,
+        string? tableWithData)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new MerchelloDbContext(new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection, x => x.MigrationsAssembly(typeof(SqliteMigrationProvider).Assembly.FullName))
+            .Options);
+        await db.GetService<IMigrator>().MigrateAsync(lastMigration);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF;");
+        if (tableWithData is not null)
+        {
+            await db.Database.ExecuteSqlRawAsync(await CreateInsertAsync(connection, tableWithData));
+        }
+
+        var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
+        applied.Count.ShouldBe(migrationCount);
+        var scope = new Mock<IEFCoreScope<MerchelloDbContext>>();
+        scope.Setup(x => x.ExecuteWithContextAsync(It.IsAny<Func<MerchelloDbContext, Task<bool>>>()))
+            .Returns((Func<MerchelloDbContext, Task<bool>> read) => read(db));
+        var scopeProvider = new Mock<IEFCoreScopeProvider<MerchelloDbContext>>();
+        scopeProvider.Setup(x => x.CreateScope(It.IsAny<RepositoryCacheMode>(), It.IsAny<bool?>())).Returns(scope.Object);
+        var upgradeStateStore = new Mock<IUpgradeStateStore>();
+        var migrationProvider = CreateMigrationProvider("Microsoft.Data.Sqlite", applied);
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            new Mock<ILogger<RunMerchMigration>>(),
+            upgradeStateStore.Object,
+            scopeProvider: scopeProvider.Object);
+
+        await sut.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        upgradeStateStore.Verify(
+            x => x.RecordV1UpgradeDetected(It.IsAny<IReadOnlyList<string>>()),
+            tableWithData is null ? Times.Never : Times.Once);
+        upgradeStateStore.Verify(x => x.RecordFreshV2Install(), tableWithData is null ? Times.Once : Times.Never);
+    }
+
+    [Theory]
+    [InlineData("20261206141950_AddUcpProtocolSessionsAndIdempotency")]
+    [InlineData("20261206141954_AddUcpProtocolSessionsAndIdempotency")]
+    public async Task HandleAsync_WhenTheSiteAlreadyRanOnV2_IsNotPausedAgain(string lastMigrationOfV200)
+    {
+        // Merchello 2.0.0 kept no flags, so a site that upgraded long ago looks like this. It has a store: no data check.
+        var migrationProvider = CreateMigrationProvider(
+            "Microsoft.Data.Sqlite",
+            [.. V1Migrations, "20261205092420_AuditSchemaHardening", lastMigrationOfV200]);
+        var upgradeStateStore = new Mock<IUpgradeStateStore>();
+        var sut = CreateSut(
+            [migrationProvider.Object],
+            providerName: "Microsoft.Data.Sqlite",
+            runtimeLevel: RuntimeLevel.Run,
+            new Mock<ILogger<RunMerchMigration>>(),
+            upgradeStateStore.Object);
+
+        await sut.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+
+        migrationProvider.Verify(x => x.MigrateAsync(It.IsAny<CancellationToken>()), Times.Once);
+        upgradeStateStore.VerifyNoOtherCalls();
+    }
+
+    private const string LastV1Migration = "AddAutoDiscountConfigToProductFeed";
+
+    private static readonly string[] V1Migrations =
+        ["20260220140323_Initial", "20260310073228_AddAutoDiscountConfigToProductFeed"];
+
+    /// <summary>An INSERT with an empty value for every column that must have one. The model is ahead of this schema.</summary>
+    private static async Task<string> CreateInsertAsync(SqliteConnection connection, string table)
+    {
+        var columns = new List<string>();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT name FROM pragma_table_info('{table}') WHERE \"notnull\" = 1 AND dflt_value IS NULL;";
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            columns.Add(reader.GetString(0));
+        }
+
+        return $"INSERT INTO {table} ({string.Join(", ", columns)}) VALUES ({string.Join(", ", columns.Select(_ => "''"))});";
+    }
+
     private static RunMerchMigration CreateSut(
         IEnumerable<IMerchelloMigrationProvider> migrationProviders,
         string? providerName,
@@ -290,7 +472,8 @@ public class RunMerchMigrationTests
         Mock<ILogger<RunMerchMigration>> logger,
         IUpgradeStateStore? upgradeStateStore = null,
         IMerchelloStartupState? startupState = null,
-        TimeSpan? migrationTimeout = null)
+        TimeSpan? migrationTimeout = null,
+        IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null)
     {
         var connectionStrings = new Mock<IOptionsMonitor<ConnectionStrings>>();
         connectionStrings.SetupGet(x => x.CurrentValue).Returns(new ConnectionStrings
@@ -316,7 +499,8 @@ public class RunMerchMigrationTests
                 runtimeState.Object,
                 logger.Object,
                 upgradeStateStore,
-                startupState);
+                startupState,
+                scopeProvider);
     }
 
     private static Mock<IMerchelloMigrationProvider> CreateMigrationProvider(

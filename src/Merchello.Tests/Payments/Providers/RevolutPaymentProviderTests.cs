@@ -471,15 +471,17 @@ public class RevolutPaymentProviderTests
         mismatchResult.ErrorMessage.ShouldBe("Order does not match the requested invoice.");
     }
 
-    [Fact]
-    public async Task ProcessPaymentAsync_WhenOrderCurrencyDiffersFromRequestCurrency_FailsClosed()
+    [Theory]
+    [InlineData("completed", true)]
+    [InlineData("failed", false)]
+    public async Task ProcessPaymentAsync_WhenOrderCurrencyDiffersFromRequestCurrency_FailsClosed(string state, bool isMoneyTaken)
     {
         var invoiceId = Guid.NewGuid();
         var handler = new StubHttpMessageHandler((_, _) =>
             Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$"""
                 {
                   "id": "rev_ord_currency_1",
-                  "state": "completed",
+                  "state": "{{state}}",
                   "amount": 2500,
                   "currency": "JPY",
                   "merchant_order_ext_ref": "{{invoiceId}}"
@@ -501,6 +503,7 @@ public class RevolutPaymentProviderTests
         result.Success.ShouldBeFalse();
         result.Status.ShouldBe(PaymentResultStatus.Failed);
         result.ErrorMessage.ShouldBe("Order currency does not match the requested invoice currency.");
+        result.IsTransientFailure.ShouldBe(isMoneyTaken);
     }
 
     [Theory]
@@ -998,13 +1001,19 @@ public class RevolutPaymentProviderTests
     }
 
     [Theory]
-    [InlineData("ORDER_COMPLETED", WebhookEventType.PaymentCompleted)]
-    [InlineData("ORDER_AUTHORISED", WebhookEventType.PaymentCompleted)]
-    [InlineData("ORDER_PAYMENT_DECLINED", WebhookEventType.PaymentFailed)]
-    [InlineData("ORDER_PAYMENT_FAILED", WebhookEventType.PaymentFailed)]
-    [InlineData("ORDER_CANCELLED", WebhookEventType.PaymentCancelled)]
+    [InlineData("ORDER_COMPLETED", "completed", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_AUTHORISED", "authorised", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_PAYMENT_DECLINED", "pending", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_PAYMENT_FAILED", "pending", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_FAILED", "failed", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_CANCELLED", "cancelled", WebhookEventType.PaymentCancelled)]
+    // "The details of all the payments that have been made towards this order (successful or unsuccessful)", so a decline can be of an earlier attempt:
+    // https://github.com/revolut-engineering/revolut-openapi, merchant-2024-09-01.yaml (read 2026-12-24)
+    [InlineData("ORDER_PAYMENT_DECLINED", "completed", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_PAYMENT_FAILED", "completed", WebhookEventType.PaymentCompleted)]
     public async Task ProcessWebhookAsync_FetchesAuthoritativeOrderDetailsAndMapsEvents(
         string eventName,
+        string orderState,
         WebhookEventType expectedEventType)
     {
         var invoiceId = Guid.NewGuid();
@@ -1018,7 +1027,7 @@ public class RevolutPaymentProviderTests
             var orderJson = $$"""
                 {
                   "id": "rev_ord_wh_1",
-                  "state": "completed",
+                  "state": "{{orderState}}",
                   "amount": 8995,
                   "currency": "GBP",
                   "merchant_order_ext_ref": "{{invoiceId}}"
@@ -1151,7 +1160,7 @@ public class RevolutPaymentProviderTests
     [InlineData("ORDER_COMPLETED", "authorised", false)]
     [InlineData("ORDER_COMPLETED", "failed", false)]
     [InlineData("ORDER_AUTHORISED", "pending", false)]
-    [InlineData("ORDER_AUTHORISED", "cancelled", false)]
+    [InlineData("ORDER_AUTHORISED", "cancelled", true)]
     [InlineData("ORDER_AUTHORISED", "authorised", true)]
     public async Task ProcessWebhookAsync_VerifiesAuthoritativeOrderStateAlignment(
         string webhookEventName,
@@ -1181,6 +1190,11 @@ public class RevolutPaymentProviderTests
         if (expectedSuccess && webhookEventName == "ORDER_AUTHORISED" && authoritativeState == "authorised")
         {
             result.IsAuthorizedOnly.ShouldBeTrue();
+        }
+
+        if (authoritativeState == "cancelled")
+        {
+            result.EventType.ShouldBe(WebhookEventType.PaymentCancelled, "the event is late, and the order counts");
         }
     }
 

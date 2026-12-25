@@ -57,6 +57,10 @@ public sealed class CreateDraftOrderPaymentLinkAction(
             }
 
             context.LogInfo($"Generated payment link for draft order {draft.DraftNumber}.");
+            foreach (var warning in result.ResultObject.Warnings)
+            {
+                context.LogWarning(warning);
+            }
 
             return Success(new CreateDraftOrderPaymentLinkActionOutput
             {

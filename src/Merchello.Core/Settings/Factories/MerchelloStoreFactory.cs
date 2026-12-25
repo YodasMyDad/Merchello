@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Returns.Factories;
 using Merchello.Core.Returns.Models;
@@ -46,6 +47,7 @@ public class MerchelloStoreFactory
             InvoiceNumberPrefix = cloneSource?.InvoiceNumberPrefix ?? "INV-",
             InvoiceNumberTemplate = cloneSource?.InvoiceNumberTemplate,
             OrderRoundingMode = cloneSource?.OrderRoundingMode ?? OrderRoundingMode.Default,
+            DiscountSelectionMode = cloneSource?.DiscountSelectionMode ?? DiscountSelectionMode.Priority,
             TaxCalculationSource = cloneSource?.TaxCalculationSource ?? TaxCalculationSource.Destination,
             MeasurementSystem = cloneSource?.MeasurementSystem ?? MeasurementSystem.Metric,
             FreezeBasketPrices = cloneSource?.FreezeBasketPrices ?? false,
@@ -61,6 +63,7 @@ public class MerchelloStoreFactory
             StorePhone = cloneSource?.StorePhone,
             StoreLogoMediaKey = cloneSource?.StoreLogoMediaKey,
             StoreAddress = cloneSource?.StoreAddress ?? string.Empty,
+            HeadlessCatalogRequireApiKey = cloneSource?.HeadlessCatalogRequireApiKey ?? false,
             SetupCompleted = true,
             SetupCompletedUtc = now,
             DateCreatedUtc = now,
@@ -69,6 +72,7 @@ public class MerchelloStoreFactory
 
         if (cloneSource != null)
         {
+            store.AllowedUserGroupKeys = [.. cloneSource.AllowedUserGroupKeys ?? []];
             store.Checkout = DeepCloneJson(cloneSource.Checkout);
             store.Policies = DeepCloneJson(cloneSource.Policies);
             store.Email = DeepCloneJson(cloneSource.Email);
@@ -76,6 +80,9 @@ public class MerchelloStoreFactory
             store.AbandonedCheckout = DeepCloneJson(cloneSource.AbandonedCheckout);
             store.Reviews = DeepCloneJson(cloneSource.Reviews);
             store.Returns = DeepCloneJson(cloneSource.Returns);
+            store.BackInStock = DeepCloneJson(cloneSource.BackInStock);
+            store.Ucp = DeepCloneJson(cloneSource.Ucp);
+            store.Ucp.PublicBaseUrl = null; // the address of the other store
         }
 
         return store;
@@ -155,6 +162,7 @@ public class MerchelloStoreFactory
             Description = source.Description,
             ViewPath = source.ViewPath,
             TemplateContent = source.TemplateContent,
+            PdfSettings = source.PdfSettings == null ? null : DeepCloneJson(source.PdfSettings),
             OutputFormat = source.OutputFormat,
             IsDefault = source.IsDefault,
             IsEnabled = source.IsEnabled,
@@ -203,6 +211,13 @@ public class MerchelloStoreFactory
             SubjectExpression = source.SubjectExpression,
             Description = source.Description,
             AttachmentAliases = source.AttachmentAliases.ToList(),
+            UseCustomCopy = source.UseCustomCopy,
+            HeadingExpression = source.HeadingExpression,
+            BodyContent = source.BodyContent,
+            CtaLabelExpression = source.CtaLabelExpression,
+            CtaUrlExpression = source.CtaUrlExpression,
+            FooterCopyExpression = source.FooterCopyExpression,
+            IncludeOrderSummary = source.IncludeOrderSummary,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData),
             DateCreated = now,
             DateModified = now

@@ -69,6 +69,7 @@ public class CustomerSegmentsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerSegmentDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [WithoutGlobalAuthorization("Owner decision: segments are shared, and staff limited to some stores may manage them.")]
     public async Task<IActionResult> CreateSegment([FromBody] CreateCustomerSegmentDto dto, CancellationToken ct)
     {
         var parameters = new CreateSegmentParameters
@@ -104,6 +105,7 @@ public class CustomerSegmentsApiController(
     [ProducesResponseType<CustomerSegmentDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [WithoutGlobalAuthorization("Owner decision: segments are shared, and staff limited to some stores may manage them.")]
     public async Task<IActionResult> UpdateSegment(Guid id, [FromBody] UpdateCustomerSegmentDto dto, CancellationToken ct)
     {
         var parameters = new UpdateSegmentParameters
@@ -143,6 +145,7 @@ public class CustomerSegmentsApiController(
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [WithoutGlobalAuthorization("Owner decision: segments are shared, and staff limited to some stores may manage them.")]
     public async Task<IActionResult> DeleteSegment(Guid id, CancellationToken ct)
     {
         var result = await segmentService.DeleteAsync(id, ct);

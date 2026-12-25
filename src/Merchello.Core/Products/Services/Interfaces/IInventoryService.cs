@@ -23,6 +23,34 @@ public interface IInventoryService
     Task<CrudResult<bool>> AllocateStockAsync(Guid productId, Guid warehouseId, int quantity, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Takes several items from stock when they leave together, all of them or none. Items without a reservation only use
+    /// stock that nobody else has reserved.
+    /// </summary>
+    async Task<CrudResult<bool>> AllocateStockAsync(AllocateStockParameters parameters, CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<bool> { ResultObject = true };
+        foreach (var item in parameters.Items)
+        {
+            if (item.UnreservedQuantity > 0)
+            {
+                result = await ReserveStockAsync(item.ProductId, parameters.WarehouseId, item.UnreservedQuantity, cancellationToken);
+                if (!result.ResultObject)
+                {
+                    return result;
+                }
+            }
+
+            result = await AllocateStockAsync(item.ProductId, parameters.WarehouseId, item.Quantity, cancellationToken);
+            if (!result.ResultObject)
+            {
+                return result;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Reverses a stock allocation (restores stock when shipment is returned/cancelled).
     /// Adds quantity back to Stock. Does not modify ReservedStock since allocation already removed it.
     /// </summary>

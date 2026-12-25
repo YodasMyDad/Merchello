@@ -4,7 +4,7 @@
 }
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/country-switcher.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/country-switcher.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-country-switcher class="@Model.CssClass"
                             api-base="@Model.ApiBase"

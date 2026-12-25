@@ -25,6 +25,7 @@ using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
+using Merchello.Tests.Checkout;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -97,6 +98,50 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
         reloaded.ExtendedData[Constants.ExtendedDataKeys.TaxProviderRecordedTransactionId]
             .UnwrapJsonElement()!.ToString().ShouldBe("tax_recorded_001");
         reloaded.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task PaymentCreated_StoreSettingsUnavailable_SendsNoTaxUntilTheyCanBeRead()
+    {
+        var invoice = await SeedInvoiceAsync("stripe-tax", "taxcalc_live_001", total: 110m, tax: 10m);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Invoices.SingleAsync(i => i.Id == invoice.Id)).PricesIncludeTax = true;
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_recorded_001");
+        var isUnavailable = true;
+        var storeSettings = new Mock<IMerchelloStoreSettingsService>();
+        storeSettings
+            .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => isUnavailable
+                ? throw new StoreSettingsUnavailableException("default", new TimeoutException())
+                : new MerchelloStoreRuntimeSettings());
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(x =>
+                x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()) == Task.FromResult(InvoicePaymentStatus.Paid)),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeSettingsService: storeSettings.Object);
+        var notification = new PaymentCreatedNotification(new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            Amount = 110m,
+            PaymentSuccess = true,
+            PaymentType = PaymentType.Payment
+        });
+
+        await handler.HandleAsync(notification, CancellationToken.None);
+        lifecycleProvider.CommitRequests.ShouldBeEmpty();
+
+        isUnavailable = false;
+        await handler.HandleAsync(notification, CancellationToken.None);
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1043,6 +1088,102 @@ public class TaxTransactionLifecycleHandlerTests : IClassFixture<ServiceTestFixt
     private sealed class DisposableAction(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task PaymentCreated_PricesWithAndWithoutTax_CommitsEveryLineWithoutTax(bool storePricesIncludeTax, bool listPricesIncludeTax)
+    {
+        using var store = await MixedTaxBasisStore.CreateAsync(
+            _fixture,
+            "GBP",
+            storePricesIncludeTax,
+            listPricesIncludeTax,
+            listPrice: listPricesIncludeTax ? 120m : 100m,
+            storePrice: storePricesIncludeTax ? 105m : 100m);
+        var invoice = await store.CheckOutAsync(await store.FillBasketAsync(store.Buyer, 2, 1));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var stored = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+            stored.ExtendedData = new Dictionary<string, object>(stored.ExtendedData)
+            {
+                [Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax",
+                [Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_mixed"
+            };
+            await db.SaveChangesAsync();
+        }
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_mixed");
+        var payments = new Mock<IPaymentService>();
+        payments
+            .Setup(x => x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InvoicePaymentStatus.Paid);
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            payments.Object,
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance);
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 345m, PaymentSuccess = true, PaymentType = PaymentType.Payment }),
+            CancellationToken.None);
+
+        var lines = lifecycleProvider.CommitRequests.ShouldHaveSingleItem().LineItems;
+        lines.Select(li => (li.Sku, li.Quantity, li.UnitPrice, li.TaxAmount)).ShouldBe(
+            [(store.ListProduct.Sku!, 2, 100m, 40m), (store.StoreProduct.Sku!, 1, 100m, 5m)],
+            ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task PaymentCreated_HomeRateOfZero_CommitsThePriceAndTheTaxAddedToIt()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("No VAT at home", 0m);
+        _fixture.DbContext.TaxGroupRates.Add(new TaxGroupRate { TaxGroupId = taxGroup.Id, CountryCode = "HU", TaxPercentage = 27m });
+        var invoice = builder.CreateInvoice(total: 127m);
+        invoice.CurrencyCode = "GBP";
+        invoice.PricesIncludeTax = true;
+        invoice.SubTotal = 100m;
+        invoice.AdjustedSubTotal = 127m;
+        invoice.Tax = 27m;
+        invoice.ShippingAddress.CountryCode = "HU";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = "stripe-tax";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = "taxcalc_zero";
+        var order = builder.CreateOrder(invoice);
+        foreach (var amount in new[] { 60m, 40m })
+        {
+            builder.CreateLineItem(order, amount: amount, taxRate: 27m).TaxGroupId = taxGroup.Id;
+        }
+
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var lifecycleProvider = new StubLifecycleTaxProvider("stripe-tax", recordedTxId: "tax_zero");
+        var handler = new TaxTransactionLifecycleHandler(
+            _invoiceService,
+            Mock.Of<IPaymentService>(x =>
+                x.GetInvoicePaymentStatusAsync(invoice.Id, It.IsAny<CancellationToken>()) == Task.FromResult(InvoicePaymentStatus.Paid)),
+            CreateProviderManagerMock(lifecycleProvider).Object,
+            _scopeProvider,
+            _currencyService,
+            NullLogger<TaxTransactionLifecycleHandler>.Instance,
+            storeSettingsService: Mock.Of<IMerchelloStoreSettingsService>(x =>
+                x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new MerchelloStoreRuntimeSettings
+                {
+                    Merchello = new MerchelloSettings { StoreCurrencyCode = "GBP", PricesIncludeTax = true, EnableCrossBorderDynamicVat = true, HomeTaxCountryCode = "GB" }
+                })),
+            taxService: _fixture.GetService<ITaxService>());
+
+        await handler.HandleAsync(
+            new PaymentCreatedNotification(new Payment { Id = Guid.NewGuid(), InvoiceId = invoice.Id, Amount = 127m, PaymentSuccess = true, PaymentType = PaymentType.Payment }),
+            CancellationToken.None);
+
+        lifecycleProvider.CommitRequests.ShouldHaveSingleItem().LineItems
+            .Select(li => (li.UnitPrice, li.Discount, li.TaxAmount))
+            .ShouldBe([(60m, 0m, 16.20m), (40m, 0m, 10.80m)], ignoreOrder: true);
     }
 
     private sealed class StubLifecycleTaxProvider(

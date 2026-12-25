@@ -28,9 +28,7 @@
                                             <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                         </template>
                                         <template x-if="!product.imageUrl">
-                                            <div class="product-card-placeholder" aria-hidden="true">
-                                                <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
-                                            </div>
+                                            @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                         </template>
                                     </div>
                                     <div class="upsell-product-body">
@@ -56,9 +54,7 @@
                                             <img :src="product.imageUrl" :alt="product.name" loading="lazy" />
                                         </template>
                                         <template x-if="!product.imageUrl">
-                                            <div class="product-card-placeholder" aria-hidden="true">
-                                                <span class="product-card-placeholder-monogram" x-text="(product.name || 'M').slice(0, 2).toUpperCase()"></span>
-                                            </div>
+                                            @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
                                         </template>
                                     </div>
                                     <div class="upsell-product-body">

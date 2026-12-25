@@ -80,6 +80,10 @@
                                      loading="lazy"
                                      decoding="async" />
                             }
+                            else
+                            {
+                                @await Html.PartialAsync("~/Views/Shared/_ProductImagePlaceholder.cshtml")
+                            }
                         </div>
                         <div class="category-photo-body">
                             <div class="category-photo-meta">
@@ -136,7 +140,6 @@
                                             display-context="Model.DisplayContext"
                                             preloaded-image-guid="@Model.ProductImages.GetValueOrDefault(product.Id)"
                                             has-preloaded-image="true"
-                                            fallback-image-url="@StarterProductImageCatalog.GetProductImagePath(product.ProductRoot?.RootName ?? product.Name, product.ProductRoot?.ProductType?.Name)"
                                             heading-tag="h3" />
                 </div>
             }

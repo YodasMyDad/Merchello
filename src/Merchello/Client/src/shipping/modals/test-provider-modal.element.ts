@@ -9,6 +9,7 @@ import { getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import type { SelectOption } from "@shared/types/index.js";
 import { formatCurrency, formatDate, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import "@shared/components/load-error.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 const STORAGE_KEY = "merchello-test-provider-form";
@@ -54,6 +55,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
   @state() private _isTesting = false;
   @state() private _testResult?: TestShippingProviderResultDto;
   @state() private _errorMessage: string | null = null;
+  @state() private _loadError: string | null = null;
 
   #isConnected = false;
   #regionsRequestId = 0;
@@ -72,6 +74,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
 
   private async _loadInitialData(): Promise<void> {
     this._isLoadingData = true;
+    this._loadError = null;
 
     // Preload store settings for currency symbol
     getStoreSettings();
@@ -84,13 +87,13 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
 
     if (warehousesResult.error) {
-      this._errorMessage = warehousesResult.error.message;
+      this._loadError = warehousesResult.error.message;
       this._isLoadingData = false;
       return;
     }
 
     if (countriesResult.error) {
-      this._errorMessage = countriesResult.error.message;
+      this._loadError = countriesResult.error.message;
       this._isLoadingData = false;
       return;
     }
@@ -568,8 +571,9 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
               `
             : nothing}
 
-          ${this._renderForm()}
-          ${this._renderResults()}
+          ${this._loadError !== null
+            ? html`<merchello-load-error .message=${this._loadError} @retry=${this._loadInitialData}></merchello-load-error>`
+            : html`${this._renderForm()} ${this._renderResults()}`}
         </div>
 
         <div slot="actions">
@@ -583,7 +587,7 @@ export class MerchelloTestProviderModalElement extends UmbModalBaseElement<
             label=${localizeTerm(this, "merchelloShipping_testProvider", "Test Provider")}
             look="primary"
             color="positive"
-            ?disabled=${this._isTesting || !this._warehouseId || !this._countryCode}
+            ?disabled=${this._isTesting || this._loadError !== null || !this._warehouseId || !this._countryCode}
             @click=${this._handleTest}
           >
             ${this._isTesting ? html`<uui-loader-circle></uui-loader-circle>` : nothing}

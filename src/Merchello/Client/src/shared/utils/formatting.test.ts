@@ -3,6 +3,7 @@ import {
   formatCurrency,
   formatNumber,
   formatPercent,
+  formatTaxRate,
   formatItemCount,
   formatShortDate,
   formatDate,
@@ -77,6 +78,18 @@ describe("formatting utilities", () => {
       expect(getCurrencyStep("USD")).toBe("0.01");
       expect(getCurrencyStep("EUR")).toBe("0.01");
       expect(getCurrencyStep("KWD")).toBe("0.001");
+    });
+  });
+
+  describe("formatTaxRate", () => {
+    it("shows every decimal of the rate", () => {
+      expect(formatTaxRate(8.875, 0, "en-US")).toBe("8.875");
+      expect(formatTaxRate(8.875, 2, "en-US")).toBe("8.875");
+    });
+
+    it("adds decimals only up to the minimum", () => {
+      expect(formatTaxRate(20, 0, "en-US")).toBe("20");
+      expect(formatTaxRate(20, 2, "en-US")).toBe("20.00");
     });
   });
 

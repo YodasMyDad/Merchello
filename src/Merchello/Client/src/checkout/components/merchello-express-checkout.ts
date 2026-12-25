@@ -14,6 +14,7 @@ import {
   resolveExpressContainerUsesTwoColumns,
   shouldSpanOddLastExpressWrapper,
 } from "../utils/express-layout.js";
+import { withAssetVersion } from "../utils/asset-version.js";
 import { loadScript } from "../utils/script-loader.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -284,7 +285,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
         if (method.sdkUrl) urlsToLoad.add(method.sdkUrl);
       }
       if (urlsToLoad.size > 0) {
-        await Promise.allSettled([...urlsToLoad].map((url) => loadScript(url)));
+        await Promise.allSettled([...urlsToLoad].map((url) => loadScript(withAssetVersion(url))));
       }
       if (requestId !== this._renderRequestId) return;
 
@@ -455,7 +456,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       s.expressConfig.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
       this.engine.hasSubscriptionItems ||
-      this.engine.isLocalPickup
+      this.engine.isLocalPickup ||
+      (this.engine.isWaitingForBuyer && s.isLoggedIn) // A wallet would show a total that is not the member's yet
     ) {
       return nothing;
     }

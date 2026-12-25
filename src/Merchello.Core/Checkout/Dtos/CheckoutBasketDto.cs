@@ -26,6 +26,18 @@ public class CheckoutBasketDto
     public decimal Total { get; set; }
     public bool IsTaxEstimated { get; set; }
     public string? TaxEstimationReason { get; set; }
+
+    /// <summary>
+    /// The new tax of a quote that is delivered to another country or region than it was made for, or null.
+    /// </summary>
+    public string? FormattedChangedQuoteTax { get; set; }
+
+    /// <summary>
+    /// What the buyer of a quote pays, in the currency of the quote, or null for another basket. Send it back as
+    /// <c>quoteTotalShown</c> with the payment.
+    /// </summary>
+    public decimal? QuoteTotal { get; set; }
+
     public string FormattedSubTotal { get; set; } = "";
     public string FormattedDiscount { get; set; } = "";
     public string FormattedAdjustedSubTotal { get; set; } = "";

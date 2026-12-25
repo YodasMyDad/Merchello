@@ -171,6 +171,8 @@
     "openOrdersWarning": "Fakturor: %0%. Att rensa leveransuppgifter innan hantering slutförts kan förhindra leverans.",
     "acknowledgeOpenOrdersLabel": "Bekräfta öppna beställningar och fortsätt med radering",
     "acknowledgeOpenOrdersText": "Jag förstår att öppna beställningar pågår och godkänner uttryckligen att PII raderas nu",
+    "unansweredPaymentsWarning": "Fakturor: %0%. Betalningsleverantören har inte meddelat vad som hände med en betalning, debitering eller återbetalning. Red ut det först: efter raderingen kan du inte se vems den var.",
+    "acknowledgeUnansweredPayments": "Jag förstår och godkänner att personuppgifterna raderas nu",
     "deleteLinkedMemberLabel": "Ta även bort länkat Umbraco-medlemskonto permanent",
     "deleteLinkedMemberText": "Ta även bort länkat Umbraco-medlemskonto permanent (%0%)",
     "deleteLinkedMemberHint": "Lämna avmarkerad om Umbraco-medlemmen delas med delar av webbplatsen som inte hör till e-handeln. Kundens MemberKey-länk rensas alltid.",

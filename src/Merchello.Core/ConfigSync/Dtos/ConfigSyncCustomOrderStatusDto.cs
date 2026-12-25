@@ -1,6 +1,6 @@
 namespace Merchello.Core.ConfigSync.Dtos;
 
-public class ConfigSyncCustomOrderStatusDto
+public class ConfigSyncCustomOrderStatusDto : ConfigSyncSectionDto
 {
     public Guid Id { get; set; }
     public string Alias { get; set; } = string.Empty;

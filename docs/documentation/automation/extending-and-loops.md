@@ -28,7 +28,7 @@ flowchart LR
 
 - **Add Invoice Note:** `InvoiceId = ${trigger.invoiceId}`, `Text = Held for manual high-value review (${trigger.totalInStoreCurrency} ${trigger.storeCurrencyCode}).`
 - **Update Order Status:** `OrderId = ${trigger.orderId}`, `NewStatus = OnHold` (`SuppressReTrigger = true`).
-- **Approved:** `Update Order Status` → `ReadyToFulfill`, then `Submit / Retry Fulfilment` (`OrderId = ${trigger.orderId}`).
+- **Approved:** `Update Order Status` → `ReadyToFulfill` (for pay-later orders, tick **Release Holds Despite Warnings**: an order that is not paid otherwise stays on hold), then `Submit / Retry Fulfilment` (`OrderId = ${trigger.orderId}`).
 - **Rejected:** `Cancel Invoice` (`InvoiceId = ${trigger.invoiceId}`), then `Update Customer Flags` (`CustomerId = ${trigger.customerId}`, `IsFlagged = true`).
 
 ### 2. VIP Abandoned Checkout Win-Back with Single-Use Coupon
@@ -51,7 +51,7 @@ flowchart LR
 
 ### 5. Automated Low-Value Courtesy Refund (Within Refund Cap)
 
-Requires `Merchello:Automate:AllowFinancialMutations = true` and a Support workspace Service Account holding `Orders.Read`, `Payments.Refund`, and a **$25 cumulative per-invoice refund cap**. Trigger via `Manual` (`paymentId`, `amount`, `reason`) or `Shipment Status Changed` → **Process Refund**. Any single or split request exceeding `$25` on the same invoice is blocked automatically by `IRefundAuthorizationService`.
+Requires `Merchello:Automate:AllowFinancialMutations = true` and a Support workspace Service Account holding `Orders.Read`, `Payments.Refund`, and a **$25 cumulative per-invoice refund cap**. Trigger via `Manual` (`paymentId`, `amount`, `reason`) or `Shipment Status Changed` → **Process Refund** (`PaymentId = ${trigger.paymentId}`, `Amount = ${trigger.amount}`). Any single or split request exceeding `$25` on the same invoice is blocked automatically by `IRefundAuthorizationService`.
 
 ### 6. Zero-PII GDPR Erasure Propagation to External CRM / ESP
 
@@ -80,6 +80,23 @@ Every Merchello trigger inherits `MerchelloTriggerSettingsBase` (**Advanced → 
 Mutating actions (`Update Order Status`, `Set Order Custom Status`, `Cancel Invoice`, `Update Shipment Status`, `Add / Remove Customer Tag`, `Update Customer Flags`, `Adjust / Set Warehouse Stock`, `Issue Gift Card`, `Pause Subscription`, `Resume Subscription`, `Update Subscription Quantity`, and `Cancel Subscription`) expose **Advanced → Suppress Re-Triggering** (default `true`), wrapping the domain call in `using (MerchelloAutomateRecursionContext.Suppress())` (`AsyncLocal<int>`). This skips Automate bridge re-publishing while Merchello's own timeline, email, and webhook handlers still execute normally. Uncheck `SuppressReTrigger` only when intentionally chaining downstream Automate workflows (relying on `SkipOnCycle`).
 
 ---
+
+## Payments Inside a Loop
+
+`Process Refund` and `Capture Payment` send an idempotency key, so that a retry never moves the money twice. If you leave `IdempotencyKey` blank, Merchello builds the key from the automation run, the step, and the round of the loop:
+
+- Every round of a `For Each` or `While` loop, also a nested one, makes its own refund.
+- Two loops that share one `Process Refund` step each make their own refunds.
+- A `Process Refund` step inside a container that you also connect to its **Done** handle refunds inside and once more after it.
+- Branches that meet at one `Process Refund` step make one refund, not one per branch. In a loop that is one per round. A connection from **Done** to the step where all branches meet adds nothing, because Umbraco Automate already continues there.
+- A loop over an empty list whose branches meet at `Process Refund` still refunds once, because the step also follows the loop. Put a condition before the loop if you do not want that.
+- A connection back to an earlier step refunds again each time the run comes to `Process Refund`. Laps that only wait for something do not count.
+- A retry of the same round uses the same key and does not refund again. It finds the refund that was made, also when nothing is left to refund or the refund cap has no room for more.
+- When the payment provider gives no clear answer, the step fails and is not retried, because a second request could move the money twice. Check the provider. For a refund, record the answer in the **Refund** window of the order.
+
+A key that you enter is used as it is. A fixed text means *once in total*, also inside a loop. For one refund per item, put something in it that differs per item, for example `refund-${loop.item.invoiceId}`.
+
+`Issue Gift Card`, `Adjust / Set Warehouse Stock`, and `Generate Single-Use Discount Code` also work once per run, step, and round. This includes setting the stock to the number it already has. If the site stops just after one of them has done its work, the retry finds that gift card, stock change, or code and uses it. The step log then says that an earlier attempt did the work. Emails and webhooks are not sent by the retry, so check that the recipient of a gift card got the email.
 
 ## Calling Existing `IMerchelloAction` Plugins
 

@@ -56,6 +56,12 @@ public class PaymentLinkInfoDto
     public bool IsRefunded { get; init; }
 
     /// <summary>
+    /// The only money that was refunded is money that staff could not match to a payment and gave back, so the customer
+    /// can still pay.
+    /// </summary>
+    public bool CanBePaidAgain { get; init; }
+
+    /// <summary>
     /// Whether the invoice has a lost chargeback.
     /// </summary>
     public bool IsChargedBack { get; init; }
@@ -69,4 +75,14 @@ public class PaymentLinkInfoDto
     /// Whether there is an active (unpaid, non-cancelled) payment link.
     /// </summary>
     public bool HasActiveLink { get; init; }
+
+    /// <summary>
+    /// Why no link can be made now, or null.
+    /// </summary>
+    public PaymentLinkHoldDto? PaymentHold { get; init; }
+
+    /// <summary>
+    /// The links that could not be closed at the gateway. The customer can still pay with them.
+    /// </summary>
+    public List<LivePaymentLinkDto> StillLiveLinks { get; init; } = [];
 }

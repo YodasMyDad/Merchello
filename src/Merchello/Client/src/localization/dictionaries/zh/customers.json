@@ -171,6 +171,8 @@
     "openOrdersWarning": "发票：%0%。在履约完成前清除收货详情可能会导致无法派送。",
     "acknowledgeOpenOrdersLabel": "确认存在未完成订单并继续擦除",
     "acknowledgeOpenOrdersText": "我了解仍有处理中的未完成订单，并明确授权立即擦除个人身份信息",
+    "unansweredPaymentsWarning": "发票：%0%。支付服务商未说明某笔付款、扣款或退款的结果。请先处理：清除后将无法查看它属于谁。",
+    "acknowledgeUnansweredPayments": "我已了解，并授权立即清除个人数据",
     "deleteLinkedMemberLabel": "同时永久删除关联的 Umbraco 会员账户",
     "deleteLinkedMemberText": "同时永久删除关联的 Umbraco 会员账户 (%0%)",
     "deleteLinkedMemberHint": "如果该 Umbraco 会员还用于站点的非电商区域，请勿勾选。客户的 MemberKey 关联将始终被清除。",

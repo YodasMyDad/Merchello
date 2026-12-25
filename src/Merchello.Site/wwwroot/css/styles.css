@@ -1165,34 +1165,21 @@ merchello-country-switcher::part(trigger) {
     transform: scale(1.03);
 }
 
-.product-card-placeholder {
+/* A product or category without a picture (Views/Shared/_ProductImagePlaceholder.cshtml), at any size */
+.product-image-placeholder {
     width: 100%;
     height: 100%;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.45rem;
-    padding: 1rem;
-    background: radial-gradient(circle at 20% 20%, #ffffff 0%, #f1eee7 65%, #e8e3d9 100%);
-    color: var(--site-ink-secondary);
-}
-
-.product-card-placeholder-monogram {
-    font-size: clamp(1.5rem, 3vw, 2.25rem);
-    font-weight: 700;
-    letter-spacing: -0.04em;
-    color: rgba(17, 19, 21, 0.28);
-    line-height: 1;
-}
-
-.product-card-placeholder-type {
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    background-color: var(--site-surface-subtle);
     color: var(--site-ink-muted);
-    text-align: center;
+}
+
+.product-image-placeholder svg {
+    width: clamp(1.5rem, 30%, 5rem);
+    height: auto;
+    opacity: 0.55;
 }
 
 .product-card-badges {
@@ -2111,29 +2098,7 @@ merchello-country-switcher::part(trigger) {
     aspect-ratio: 1 / 1;
     border-radius: var(--site-radius-lg);
     border: 1px solid var(--site-border);
-    background: radial-gradient(circle at 20% 20%, #ffffff 0%, #f1eee7 65%, #e8e3d9 100%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.75rem;
-    padding: 2rem;
-}
-
-.product-gallery-placeholder-monogram {
-    font-size: clamp(3.25rem, 6vw, 4.75rem);
-    font-weight: 700;
-    letter-spacing: -0.05em;
-    color: rgba(17, 19, 21, 0.22);
-    line-height: 1;
-}
-
-.product-gallery-placeholder-type {
-    font-size: 0.82rem;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--site-ink-muted);
+    overflow: hidden;
 }
 
 /* Purchase Panel */
@@ -2311,9 +2276,6 @@ merchello-country-switcher::part(trigger) {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--site-ink-muted);
     flex-shrink: 0;
 }
 
@@ -3110,18 +3072,6 @@ merchello-country-switcher::part(trigger) {
     height: 100%;
     object-fit: cover;
     display: block;
-}
-
-.basket-item-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: radial-gradient(circle at 20% 20%, #ffffff 0%, #f1eee7 70%);
-    font-weight: 700;
-    font-size: 1.1rem;
-    color: rgba(17, 19, 21, 0.3);
 }
 
 .basket-item-main {

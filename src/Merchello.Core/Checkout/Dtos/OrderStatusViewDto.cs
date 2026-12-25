@@ -38,6 +38,11 @@ public class OrderStatusViewDto
     public string FormattedTax { get; set; } = string.Empty;
     public decimal PaymentFee { get; set; }
     public string FormattedPaymentFee { get; set; } = string.Empty;
+    /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
+    public string FormattedAdjustmentsAfterTax { get; set; } = string.Empty;
     public decimal Total { get; set; }
     public string FormattedTotal { get; set; } = string.Empty;
     public string CurrencyCode { get; set; } = string.Empty;
@@ -48,4 +53,21 @@ public class OrderStatusViewDto
     public bool IsGift { get; set; }
     public string? GiftMessage { get; set; }
     public string? OrderStatusUrl { get; set; }
+
+    /// <summary>
+    /// The successful payments of this order, oldest first.
+    /// </summary>
+    public List<ShownPaymentDto> Payments { get; set; } = [];
+
+    /// <summary>
+    /// What the customer still has to pay after <see cref="Payments"/>. Zero when nothing is asked for any more.
+    /// </summary>
+    public decimal AmountDue { get; set; }
+
+    public string FormattedAmountDue { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The customer's purchase order number, when the order was placed with one.
+    /// </summary>
+    public string? PurchaseOrder { get; set; }
 }

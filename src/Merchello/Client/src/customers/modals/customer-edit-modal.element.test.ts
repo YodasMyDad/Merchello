@@ -11,6 +11,7 @@ const getLocalityCountriesMock = vi.fn();
 const getLocalityRegionsMock = vi.fn();
 const getSubscriptionsMock = vi.fn();
 const getGiftCardsMock = vi.fn();
+const getAllCustomerTagsMock = vi.fn();
 
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
@@ -55,7 +56,7 @@ vi.mock("@api/merchello-api.js", () => ({
     getLocalityRegions: (...args: unknown[]) => getLocalityRegionsMock(...args),
     getSubscriptions: (...args: unknown[]) => getSubscriptionsMock(...args),
     getGiftCards: (...args: unknown[]) => getGiftCardsMock(...args),
-    getAllCustomerTags: vi.fn().mockResolvedValue({ data: [] }),
+    getAllCustomerTags: (...args: unknown[]) => getAllCustomerTagsMock(...args),
     getActions: vi.fn().mockResolvedValue({ data: [] }),
   },
 }));
@@ -108,6 +109,8 @@ describe("customer edit modal", () => {
     getLocalityRegionsMock.mockReset();
     getSubscriptionsMock.mockReset();
     getGiftCardsMock.mockReset();
+    getAllCustomerTagsMock.mockReset();
+    getAllCustomerTagsMock.mockResolvedValue({ data: [] });
     getConfiguredLanguagesMock.mockResolvedValue({
       data: {
         languages: [
@@ -228,6 +231,22 @@ describe("customer edit modal", () => {
       (n) => n.textContent?.trim(),
     );
     expect(headers).toEqual(["Billing", "Shipping", "Billing & shipping"]);
+  });
+
+  it("says that the tags could not be loaded, and loads them again on request", async () => {
+    getCustomerAddressesMock.mockResolvedValue({ data: [] });
+    getAllCustomerTagsMock.mockResolvedValueOnce({ error: new Error("Server down") });
+    const el = new MerchelloCustomerEditModalElement();
+    el.data = { customer: { id: "cust-1", email: "a@example.com", tags: ["vip"], dateCreated: "2026-01-01T00:00:00Z" } } as never;
+    document.body.appendChild(el);
+
+    const findError = (): Element | null | undefined => el.shadowRoot?.querySelector("merchello-load-error");
+    await vi.waitFor(() => expect(findError()).toBeTruthy());
+    expect((findError() as unknown as { message: string }).message).toBe("Server down");
+
+    findError()?.dispatchEvent(new CustomEvent("retry"));
+    await vi.waitFor(() => expect(findError()).toBeNull());
+    expect(getAllCustomerTagsMock).toHaveBeenCalledTimes(2);
   });
 
   it("renders marketing consent audit metadata when present and omits it for legacy rows", async () => {

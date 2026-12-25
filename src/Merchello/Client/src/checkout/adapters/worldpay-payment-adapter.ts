@@ -8,7 +8,7 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
-  fetchWithTimeout,
+  postCharge,
   getCustomerContext,
   getVaultSettings,
   loadScript,
@@ -430,10 +430,8 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
             stepMetadata: Record<string, string>,
             idempotencySuffix: string,
           ): Promise<ProcessPaymentResultDto> => {
-            const response = await fetchWithTimeout("/api/merchello/checkout/process-payment", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
+            return postCharge(
+              {
                 invoiceId: resolvedInvoiceId,
                 providerAlias: "worldpay",
                 methodAlias,
@@ -446,12 +444,9 @@ const worldpayPaymentAdapter: IMerchelloPaymentAdapter = {
                 acceptedTerms: options.acceptedTerms ?? ctx?.acceptedTerms,
                 acceptedRecurringBilling: options.acceptedRecurringBilling ?? ctx?.acceptedRecurringBilling,
                 metadata: { ...metadata, ...stepMetadata },
-              }),
-            });
-            return (await response.json().catch(() => ({
-              success: false,
-              errorMessage: `Payment failed (${response.status}).`,
-            }))) as ProcessPaymentResultDto;
+              },
+              options,
+            );
           };
 
           let result = await processPayment({}, "");

@@ -165,19 +165,19 @@ public class SupplierService(
             supplier.Name = parameters.Name;
 
         if (parameters.Code != null)
-            supplier.Code = parameters.Code;
+            supplier.Code = NullIfWhiteSpace(parameters.Code);
 
         if (parameters.Address != null)
             supplier.Address = parameters.Address;
 
         if (parameters.ContactName != null)
-            supplier.ContactName = parameters.ContactName;
+            supplier.ContactName = NullIfWhiteSpace(parameters.ContactName);
 
         if (parameters.ContactEmail != null)
-            supplier.ContactEmail = parameters.ContactEmail;
+            supplier.ContactEmail = NullIfWhiteSpace(parameters.ContactEmail);
 
         if (parameters.ContactPhone != null)
-            supplier.ContactPhone = parameters.ContactPhone;
+            supplier.ContactPhone = NullIfWhiteSpace(parameters.ContactPhone);
 
         if (parameters.ExtendedData != null)
             supplier.ExtendedData = new Dictionary<string, object>(parameters.ExtendedData);
@@ -260,6 +260,9 @@ public class SupplierService(
 
         return result;
     }
+
+    /// <summary>A field that was cleared in the Backoffice arrives as an empty text and is stored as "no value".</summary>
+    private static string? NullIfWhiteSpace(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     /// <summary>
     /// Deletes a supplier

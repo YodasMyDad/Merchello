@@ -1,0 +1,19 @@
+@model Merchello.Models.CheckoutRecoveryStatusViewModel
+@{
+    Layout = Model.LayoutViewName;
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+}
+
+<div class="w-full max-w-lg mx-auto my-12 rounded-xl border border-gray-200 bg-surface p-8 shadow-sm text-center">
+    <h1 class="font-heading text-xl font-semibold text-gray-900">@Model.Heading</h1>
+    <p class="mt-2 text-sm text-gray-600">@Model.Message</p>
+
+    @* Opening the link changes nothing, because mail scanners open it too. Do not submit this form by script. *@
+    <form method="post" class="mt-6">
+        @Html.AntiForgeryToken()
+        <button type="submit" class="checkout-button-primary w-full sm:w-auto px-6 py-2.5 text-sm font-medium">
+            @T("checkout.continueToCheckout", "Continue to checkout")
+        </button>
+    </form>
+</div>

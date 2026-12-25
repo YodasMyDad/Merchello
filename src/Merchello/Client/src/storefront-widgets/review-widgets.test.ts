@@ -73,6 +73,27 @@ describe("Storefront review widgets", () => {
     expect(text).toContain("24 reviews");
   });
 
+  it.each([
+    ["merchello-star-rating", { "product-root-id": "prod-1" }, "/summary", { productRootId: "prod-2" }],
+    ["merchello-reviews-carousel", { count: "3" }, "/store?", { count: 5 }],
+  ])("%s asks for its data and its texts once, and again after a change", async (tag, attributes, dataUrl, change) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const requests = (part: string): string[] => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(part));
+    const el = document.createElement(tag) as MerchelloStarRatingElement | MerchelloReviewsCarouselElement;
+    for (const [name, value] of Object.entries({ ...attributes, culture: "da" })) el.setAttribute(name, value);
+    document.body.appendChild(el);
+    await flushMicrotasks();
+
+    expect(requests(dataUrl)).toHaveLength(1);
+    expect(requests("/localization")).toHaveLength(1);
+
+    Object.assign(el, change);
+    await flushMicrotasks();
+    expect(requests(dataUrl)).toHaveLength(2);
+    expect(requests("/localization")).toHaveLength(1);
+  });
+
   it("merchello-star-rating hides when empty if hide-if-empty is set and applies RTL for ar-SA", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);

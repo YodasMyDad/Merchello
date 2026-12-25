@@ -15,7 +15,11 @@ public class CheckoutRecoveryStatusViewModel(
     string message)
     : CheckoutViewModel(CheckoutStep.Information, settings, store)
 {
+    public override bool HasTokenInAddress { get; init; } = true;
     public string StatusCode { get; } = statusCode;
     public string Heading { get; } = heading;
     public string Message { get; } = message;
+
+    /// <summary>Where the customer signs in, when that is what the page asks for.</summary>
+    public string? SignInUrl { get; init; }
 }

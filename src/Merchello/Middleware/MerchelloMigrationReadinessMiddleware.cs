@@ -102,20 +102,7 @@ public class MerchelloMigrationReadinessMiddleware
         return path.StartsWith("/install", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/umbraco/install", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/umbraco/management/api/v1/install", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/App_Plugins/", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("/media/", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".woff", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
+            || StaticFileRequest.IsStaticFilePath(path);
     }
 
     private static bool IsApiRequest(HttpContext context, string path)

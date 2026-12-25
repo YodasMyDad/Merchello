@@ -52,9 +52,10 @@ public class TrustpilotReviewProvider(
             {
                 Key = "apiKey",
                 Label = "API Key",
-                Description = "Trustpilot Public API Key.",
-                FieldType = ConfigurationFieldType.Text,
-                IsRequired = true
+                Description = "Trustpilot API Key (stored encrypted).",
+                FieldType = ConfigurationFieldType.Password,
+                IsRequired = true,
+                IsSensitive = true
             },
             new ProviderConfigurationField
             {

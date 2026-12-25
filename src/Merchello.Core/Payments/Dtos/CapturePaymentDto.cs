@@ -6,7 +6,8 @@ namespace Merchello.Core.Payments.Dtos;
 public class CapturePaymentDto
 {
     /// <summary>
-    /// Optional amount to capture (for partial capture). When omitted, captures the full authorized amount.
+    /// Optional amount to capture (for partial capture). When omitted, captures the authorized amount, but no more than
+    /// the order still owes.
     /// </summary>
     public decimal? Amount { get; set; }
 

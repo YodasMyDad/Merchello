@@ -1,6 +1,7 @@
 using Merchello.Core.BackInStock.Dtos;
 using Merchello.Core.BackInStock.Services.Interfaces;
 using Merchello.Core.BackInStock.Services.Parameters;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
@@ -75,7 +76,7 @@ public class StorefrontBackInStockApiController(
             {
                 var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
                 if (customer is { IsAnonymized: false } &&
-                    string.Equals(customer.Email?.Trim(), submittedEmail, StringComparison.OrdinalIgnoreCase))
+                    EmailAddressMatch.IsSame(customer.Email, submittedEmail))
                 {
                     customerId = customer.Id;
                 }

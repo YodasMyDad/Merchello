@@ -535,7 +535,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxRate")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -922,7 +922,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -956,7 +956,7 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("TaxPercentage")
-                        .HasPrecision(5, 2)
+                        .HasPrecision(7, 4)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -5902,6 +5902,10 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime?>("ReminderSentAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ReminderTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("ScheduledForUtc")
                         .HasColumnType("TEXT");
 
@@ -5927,6 +5931,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReminderTokenHash")
+                        .HasDatabaseName("IX_merchelloReviewInvitations_ReminderTokenHash");
 
                     b.HasIndex("StoreId");
 
@@ -6799,6 +6806,11 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("Description")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("FreeRenewalShipping")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()

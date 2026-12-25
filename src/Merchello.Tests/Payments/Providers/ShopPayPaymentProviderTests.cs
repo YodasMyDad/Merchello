@@ -328,8 +328,58 @@ public class ShopPayPaymentProviderTests
         query.ShouldNotContain("$paymentRequest");
         query.ShouldNotContain("paymentRequest:");
         var vars = doc.RootElement.GetProperty("variables");
-        vars.GetProperty("sourceIdentifier").GetString().ShouldBe(invoiceId.ToString());
+        vars.GetProperty("sourceIdentifier").GetString().ShouldStartWith($"{invoiceId}-");
         vars.TryGetProperty("paymentRequest", out _).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Shopify: a source identifier "must be unique for each session". A shopper who tries again gets a new session for the
+    /// same invoice, and the order of either one must lead back to that invoice.
+    /// </summary>
+    [Fact]
+    public async Task EachSessionOfAnInvoice_HasItsOwnSourceIdentifier_ThatLeadsBackToTheInvoice()
+    {
+        List<string> sent = [];
+        var provider = CreateProvider(new StubHttpMessageHandler(async (request, ct) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var variables = body.RootElement.GetProperty("variables");
+            if (variables.TryGetProperty("id", out _))
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$$"""{"data":{"order":{"id":"gid://shopify/Order/1","sourceIdentifier":"{{{sent[^1]}}}"} } }""");
+            }
+
+            sent.Add(variables.GetProperty("sourceIdentifier").GetString()!);
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, $$$"""
+                {"data":{"shopPayPaymentRequestSessionCreate":{"shopPayPaymentRequestSession":{"token":"t{{{sent.Count}}}","sourceIdentifier":"{{{sent[^1]}}}","checkoutUrl":"https://shop.app/1"},"userErrors":[]} } }
+                """);
+        }));
+        await provider.ConfigureAsync(CreateConfig(adminAccessToken: "shpat_admin_123"));
+        var invoiceId = Guid.NewGuid();
+
+        for (var i = 1; i <= 2; i++)
+        {
+            var session = await provider.CreatePaymentSessionAsync(new PaymentRequest
+            {
+                InvoiceId = invoiceId, Amount = 10m, Currency = "USD", Description = "Order", ReturnUrl = "https://store.example/r", CancelUrl = "https://store.example/c"
+            });
+            session.SdkConfiguration!["sourceIdentifier"].ShouldBe(sent[^1]);
+        }
+
+        sent.Distinct().Count().ShouldBe(2);
+        // The second one is what an earlier version sent
+        foreach (var source in new[] { sent[0], invoiceId.ToString() })
+        {
+            (await SendAsync("orders/paid", $$"""{"id":1,"source_identifier":"{{source}}","total_price":"10.00","currency":"USD"}""")).InvoiceId.ShouldBe(invoiceId);
+        }
+
+        // This refund does not say where the order came from, so the order is looked up
+        (await SendAsync("refunds/create", """{"id":2,"order_id":1,"transactions":[{"id":3,"kind":"refund","status":"success","amount":"5.00","currency":"USD"}]}"""))
+            .InvoiceId.ShouldBe(invoiceId);
+        (await SendAsync("orders/paid", """{"id":1,"source_identifier":"1234-12-1000","total_price":"10.00","currency":"USD"}""")).InvoiceId.ShouldBeNull();
+
+        Task<WebhookProcessingResult> SendAsync(string topic, string payload) =>
+            provider.ProcessWebhookAsync(payload, new Dictionary<string, string> { ["X-Shopify-Topic"] = topic, ["X-Shopify-Webhook-Id"] = Guid.NewGuid().ToString() });
     }
 
     [Fact]
@@ -383,7 +433,13 @@ public class ShopPayPaymentProviderTests
 
         var handler = new StubHttpMessageHandler(async (req, _) =>
         {
-            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            var body = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            if (body?.Contains("shopPayPaymentRequestReceipt(") == true)
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, "{}"); // The order is looked up after the charge
+            }
+
+            capturedBody = body;
             capturedIdempotencyHeader = req.Headers.TryGetValues("Idempotency-Key", out var vals)
                 ? vals.SingleOrDefault()
                 : null;
@@ -442,6 +498,36 @@ public class ShopPayPaymentProviderTests
         pr.GetProperty("total").GetProperty("amount").GetString().ShouldBe("75.00");
         pr.GetProperty("paymentMethod").GetString().ShouldBe("""{"type":"shop_pay"}""");
         vars.TryGetProperty("paymentMethodData", out _).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The answer to a charge and its webhook name the same Shopify order. A lookup that fails leaves the charge as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"data":{"shopPayPaymentRequestReceipt":{"order":{"id":"gid://shopify/Order/9001002003"}}}}""", true)]
+    [InlineData("""{"data":{"shopPayPaymentRequestReceipt":{"order":null}}}""", false)]
+    [InlineData(null, false)]
+    public async Task ACharge_HasTheSameReferenceAsItsWebhook(string? lookup, bool isFound)
+    {
+        var provider = CreateProvider(new StubHttpMessageHandler(async (request, _) =>
+            (await request.Content!.ReadAsStringAsync()).Contains("shopPayPaymentRequestReceipt(")
+                ? StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, lookup ?? throw new HttpRequestException("No connection."))
+                : StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":{"token":"rcpt_1","processingStatusType":"COMPLETED"},"userErrors":[]}}}
+                    """)));
+        await provider.ConfigureAsync(CreateConfig());
+
+        var charge = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(), ProviderAlias = "shoppay", SessionId = "sp_sess_abc", Amount = 75m, CurrencyCode = "USD"
+        });
+        var webhook = await provider.ProcessWebhookAsync(
+            """{"id":9001002003,"checkout_token":"chk_1","currency":"USD","total_price":"75.00"}""",
+            new Dictionary<string, string> { ["X-Shopify-Topic"] = "orders/paid" });
+
+        (charge.Status, charge.TransactionId).ShouldBe((PaymentResultStatus.Completed, "rcpt_1"));
+        (webhook.TransactionId, webhook.GatewayReference).ShouldBe(("chk_1", "gid://shopify/Order/9001002003"));
+        charge.GatewayReference.ShouldBe(isFound ? webhook.GatewayReference : null);
     }
 
     [Fact]
@@ -990,12 +1076,25 @@ public class ShopPayPaymentProviderTests
         var resolved = await provider.ProcessWebhookAsync(wonPayload, new Dictionary<string, string>
         {
             ["X-Shopify-Topic"] = "disputes/update",
-            ["X-Shopify-Webhook-Id"] = "wh_disp_2"
+            ["X-Shopify-Webhook-Id"] = "wh_disp_2",
+            ["X-Shopify-Triggered-At"] = "2026-04-01T12:00:00+02:00"
         });
 
         resolved.Success.ShouldBeTrue();
         resolved.EventType.ShouldBe(WebhookEventType.DisputeResolved);
         resolved.DisputeOutcome.ShouldBe("won");
+        resolved.OccurredAtUtc.ShouldBe(new DateTime(2026, 4, 1, 10, 0, 0, DateTimeKind.Utc));
+
+        // The merchant accepts the dispute, so the money is gone. An inquiry that ended with a refund is no chargeback.
+        foreach (var (status, outcome) in new[] { ("accepted", "lost"), ("lost", "lost"), ("charge_refunded", "charge_refunded") })
+        {
+            var ended = await provider.ProcessWebhookAsync(wonPayload.Replace("\"won\"", $"\"{status}\""), new Dictionary<string, string>
+            {
+                ["X-Shopify-Topic"] = "disputes/update",
+                ["X-Shopify-Webhook-Id"] = $"wh_{status}"
+            });
+            (ended.EventType, ended.DisputeOutcome).ShouldBe((WebhookEventType.DisputeResolved, outcome));
+        }
 
         var reviewPayload = $$"""
             {

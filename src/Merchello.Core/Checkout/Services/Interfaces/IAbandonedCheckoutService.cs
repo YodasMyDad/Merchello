@@ -88,7 +88,8 @@ public interface IAbandonedCheckoutService
     // =====================================================
 
     /// <summary>
-    /// Marks an abandoned checkout as recovered (customer returned via recovery link).
+    /// Marks an abandoned checkout as recovered (customer returned via recovery link). Does nothing when it is already
+    /// recovered, converted or expired.
     /// </summary>
     Task MarkAsRecoveredAsync(Guid id, CancellationToken ct = default);
 

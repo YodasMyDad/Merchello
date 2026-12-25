@@ -11,6 +11,9 @@ import { localizeTerm } from "@localization/utils/localize.js";
 /** Event detail for shipping exclusions change */
 export interface ShippingExclusionsChangeDetail {
   excludedShippingOptionIds: string[];
+  /** The option the user toggled */
+  optionId: string;
+  isExcluded: boolean;
 }
 
 // ============================================
@@ -55,7 +58,7 @@ export class MerchelloProductShippingExclusionsElement extends UmbElementMixin(L
 
     this.dispatchEvent(
       new CustomEvent<ShippingExclusionsChangeDetail>("shipping-exclusions-change", {
-        detail: { excludedShippingOptionIds: newExclusions },
+        detail: { excludedShippingOptionIds: newExclusions, optionId, isExcluded: checked },
         bubbles: true,
         composed: true,
       })

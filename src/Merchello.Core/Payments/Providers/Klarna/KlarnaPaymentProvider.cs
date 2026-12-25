@@ -16,7 +16,7 @@ namespace Merchello.Core.Payments.Providers.Klarna;
 /// Standalone direct Klarna Payments API v1 + Hosted Payment Page (HPP) v1 + Order Management API v1 provider
 /// (EU, NA, and OC regional endpoints) supporting Pay Now, Pay Later, Pay in 3, and Financing.
 /// </summary>
-public class KlarnaPaymentProvider(
+public partial class KlarnaPaymentProvider(
     ILogger<KlarnaPaymentProvider> logger,
     ICurrencyService currencyService,
     IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, IDisposable
@@ -62,6 +62,7 @@ public class KlarnaPaymentProvider(
         Description = "Direct standalone Klarna Payments API v1 integration (Pay Now, Pay Later, Pay in 3, and Financing) across EU, NA, and Oceania.",
         SupportsRefunds = true,
         SupportsPartialRefunds = true,
+        SupportsRefundIdempotency = true,
         SupportsAuthAndCapture = true,
         RequiresWebhook = true,
         SupportsPaymentLinks = false,
@@ -517,7 +518,7 @@ public class KlarnaPaymentProvider(
 
                 if (string.Equals(fraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Klarna rejected the order.", "fraud_rejected");
+                    return PaymentResult.Declined("Klarna rejected the order.", "fraud_rejected");
                 }
 
                 if (string.Equals(fraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
@@ -576,11 +577,15 @@ public class KlarnaPaymentProvider(
             if (request.InvoiceId != Guid.Empty)
             {
                 var returnedRef = order.MerchantReference1;
-                if (string.IsNullOrWhiteSpace(returnedRef) ||
-                    (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrWhiteSpace(returnedRef))
                 {
-                    return PaymentResult.Failed("Klarna order merchant_reference1 is missing or does not match the requested invoice.", "invoice_mismatch");
+                    return PaymentMismatch.CreateWithoutReference(order.Status?.Trim().ToUpperInvariant() is "CANCELLED" or "EXPIRED", existingOrderId);
+                }
+
+                if (!string.Equals(returnedRef, request.InvoiceId.ToString("N"), StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(returnedRef, request.InvoiceId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    return PaymentResult.Failed("Klarna order merchant_reference1 does not match the requested invoice.", "invoice_mismatch");
                 }
             }
 
@@ -590,7 +595,11 @@ public class KlarnaPaymentProvider(
                 if (string.IsNullOrWhiteSpace(currency) ||
                     !string.Equals(currency, request.CurrencyCode.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed($"Klarna order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).", "currency_mismatch");
+                    return PaymentMismatch.Create(
+                        order.Status?.Trim().ToUpperInvariant() is "AUTHORIZED" or "PART_CAPTURED" or "CAPTURED",
+                        $"Klarna order currency ({currency ?? "missing"}) does not match expected currency ({request.CurrencyCode}).",
+                        "currency_mismatch",
+                        existingOrderId);
                 }
             }
 
@@ -611,7 +620,7 @@ public class KlarnaPaymentProvider(
             {
                 if (string.Equals(order.FraudStatus, "REJECTED", StringComparison.OrdinalIgnoreCase))
                 {
-                    return PaymentResult.Failed("Klarna rejected the order.", "fraud_rejected");
+                    return PaymentResult.Declined("Klarna rejected the order.", "fraud_rejected");
                 }
 
                 if (string.Equals(order.FraudStatus, "PENDING", StringComparison.OrdinalIgnoreCase))
@@ -627,7 +636,7 @@ public class KlarnaPaymentProvider(
                 "AUTHORIZED" when !order.OrderAmount.HasValue || order.OrderAmount.Value <= 0L => PaymentResult.TransientFailure("Klarna authorized order did not report a valid amount."),
                 "AUTHORIZED" => PaymentResult.Authorized(existingOrderId, currencyService.FromMinorUnits(order.OrderAmount!.Value, currency)),
                 "PENDING" => PaymentResult.Pending(existingOrderId, order.OrderAmount.HasValue ? currencyService.FromMinorUnits(order.OrderAmount.Value, currency) : currencyService.Round(request.Amount ?? 0m, currency)),
-                "CANCELLED" or "EXPIRED" => PaymentResult.Failed($"Klarna order status: {order.Status}", order.Status),
+                "CANCELLED" or "EXPIRED" => PaymentResult.Declined($"Klarna order status: {order.Status}", order.Status),
                 _ => PaymentResult.TransientFailure($"Klarna order status: {order.Status}", order.Status)
             };
         }
@@ -648,12 +657,19 @@ public class KlarnaPaymentProvider(
         CancellationToken cancellationToken = default) =>
         CapturePaymentAsync(transactionId, amount, currencyCode: null, cancellationToken);
 
-    public override async Task<PaymentCaptureResult> CapturePaymentAsync(
+    public override Task<PaymentCaptureResult> CapturePaymentAsync(
         string transactionId,
         decimal? amount,
         string? currencyCode,
         CancellationToken cancellationToken = default)
+        => CapturePaymentAsync(
+            new PaymentCaptureRequest { TransactionId = transactionId, Amount = amount, CurrencyCode = currencyCode },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<PaymentCaptureResult> CapturePaymentAsync(PaymentCaptureRequest request, CancellationToken cancellationToken = default)
     {
+        var (transactionId, amount, currencyCode) = (request.TransactionId, request.Amount, request.CurrencyCode);
         if (_config is not { } config)
         {
             return PaymentCaptureResult.Failure("Klarna is not configured.");
@@ -720,7 +736,7 @@ public class KlarnaPaymentProvider(
                 HttpMethod.Post,
                 $"ordermanagement/v1/orders/{Uri.EscapeDataString(transactionId)}/captures",
                 new { captured_amount = minor },
-                idempotencyKey: Guid.NewGuid().ToString("N"),
+                idempotencyKey: request.IdempotencyKey ?? Guid.NewGuid().ToString("N"),
                 cancellationToken);
 
             var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -731,7 +747,7 @@ public class KlarnaPaymentProvider(
                     (int)response.StatusCode,
                     transactionId,
                     TruncateForLog(responseText));
-                return PaymentCaptureResult.Failure($"Klarna capture failed ({(int)response.StatusCode}).");
+                return CaptureFailure.FromStatus((int)response.StatusCode, $"Klarna capture failed ({(int)response.StatusCode}).");
             }
 
             var captureId = response.Headers.TryGetValues("Capture-Id", out var ids)
@@ -747,7 +763,7 @@ public class KlarnaPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error capturing Klarna order {OrderId}", transactionId);
-            return PaymentCaptureResult.Failure("An unexpected error occurred while capturing the Klarna payment.");
+            return CaptureFailure.FromException(ex, "An unexpected error occurred while capturing the Klarna payment.");
         }
     }
 
@@ -805,19 +821,20 @@ public class KlarnaPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Klarna is not configured.");
+            return RefundResult.Refused("Klarna is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var resolvedCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -831,7 +848,7 @@ public class KlarnaPaymentProvider(
                 var order = await FetchOrderManagementDetailsAsync(config, request.TransactionId, cancellationToken);
                 if (!order.Success)
                 {
-                    return RefundResult.Failure(order.ErrorMessage ?? "Unable to retrieve Klarna order details for refund.");
+                    return RefundResult.Refused(order.ErrorMessage ?? "Unable to retrieve Klarna order details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(order.Currency)
@@ -848,7 +865,7 @@ public class KlarnaPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawRefundAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -856,6 +873,7 @@ public class KlarnaPaymentProvider(
                 ? request.IdempotencyKey.Trim()
                 : Guid.NewGuid().ToString("N");
 
+            isSent = true;
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
@@ -872,7 +890,7 @@ public class KlarnaPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(responseText));
-                return RefundResult.Failure($"Klarna refund failed ({(int)response.StatusCode}).");
+                return RefundFailure.FromStatus((int)response.StatusCode, $"Klarna refund failed ({(int)response.StatusCode}).");
             }
 
             var refundId = response.Headers.TryGetValues("Refund-Id", out var ids)
@@ -887,7 +905,7 @@ public class KlarnaPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Klarna order {OrderId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Klarna payment.");
+            return RefundFailure.FromException(ex, "An unexpected error occurred while refunding the Klarna payment.", isSent);
         }
     }
 
@@ -1019,11 +1037,12 @@ public class KlarnaPaymentProvider(
                 return WebhookProcessingResult.Failure("Klarna webhook missing order_id for authoritative payment verification.");
             }
 
+            var endsPayment = !isSimulatedTestWebhook && eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled;
             var shouldFetchOrder = !string.IsNullOrWhiteSpace(orderId) &&
                 _config != null &&
                 (eventType == WebhookEventType.PaymentCompleted ||
+                 endsPayment ||
                  trustedInvoiceId.HasValue ||
-                 effectiveEvent is "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" ||
                  !invoiceId.HasValue ||
                  !payloadMinor.HasValue ||
                  string.IsNullOrWhiteSpace(currency));
@@ -1057,7 +1076,10 @@ public class KlarnaPaymentProvider(
                         invoiceId = fetchedInv;
                     }
                 }
+                // Without the invoice, a refund that comes before its payment is on record would be lost
                 else if (eventType == WebhookEventType.PaymentCompleted ||
+                         endsPayment ||
+                         (eventType == WebhookEventType.RefundCompleted && !invoiceId.HasValue && !isSimulatedTestWebhook) ||
                          (trustedInvoiceId.HasValue && eventType != WebhookEventType.Unknown))
                 {
                     logger.LogWarning(
@@ -1072,6 +1094,31 @@ public class KlarnaPaymentProvider(
 
             var resolvedCurrency = currency ?? "EUR";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // "CLOSED" only says that nothing is left to capture
+            if (upperOrderStatus == "CLOSED")
+            {
+                upperOrderStatus = authoritativeCapturedMinor > 0 ? "CAPTURED" : "CANCELLED";
+            }
+
+            // Calls can be late, so the order says whether the payment has really ended
+            if (endsPayment && upperOrderStatus.Length > 0)
+            {
+                eventType = upperOrderStatus switch
+                {
+                    "CAPTURED" or "PART_CAPTURED" => WebhookEventType.PaymentCompleted,
+                    "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                    _ => effectiveEvent.StartsWith("FRAUD_RISK_", StringComparison.Ordinal) ? WebhookEventType.PaymentFailed : eventType
+                };
+                if (eventType == WebhookEventType.PaymentCompleted)
+                {
+                    logger.LogWarning(
+                        "Klarna sent {Event} for order {OrderId}, which is {Status}. The payment stands; check the order in Klarna's portal.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                }
+            }
 
             // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
             if (eventType == WebhookEventType.PaymentCompleted &&
@@ -1160,9 +1207,12 @@ public class KlarnaPaymentProvider(
             }
 
             var txRef = !string.IsNullOrWhiteSpace(orderId) ? orderId : sessionId;
+            var isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && isCaptured && authoritativeCapturedMinor > 0;
             var eventId = !string.IsNullOrWhiteSpace(refundId)
                 ? $"{txRef}:{effectiveEvent}:{refundId}"
-                : $"{txRef}:{effectiveEvent}";
+                : isCapturedTotal && effectiveEvent == "ORDER_CAPTURED"
+                    ? $"{txRef}:{effectiveEvent}:{authoritativeCapturedMinor}"
+                    : $"{txRef}:{effectiveEvent}";
             if (isHostedPageCallback &&
                 root.TryGetProperty("event_id", out var eventIdEl) &&
                 eventIdEl.GetString() is { Length: > 0 } hostedPageEventId)
@@ -1178,11 +1228,16 @@ public class KlarnaPaymentProvider(
                 TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
                     ? refundId
                     : txRef,
-                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? orderId : null,
+                // Also ends an authorization that is on record, unless only an attempt failed
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ||
+                                        (eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled && upperOrderStatus.Length > 0)
+                    ? orderId
+                    : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = resolvedCurrency,
-                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured
+                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

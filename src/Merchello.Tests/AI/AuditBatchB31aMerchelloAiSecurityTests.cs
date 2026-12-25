@@ -212,6 +212,7 @@ public class AuditBatchB31aMerchelloAiSecurityTests
         var services = new ServiceCollection();
         services.AddScoped(_ => authorizerMock.Object);
         services.AddScoped(_ => dataSyncMock.Object);
+        services.AddCopilotStagingPolicy(allowCopilotWriteProposals: true);
         services.AddScoped(_ => providerInspectorMock.Object);
         using var sp = services.BuildServiceProvider();
         var scopeFactory = sp.GetRequiredService<IServiceScopeFactory>();

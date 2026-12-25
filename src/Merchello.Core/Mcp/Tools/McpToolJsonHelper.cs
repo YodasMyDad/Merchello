@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Merchello.Core.Mcp.Tools;
@@ -26,17 +27,21 @@ public static class McpToolJsonHelper
             return defaultValue;
         }
 
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var val))
-        {
-            return Math.Clamp(val, min, max);
-        }
+        return ReadWholeNumber(prop) is { } number ? Math.Clamp(number, min, max) : defaultValue;
+    }
 
-        if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out var parsed))
+    /// <summary>
+    /// Reads a whole number. Many clients send it as <c>5.0</c>, which JSON does not tell apart from <c>5</c>.
+    /// </summary>
+    public static int? ReadWholeNumber(JsonElement value)
+    {
+        var number = value.ValueKind switch
         {
-            return Math.Clamp(parsed, min, max);
-        }
-
-        return defaultValue;
+            JsonValueKind.Number when value.TryGetDecimal(out var parsed) => parsed,
+            JsonValueKind.String when decimal.TryParse(value.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0.5m
+        };
+        return number == decimal.Truncate(number) && number is >= int.MinValue and <= int.MaxValue ? (int)number : null;
     }
 
     public static decimal? GetOptionalDecimal(JsonElement args, string name)

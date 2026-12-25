@@ -55,6 +55,12 @@ public class SellingPlan
     /// </summary>
     public string? BraintreePlanId { get; set; }
 
+    /// <summary>
+    /// When <see langword="true"/>, renewals of physical products are delivered free of charge. Otherwise every renewal
+    /// charges the delivery cost of the renewal order.
+    /// </summary>
+    public bool FreeRenewalShipping { get; set; }
+
     public bool IsActive { get; set; } = true;
 
     public int SortOrder { get; set; }

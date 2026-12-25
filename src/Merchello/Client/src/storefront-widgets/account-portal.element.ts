@@ -24,6 +24,8 @@ export interface PortalProfile {
   id: string;
   customerId?: string;
   email: string;
+  isEmailConfirmed?: boolean;
+  canConfirmEmail?: boolean;
   firstName?: string | null;
   lastName?: string | null;
   acceptsMarketing: boolean;
@@ -99,13 +101,18 @@ export interface PortalOrderDetail extends PortalOrderItem {
   subTotal: number;
   discount: number;
   tax: number;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
   shipping: number;
   paymentFee?: number;
+  /** Added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax?: number;
   formattedSubTotal?: string;
   formattedDiscount?: string;
   formattedShipping?: string;
   formattedPaymentFee?: string;
   formattedTax?: string;
+  formattedAdjustmentsAfterTax?: string;
   selfServiceReturnsEnabled?: boolean;
   canRequestReturn?: boolean;
   billingAddress?: PortalOrderAddress | null;
@@ -233,6 +240,9 @@ export interface PortalSubscription {
   isDigitalProduct?: boolean;
   shippingAddress?: PortalOrderAddress | null;
   estimatedShippingCost?: number | null;
+  renewalTotal?: number | null;
+  hasFreeRenewalShipping?: boolean;
+  pendingRenewalTotal?: number | null;
   shippingServiceName?: string | null;
   paymentFailureCount?: number;
   approvalRedirectUrl?: string | null;
@@ -245,6 +255,32 @@ export interface PortalSubscriptionDetail extends PortalSubscription {
   lastPaymentFailedAtUtc?: string | null;
   lastPaymentFailureReason?: string | null;
   invoices?: PortalSubscriptionInvoice[];
+}
+
+/** The answer to a change that makes each renewal cost more. Nothing was changed yet. */
+interface PortalRenewalPriceChange {
+  error?: string;
+  message?: string;
+  newRenewalTotal?: number;
+  formattedCurrentRenewalTotal?: string;
+  formattedNewRenewalTotal?: string;
+}
+
+/** The renewal totals that the customer is asked to agree to. */
+interface PortalRenewalPriceQuestion {
+  current: string;
+  next: string;
+  total: number;
+}
+
+function readRenewalPriceQuestion(status: number, answer: PortalRenewalPriceChange): PortalRenewalPriceQuestion | null {
+  return status === 409 && typeof answer.newRenewalTotal === "number"
+    ? {
+        current: answer.formattedCurrentRenewalTotal ?? "",
+        next: answer.formattedNewRenewalTotal ?? "",
+        total: answer.newRenewalTotal,
+      }
+    : null;
 }
 
 export interface PortalReturnLineItem {
@@ -584,6 +620,8 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _activeTab: PortalTab = "orders";
   @state() private _loading = true;
   @state() private _unauthenticated = false;
+  @state() private _hasNoCustomer = false;
+  @state() private _isConfirmEmailSent = false;
   @state() private _profileLoadFailed = false;
   @state() private _statusMessage = "";
   @state() private _errorMessage = "";
@@ -595,6 +633,10 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _editingSubQtyValue = 1;
   @state() private _editingSubAddressId: string | null = null;
   @state() private _editingSubAddress: PortalOrderAddress = {};
+  /** The new renewal total to agree to. It only counts for exactly the address it was asked for. */
+  @state() private _subAddressPriceChange: (PortalRenewalPriceQuestion & { address: PortalOrderAddress }) | null = null;
+  /** The same for a higher quantity. It only counts for exactly the quantity it was asked for. */
+  @state() private _subQuantityPriceChange: (PortalRenewalPriceQuestion & { quantity: number }) | null = null;
   @state() private _editingSubPaymentId: string | null = null;
   @state() private _editingSubPaymentMethodId = "";
   @state() private _subInlineError = "";
@@ -901,6 +943,8 @@ export class MerchelloAccountPortalElement extends LitElement {
 
   private _clearAuthenticatedState(preserveStatus = false): void {
     this._unauthenticated = true;
+    this._hasNoCustomer = false;
+    this._isConfirmEmailSent = false;
     this._profileLoadFailed = false;
     this._profile = null;
     this._orders = [];
@@ -970,6 +1014,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
     this._loading = true;
     this._profileLoadFailed = false;
+    this._hasNoCustomer = false;
     this._errorMessage = "";
     this._tabErrors = {};
     try {
@@ -982,6 +1027,14 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       if (this._handleUnauthorized(profileRes)) {
         return;
+      }
+      if (profileRes.status === 404) {
+        const answer = (await profileRes.json().catch(() => ({}))) as { code?: string };
+        if (answer.code === "no_customer") {
+          this._unauthenticated = false;
+          this._hasNoCustomer = true;
+          return;
+        }
       }
       if (!profileRes.ok) {
         this._profileLoadFailed = true;
@@ -2553,9 +2606,21 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
-  private async _saveSubscriptionQuantity(id: string): Promise<void> {
+  private _getEditedSubQuantity(): number {
+    return Math.max(1, Math.floor(Number(this._editingSubQtyValue) || 1));
+  }
+
+  private _getSubQuantityPriceChange(): typeof this._subQuantityPriceChange {
+    return this._subQuantityPriceChange?.quantity === this._getEditedSubQuantity() ? this._subQuantityPriceChange : null;
+  }
+
+  private async _saveSubscriptionQuantity(sub: PortalSubscription): Promise<void> {
     if (this._busyAction) return;
-    const qty = Math.max(1, Math.floor(Number(this._editingSubQtyValue) || 1));
+    const { id } = sub;
+    const qty = this._getEditedSubQuantity();
+    // Sending the total of today makes the server answer with the total of a higher quantity, and change nothing yet.
+    const knownRenewalTotal = qty > (sub.quantity || 1) ? (sub.renewalTotal ?? 0) : undefined;
+    const confirmedRenewalTotal = this._getSubQuantityPriceChange()?.total ?? knownRenewalTotal;
     this._busyAction = `subscription:qty:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
@@ -2566,25 +2631,44 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quantity: qty }),
+          body: JSON.stringify({ quantity: qty, confirmedRenewalTotal }),
         }),
       );
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        const errData = (await res.json().catch(() => ({}))) as PortalRenewalPriceChange;
+        const question = readRenewalPriceQuestion(res.status, errData);
+        if (question) {
+          this._subQuantityPriceChange = { ...question, quantity: qty };
+          return;
+        }
         this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionQtyError", "Unable to update quantity.");
         return;
       }
       this._editingSubQtyId = null;
       this._subInlineError = "";
-      this._statusMessage = this._t("account.subscriptionQtyUpdated", "Subscription quantity updated.");
+      this._subQuantityPriceChange = null;
+      const updated = (await res.json().catch(() => null)) as PortalSubscriptionDetail | null;
+      this._statusMessage =
+        this._describePendingRenewal(updated) ?? this._t("account.subscriptionQtyUpdated", "Subscription quantity updated.");
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
       this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
+  }
+
+  /** A change that waits for the customer's approval at the payment provider has not changed anything yet. */
+  private _describePendingRenewal(sub: PortalSubscription | null): string | null {
+    return sub?.pendingRenewalTotal != null
+      ? this._t(
+          "account.pendingRenewalTotal",
+          "Your change to {0} per renewal starts once you approve it with your payment provider. Until then nothing changes.",
+          formatMoney(sub.pendingRenewalTotal, sub.currencyCode, this._resolveCulture() || undefined),
+        )
+      : null;
   }
 
   private _closeSubscriptionInlinePanels(): void {
@@ -2594,8 +2678,15 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._confirmSkipSubscriptionId = null;
     this._confirmCancelSubscriptionId = null;
     this._subInlineError = "";
+    this._subAddressPriceChange = null;
+    this._subQuantityPriceChange = null;
     this._subRegions = [];
     this._loadingSubRegions = false;
+  }
+
+  /** Any edit replaces the address object, so the customer is asked again. */
+  private _getSubAddressPriceChange(): typeof this._subAddressPriceChange {
+    return this._subAddressPriceChange?.address === this._editingSubAddress ? this._subAddressPriceChange : null;
   }
 
   private async _saveSubscriptionShippingAddress(id: string): Promise<void> {
@@ -2619,6 +2710,7 @@ export class MerchelloAccountPortalElement extends LitElement {
           );
       return;
     }
+    const confirmedRenewalTotal = this._getSubAddressPriceChange()?.total;
     this._busyAction = `subscription:addr:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
@@ -2629,22 +2721,28 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ shippingAddress: addr }),
+          body: JSON.stringify({ shippingAddress: addr, confirmedRenewalTotal }),
         }),
       );
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        const errData = (await res.json().catch(() => ({}))) as PortalRenewalPriceChange;
+        const question = readRenewalPriceQuestion(res.status, errData);
+        if (question) {
+          this._subAddressPriceChange = { ...question, address: addr };
+          return;
+        }
         this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionAddressError", "Unable to update shipping address.");
         return;
       }
       this._editingSubAddressId = null;
       this._subInlineError = "";
-      this._statusMessage = this._t(
-        "account.subscriptionAddressUpdated",
-        "Renewal shipping address updated for future deliveries.",
-      );
+      this._subAddressPriceChange = null;
+      const updated = (await res.json().catch(() => null)) as PortalSubscriptionDetail | null;
+      this._statusMessage =
+        this._describePendingRenewal(updated) ??
+        this._t("account.subscriptionAddressUpdated", "Renewal shipping address updated for future deliveries.");
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
       this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
@@ -2694,6 +2792,34 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (this._expandedSubscriptionId === id) {
       this._expandedSubscriptionId = null;
       await this._toggleSubscriptionDetail(id);
+    }
+  }
+
+  private async _sendConfirmEmail(): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = "confirm-email";
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(this._url("/confirm-email"), this._buildRequestInit({ method: "POST" }));
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        this._errorMessage = this._t("account.confirmEmailError", "We could not send the email right now. Please try again later.");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { isEmailSent?: boolean };
+      this._isConfirmEmailSent = true;
+      this._statusMessage =
+        data.isEmailSent === false
+          ? this._t("account.confirmEmailContactShop", "Please contact us to confirm your email address.")
+          : this._t(
+              "account.confirmEmailSent",
+              "Check your inbox. The link in our email confirms your address and lets you choose a new password.",
+            );
+    } catch {
+      this._errorMessage = this._t("account.confirmEmailError", "We could not send the email right now. Please try again later.");
+    } finally {
+      this._busyAction = null;
     }
   }
 
@@ -3633,6 +3759,45 @@ export class MerchelloAccountPortalElement extends LitElement {
     `;
   }
 
+  /** Shown whether or not there are such orders, so that it tells nothing about the address. */
+  private _renderConfirmEmail(): unknown {
+    if (this._isConfirmEmailSent) return nothing;
+    return html`
+      <div class="banner confirm-email" part="banner">
+        <span>
+          ${this._t(
+            "account.confirmEmailHint",
+            "Orders placed without signing in appear here after you confirm your email address.",
+          )}
+        </span>
+        <button
+          type="button"
+          class="btn"
+          ?disabled=${Boolean(this._busyAction)}
+          @click=${() => void this._sendConfirmEmail()}
+        >
+          ${this._t("account.confirmEmailButton", "Email me a link")}
+        </button>
+      </div>
+    `;
+  }
+
+  private _renderSignOutButton(): unknown {
+    return html`
+      <button
+        type="button"
+        class="btn"
+        part="sign-out-button"
+        ?disabled=${Boolean(this._busyAction)}
+        @click=${() => void this._handleSignOut()}
+      >
+        ${this._busyAction === "sign-out"
+          ? this._t("account.signingOut", "Signing out...")
+          : this._t("account.signOut", "Sign Out")}
+      </button>
+    `;
+  }
+
   override render() {
     if (this._loading) {
       return html`
@@ -3677,6 +3842,25 @@ export class MerchelloAccountPortalElement extends LitElement {
       `;
     }
 
+    if (this._hasNoCustomer) {
+      return html`
+        <div class="portal" part="portal" dir=${this._dir}>
+          <header class="portal-header" part="header">
+            <div class="header-top">
+              <div class="header-identity">
+                <h2>${this._t("account.title", "My Account")}</h2>
+                <p class="muted">${this._t("account.noCustomer", "There are no orders or details on this account yet.")}</p>
+              </div>
+              <div class="header-right">${this._renderSignOutButton()}</div>
+            </div>
+          </header>
+          ${this._errorMessage ? html`<div role="alert" class="banner error" part="banner">${this._errorMessage}</div>` : nothing}
+          ${this._statusMessage ? html`<div role="status" class="banner ok" part="banner">${this._statusMessage}</div>` : nothing}
+          ${this._renderConfirmEmail()}
+        </div>
+      `;
+    }
+
     if (this._profileLoadFailed && !this._profile) {
       return html`
         <div class="portal error-state-card" part="portal" dir=${this._dir}>
@@ -3690,8 +3874,6 @@ export class MerchelloAccountPortalElement extends LitElement {
       `;
     }
 
-    const isBusy = Boolean(this._busyAction);
-    const isSigningOut = this._busyAction === "sign-out";
     const fullName = [this._profile?.firstName, this._profile?.lastName].filter(Boolean).join(" ").trim();
     const tabs: Array<[PortalTab, string]> = [
       ["orders", this._t("account.orders", "Orders")],
@@ -3742,17 +3924,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                     </div>
                   `
                 : nothing}
-              <button
-                type="button"
-                class="btn"
-                part="sign-out-button"
-                ?disabled=${isBusy}
-                @click=${() => void this._handleSignOut()}
-              >
-                ${isSigningOut
-                  ? this._t("account.signingOut", "Signing out...")
-                  : this._t("account.signOut", "Sign Out")}
-              </button>
+              ${this._renderSignOutButton()}
             </div>
           </div>
           <div
@@ -3795,6 +3967,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                   : nothing}
               </div>
             `
+          : nothing}
+        ${this._profile?.isEmailConfirmed === false && this._profile.canConfirmEmail !== false
+          ? this._renderConfirmEmail()
           : nothing}
 
         <section
@@ -3922,15 +4097,32 @@ export class MerchelloAccountPortalElement extends LitElement {
                     </div>
                   `
                 : nothing}
-              <div class="totals-row">
-                <dt>${this._t("account.tax", "Tax")}</dt>
-                <dd class="numeric">${taxFormatted}</dd>
-              </div>
+              ${o.pricesIncludeTax
+                ? nothing
+                : html`
+                    <div class="totals-row">
+                      <dt>${this._t("account.tax", "Tax")}</dt>
+                      <dd class="numeric">${taxFormatted}</dd>
+                    </div>
+                  `}
+              ${o.adjustmentsAfterTax
+                ? html`
+                    <div class="totals-row">
+                      <dt>${this._t("account.adjustments", "Adjustments")}</dt>
+                      <dd class="numeric">
+                        ${o.formattedAdjustmentsAfterTax ?? formatMoney(o.adjustmentsAfterTax, o.currencyCode, locale)}
+                      </dd>
+                    </div>
+                  `
+                : nothing}
               <div class="totals-row totals-grand">
                 <dt>${this._t("account.total", "Total")}</dt>
                 <dd class="numeric">${totalFormatted}</dd>
               </div>
             </dl>
+            ${o.pricesIncludeTax && o.tax > 0
+              ? html`<p class="muted small">${this._t("checkout.includingTaxAmount", "Including {0} in tax", taxFormatted)}</p>`
+              : nothing}
           </div>
 
           ${billingLines.length > 0 || shippingLines.length > 0
@@ -5722,7 +5914,8 @@ export class MerchelloAccountPortalElement extends LitElement {
             const displayStatus = this._formatSubscriptionStatus(statusName, sub.statusLabel);
             const cadence = this._formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount);
             const qty = Math.max(1, sub.quantity || 1);
-            const recurringTotal = sub.amount * qty;
+            const recurringTotal = sub.renewalTotal ?? sub.amount * qty;
+            const pendingRenewal = this._describePendingRenewal(sub);
             const supportsPause = sub.capabilities?.supportsPause ?? true;
             const supportsQuantityChange = sub.capabilities?.supportsQuantityChange ?? false;
             const supportsPortal = sub.capabilities?.supportsCustomerPortal ?? true;
@@ -5752,6 +5945,7 @@ export class MerchelloAccountPortalElement extends LitElement {
             const isConfirmingCancel = this._confirmCancelSubscriptionId === sub.id;
             const isConfirmingSkip = this._confirmSkipSubscriptionId === sub.id;
             const isEditingQty = this._editingSubQtyId === sub.id;
+            const quantityPriceChange = isEditingQty ? this._getSubQuantityPriceChange() : null;
             const isEditingAddr = this._editingSubAddressId === sub.id;
             const isEditingPm = this._editingSubPaymentId === sub.id;
             const shippingLines = !sub.isDigitalProduct ? formatAddressLines(sub.shippingAddress) : [];
@@ -5776,6 +5970,11 @@ export class MerchelloAccountPortalElement extends LitElement {
                 <p class="muted">
                   ${this._t("account.statusLabel", "Status: {0}", displayStatus)} • ${this._t("account.qtyShort", "Qty {0}", qty)}
                   ${qty > 1 ? ` (${formatMoney(sub.amount, sub.currencyCode, locale)} ea)` : ""}
+                  ${sub.estimatedShippingCost != null
+                    ? ` • ${this._t("checkout.renewalIncludesShipping", "Includes {0} shipping", formatMoney(sub.estimatedShippingCost, sub.currencyCode, locale))}`
+                    : sub.hasFreeRenewalShipping
+                      ? ` • ${this._t("checkout.renewalFreeShipping", "Free shipping on renewals")}`
+                      : ""}
                   ${sub.trialEndsAt ? ` • ${this._t("account.trialEnds", "Trial ends {0}", this._formatDate(sub.trialEndsAt))}` : ""}
                   ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDate(sub.nextBillingDate))}` : ""}
                   ${sub.nextDeliverySkippedUntilUtc
@@ -5793,9 +5992,6 @@ export class MerchelloAccountPortalElement extends LitElement {
                           ? html`
                               <div>
                                 <strong>${this._t("account.shippingToLabel", "Ships to")}:</strong> ${shippingLines.join(", ")}
-                                ${sub.estimatedShippingCost != null
-                                  ? ` (${this._t("account.estShipping", "Est. shipping {0}", formatMoney(sub.estimatedShippingCost, sub.currencyCode, locale))})`
-                                  : ""}
                               </div>
                             `
                           : nothing}
@@ -5811,6 +6007,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                         )}
                       </p>
                     `
+                  : nothing}
+                ${pendingRenewal
+                  ? html`<p class="small" role="status" data-testid="pending-renewal">${pendingRenewal}</p>`
                   : nothing}
                 <div class="actions">
                   ${safeApprovalUrl
@@ -6000,12 +6199,24 @@ export class MerchelloAccountPortalElement extends LitElement {
                         data-testid="sub-edit-quantity"
                         @submit=${(e: Event) => {
                           e.preventDefault();
-                          void this._saveSubscriptionQuantity(sub.id);
+                          void this._saveSubscriptionQuantity(sub);
                         }}
                       >
                         ${this._subInlineError
                           ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
                           : nothing}
+                        <div role="status" data-testid="sub-quantity-price-change">
+                          ${quantityPriceChange
+                            ? html`<p class="small sub-price-change">
+                                ${this._t(
+                                  "account.renewalQuantityPriceChange",
+                                  "With this quantity each renewal goes up from {0} to {1}. Nothing has changed yet.",
+                                  quantityPriceChange.current,
+                                  quantityPriceChange.next,
+                                )}
+                              </p>`
+                            : nothing}
+                        </div>
                         <label class="small sub-field-label" for=${`sub-qty-${sub.id}`}>
                           ${this._t("account.quantityLabel", "Quantity")}
                         </label>
@@ -6023,7 +6234,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                               (this._editingSubQtyValue = Math.max(1, Number((e.target as HTMLInputElement).value) || 1))}
                           />
                           <button type="submit" class="btn primary" ?disabled=${isBusy}>
-                            ${this._t("account.save", "Save")}
+                            ${quantityPriceChange
+                              ? this._t("account.confirmRenewalPrice", "Agree to {0} per renewal and save", quantityPriceChange.next)
+                              : this._t("account.save", "Save")}
                           </button>
                           <button
                             type="button"
@@ -6107,6 +6320,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                             ]
                           : this._subRegions;
                       const subPostalOptional = isPostalCodeOptional(subCountryCode);
+                      const priceChange = this._getSubAddressPriceChange();
                       return html`
                         <form
                           class="form sub-inline-panel"
@@ -6336,6 +6550,18 @@ export class MerchelloAccountPortalElement extends LitElement {
                               />
                             </div>
                           </div>
+                          <div role="status" data-testid="sub-address-price-change">
+                            ${priceChange
+                              ? html`<p class="small sub-price-change">
+                                  ${this._t(
+                                    "account.renewalPriceChange",
+                                    "Delivery to this address costs more: each renewal goes up from {0} to {1}. Nothing has changed yet.",
+                                    priceChange.current,
+                                    priceChange.next,
+                                  )}
+                                </p>`
+                              : nothing}
+                          </div>
                           <div class="actions sub-panel-actions">
                             <button
                               type="button"
@@ -6345,7 +6571,9 @@ export class MerchelloAccountPortalElement extends LitElement {
                               ${this._t("account.cancel", "Cancel")}
                             </button>
                             <button type="submit" class="btn primary" ?disabled=${isBusy}>
-                              ${this._t("account.saveAddress", "Save Address")}
+                              ${priceChange
+                                ? this._t("account.confirmRenewalPrice", "Agree to {0} per renewal and save", priceChange.next)
+                                : this._t("account.saveAddress", "Save Address")}
                             </button>
                           </div>
                         </form>
@@ -6467,6 +6695,14 @@ export class MerchelloAccountPortalElement extends LitElement {
     .sub-field-label {
       font-weight: 500;
       color: var(--merchello-muted, #4b5563);
+    }
+    .sub-price-change {
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      background: color-mix(in srgb, var(--merchello-warning, #b45309) 10%, var(--merchello-bg, #ffffff));
+      border: 1px solid color-mix(in srgb, var(--merchello-warning, #b45309) 45%, var(--merchello-border, #e5e7eb));
+      border-inline-start: 4px solid var(--merchello-warning, #b45309);
+      border-radius: var(--merchello-radius, 8px);
     }
     .sub-panel-actions {
       margin-top: 12px;
@@ -6923,6 +7159,10 @@ export class MerchelloAccountPortalElement extends LitElement {
       background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 12%, var(--merchello-bg, #ffffff));
       border: 1px solid color-mix(in srgb, var(--merchello-danger, #b91c1c) 35%, var(--merchello-border, #e5e7eb));
       border-inline-start: 4px solid var(--merchello-danger, #b91c1c);
+    }
+    .banner.confirm-email {
+      background: var(--merchello-bg, #ffffff);
+      border: 1px solid var(--merchello-border, #e5e7eb);
     }
     .banner.ok {
       background: color-mix(in srgb, var(--merchello-success, #0f6d43) 12%, var(--merchello-bg, #ffffff));

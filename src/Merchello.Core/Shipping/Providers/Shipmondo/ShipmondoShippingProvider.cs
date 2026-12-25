@@ -323,7 +323,8 @@ public class ShipmondoShippingProvider(
                     ProviderName = metadata.DisplayName,
                     Metadata = metadata,
                     ServiceLevels = [],
-                    Errors = response.Errors
+                    Errors = response.Errors,
+                    Outage = response.Outage
                 };
             }
 
@@ -462,7 +463,8 @@ public class ShipmondoShippingProvider(
                 ProviderName = metadata.DisplayName,
                 Metadata = metadata,
                 ServiceLevels = [],
-                Errors = [$"Shipmondo API error: {ex.Message}"]
+                Errors = [$"Shipmondo API error: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
         catch (Exception ex)
@@ -473,7 +475,8 @@ public class ShipmondoShippingProvider(
                 ProviderName = metadata.DisplayName,
                 Metadata = metadata,
                 ServiceLevels = [],
-                Errors = [$"Error getting Shipmondo rates: {ex.Message}"]
+                Errors = [$"Error getting Shipmondo rates: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
     }
@@ -556,7 +559,8 @@ public class ShipmondoShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -698,7 +702,8 @@ public class ShipmondoShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

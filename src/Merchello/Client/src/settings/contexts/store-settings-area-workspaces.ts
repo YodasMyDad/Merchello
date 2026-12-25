@@ -41,6 +41,8 @@ import { localizeTerm } from "@localization/utils/localize.js";
 export interface StoreConfigurationDraftSession {
   storeId: string | undefined;
   configuration: StoreConfigurationDto | null;
+  /** The settings as the server last sent them. The difference to `configuration` is what a save sends. */
+  loadedConfiguration: StoreConfigurationDto | null;
   countries: CountryDto[];
   currencies: CurrencyDto[];
   smtpStatus: EmailSmtpStatusDto | null;

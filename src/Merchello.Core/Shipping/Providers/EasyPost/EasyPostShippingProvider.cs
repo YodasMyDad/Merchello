@@ -309,7 +309,8 @@ public class EasyPostShippingProvider(
                     ProviderName = Metadata.DisplayName,
                     Metadata = Metadata,
                     ServiceLevels = [],
-                    Errors = response.Errors
+                    Errors = response.Errors,
+                    Outage = response.Outage
                 };
             }
 
@@ -474,7 +475,8 @@ public class EasyPostShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"EasyPost API error: {ex.Message}"]
+                Errors = [$"EasyPost API error: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
         catch (Exception ex)
@@ -485,7 +487,8 @@ public class EasyPostShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"Error getting EasyPost rates: {ex.Message}"]
+                Errors = [$"Error getting EasyPost rates: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
     }
@@ -568,7 +571,8 @@ public class EasyPostShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -639,7 +643,8 @@ public class EasyPostShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

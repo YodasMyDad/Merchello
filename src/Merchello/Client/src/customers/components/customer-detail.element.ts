@@ -55,7 +55,9 @@ import {
   getMarketingStatusMeta,
   isPendingMarketingConfirmation,
 } from "@customers/utils/marketing-consent.utils.js";
+import { getCustomerDeleteWarnings, showCustomerDeleteWarnings } from "@customers/utils/customer-delete.utils.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@umbraco-cms/backoffice/member";
 import "@shared/components/tag-input.element.js";
@@ -1050,7 +1052,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     if (!this.#isConnected) return;
     this._isDeleting = true;
     try {
-      const { error } = await MerchelloApi.deleteCustomer(this._customer.id);
+      const { data, error } = await MerchelloApi.deleteCustomer(this._customer.id);
       if (!this.#isConnected) return;
       if (error) {
         this.#notificationContext?.peek("danger", {
@@ -1062,12 +1064,19 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
         return;
       }
 
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloCustomers_customerDeletedHeadline", "Customer deleted"),
-          message: localizeTerm(this, "merchelloCustomers_customerDeletedMessage", "The customer record has been permanently deleted."),
-        },
-      });
+      const warnings = getCustomerDeleteWarnings(data);
+      if (warnings.length > 0 && this.#modalManager) {
+        await showCustomerDeleteWarnings(this, this.#modalManager, warnings);
+        if (!this.#isConnected) return;
+      } else {
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_customerDeletedHeadline", "Customer deleted"),
+            message: localizeTerm(this, "merchelloCustomers_customerDeletedMessage", "The customer record has been permanently deleted."),
+          },
+        });
+      }
+
       this.#saveShortcut?.allowNextNavigation();
       navigateToCustomersList();
     } finally {
@@ -2527,6 +2536,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
   static override readonly styles = [
     merchelloTableStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;

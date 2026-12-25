@@ -43,7 +43,8 @@ public sealed class ShipmentStatusChangedTrigger(TriggerInfrastructure infrastru
             output,
             notification.ShipmentId,
             notification.OldStatus,
-            notification.NewStatus);
+            notification.NewStatus,
+            notification.EventId);
     }
 
     protected override bool CanHandle(ShipmentStatusChangedTriggerOutput output, ShipmentStatusChangedTriggerSettings? settings)

@@ -7,7 +7,13 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
-import type { PaymentLinkInfoDto, PaymentLinkProviderDto } from "@payment-providers/types/payment-providers.types.js";
+import { PaymentLinkHoldReason } from "@payment-providers/types/payment-providers.types.js";
+import type {
+  LivePaymentLinkDto,
+  PaymentLinkHoldDto,
+  PaymentLinkInfoDto,
+  PaymentLinkProviderDto,
+} from "@payment-providers/types/payment-providers.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -32,6 +38,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   @state() private _isLoading: boolean = true;
   @state() private _isGenerating: boolean = false;
   @state() private _isDeactivating: boolean = false;
+  @state() private _isConfirming: boolean = false;
   @state() private _errorMessage: string | null = null;
   @state() private _copySuccess: boolean = false;
 
@@ -157,6 +164,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       if (!this.#isConnected) return;
 
       if (result.error) {
+        await this._loadData(); // It can say why, and whether an older link is still live
         this._errorMessage = result.error.message;
       } else if (result.data) {
         this._linkInfo = result.data;
@@ -228,6 +236,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       if (!this.#isConnected) return;
 
       if (result.error) {
+        await this._loadData();
         this._errorMessage = result.error.message;
       } else {
         this._linkInfo = null;
@@ -256,6 +265,114 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     }
 
     this._isDeactivating = false;
+  }
+
+  /** Asks for an explicit confirmation, sends it, and shows what is true afterwards. */
+  private async _confirmAndSend(
+    headline: string,
+    content: string,
+    confirmLabel: string,
+    send: () => Promise<{ error?: Error }>,
+  ): Promise<void> {
+    if (this._isConfirming || !this.#modalManager) return;
+
+    const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: { headline, content, confirmLabel, color: "danger" },
+    });
+    try {
+      await confirmModal.onSubmit();
+    } catch {
+      return;
+    }
+    if (!this.#isConnected) return;
+
+    this._isConfirming = true;
+    const { error } = await send();
+    if (!this.#isConnected) return;
+
+    await this._loadData();
+    this._isConfirming = false;
+    if (error) {
+      this._errorMessage = error.message;
+      return;
+    }
+
+    this.dispatchEvent(new CustomEvent("payment-hold-changed", {
+      detail: { invoiceId: this.invoiceId },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
+  private _allowAnotherPayment(hold: PaymentLinkHoldDto): Promise<void> {
+    const action = localizeTerm(this, "merchelloOrders_allowAnotherPayment", "Allow Another Payment");
+    return this._confirmAndSend(
+      action,
+      localizeTerm(
+        this,
+        "merchelloOrders_allowAnotherPaymentConfirm",
+        "Continue only if you have checked %0% and the payment is not there. If it still arrives, the customer has paid twice and you must refund one payment. Your name is added to the timeline.",
+        hold.providerAlias ?? "",
+      ),
+      action,
+      () => MerchelloApi.allowAnotherPayment(this.invoiceId, hold.holdId),
+    );
+  }
+
+  private _confirmLinkClosed(link: LivePaymentLinkDto): Promise<void> {
+    const action = localizeTerm(this, "merchelloOrders_confirmLinkClosed", "I Closed This Link");
+    return this._confirmAndSend(
+      action,
+      localizeTerm(
+        this,
+        "merchelloOrders_confirmLinkClosedMessage",
+        "Continue only if you have closed link %0% at %1%. Otherwise the customer can still pay with it. Your name is added to the timeline.",
+        link.linkId,
+        link.providerName ?? "",
+      ),
+      action,
+      () => MerchelloApi.confirmPaymentLinkClosed(this.invoiceId, link.linkId),
+    );
+  }
+
+  private _describeHold(hold: PaymentLinkHoldDto): string {
+    const provider = hold.providerAlias ?? "";
+    const invoice = hold.invoiceNumber ?? "";
+    switch (hold.reason) {
+      case PaymentLinkHoldReason.InProgress:
+        return localizeTerm(
+          this,
+          "merchelloOrders_paymentLinkHoldInProgress",
+          "A payment via %0% for order %1% is still being processed. Wait 15 minutes, then look again.",
+          provider,
+          invoice,
+        );
+      case PaymentLinkHoldReason.Unconfirmed:
+        return localizeTerm(
+          this,
+          "merchelloOrders_paymentLinkHoldUnconfirmed",
+          "A payment via %0% for order %1% was never confirmed, so the customer could pay twice. Check %0% first. If it was not paid there, allow another payment.",
+          provider,
+          invoice,
+        );
+      case PaymentLinkHoldReason.NeedsCheck:
+        return localizeTerm(
+          this,
+          "merchelloOrders_paymentLinkHoldNeedsCheck",
+          "%0% took a payment for order %1% that could not be matched. Check it there, then record it or refund it.",
+          provider,
+          invoice,
+        );
+      case PaymentLinkHoldReason.PaidElsewhere:
+        return localizeTerm(
+          this,
+          "merchelloOrders_paymentLinkHoldPaidElsewhere",
+          "The same basket was already paid on order %0%, which is cancelled. Refund that payment first, or the customer pays twice.",
+          invoice,
+        );
+      default:
+        return hold.message;
+    }
   }
 
   private async _copyLink(): Promise<void> {
@@ -315,6 +432,57 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
   private _onProviderChange(e: Event): void {
     const target = e.target as HTMLSelectElement;
     this._selectedProvider = target.value;
+  }
+
+  private _renderHold(): unknown {
+    const hold = this._linkInfo?.paymentHold;
+    if (!hold) return nothing;
+
+    return html`
+      <div class="stale-warning" role="status">
+        <uui-icon name="icon-alert"></uui-icon>
+        <span>${this._describeHold(hold)}</span>
+        ${hold.canAllowAnotherPayment && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+          ? html`
+              <uui-button
+                look="secondary"
+                label=${localizeTerm(this, "merchelloOrders_allowAnotherPayment", "Allow Another Payment")}
+                ?disabled=${this._isConfirming}
+                @click=${() => this._allowAnotherPayment(hold)}
+              ></uui-button>
+            `
+          : nothing}
+      </div>
+    `;
+  }
+
+  private _renderStillLiveLinks(): unknown {
+    return (this._linkInfo?.stillLiveLinks ?? []).map(
+      (link) => html`
+        <div class="stale-warning" role="status">
+          <uui-icon name="icon-alert"></uui-icon>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloOrders_paymentLinkStillLive",
+              "The customer can still pay with link %0%, because %1% did not close it. Close it at %1%, then confirm that here.",
+              link.linkId,
+              link.providerName ?? "",
+            )}
+          </span>
+          ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+            ? html`
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloOrders_confirmLinkClosed", "I Closed This Link")}
+                  ?disabled=${this._isConfirming}
+                  @click=${() => this._confirmLinkClosed(link)}
+                ></uui-button>
+              `
+            : nothing}
+        </div>
+      `,
+    );
   }
 
   private _renderActiveLink(): unknown {
@@ -409,7 +577,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
         ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
           ? html`
               <div class="link-actions">
-                ${this.balanceDue > 0 && regenerateProvider
+                ${this.balanceDue > 0 && regenerateProvider && !this._linkInfo.paymentHold
                   ? html`
                       <uui-button
                         look="secondary"
@@ -441,9 +609,14 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
     `;
   }
 
+  /** Refunded, and not only money that was never a payment for this order */
+  private _isRefundedForGood(): boolean {
+    return !this._linkInfo?.canBePaidAgain && (this.isRefunded || Boolean(this._linkInfo?.isRefunded));
+  }
+
   private _renderPaidStatus(): unknown {
     const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
-    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+    const isRefunded = this._isRefundedForGood();
 
     if (this.isCancelled || this._linkInfo?.isCancelled) {
       return html`
@@ -511,10 +684,11 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       return nothing;
     }
     const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
-    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+    const isRefunded = this._isRefundedForGood();
     // Don't show generator if active link exists, invoice is paid/settled, charged back, refunded, or cancelled
     if (
       this._linkInfo?.hasActiveLink ||
+      this._linkInfo?.paymentHold ||
       this._linkInfo?.isPaid ||
       this._linkInfo?.isCancelled ||
       this.isCancelled ||
@@ -592,7 +766,7 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       : this.currencyCode;
 
     const isChargedBack = this.isChargedBack || Boolean(this._linkInfo?.isChargedBack);
-    const isRefunded = this.isRefunded || Boolean(this._linkInfo?.isRefunded);
+    const isRefunded = this._isRefundedForGood();
 
     return html`
       <div class="payment-link-panel">
@@ -635,6 +809,8 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
           : nothing}
 
         ${this._renderPaidStatus()}
+        ${this._renderHold()}
+        ${this._renderStillLiveLinks()}
         ${this._renderActiveLink()}
         ${this._renderGenerator()}
       </div>
@@ -792,6 +968,14 @@ export class MerchelloPaymentLinkPanelElement extends UmbElementMixin(LitElement
       border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
       border-radius: var(--uui-border-radius);
       font-size: 0.8125rem;
+    }
+
+    .stale-warning > span {
+      flex: 1;
+    }
+
+    .stale-warning uui-button {
+      flex-shrink: 0;
     }
 
     .stale-warning uui-icon {

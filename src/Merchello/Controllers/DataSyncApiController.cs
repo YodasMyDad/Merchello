@@ -1,13 +1,16 @@
 using Asp.Versioning;
+using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Controllers;
@@ -303,13 +306,19 @@ public class DataSyncApiController(
         return grid == null ? NotFound() : Ok(grid);
     }
 
+    /// <summary>
+    /// Starts the import. The body is optional: without it, the import never clears values or removes records.
+    /// </summary>
     [HttpPost("data-sync/sessions/{sessionId:guid}/commit")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CommitSession(Guid sessionId, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> CommitSession(
+        Guid sessionId,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CommitDataSyncSessionDto? request = null,
+        CancellationToken cancellationToken = default)
     {
         var session = await dataSyncService.GetSessionAsync(sessionId, cancellationToken);
         if (session == null)
@@ -323,7 +332,16 @@ public class DataSyncApiController(
         }
 
         var (userId, userName) = GetCurrentUser();
-        var result = await dataSyncService.CommitSessionAsync(sessionId, userId, userName, cancellationToken);
+        var result = await dataSyncService.CommitSessionAsync(
+            new CommitDataSyncSessionParameters
+            {
+                SessionId = sessionId,
+                RequestedByUserId = userId,
+                RequestedByUserName = userName,
+                ClearBlankValues = request?.ClearBlankValues == true,
+                ClearFingerprint = request?.ClearFingerprint
+            },
+            cancellationToken);
         if (!result.Success &&
             result.Messages.Any(m => m.Message?.Contains("already been committed", StringComparison.OrdinalIgnoreCase) == true))
         {
@@ -512,10 +530,35 @@ public class DataSyncApiController(
         var artifact = await dataSyncService.OpenRunArtifactAsync(runId, artifactKind, cancellationToken);
         if (artifact == null)
         {
-            return NotFound("Artifact is not available for this run.");
+            return NotFound(DescribeMissingArtifact(await dataSyncService.GetRunAsync(runId, cancellationToken), artifactKind));
         }
 
         return File(artifact.Value.Stream, artifact.Value.ContentType, artifact.Value.FileName);
+    }
+
+    /// <summary>
+    /// The check that refused the download notes its reason on the run, so the run is read again.
+    /// </summary>
+    private static string DescribeMissingArtifact(DataSyncRunDto? run, string artifactKind)
+    {
+        if (run == null)
+        {
+            return "Run not found.";
+        }
+
+        var hasFile = artifactKind.Trim().ToLowerInvariant() switch
+        {
+            "export" => run.HasExportArtifact,
+            "errors" => run.HasErrorReport,
+            "redirects" => run.HasRedirectMap,
+            _ => false
+        };
+        if (hasFile && run.StageMessage?.Contains(DataSyncMarkedFileChecker.NotDownloadableMessage, StringComparison.Ordinal) == true)
+        {
+            return DataSyncMarkedFileChecker.NotDownloadableMessage;
+        }
+
+        return "This file is not available. It may be on another server, or it was deleted because it was too old or held a customer whose data was erased or deleted.";
     }
 
     [HttpGet("data-sync/presets")]
@@ -543,6 +586,7 @@ public class DataSyncApiController(
     [ProducesResponseType<DataSyncMappingPresetDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [WithoutGlobalAuthorization("A preset belongs to one store: DataSyncService keeps the store in the stored name and only finds presets of the current store.")]
     public async Task<IActionResult> SavePreset(
         [FromBody] SaveDataSyncMappingPresetDto request,
         CancellationToken cancellationToken = default)
@@ -560,6 +604,7 @@ public class DataSyncApiController(
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [WithoutGlobalAuthorization("A preset belongs to one store: DataSyncService keeps the store in the stored name and only finds presets of the current store.")]
     public async Task<IActionResult> DeletePreset(Guid presetId, CancellationToken cancellationToken = default)
     {
         if (!HasAnyDataSyncWritePermission())

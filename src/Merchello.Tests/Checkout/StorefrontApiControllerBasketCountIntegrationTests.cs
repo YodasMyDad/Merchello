@@ -112,6 +112,18 @@ public class StorefrontApiControllerBasketCountIntegrationTests : IClassFixture<
     }
 
     [Fact]
+    public async Task UpdateQuantity_WithoutABasket_SaysThatItIsGone()
+    {
+        var result = await CreateController().UpdateQuantity(
+            new UpdateQuantityDto { LineItemId = Guid.NewGuid(), Quantity = 3 },
+            CancellationToken.None);
+
+        var answer = result.ShouldBeOfType<BadRequestObjectResult>().Value.ShouldBeOfType<BasketOperationResultDto>();
+        answer.Success.ShouldBeFalse();
+        answer.Message.ShouldBe("This basket is no longer there. It may have been paid already.");
+    }
+
+    [Fact]
     public async Task RemoveAddonLineItem_DoesNotReduceStorefrontItemCount()
     {
         var product = await SeedProductWithTwoAddonsAsync();

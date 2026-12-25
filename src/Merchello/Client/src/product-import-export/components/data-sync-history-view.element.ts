@@ -271,7 +271,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
     this.#notificationContext?.peek("positive", {
       data: {
         headline: localizeTerm(this, "merchelloImportExport_runRevertedHeadline", "Run reverted"),
-        message: data.stageMessage ?? localizeTerm(this, "merchelloImportExport_runRevertedDefaultMessage", "Imported records were cleanly reverted."),
+        message: data.stageMessage ?? localizeTerm(this, "merchelloImportExport_runRevertedShortMessage", "Imported records were reverted."),
       },
     });
     await this._loadRuns();
@@ -528,6 +528,13 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
           </div>
         </div>
 
+        ${this._confirmRevertRunId === run.id && this._canRevert(run)
+          ? html`<p class="revert-hint" role="status">${localizeTerm(
+                this,
+                "merchelloImportExport_revertScopeHint",
+                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored.",
+              )}</p>`
+          : nothing}
         ${isExpanded ? this._renderRunDetails(run) : nothing}
       </div>
     `;
@@ -767,6 +774,12 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
       align-items: flex-start;
       gap: var(--uui-size-space-4);
       flex-wrap: wrap;
+    }
+
+    .revert-hint {
+      margin: 0;
+      padding: 0 var(--uui-size-space-4) var(--uui-size-space-4);
+      color: var(--uui-color-text);
     }
 
     .run-meta {

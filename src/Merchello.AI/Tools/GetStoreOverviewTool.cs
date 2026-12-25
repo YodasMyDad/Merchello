@@ -86,6 +86,12 @@ public sealed class GetStoreOverviewTool(
             },
             cancellationToken);
 
+        // These numbers are part of the reports. Without that permission each one needs the permission for its own area.
+        var canReadReports = authorizer.HasPermission(MerchelloPermissions.Reports.Read);
+        var canReadCatalog = canReadReports || authorizer.HasPermission(MerchelloPermissions.Catalog.Read);
+        var canReadCustomers = canReadReports || authorizer.HasPermission(MerchelloPermissions.Customers.Read);
+        var canReadDiscounts = canReadReports || authorizer.HasPermission(MerchelloPermissions.Discounts.Read);
+
         return new
         {
             storeName = MerchelloAIOutputSanitizer.RedactText(config.Store.Name),
@@ -98,12 +104,16 @@ public sealed class GetStoreOverviewTool(
             invoiceNumberPrefix = config.Store.InvoiceNumberPrefix,
             counts = new
             {
-                products = productCount,
-                customers = customerCount,
+                products = canReadCatalog ? productCount : (int?)null,
+                customers = canReadCustomers ? customerCount : (int?)null,
                 warehouses = warehouses.Count,
-                lowStockVariants = lowStockItems.Count,
-                activeDiscounts = activeDiscounts.TotalItems
+                lowStockVariants = canReadCatalog ? lowStockItems.Count : (int?)null,
+                activeDiscounts = canReadDiscounts ? activeDiscounts.TotalItems : (int?)null
             },
+            withheld = MerchelloAIToolResults.JoinWithheldNotes(
+                MerchelloAIToolResults.GetWithheldNote("Product and low-stock counts are", canReadCatalog, MerchelloPermissions.Catalog.Read),
+                MerchelloAIToolResults.GetWithheldNote("Customer counts are", canReadCustomers, MerchelloPermissions.Customers.Read),
+                MerchelloAIToolResults.GetWithheldNote("Discount counts are", canReadDiscounts, MerchelloPermissions.Discounts.Read)),
             warehouses = warehouses.Select(w => new
             {
                 id = w.Id,

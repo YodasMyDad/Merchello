@@ -92,6 +92,19 @@ public static partial class DataSyncHelpers
         return currencyService.Round(sourcePrice, currencyCode);
     }
 
+    /// <summary>
+    /// Applies what a file changes to the live stock, so units sold or received since stay counted.
+    /// </summary>
+    public static int AddStockDifference(int liveStock, int stockInFile, int newStock) =>
+        (int)Math.Clamp((long)liveStock + newStock - stockInFile, 0, int.MaxValue);
+
+    /// <summary>
+    /// Shopify writes "not stocked" instead of a quantity when a location does not carry an item.
+    /// </summary>
+    public static bool IsNotStockedMarker(DataSyncEntityType entityType, string? value) =>
+        entityType == DataSyncEntityType.Inventory &&
+        string.Equals(value?.Trim(), "not stocked", StringComparison.OrdinalIgnoreCase);
+
     public static string SynthesizeMissingEmail(string? externalId, string? phone, string? firstName, string? lastName, int rowNumber)
     {
         var seed = !string.IsNullOrWhiteSpace(externalId)

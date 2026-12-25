@@ -1,11 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Settings.Services.Interfaces;
-using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 
@@ -17,12 +17,6 @@ public class CreateManualOrderProposalHandler(
     IWarehouseService warehouseService,
     IMerchelloStoreSettingsService storeSettingsService) : IMcpProposalHandler
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
-    };
-
     public McpActionKind ActionKind => McpActionKind.CreateManualOrder;
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
@@ -38,36 +32,25 @@ public class CreateManualOrderProposalHandler(
         JsonElement arguments,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<McpStagedProposalData>();
-        CreateManualOrderDto? request;
-        try
+        if (!McpProposalArguments<CreateManualOrderDto>.TryRead(arguments, out var args, out var error))
         {
-            request = arguments.ValueKind == JsonValueKind.Object
-                ? JsonSerializer.Deserialize<CreateManualOrderDto>(arguments.GetRawText(), JsonOptions)
-                : null;
-        }
-        catch (JsonException ex)
-        {
-            result.AddErrorMessage($"Invalid manual order arguments: {ex.Message}");
-            return result;
+            return McpProposalResult.Rejected(error);
         }
 
-        if (request == null || request.BillingAddress == null)
+        var request = args.Value;
+        if (request.BillingAddress == null)
         {
-            result.AddErrorMessage("billingAddress is required.");
-            return result;
+            return McpProposalResult.Rejected("billingAddress is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.BillingAddress.Name) && string.IsNullOrWhiteSpace(request.BillingAddress.Email))
+        if (string.IsNullOrWhiteSpace(request.BillingAddress.Email))
         {
-            result.AddErrorMessage("billingAddress must include at least name or email.");
-            return result;
+            return McpProposalResult.Rejected("billingAddress.email is required. The order is linked to the customer with that address.");
         }
 
         if (string.IsNullOrWhiteSpace(request.BillingAddress.CountryCode))
         {
-            result.AddErrorMessage("billingAddress.countryCode (2-letter ISO code) is required.");
-            return result;
+            return McpProposalResult.Rejected("billingAddress.countryCode (2-letter ISO code) is required.");
         }
 
         request.BillingAddress.CountryCode = request.BillingAddress.CountryCode.Trim().ToUpperInvariant();
@@ -78,124 +61,139 @@ public class CreateManualOrderProposalHandler(
 
         if (request.CustomItems == null || request.CustomItems.Count == 0)
         {
-            result.AddErrorMessage("At least one item in customItems[] is required.");
-            return result;
+            return McpProposalResult.Rejected("At least one item in customItems[] is required.");
         }
 
         if (request.CustomItems.Count > 50)
         {
-            result.AddErrorMessage("Manual order proposals support at most 50 line items.");
-            return result;
+            return McpProposalResult.Rejected("Manual order proposals support at most 50 line items.");
         }
 
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var warehouses = await warehouseService.GetWarehouses(ct);
-        var defaultWarehouseId = runtime.DefaultWarehouseId ?? warehouses.FirstOrDefault()?.Id;
-        var shippingCountry = request.ShippingAddress?.CountryCode ?? request.BillingAddress.CountryCode!;
-        var shippingRegion = request.ShippingAddress?.RegionCode ?? request.BillingAddress.RegionCode;
-
-        decimal subTotal = 0m;
-        decimal estimatedTax = 0m;
-        var changes = new List<McpProposalChangeItem>
+        if (warehouses.Count == 0)
         {
-            new()
-            {
-                Entity = "ManualOrder",
-                Field = "Customer",
-                Operation = "create",
-                NewValue = $"{request.BillingAddress.Name ?? "(unnamed)"} ({request.BillingAddress.CountryCode})"
-            }
-        };
+            return McpProposalResult.Rejected("No warehouse is configured. An order needs one.");
+        }
 
+        var skipped = new List<string>(args.Ignored);
         foreach (var item in request.CustomItems)
         {
             if (string.IsNullOrWhiteSpace(item.Name))
             {
-                result.AddErrorMessage("Every custom item requires a non-empty name.");
-                return result;
+                return McpProposalResult.Rejected("Every custom item requires a non-empty name.");
             }
 
             if (item.Price < 0m || item.Quantity <= 0)
             {
-                result.AddErrorMessage($"Item '{item.Name}' must have non-negative price and quantity >= 1.");
-                return result;
+                return McpProposalResult.Rejected($"Item {McpProposalText.Quote(item.Name)} must have non-negative price and quantity >= 1.");
             }
 
-            if (item.IsPhysicalProduct && !item.WarehouseId.HasValue)
+            if (item.TaxGroupId.HasValue && await taxService.GetTaxGroup(item.TaxGroupId.Value, ct) == null)
             {
-                item.WarehouseId = defaultWarehouseId;
+                return McpProposalResult.Rejected($"Tax group '{item.TaxGroupId}' of item {McpProposalText.Quote(item.Name)} was not found.");
             }
 
-            if (item.IsPhysicalProduct && !item.WarehouseId.HasValue)
+            // A manual order always goes to one warehouse and has no add-ons, so these would be shown but not applied
+            if (item.WarehouseId.HasValue || item.ShippingOptionId.HasValue || item.Addons is { Count: > 0 })
             {
-                result.AddErrorMessage($"Physical item '{item.Name}' requires a warehouseId (no default warehouse configured).");
-                return result;
+                skipped.Add($"The warehouse, shipping option and add-ons of {McpProposalText.Quote(item.Name)} are not supported here and were not applied.");
+                item.WarehouseId = null;
+                item.ShippingOptionId = null;
+                item.Addons = [];
             }
-
-            var lineSubtotal = Math.Round(item.Price * item.Quantity, 2, MidpointRounding.AwayFromZero);
-            subTotal += lineSubtotal;
-
-            decimal itemTax = 0m;
-            if (item.TaxGroupId.HasValue)
-            {
-                var rate = await taxService.GetApplicableRateAsync(item.TaxGroupId.Value, shippingCountry, shippingRegion, ct);
-                itemTax = Math.Round(lineSubtotal * (rate / 100m), 2, MidpointRounding.AwayFromZero);
-                estimatedTax += itemTax;
-            }
-
-            changes.Add(new McpProposalChangeItem
-            {
-                Entity = "OrderLineItem",
-                Field = item.Name.Trim(),
-                Operation = "create",
-                NewValue = $"Qty {item.Quantity} x {item.Price:0.00} = {lineSubtotal:0.00} (Est. tax {itemTax:0.00})"
-            });
         }
 
-        var estimatedTotal = subTotal + estimatedTax;
+        var estimate = await EstimateAsync(request, ct);
         var currency = runtime.Merchello.StoreCurrencyCode;
-        changes.Add(new McpProposalChangeItem
-        {
-            Entity = "ManualOrder",
-            Field = "EstimatedTotal",
-            Operation = "summary",
-            NewValue = $"SubTotal={subTotal:0.00}, EstTax={estimatedTax:0.00}, Total={estimatedTotal:0.00} {currency}"
-        });
-
-        var payloadJson = JsonSerializer.Serialize(request, JsonOptions);
+        var payloadJson = McpProposalJson.Serialize(args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
-        var snapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, [], ct);
-
         var preview = new McpProposalPreview
         {
-            Changes = changes,
+            Skipped = skipped,
             AffectedCount = 1,
+            Warnings =
+            [
+                "The order is assigned to the store's default warehouse and its first shipping option.",
+                "The enabled emails and webhooks for a new order are sent when the order is created."
+            ],
             Metadata = new Dictionary<string, object?>
             {
                 ["currencyCode"] = currency,
-                ["subTotal"] = subTotal,
-                ["estimatedTax"] = estimatedTax,
-                ["estimatedTotal"] = estimatedTotal,
+                ["subTotal"] = estimate.SubTotal,
+                ["estimatedTax"] = estimate.Tax,
+                ["estimatedTotal"] = estimate.Total,
                 ["itemCount"] = request.CustomItems.Count
             }
         };
 
-        result.ResultObject = new McpStagedProposalData
+        return new CrudResult<McpStagedProposalData>
         {
-            ActionKind = ActionKind,
-            Mode = Mode,
-            Title = $"Create Manual Order ({request.CustomItems.Count} item{(request.CustomItems.Count == 1 ? "" : "s")})",
-            Summary = $"Create manual order for {request.BillingAddress.Name ?? "customer"} (Est. total {estimatedTotal:0.00} {currency}).",
-            PayloadJson = payloadJson,
-            Preview = preview,
-            TargetIds = [],
-            SnapshotHash = snapshotHash,
-            RequiresTypedConfirm = RequiresTypedConfirm,
-            ConfirmationPhrase = BuildConfirmationPhrase(preview),
-            RequiredPermissions = RequiredPermissions
+            ResultObject = new McpStagedProposalData
+            {
+                ActionKind = ActionKind,
+                Mode = Mode,
+                Title = $"Create Manual Order ({request.CustomItems.Count} item{(request.CustomItems.Count == 1 ? "" : "s")})",
+                Summary = $"Create manual order (Est. total {estimate.Total:0.00} {currency}).", // No name: erasure finds proposals by email address
+                PayloadJson = payloadJson,
+                Preview = preview,
+                TargetIds = [],
+                SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, [], ct),
+                RequiresTypedConfirm = RequiresTypedConfirm,
+                ConfirmationPhrase = BuildConfirmationPhrase(preview),
+                RequiredPermissions = RequiredPermissions
+            }
         };
+    }
 
-        return result;
+    public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
+    {
+        var change = payload.Deserialize<CreateManualOrderDto>(McpProposalJson.Options)!;
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var estimate = await EstimateAsync(change, ct);
+        var labels = new Dictionary<string, string> { [string.Empty] = "ManualOrder" };
+        for (var i = 0; i < change.CustomItems.Count; i++)
+        {
+            labels[$"customItems[{i}]"] = $"OrderLineItem: {change.CustomItems[i].Name}";
+        }
+
+        return new McpProposalState
+        {
+            EntityLabels = labels,
+            Notes = new Dictionary<string, string>
+            {
+                ["billingAddress.email"] = "The order is linked to the customer with this email address. A new customer is created when there is none."
+            },
+            Effects =
+            [
+                new McpProposalChangeItem
+                {
+                    Entity = "ManualOrder",
+                    Field = "EstimatedTotal",
+                    NewValue = $"{estimate.Total:0.00} {runtime.Merchello.StoreCurrencyCode} (items {estimate.SubTotal:0.00}, tax {estimate.Tax:0.00})",
+                    Operation = "create"
+                }
+            ]
+        };
+    }
+
+    private async Task<(decimal SubTotal, decimal Tax, decimal Total)> EstimateAsync(CreateManualOrderDto request, CancellationToken ct)
+    {
+        var address = request.ShippingAddress ?? request.BillingAddress;
+        var subTotal = 0m;
+        var tax = 0m;
+        foreach (var item in request.CustomItems)
+        {
+            var line = Math.Round(item.Price * item.Quantity, 2, MidpointRounding.AwayFromZero);
+            subTotal += line;
+            if (item.TaxGroupId.HasValue && address.CountryCode != null)
+            {
+                var rate = await taxService.GetApplicableRateAsync(item.TaxGroupId.Value, address.CountryCode, address.RegionCode, ct);
+                tax += Math.Round(line * (rate / 100m), 2, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        return (subTotal, tax, subTotal + tax);
     }
 
     public async Task<string> ComputeSnapshotHashAsync(
@@ -210,7 +208,7 @@ public class CreateManualOrderProposalHandler(
             runtime.Merchello.StoreCurrencyCode,
             runtime.DefaultWarehouseId,
             PayloadHash = payloadHash
-        }, JsonOptions));
+        }));
     }
 
     public async Task<CrudResult<object>> ExecuteAsync(
@@ -218,26 +216,15 @@ public class CreateManualOrderProposalHandler(
         McpProposalExecuteContext context,
         CancellationToken ct = default)
     {
-        var result = new CrudResult<object>();
-        var request = JsonSerializer.Deserialize<CreateManualOrderDto>(proposal.PayloadJson ?? "{}", JsonOptions);
-        if (request == null)
-        {
-            result.AddErrorMessage("Invalid manual order payload.");
-            return result;
-        }
-
-        var createResult = await invoiceService.CreateManualOrderAsync(request, context.UserKey, context.UserName, ct);
-        if (!createResult.Success || createResult.Data == null)
-        {
-            result.AddErrorMessage(createResult.ErrorMessage ?? "Failed to create manual order.");
-            return result;
-        }
-
-        result.ResultObject = new
-        {
-            invoiceId = createResult.Data.InvoiceId,
-            invoiceNumber = createResult.Data.InvoiceNumber
-        };
-        return result;
+        var request = McpProposalJson.Read<CreateManualOrderDto>(JsonNode.Parse(proposal.PayloadJson ?? "{}")!);
+        context.Progress.NothingSavedText = "The order was not created. A new customer record may have been saved.";
+        var created = await invoiceService.CreateManualOrderAsync(request, context.UserKey, context.UserName, ct);
+        return created.Success && created.Data != null
+            ? McpProposalResult.Applied(new
+            {
+                invoiceId = created.Data.InvoiceId,
+                invoiceNumber = created.Data.InvoiceNumber
+            })
+            : McpProposalResult.NotApplied(created.ErrorMessage ?? "Failed to create manual order.");
     }
 }

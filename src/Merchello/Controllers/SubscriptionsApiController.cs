@@ -116,12 +116,21 @@ public class SubscriptionsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<SubscriptionRenewalPriceChangeDto>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateSubscriptionQuantity(
         Guid id,
         [FromBody] UpdateSubscriptionQuantityDto dto,
         CancellationToken ct = default)
     {
-        var result = await subscriptionService.UpdateQuantityAsync(id, dto.Quantity, ct);
+        var result = await subscriptionService.UpdateQuantityAsync(
+            new UpdateSubscriptionQuantityParameters
+            {
+                SubscriptionId = id,
+                Quantity = dto.Quantity,
+                ConfirmedRenewalTotal = dto.ConfirmedRenewalTotal
+            },
+            ct);
+        if (result.RequiredConfirmation != null) return Conflict(result.RequiredConfirmation);
         if (CrudError(result) is { } err) return err;
 
         var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
@@ -144,6 +153,7 @@ public class SubscriptionsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<SubscriptionRenewalPriceChangeDto>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateSubscriptionShippingAddress(
         Guid id,
         [FromBody] UpdateSubscriptionShippingAddressDto dto,
@@ -151,7 +161,15 @@ public class SubscriptionsApiController(
     {
         if (dto?.ShippingAddress == null) return BadRequest("Shipping address is required.");
 
-        var result = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
+        var result = await subscriptionService.UpdateShippingAddressAsync(
+            new UpdateSubscriptionShippingAddressParameters
+            {
+                SubscriptionId = id,
+                ShippingAddress = dto.ShippingAddress.ToAddress(),
+                ConfirmedRenewalTotal = dto.ConfirmedRenewalTotal
+            },
+            ct);
+        if (result.RequiredConfirmation != null) return Conflict(result.RequiredConfirmation);
         if (CrudError(result) is { } err) return err;
 
         var detail = await subscriptionService.GetDetailByIdAsync(id, ct);

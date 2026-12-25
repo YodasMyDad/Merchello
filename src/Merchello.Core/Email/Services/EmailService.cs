@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Mail;
@@ -27,8 +28,11 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
+using Merchello.Core.Webhooks.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -62,20 +66,23 @@ public class EmailService(
     IDataProtectionProvider? dataProtectionProvider = null,
     IReviewProviderManager? reviewProviderManager = null,
     ICustomEmailCopyRenderer? customEmailCopyRenderer = null,
-    IServiceScopeFactory? serviceScopeFactory = null) : IEmailService
+    IServiceScopeFactory? serviceScopeFactory = null,
+    IHttpContextAccessor? httpContextAccessor = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
     private const string ProtectedBodyPrefix = "dp::email::v1::";
     private const string ListUnsubscribeUrlExtendedDataKey = "listUnsubscribeUrl";
-    private const int InlineDeliveryTimeoutSeconds = 5;
     private const int SendingRecoveryGraceSeconds = 600;
     private const int MaxErrorMessageLength = 2000;
     private const int MaxRecipientsLength = 2000;
     private const int MaxSubjectLength = 500;
     private const int MaxFromLength = 500;
 
-    internal TimeSpan InlineDeliveryTimeout { get; set; } = TimeSpan.FromSeconds(InlineDeliveryTimeoutSeconds);
+    /// <summary>
+    /// How long a caller waits for a send, unless its request already has a limit.
+    /// </summary>
+    internal TimeSpan InlineDeliveryTimeout { get; set; } = InlineDeliveryBudget.DefaultLimit;
 
     private static readonly HashSet<string> SensitiveBodyTopics = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -88,6 +95,7 @@ public class EmailService(
         Constants.EmailTopics.CheckoutAbandonedReminder,
         Constants.EmailTopics.CheckoutAbandonedFinal,
         Constants.EmailTopics.GiftCardDelivered,
+        Constants.EmailTopics.GiftCardExpiring,
         Constants.EmailTopics.ReturnRefunded,
         Constants.EmailTopics.DraftOrderPaymentLink,
         Constants.EmailTopics.ReviewRequest,
@@ -97,6 +105,19 @@ public class EmailService(
 
     internal static bool IsSensitiveBodyTopic(string? topic) =>
         !string.IsNullOrWhiteSpace(topic) && SensitiveBodyTopics.Contains(topic);
+
+    /// <summary>
+    /// Topics whose stored body is encrypted until it is sent and removed afterwards.
+    /// </summary>
+    internal static IReadOnlyCollection<string> SensitiveTopics => SensitiveBodyTopics;
+
+    /// <summary>
+    /// True when the stored body holds a secret, because of its topic or because its subject line uses one.
+    /// </summary>
+    internal static bool HasSensitiveBody(OutboundDelivery delivery) =>
+        IsSensitiveBodyTopic(delivery.Topic) ||
+        (delivery.EmailBody is { } body &&
+         (body.StartsWith(ProtectedBodyPrefix, StringComparison.Ordinal) || EmailSecretTokens.CarriesSubject(body)));
 
     private readonly EmailSettings _settings = emailSettings.Value;
     private readonly StoreSettings _store = merchelloSettings.Value.Store;
@@ -215,6 +236,7 @@ public class EmailService(
         var hasAttachmentsToProcess = config.AttachmentAliases.Count > 0 || requestedAdditionalAttachments != null;
 
         List<StoredAttachmentReference>? storedAttachments = null;
+        List<string> failedAttachments = [];
         if (hasAttachmentsToProcess && failureError == null)
         {
             try
@@ -229,6 +251,11 @@ public class EmailService(
                     {
                         combinedAttachments.Add(generated);
                         totalSizeBytes += generated.Content.Length;
+                    }
+
+                    if (generatedAttachments is GeneratedEmailAttachments { FailedNames: var failedNames })
+                    {
+                        failedAttachments.AddRange(failedNames);
                     }
                 }
 
@@ -273,6 +300,7 @@ public class EmailService(
                                     $"Attachment '{additional.FileName}' exceeds maximum size limit ({size} bytes > {maxSingleBytes} bytes).");
                             }
 
+                            failedAttachments.Add(additional.FileName);
                             logger.LogWarning(
                                 "Attachment {FileName} exceeds size limit ({Size} bytes > {Limit} bytes), skipping",
                                 additional.FileName, size, maxSingleBytes);
@@ -287,6 +315,7 @@ public class EmailService(
                                     $"Attachment '{additional.FileName}' exceeds maximum total attachment size limit ({totalSizeBytes} + {size} > {maxTotalBytes} bytes).");
                             }
 
+                            failedAttachments.Add(additional.FileName);
                             logger.LogWarning(
                                 "Attachment {FileName} would exceed total size limit ({CurrentTotal} + {Size} > {Limit} bytes), skipping",
                                 additional.FileName, totalSizeBytes, size, maxTotalBytes);
@@ -319,12 +348,17 @@ public class EmailService(
                 logger.LogError(ex, "Failed to generate or store attachments for email configuration {ConfigurationId}", config.Id);
                 attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
                 storedAttachments = null;
+                failedAttachments =
+                [
+                    .. config.AttachmentAliases.Select(alias => attachmentResolver.GetAttachment(alias)?.DisplayName ?? alias),
+                    .. (requestedAdditionalAttachments ?? []).Where(a => !string.IsNullOrWhiteSpace(a?.FileName)).Select(a => a.FileName)
+                ];
 
                 if (options.FailOnAttachmentError)
                 {
                     failureError = $"Attachment error: {ex.Message}";
                 }
-                // Otherwise continue without attachments - don't fail the email
+                // Otherwise continue without attachments - don't fail the email. The delivery says what is missing.
             }
         }
 
@@ -351,12 +385,17 @@ public class EmailService(
             extendedData["isPlainText"] = true;
         }
 
-        if (storedAttachments is { Count: > 0 })
+        if (storedAttachments is { Count: > 0 } || failedAttachments.Count > 0)
         {
-            extendedData["attachments"] = JsonSerializer.Serialize(storedAttachments);
-            extendedData["attachmentNames"] = storedAttachments.Select(a => a.FileName).ToList();
+            // An attachment that could not be created is listed without a path, so that the delivery can say it is missing.
+            extendedData["attachments"] = JsonSerializer.Serialize<IEnumerable<StoredAttachmentReference>>(
+            [
+                .. storedAttachments ?? [],
+                .. failedAttachments.Select(name => new StoredAttachmentReference { StoragePath = string.Empty, FileName = name, ContentType = string.Empty })
+            ]);
+            extendedData["attachmentNames"] = (storedAttachments ?? []).Select(a => a.FileName).ToList();
 
-            if (options.FailOnAttachmentError)
+            if (options.FailOnAttachmentError && storedAttachments is { Count: > 0 })
             {
                 extendedData["requireAttachments"] = true;
             }
@@ -364,12 +403,15 @@ public class EmailService(
 
         var now = DateTime.UtcNow;
         var isFailed = failureError != null;
-        var isSensitiveTopic = IsSensitiveBodyTopic(config.Topic);
-        var storedBody = isFailed && isSensitiveTopic
-            ? RedactedBodyPlaceholder
-            : (!isFailed && !string.IsNullOrEmpty(body) && isSensitiveTopic
-                ? ProtectSensitiveBody(body)
-                : body);
+        var isSubjectHidden = !string.Equals(resolved.StoredSubject, resolved.Subject, StringComparison.Ordinal);
+        var storedBody = body;
+        if (isSubjectHidden || IsSensitiveBodyTopic(config.Topic))
+        {
+            storedBody = isFailed
+                ? RedactedBodyPlaceholder
+                : ProtectSensitiveBody(isSubjectHidden ? EmailSecretTokens.AddSubject(resolved.Subject, body ?? string.Empty) : body ?? string.Empty);
+        }
+
         var delivery = new OutboundDelivery
         {
             Id = deliveryId,
@@ -382,7 +424,7 @@ public class EmailService(
             Status = isFailed ? OutboundDeliveryStatus.Failed : OutboundDeliveryStatus.Pending,
             ErrorMessage = Truncate(failureError, MaxErrorMessageLength),
             EmailRecipients = Truncate(resolved.To, MaxRecipientsLength),
-            EmailSubject = Truncate(resolved.Subject, MaxSubjectLength),
+            EmailSubject = Truncate(resolved.StoredSubject, MaxSubjectLength),
             EmailFrom = Truncate(resolved.From, MaxFromLength),
             EmailBody = storedBody,
             DateCreated = now,
@@ -393,14 +435,17 @@ public class EmailService(
 
         try
         {
-            using var scope = efCoreScopeProvider.CreateScope();
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
             {
-                db.OutboundDeliveries.Add(delivery);
-                await db.SaveChangesAsync(ct);
-                return true;
-            });
-            scope.Complete();
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                {
+                    db.OutboundDeliveries.Add(delivery);
+                    await db.SaveChangesAsync(ct);
+                    return true;
+                });
+                scope.Complete();
+            }, logger, $"store email delivery {deliveryId}", ct);
         }
         catch
         {
@@ -430,105 +475,21 @@ public class EmailService(
 
     public async Task<bool> TryDeliverInlineAsync(Guid deliveryId, CancellationToken ct = default)
     {
-        try
-        {
-            var hasStoreContext = storeContext != null;
-            var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
-            var capturedStoreKey = storeContext?.CurrentStoreKey;
-            var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
-            var capturedIsMultiStoreActive = storeContext?.IsMultiStoreActive ?? false;
-            var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
-            var capturedFilter = storeContext?.GetScopeFilter();
-            var capturedAllowedStoreIds = capturedFilter?.AllowedStoreIds;
-            var capturedAllowedIncludesDefault = capturedFilter?.AllowedIncludesDefault ?? false;
+        var delivery = InlineDelivery.Create<IEmailService>(
+            OutboundDeliveryType.Email,
+            deliveryId,
+            this,
+            worker => worker.DeliverAsync(deliveryId, CancellationToken.None),
+            serviceScopeFactory,
+            storeContext,
+            logger);
 
-            Task<bool> deliveryTask;
-            using (ExecutionContext.SuppressFlow())
-            {
-                deliveryTask = Task.Run(async () =>
-                {
-                    if (serviceScopeFactory != null)
-                    {
-                        using var workerDiScope = serviceScopeFactory.CreateScope();
-                        var workerStoreContext = workerDiScope.ServiceProvider.GetService<IStoreContext>();
-                        var workerEmailService = workerDiScope.ServiceProvider.GetService<IEmailService>();
-                        using var workerStoreScope = hasStoreContext && workerStoreContext != null
-                            ? (capturedIsAllStoresScope
-                                ? workerStoreContext.BeginAllStoresScope()
-                                : workerStoreContext.BeginScope(
-                                    capturedStoreId,
-                                    capturedStoreKey,
-                                    capturedIsDefaultStore,
-                                    capturedIsMultiStoreActive))
-                            : null;
+        await InlineDeliveryQueue.SendOrDeferAsync(
+            [delivery],
+            InlineDeliveryBudget.ForCurrentRequest(httpContextAccessor, InlineDeliveryTimeout),
+            ct);
 
-                        if (capturedIsAllStoresScope &&
-                            workerStoreContext != null &&
-                            capturedAllowedStoreIds != null)
-                        {
-                            workerStoreContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
-                        }
-
-                        if (workerEmailService != null)
-                        {
-                            return await workerEmailService.DeliverAsync(deliveryId, CancellationToken.None);
-                        }
-                    }
-
-                    using var fallbackStoreScope = hasStoreContext
-                        ? (capturedIsAllStoresScope
-                            ? storeContext!.BeginAllStoresScope()
-                            : storeContext!.BeginScope(
-                                capturedStoreId,
-                                capturedStoreKey,
-                                capturedIsDefaultStore,
-                                capturedIsMultiStoreActive))
-                        : null;
-
-                    if (capturedIsAllStoresScope &&
-                        storeContext != null &&
-                        capturedAllowedStoreIds != null)
-                    {
-                        storeContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
-                    }
-
-                    return await DeliverAsync(deliveryId, CancellationToken.None);
-                });
-            }
-
-            // Observe faults if caller abandons waiting after the inline budget expires so background failures never crash the process.
-            _ = deliveryTask.ContinueWith(
-                t => logger.LogDebug(
-                    t.Exception,
-                    "Detached inline email delivery {DeliveryId} faulted after caller timeout.",
-                    deliveryId),
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-
-            return await deliveryTask.WaitAsync(InlineDeliveryTimeout, ct);
-        }
-        catch (TimeoutException)
-        {
-            logger.LogDebug(
-                "Inline email delivery {DeliveryId} exceeded {TimeoutSeconds}s budget; continuing asynchronously with background retry fallback.",
-                deliveryId, InlineDeliveryTimeout.TotalSeconds);
-            return false;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            logger.LogDebug(
-                "Inline email delivery {DeliveryId} exceeded {TimeoutSeconds}s budget; background worker will handle retry.",
-                deliveryId, InlineDeliveryTimeout.TotalSeconds);
-            return false;
-        }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex,
-                "Inline email delivery {DeliveryId} encountered an error; background worker will handle retry.",
-                deliveryId);
-            return false;
-        }
+        return delivery.HasSucceeded;
     }
 
     public async Task<bool> SendImmediateAsync<TNotification>(
@@ -612,10 +573,11 @@ public class EmailService(
     {
         // Step 1: Atomically claim eligible delivery (Pending or due Retrying -> Sending) in a short DB scope
         var claimTime = DateTime.UtcNow;
-        var delivery = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        OutboundDelivery? delivery = null;
+        await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var claimScope = efCoreScopeProvider.CreateScope();
-            var claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
+            delivery = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var claimedRows = await db.OutboundDeliveries
                     .Where(x => x.Id == deliveryId &&
@@ -639,7 +601,6 @@ public class EmailService(
             });
 
             claimScope.Complete();
-            return claimed;
         }, logger, $"claim email delivery {deliveryId}", ct);
 
         if (delivery == null)
@@ -655,6 +616,7 @@ public class EmailService(
         var succeeded = false;
         int? durationMs = null;
         string? errorMessage = null;
+        List<string> missingAttachments = [];
 
         try
         {
@@ -710,6 +672,12 @@ public class EmailService(
                 }
             }
 
+            (var subject, plainBody) = EmailSecretTokens.TakeSubject(delivery.EmailSubject, plainBody);
+            if (plainBody.Length == 0)
+            {
+                plainBody = " ";
+            }
+
             var ccAddress = GetExtendedDataString(delivery.ExtendedData, "cc");
             var bccAddress = GetExtendedDataString(delivery.ExtendedData, "bcc");
             var replyToAddress = GetExtendedDataString(delivery.ExtendedData, "replyTo");
@@ -733,64 +701,48 @@ public class EmailService(
                 GetExtendedDataString(delivery.ExtendedData, ListUnsubscribeUrlExtendedDataKey));
 
             // Load attachments from temp file storage
-            IEnumerable<EmailMessageAttachment>? emailAttachments = null;
-            var attachmentsStr = GetExtendedDataString(delivery.ExtendedData, "attachments");
-            if (!string.IsNullOrWhiteSpace(attachmentsStr))
-            {
-                try
-                {
-                    var attachmentRefs = JsonSerializer.Deserialize<List<StoredAttachmentReference>>(attachmentsStr);
-                    if (attachmentRefs is { Count: > 0 })
-                    {
-                        var loadedAttachments = new List<EmailMessageAttachment>();
-                        foreach (var attachment in attachmentRefs)
-                        {
-                            var content = await attachmentStorageService.LoadAttachmentAsync(attachment.StoragePath, ct);
-                            if (content != null)
-                            {
-                                var stream = new MemoryStream(content);
-                                attachmentStreams.Add(stream);
-                                loadedAttachments.Add(new EmailMessageAttachment(stream, attachment.FileName));
-                            }
-                            else
-                            {
-                                if (requireAttachments)
-                                {
-                                    throw new InvalidOperationException(
-                                        $"Required attachment file not found: {attachment.StoragePath}");
-                                }
-
-                                logger.LogWarning(
-                                    "Attachment file not found: {StoragePath} for delivery {DeliveryId}",
-                                    attachment.StoragePath, deliveryId);
-                            }
-                        }
-
-                        if (loadedAttachments.Count > 0)
-                        {
-                            emailAttachments = loadedAttachments;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    if (requireAttachments)
-                    {
-                        throw;
-                    }
-
-                    logger.LogWarning(ex, "Failed to load attachments for delivery {DeliveryId}", deliveryId);
-                }
-            }
-            else if (requireAttachments)
+            var storedAttachments = GetStoredAttachments(delivery.ExtendedData);
+            if (requireAttachments && storedAttachments.Count == 0)
             {
                 throw new InvalidOperationException("Required email attachments metadata is missing.");
             }
 
-            if (requireAttachments && emailAttachments == null)
+            var loadedAttachments = new List<EmailMessageAttachment>();
+            foreach (var attachment in storedAttachments)
             {
-                throw new InvalidOperationException("Required email attachments could not be loaded.");
+                if (attachment.StoragePath.Length == 0)
+                {
+                    missingAttachments.Add(attachment.FileName);
+                    continue;
+                }
+
+                byte[]? content = null;
+                try
+                {
+                    content = await attachmentStorageService.LoadAttachmentAsync(attachment.StoragePath, ct);
+                }
+                catch (Exception ex) when (!requireAttachments && !ct.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Failed to load attachment {StoragePath} for delivery {DeliveryId}", attachment.StoragePath, deliveryId);
+                }
+
+                if (content != null)
+                {
+                    var stream = new MemoryStream(content);
+                    attachmentStreams.Add(stream);
+                    loadedAttachments.Add(new EmailMessageAttachment(stream, attachment.FileName));
+                }
+                else if (requireAttachments)
+                {
+                    throw new InvalidOperationException($"Required attachment file not found: {attachment.StoragePath}");
+                }
+                else
+                {
+                    missingAttachments.Add(attachment.FileName);
+                }
             }
+
+            IEnumerable<EmailMessageAttachment>? emailAttachments = loadedAttachments.Count > 0 ? loadedAttachments : null;
 
             var message = new EmailMessage(
                 delivery.EmailFrom,
@@ -798,7 +750,7 @@ public class EmailService(
                 SplitAddressesOrNull(ccAddress),
                 SplitAddressesOrNull(bccAddress),
                 SplitAddressesOrNull(replyToAddress),
-                delivery.EmailSubject,
+                subject,
                 plainBody,
                 !isPlainText,
                 emailAttachments);
@@ -821,57 +773,34 @@ public class EmailService(
             DisposeStreams(attachmentStreams);
         }
 
-        // Step 3: Persist final delivery state using shutdown-safe CancellationToken so rows are never stranded in Sending
-        var writeCt = ct.IsCancellationRequested ? CancellationToken.None : ct;
-        var shouldRedactBody = SensitiveBodyTopics.Contains(delivery.Topic);
-
+        // Step 3: Record the result. Never cancelled, so a row is not left in Sending and a sent email is not sent again.
+        var completedAt = DateTime.UtcNow;
         if (succeeded)
         {
-            var completedAt = DateTime.UtcNow;
-            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            if (missingAttachments.Count > 0)
             {
-                using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWriteWithContextAsync(async db =>
-                {
-                    if (shouldRedactBody)
-                    {
-                        return await db.OutboundDeliveries
-                            .Where(x => x.Id == deliveryId)
-                            .ExecuteUpdateAsync(s => s
-                                .SetProperty(x => x.Status, OutboundDeliveryStatus.Succeeded)
-                                .SetProperty(x => x.DateCompleted, completedAt)
-                                .SetProperty(x => x.DurationMs, durationMs ?? 0)
-                                .SetProperty(x => x.ResponseStatusCode, 200)
-                                .SetProperty(x => x.ErrorMessage, (string?)null)
-                                .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
-                                .SetProperty(x => x.EmailBody, RedactedBodyPlaceholder), writeCt);
-                    }
+                errorMessage = Truncate(
+                    $"Sent without attachment(s): {string.Join(", ", missingAttachments)}. The file could not be created or is no longer stored.",
+                    MaxErrorMessageLength);
+                logger.LogWarning("Email delivery {DeliveryId} was sent without {Count} stored attachment(s)", deliveryId, missingAttachments.Count);
+            }
 
-                    return await db.OutboundDeliveries
-                        .Where(x => x.Id == deliveryId)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.Status, OutboundDeliveryStatus.Succeeded)
-                            .SetProperty(x => x.DateCompleted, completedAt)
-                            .SetProperty(x => x.DurationMs, durationMs ?? 0)
-                            .SetProperty(x => x.ResponseStatusCode, 200)
-                            .SetProperty(x => x.ErrorMessage, (string?)null)
-                            .SetProperty(x => x.NextRetryUtc, (DateTime?)null), writeCt);
-                });
-                updateScope.Complete();
-            }, logger, $"persist succeeded email delivery {deliveryId}", writeCt);
+            var recorded = await UpdateDeliveryAsync(
+                deliveryId,
+                query => query.Where(x => x.Status != OutboundDeliveryStatus.Succeeded),
+                s => s
+                    .SetProperty(x => x.Status, OutboundDeliveryStatus.Succeeded)
+                    .SetProperty(x => x.DateCompleted, completedAt)
+                    .SetProperty(x => x.DurationMs, durationMs ?? 0)
+                    .SetProperty(x => x.ResponseStatusCode, 200)
+                    .SetProperty(x => x.ErrorMessage, errorMessage)
+                    .SetProperty(x => x.NextRetryUtc, (DateTime?)null),
+                removeBody: HasSensitiveBody(delivery));
 
             attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            try
+            if (recorded)
             {
-                await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => configurationService.IncrementSentCountAsync(delivery.ConfigurationId, writeCt),
-                    logger,
-                    $"increment sent count for email config {delivery.ConfigurationId}",
-                    writeCt);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to increment sent count for email configuration {ConfigurationId} after delivering {DeliveryId}", delivery.ConfigurationId, deliveryId);
+                await CountResultAsync(delivery, succeeded: true);
             }
 
             logger.LogInformation(
@@ -881,86 +810,111 @@ public class EmailService(
             return true;
         }
 
-        var effectiveSettings = await GetEffectiveEmailSettingsAsync(writeCt);
+        var effectiveSettings = await GetEffectiveEmailSettingsAsync(CancellationToken.None);
         var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
-        var shouldRetry = delivery.AttemptNumber < maxRetries;
 
-        if (shouldRetry)
+        if (delivery.AttemptNumber < maxRetries)
         {
             var retryDelays = effectiveSettings.RetryDelaysSeconds;
             var delaySeconds = retryDelays is { Length: > 0 }
                 ? retryDelays[Math.Min(Math.Max(0, delivery.AttemptNumber - 1), retryDelays.Length - 1)]
                 : 60;
-            var nextRetryUtc = DateTime.UtcNow.AddSeconds(Math.Max(1, delaySeconds));
+            var nextRetryUtc = completedAt.AddSeconds(Math.Max(1, delaySeconds));
 
-            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
-            {
-                using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWriteWithContextAsync(async db =>
-                    await db.OutboundDeliveries
-                        .Where(x => x.Id == deliveryId)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
-                            .SetProperty(x => x.NextRetryUtc, nextRetryUtc)
-                            .SetProperty(x => x.ErrorMessage, errorMessage), writeCt));
-                updateScope.Complete();
-            }, logger, $"persist retrying email delivery {deliveryId}", writeCt);
+            await UpdateDeliveryAsync(
+                deliveryId,
+                IsStillThisAttempt,
+                s => s
+                    .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
+                    .SetProperty(x => x.NextRetryUtc, nextRetryUtc)
+                    .SetProperty(x => x.ErrorMessage, errorMessage),
+                removeBody: false);
 
             logger.LogWarning(
                 "Email delivery {DeliveryId} failed (attempt {Attempt}/{MaxAttempts}), will retry at {NextRetry}",
                 deliveryId, delivery.AttemptNumber, maxRetries, nextRetryUtc);
+            return false;
         }
-        else
+
+        var failed = await UpdateDeliveryAsync(
+            deliveryId,
+            IsStillThisAttempt,
+            s => s
+                .SetProperty(x => x.Status, OutboundDeliveryStatus.Failed)
+                .SetProperty(x => x.DateCompleted, completedAt)
+                .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
+                .SetProperty(x => x.ErrorMessage, errorMessage),
+            removeBody: HasSensitiveBody(delivery));
+        if (failed)
         {
-            var completedAt = DateTime.UtcNow;
-            await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
-            {
-                using var updateScope = efCoreScopeProvider.CreateScope();
-                await updateScope.ExecuteWriteWithContextAsync(async db =>
-                {
-                    if (shouldRedactBody)
-                    {
-                        return await db.OutboundDeliveries
-                            .Where(x => x.Id == deliveryId)
-                            .ExecuteUpdateAsync(s => s
-                                .SetProperty(x => x.Status, OutboundDeliveryStatus.Failed)
-                                .SetProperty(x => x.DateCompleted, completedAt)
-                                .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
-                                .SetProperty(x => x.ErrorMessage, errorMessage)
-                                .SetProperty(x => x.EmailBody, RedactedBodyPlaceholder), writeCt);
-                    }
-
-                    return await db.OutboundDeliveries
-                        .Where(x => x.Id == deliveryId)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.Status, OutboundDeliveryStatus.Failed)
-                            .SetProperty(x => x.DateCompleted, completedAt)
-                            .SetProperty(x => x.NextRetryUtc, (DateTime?)null)
-                            .SetProperty(x => x.ErrorMessage, errorMessage), writeCt);
-                });
-                updateScope.Complete();
-            }, logger, $"persist failed email delivery {deliveryId}", writeCt);
-
-            attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
-            try
-            {
-                await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, writeCt),
-                    logger,
-                    $"increment failed count for email config {delivery.ConfigurationId}",
-                    writeCt);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to increment failed count for email configuration {ConfigurationId} after failing {DeliveryId}", delivery.ConfigurationId, deliveryId);
-            }
-
-            logger.LogError(
-                "Email delivery {DeliveryId} failed permanently after {Attempts} attempts: {Error}",
-                deliveryId, delivery.AttemptNumber, errorMessage);
+            DeleteAttachmentsUnlessRetryable(deliveryId, HasSensitiveBody(delivery));
+            await CountResultAsync(delivery, succeeded: false);
         }
 
+        logger.LogError(
+            "Email delivery {DeliveryId} failed permanently after {Attempts} attempts: {Error}",
+            deliveryId, delivery.AttemptNumber, errorMessage);
         return false;
+
+        // A failure that arrives late must not overwrite a newer attempt or its result.
+        IQueryable<OutboundDelivery> IsStillThisAttempt(IQueryable<OutboundDelivery> query) =>
+            query.Where(x => x.Status == OutboundDeliveryStatus.Sending && x.AttemptNumber == delivery.AttemptNumber);
+    }
+
+    private async Task<bool> UpdateDeliveryAsync(
+        Guid deliveryId,
+        Func<IQueryable<OutboundDelivery>, IQueryable<OutboundDelivery>> onlyWhen,
+        Action<UpdateSettersBuilder<OutboundDelivery>> setters,
+        bool removeBody)
+    {
+        // The email is already out: when the save loses to another write, only the save is done again.
+        var updated = 0;
+        await TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
+                await onlyWhen(db.OutboundDeliveries.Where(x => x.Id == deliveryId))
+                    .ExecuteUpdateAsync(s =>
+                    {
+                        setters(s);
+                        if (removeBody)
+                        {
+                            s.SetProperty(x => x.EmailBody, RedactedBodyPlaceholder);
+                        }
+                    }, CancellationToken.None));
+            scope.Complete();
+        }, logger, $"Recording the result of email delivery {deliveryId}", CancellationToken.None);
+        return updated > 0;
+    }
+
+    /// <summary>
+    /// Staff can retry a failed email, so its files are kept until <see cref="EmailAttachmentCleanupJob"/> removes them.
+    /// An email whose body was removed cannot be retried.
+    /// </summary>
+    private void DeleteAttachmentsUnlessRetryable(Guid deliveryId, bool isBodyRemoved)
+    {
+        if (isBodyRemoved)
+        {
+            attachmentStorageService.DeleteDeliveryAttachments(deliveryId);
+        }
+    }
+
+    private async Task CountResultAsync(OutboundDelivery delivery, bool succeeded)
+    {
+        try
+        {
+            await TransientDatabaseRetry.ExecuteAsync(
+                () => succeeded
+                    ? configurationService.IncrementSentCountAsync(delivery.ConfigurationId, CancellationToken.None)
+                    : configurationService.IncrementFailedCountAsync(delivery.ConfigurationId, CancellationToken.None),
+                logger,
+                $"count result for email config {delivery.ConfigurationId}",
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to count the result of email delivery {DeliveryId} for configuration {ConfigurationId}", delivery.Id, delivery.ConfigurationId);
+        }
     }
 
     public async Task<string> RenderTemplateAsync<TNotification>(
@@ -1249,55 +1203,73 @@ public class EmailService(
         return detail;
     }
 
+    public async Task<IReadOnlyDictionary<Guid, Guid>> GetActiveDeliveriesAsync(
+        string topic,
+        Guid entityId,
+        CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var deliveries = await scope.ExecuteWithContextAsync(async db =>
+            await db.OutboundDeliveries
+                .AsNoTracking()
+                .Where(d => d.EntityId == entityId &&
+                            d.Topic == topic &&
+                            d.DeliveryType == OutboundDeliveryType.Email &&
+                            d.Status != OutboundDeliveryStatus.Failed &&
+                            d.Status != OutboundDeliveryStatus.Abandoned)
+                .Select(d => new { d.ConfigurationId, d.Id, d.DateCreated })
+                .ToListAsync(ct));
+        scope.Complete();
+
+        return deliveries
+            .GroupBy(d => d.ConfigurationId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.DateCreated).First().Id);
+    }
+
     public async Task<CrudResult<EmailDeliveryDto>> RetryDeliveryAsync(Guid deliveryId, CancellationToken ct = default)
     {
         var result = new CrudResult<EmailDeliveryDto>();
 
-        OutboundDelivery? delivery;
+        OutboundDelivery? existing;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            delivery = await scope.ExecuteWriteWithContextAsync(async db =>
-            {
-                var existing = await db.OutboundDeliveries
+            existing = await scope.ExecuteWithContextAsync(async db =>
+                await db.OutboundDeliveries
+                    .AsNoTracking()
                     .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .FirstOrDefaultAsync(
-                        d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email,
-                        ct);
-
-                if (existing == null)
-                {
-                    result.AddErrorMessage("Email delivery not found.");
-                    return null;
-                }
-
-                if (existing.Status == OutboundDeliveryStatus.Sending)
-                {
-                    result.AddErrorMessage("Delivery is currently being sent.");
-                    return null;
-                }
-
-                var allowEmptyBody = GetExtendedDataBool(existing.ExtendedData, "allowEmptyBody");
-                if ((!allowEmptyBody && string.IsNullOrWhiteSpace(existing.EmailBody)) ||
-                    string.Equals(existing.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
-                {
-                    result.AddErrorMessage("Cannot retry this delivery because its email body was not rendered or has been redacted for security.");
-                    return null;
-                }
-
-                existing.Status = OutboundDeliveryStatus.Pending;
-                existing.NextRetryUtc = null;
-                existing.DateCompleted = null;
-                existing.ErrorMessage = null;
-                existing.AttemptNumber = 0;
-
-                await db.SaveChangesAsync(ct);
-                return existing;
-            });
+                    .FirstOrDefaultAsync(d => d.Id == deliveryId && d.DeliveryType == OutboundDeliveryType.Email, ct));
             scope.Complete();
         }
 
-        if (delivery == null || !result.Success)
+        if (GetRetryBlocker(existing) is { } blocker)
         {
+            result.AddErrorMessage(blocker);
+            return result;
+        }
+
+        bool reset;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            // Only when nothing else picked the row up since it was read.
+            reset = await scope.ExecuteWriteWithContextAsync(async db =>
+                await db.OutboundDeliveries
+                    .ApplyStoreScope(storeContext, d => d.StoreId)
+                    .Where(d => d.Id == deliveryId &&
+                                d.DeliveryType == OutboundDeliveryType.Email &&
+                                d.Status == existing!.Status &&
+                                d.AttemptNumber == existing.AttemptNumber)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(d => d.Status, OutboundDeliveryStatus.Pending)
+                        .SetProperty(d => d.NextRetryUtc, (DateTime?)null)
+                        .SetProperty(d => d.DateCompleted, (DateTime?)null)
+                        .SetProperty(d => d.ErrorMessage, (string?)null)
+                        .SetProperty(d => d.AttemptNumber, 0), ct) > 0);
+            scope.Complete();
+        }
+
+        if (!reset)
+        {
+            result.AddErrorMessage("Delivery is currently being sent.");
             return result;
         }
 
@@ -1312,91 +1284,145 @@ public class EmailService(
         return result;
     }
 
+    private string? GetRetryBlocker(OutboundDelivery? delivery)
+    {
+        if (delivery == null)
+        {
+            return "Email delivery not found.";
+        }
+
+        if (delivery.Status == OutboundDeliveryStatus.Sending)
+        {
+            return "Delivery is currently being sent.";
+        }
+
+        if (delivery.EmailRecipients == ErasedDelivery.Content)
+        {
+            return $"Cannot retry this delivery. {ErasedDelivery.Reason}";
+        }
+
+        var allowEmptyBody = GetExtendedDataBool(delivery.ExtendedData, "allowEmptyBody");
+        if ((!allowEmptyBody && string.IsNullOrWhiteSpace(delivery.EmailBody)) ||
+            string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal))
+        {
+            return "Cannot retry this delivery because its email body was not rendered or has been redacted for security. Send the email again from the order, gift card or customer it belongs to.";
+        }
+
+        var missing = GetStoredAttachments(delivery.ExtendedData)
+            .Where(a => a.StoragePath.Length > 0 && !attachmentStorageService.FileExists(a.StoragePath))
+            .Select(a => a.FileName)
+            .ToList();
+        return missing.Count > 0
+            ? $"Cannot retry this delivery because its attachments are no longer stored: {string.Join(", ", missing)}. Send the email again from the order it belongs to."
+            : null;
+    }
+
     public async Task ProcessPendingRetriesAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
         var staleSendingCutoff = now.AddSeconds(-SendingRecoveryGraceSeconds);
         var effectiveSettings = await GetEffectiveEmailSettingsAsync(ct);
         var maxRetries = Math.Max(1, effectiveSettings.MaxRetries);
-        List<(Guid Id, Guid ConfigurationId)> permanentlyFailedStaleDeliveries = [];
+        List<(Guid Id, Guid ConfigurationId, bool IsBodyRemoved)> permanentlyFailedStaleDeliveries = [];
 
-        var pendingDeliveryIds = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        List<Guid> staleSendingIds = [];
+        List<Guid> pendingDeliveryIds = [];
+        await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
-            List<(Guid Id, Guid ConfigurationId)> attemptFailedStale = [];
             using var scope = efCoreScopeProvider.CreateScope();
-            var ids = await scope.ExecuteWriteWithContextAsync(async db =>
+            (staleSendingIds, pendingDeliveryIds) = await scope.ExecuteWithContextAsync(async db =>
             {
-                // Recover stale Sending deliveries abandoned after a process crash/restart only if retries remain
-                var recoveredCount = await db.OutboundDeliveries
+                var rows = OutboundDeliveryRows.NotBeingWritten(db)
                     .ApplyStoreScope(storeContext, x => x.StoreId)
-                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
-                                x.Status == OutboundDeliveryStatus.Sending &&
+                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email);
+
+                var stale = await rows
+                    .Where(x => x.Status == OutboundDeliveryStatus.Sending &&
                                 x.DateSent.HasValue &&
-                                x.DateSent.Value < staleSendingCutoff &&
-                                x.AttemptNumber < maxRetries)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
-                        .SetProperty(x => x.NextRetryUtc, now)
-                        .SetProperty(x => x.ErrorMessage, "Recovered stale sending delivery after worker interruption"), ct);
-
-                if (recoveredCount > 0)
-                {
-                    logger.LogWarning("Recovered {Count} stale email delivery row(s) stuck in Sending state.", recoveredCount);
-                }
-
-                // Permanently fail stale Sending deliveries that have already reached MaxRetries so they cannot retry infinitely
-                var exhaustedStale = await db.OutboundDeliveries
-                    .ApplyStoreScope(storeContext, x => x.StoreId)
-                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
-                                x.Status == OutboundDeliveryStatus.Sending &&
-                                x.DateSent.HasValue &&
-                                x.DateSent.Value < staleSendingCutoff &&
-                                x.AttemptNumber >= maxRetries)
-                    .OrderBy(x => x.DateCreated)
-                    .Take(50)
-                    .ToListAsync(ct);
-
-                if (exhaustedStale.Count > 0)
-                {
-                    foreach (var stale in exhaustedStale)
-                    {
-                        stale.Status = OutboundDeliveryStatus.Failed;
-                        stale.DateCompleted = now;
-                        stale.NextRetryUtc = null;
-                        stale.ErrorMessage = "Delivery permanently failed after reaching maximum retry attempts following worker interruption";
-                        if (IsSensitiveBodyTopic(stale.Topic))
-                        {
-                            stale.EmailBody = RedactedBodyPlaceholder;
-                        }
-
-                        attemptFailedStale.Add((stale.Id, stale.ConfigurationId));
-                    }
-
-                    await db.SaveChangesAsync(ct);
-                    logger.LogError(
-                        "Permanently failed {Count} stale email delivery row(s) that exceeded maximum retry limit ({MaxRetries}).",
-                        exhaustedStale.Count, maxRetries);
-                }
-
-                return await db.OutboundDeliveries
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, x => x.StoreId)
-                    .Where(x => x.DeliveryType == OutboundDeliveryType.Email &&
-                                (x.Status == OutboundDeliveryStatus.Pending ||
-                                 (x.Status == OutboundDeliveryStatus.Retrying && (!x.NextRetryUtc.HasValue || x.NextRetryUtc <= now))))
+                                x.DateSent.Value < staleSendingCutoff)
                     .OrderBy(x => x.DateCreated)
                     .Select(x => x.Id)
                     .Take(50)
                     .ToListAsync(ct);
+
+                var pending = await rows
+                    .Where(x => x.Status == OutboundDeliveryStatus.Pending ||
+                                (x.Status == OutboundDeliveryStatus.Retrying && (!x.NextRetryUtc.HasValue || x.NextRetryUtc <= now)))
+                    .OrderBy(x => x.DateCreated)
+                    .Select(x => x.Id)
+                    .Take(50)
+                    .ToListAsync(ct);
+
+                return (stale, pending);
             });
             scope.Complete();
-            permanentlyFailedStaleDeliveries = attemptFailedStale;
-            return ids;
         }, logger, "email pending retry discovery", ct);
 
-        foreach (var (failedDeliveryId, configurationId) in permanentlyFailedStaleDeliveries)
+        if (staleSendingIds.Count > 0)
         {
-            attachmentStorageService.DeleteDeliveryAttachments(failedDeliveryId);
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
+            {
+                List<(Guid Id, Guid ConfigurationId, bool IsBodyRemoved)> attemptFailedStale = [];
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                {
+                    var stale = db.OutboundDeliveries
+                        .Where(x => staleSendingIds.Contains(x.Id) &&
+                                    x.Status == OutboundDeliveryStatus.Sending &&
+                                    x.DateSent.HasValue &&
+                                    x.DateSent.Value < staleSendingCutoff);
+
+                    // Recover stale Sending deliveries abandoned after a process crash/restart only if retries remain
+                    var recoveredCount = await stale
+                        .Where(x => x.AttemptNumber < maxRetries)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
+                            .SetProperty(x => x.NextRetryUtc, now)
+                            .SetProperty(x => x.ErrorMessage, "Recovered stale sending delivery after worker interruption"), ct);
+
+                    if (recoveredCount > 0)
+                    {
+                        logger.LogWarning("Recovered {Count} stale email delivery row(s) stuck in Sending state.", recoveredCount);
+                    }
+
+                    // Permanently fail stale Sending deliveries that have already reached MaxRetries so they cannot retry infinitely
+                    var exhaustedStale = await stale.Where(x => x.AttemptNumber >= maxRetries).ToListAsync(ct);
+                    if (exhaustedStale.Count > 0)
+                    {
+                        foreach (var row in exhaustedStale)
+                        {
+                            row.Status = OutboundDeliveryStatus.Failed;
+                            row.DateCompleted = now;
+                            row.NextRetryUtc = null;
+                            row.ErrorMessage = "Delivery permanently failed after reaching maximum retry attempts following worker interruption";
+                            var isBodyRemoved = HasSensitiveBody(row);
+                            if (isBodyRemoved)
+                            {
+                                row.EmailBody = RedactedBodyPlaceholder;
+                            }
+
+                            attemptFailedStale.Add((row.Id, row.ConfigurationId, isBodyRemoved));
+                        }
+
+                        await db.SaveChangesAsync(ct);
+                        logger.LogError(
+                            "Permanently failed {Count} stale email delivery row(s) that exceeded maximum retry limit ({MaxRetries}).",
+                            exhaustedStale.Count, maxRetries);
+                    }
+
+                    return true;
+                });
+                scope.Complete();
+                permanentlyFailedStaleDeliveries = attemptFailedStale;
+            }, logger, "stale email recovery", ct);
+
+            // Claiming skips the ones that failed for good.
+            pendingDeliveryIds = [.. staleSendingIds, .. pendingDeliveryIds];
+        }
+
+        foreach (var (failedDeliveryId, configurationId, isBodyRemoved) in permanentlyFailedStaleDeliveries)
+        {
+            DeleteAttachmentsUnlessRetryable(failedDeliveryId, isBodyRemoved);
             try
             {
                 await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
@@ -1411,8 +1437,15 @@ public class EmailService(
             }
         }
 
+        var passStarted = Stopwatch.GetTimestamp();
         foreach (var deliveryId in pendingDeliveryIds)
         {
+            if (Stopwatch.GetElapsedTime(passStarted) >= OutboundDeliveryJob.MaxPassDuration)
+            {
+                logger.LogInformation("Pausing pending email deliveries so that other deliveries are not held up; the rest follow in the next run");
+                break;
+            }
+
             try
             {
                 await DeliverAsync(deliveryId, ct);
@@ -1437,23 +1470,11 @@ public class EmailService(
     {
         if (_storeSettingsService != null)
         {
-            try
-            {
-                var runtime = _storeSettingsService.TryGetCachedRuntimeSettings();
-                if (runtime != null)
-                {
-                    return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Failed to resolve cached DB-backed settings for synchronous email context, falling back to appsettings.");
-            }
+            var runtime = _storeSettingsService.GetCachedOrReadRuntimeSettings();
+            return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
         }
 
-        var merchello = GetEffectiveMerchelloSettingsSync();
-        return BuildStoreContext(merchello, returnAddressOverride: null, emailConfig: _settings);
+        return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null, emailConfig: _settings);
     }
 
     public EmailSmtpStatusDto GetSmtpStatus()
@@ -1559,16 +1580,8 @@ public class EmailService(
     {
         if (_storeSettingsService != null)
         {
-            try
-            {
-                var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-                return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            }
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
         }
 
         return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null, emailConfig: _settings);
@@ -1703,6 +1716,7 @@ public class EmailService(
             subject = $"{subjectPrefix}{subject}";
         }
 
+        var storedSubjectExpression = EmailSecretTokens.Hide(effectiveSubjectExpression);
         return new ResolvedEmailFields
         {
             To = to,
@@ -1710,7 +1724,10 @@ public class EmailService(
             Bcc = bcc,
             From = from,
             ReplyTo = replyTo,
-            Subject = subject
+            Subject = subject,
+            StoredSubject = storedSubjectExpression == effectiveSubjectExpression
+                ? subject
+                : ResolveTokensRuntime(storedSubjectExpression, context.EmailModel, context.NotificationType)
         };
     }
 
@@ -1793,7 +1810,7 @@ public class EmailService(
         {
             if (tokenResolver.HasUnresolvedTokens(resolved.Subject))
             {
-                return $"Email subject expression contains unresolved tokens: {resolved.Subject}";
+                return $"Email subject expression contains unresolved tokens: {resolved.StoredSubject}";
             }
 
             if (resolved.Subject.Contains('\r') || resolved.Subject.Contains('\n'))
@@ -2266,6 +2283,25 @@ public class EmailService(
         };
     }
 
+    private List<StoredAttachmentReference> GetStoredAttachments(Dictionary<string, object> extendedData)
+    {
+        var json = GetExtendedDataString(extendedData, "attachments");
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<StoredAttachmentReference>>(json) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Stored attachment list could not be read");
+            return [];
+        }
+    }
+
     private static List<string> ExtractAttachmentNames(Dictionary<string, object> extendedData)
     {
         if (extendedData.TryGetValue("attachmentNames", out var namesObj) && namesObj != null)
@@ -2405,8 +2441,7 @@ public class EmailService(
     {
         var baseDto = MapToDeliveryDto(delivery, configurationName);
         var attachmentNames = ExtractAttachmentNames(delivery.ExtendedData);
-        var isSensitiveTopic = IsSensitiveBodyTopic(delivery.Topic);
-        var isBodyRedacted = isSensitiveTopic ||
+        var isBodyRedacted = HasSensitiveBody(delivery) ||
                              string.Equals(delivery.EmailBody, RedactedBodyPlaceholder, StringComparison.Ordinal);
 
         return new EmailDeliveryDetailDto
@@ -2462,60 +2497,21 @@ public class EmailService(
 
     private async Task<EmailSettings> GetEffectiveEmailSettingsAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return _settings;
-        }
-
-        try
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-            return runtime.Email;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed email settings, falling back to appsettings.");
-            return _settings;
-        }
+        return _storeSettingsService == null
+            ? _settings
+            : (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Email;
     }
 
     private async Task<MerchelloSettings> GetEffectiveMerchelloSettingsAsync(CancellationToken ct)
     {
-        if (_storeSettingsService == null)
-        {
-            return merchelloSettings.Value;
-        }
-
-        try
-        {
-            return (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            return merchelloSettings.Value;
-        }
+        return _storeSettingsService == null
+            ? merchelloSettings.Value
+            : (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello;
     }
 
     private MerchelloSettings GetEffectiveMerchelloSettingsSync()
     {
-        if (_storeSettingsService == null)
-        {
-            return merchelloSettings.Value;
-        }
-
-        try
-        {
-            return _storeSettingsService.TryGetCachedRuntimeSettings()?.Merchello ?? merchelloSettings.Value;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
-            return merchelloSettings.Value;
-        }
+        return _storeSettingsService?.GetCachedOrReadRuntimeSettings().Merchello ?? merchelloSettings.Value;
     }
 
     private static string? GetNotificationUnsubscribeLink(MerchelloNotification notification) => notification switch

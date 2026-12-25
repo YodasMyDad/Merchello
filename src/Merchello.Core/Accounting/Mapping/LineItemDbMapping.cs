@@ -29,7 +29,7 @@ public class LineItemDbMapping : IEntityTypeConfiguration<LineItem>
             .HasConversion(
                 v => v,
                 v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
-        builder.Property(x => x.TaxRate).HasPrecision(5, 2);
+        builder.Property(x => x.TaxRate).HasPrecision(7, 4);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
         builder.Property(x => x.CustomPropertiesJson);
         builder.Property(x => x.ProtectedExtendedDataJson);

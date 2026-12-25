@@ -40,6 +40,6 @@ public sealed record ShipBobShipment
     [JsonPropertyName("created_date")]
     public DateTime? CreatedDate { get; init; }
 
-    [JsonPropertyName("last_updated_at")]
+    [JsonPropertyName("last_update_at")]
     public DateTime? LastUpdatedAt { get; init; }
 }

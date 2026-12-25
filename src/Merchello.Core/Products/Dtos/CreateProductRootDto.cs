@@ -65,6 +65,31 @@ public class CreateProductRootDto
     /// <summary>Optional scheduled UTC unpublish date (P5.3).</summary>
     public DateTime? UnpublishAtUtc { get; set; }
 
+    /// <summary>
+    /// Product page description, as rich text editor JSON or HTML.
+    /// </summary>
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// URL path of the product page. Generated from the name when left out.
+    /// </summary>
+    public string? RootUrl { get; set; }
+
+    public string? PageTitle { get; set; }
+
+    public string? MetaDescription { get; set; }
+
+    public string? CanonicalUrl { get; set; }
+
+    public bool? NoIndex { get; set; }
+
+    public string? OpenGraphImage { get; set; }
+
+    /// <summary>
+    /// Name of the view that renders the product page. The store's default view when left out.
+    /// </summary>
+    public string? ViewAlias { get; set; }
+
     /// <summary>Whether this product is a recurring subscription product (P5.1).</summary>
     public bool IsSubscriptionProduct { get; set; }
 

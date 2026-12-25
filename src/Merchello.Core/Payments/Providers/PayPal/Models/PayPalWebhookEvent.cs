@@ -13,6 +13,9 @@ internal class PayPalWebhookEvent
     [JsonPropertyName("event_type")]
     public string? EventType { get; set; }
 
+    [JsonPropertyName("create_time")]
+    public DateTimeOffset? CreateTime { get; set; }
+
     [JsonPropertyName("resource_type")]
     public string? ResourceType { get; set; }
 

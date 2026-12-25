@@ -519,6 +519,7 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
         var memberManagerMock = new Mock<IMemberManager>();
         if (isSignedIn)
         {
+            var memberKey = Guid.NewGuid();
             memberManagerMock
                 .Setup(x => x.GetCurrentMemberAsync())
                 .ReturnsAsync(MemberIdentityUser.CreateNew(
@@ -527,7 +528,10 @@ public class CheckoutPaymentsOrchestrationGhostOrderTests : IClassFixture<Servic
                     "Vault Member",
                     true,
                     "member",
-                    Guid.NewGuid()));
+                    memberKey));
+            await using var db = _fixture.CreateDbContext();
+            (await db.Customers.SingleAsync(c => db.Invoices.Any(i => i.Id == invoiceId && i.CustomerId == c.Id))).MemberKey = memberKey;
+            await db.SaveChangesAsync();
         }
 
         var result = await CreateService(memberManagerMock.Object).UpdatePaymentSessionVaultAsync(new UpdatePaymentSessionVaultDto

@@ -31,4 +31,10 @@ public class OrderStatusChangedNotification(
     /// Gets the reason for the status change (e.g., cancellation reason).
     /// </summary>
     public string? Reason { get; } = reason;
+
+    /// <summary>
+    /// Whether handlers must not send the customer a message about this change. False by default. Merchello sets it for
+    /// changes it did not announce in earlier versions, so that an upgrade does not start emails a store never sent.
+    /// </summary>
+    public bool SuppressCustomerMessages { get; init; }
 }

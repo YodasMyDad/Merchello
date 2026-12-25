@@ -19,6 +19,7 @@ import type {
 import { getBrandIconSvg } from "@payment-providers/utils/brand-icons.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import "@shared/components/load-error.element.js";
 
 @customElement("merchello-payment-method-edit-modal")
 export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
@@ -39,6 +40,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   @state() private _feeTaxGroupId = "";
   @state() private _feeSku = "";
   @state() private _taxGroups: TaxGroupDto[] = [];
+  @state() private _taxGroupsLoadError: string | null = null;
   @state() private _isSaving = false;
   @state() private _errorMessage: string | null = null;
 
@@ -58,10 +60,16 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   }
 
   private async _loadTaxGroups(): Promise<void> {
-    const { data } = await MerchelloApi.getTaxGroups();
+    const { data, error } = await MerchelloApi.getTaxGroups();
+    this._taxGroupsLoadError = error?.message ?? null;
     if (data) {
       this._taxGroups = data;
     }
+  }
+
+  /** Only a fee uses the tax groups, so staff who may not read them can still change everything else. */
+  private get _isMissingTaxGroups(): boolean {
+    return this._taxGroupsLoadError !== null && this._feeType !== PaymentFeeType.None;
   }
 
   private _initializeFromMethod(): void {
@@ -165,7 +173,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isSaving) return;
+    if (this._isSaving || this._isMissingTaxGroups) return;
 
     const { providerSettingId, method } = this.data ?? {};
     if (!providerSettingId || !method) return;
@@ -679,6 +687,12 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
                 </div>
               `
             : nothing}
+          ${this._isMissingTaxGroups
+            ? html`<merchello-load-error
+                .message=${this._taxGroupsLoadError}
+                @retry=${this._loadTaxGroups}
+              ></merchello-load-error>`
+            : nothing}
 
           <p class="method-info">
             <strong>${method?.displayName}</strong>
@@ -709,7 +723,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
             look="primary"
             color="positive"
             @click=${this._handleSave}
-            ?disabled=${this._isSaving}
+            ?disabled=${this._isSaving || this._isMissingTaxGroups}
           >
             ${this._isSaving
               ? html`<uui-loader-circle></uui-loader-circle>`

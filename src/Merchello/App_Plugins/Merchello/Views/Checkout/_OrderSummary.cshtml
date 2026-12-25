@@ -3,8 +3,6 @@
 @using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Checkout.Dtos
-@using Merchello.Core.Payments.Models
-@using Merchello.Core.Payments.Services.Interfaces
 @using System.Globalization
 @using System.Linq
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
@@ -72,24 +70,9 @@
         confirmation.Shipments.Count == 0 &&
         displayShipping == 0m;
 
-    var giftCardPayments = new List<Payment>();
-    if (confirmation != null && confirmation.InvoiceId != Guid.Empty)
-    {
-        var paymentService = Context.RequestServices?.GetService(typeof(IPaymentService)) as IPaymentService;
-        if (paymentService != null)
-        {
-            var invoicePayments = await paymentService.GetPaymentsForInvoiceAsync(confirmation.InvoiceId, Context.RequestAborted);
-            giftCardPayments = invoicePayments
-                .Where(p => p.PaymentType == PaymentType.Payment &&
-                            p.PaymentSuccess &&
-                            p.CaptureStatus != PaymentCaptureStatus.Voided &&
-                            string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
-                            p.Amount > 0m)
-                .ToList();
-        }
-    }
-    var giftCardTotal = giftCardPayments.Sum(p => p.Amount);
-    var remainingAfterGiftCards = Math.Max(0m, (confirmation?.DisplayTotal ?? 0m) - giftCardTotal);
+    // One ordinary payment needs no rows: it is the total
+    var payments = confirmation?.Payments ?? [];
+    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard);
 }
 
 <div class="-mx-4 lg:mx-0 checkout-summary-bg lg:bg-transparent">
@@ -275,6 +258,14 @@
                         </div>
                     }
 
+                    @if (confirmation.DisplayAdjustmentsAfterTax != 0m)
+                    {
+                        <div class="flex justify-between text-sm">
+                            <span class="text-gray-600">@T("checkout.adjustments", "Adjustments")</span>
+                            <span class="text-gray-900 font-medium">@confirmation.FormattedDisplayAdjustmentsAfterTax</span>
+                        </div>
+                    }
+
                     <div class="flex justify-between items-baseline pt-4 mt-2 border-t border-gray-200">
                         <span class="text-base text-gray-900">@T("checkout.total", "Total")</span>
                         <div class="text-end">
@@ -286,24 +277,21 @@
                         </div>
                     </div>
 
-                    @if (giftCardPayments.Count > 0)
+                    @if (showPayments)
                     {
                         <div class="pt-3 mt-2 border-t border-gray-200 space-y-1.5">
-                            @foreach (var gcPayment in giftCardPayments)
+                            @foreach (var payment in payments)
                             {
-                                var gcLabel = !string.IsNullOrWhiteSpace(gcPayment.PaymentMethod)
-                                    ? gcPayment.PaymentMethod
-                                    : T("checkout.giftCards", "Gift cards");
                                 <div class="flex justify-between text-sm">
-                                    <span class="text-gray-600">@gcLabel</span>
-                                    <span class="text-green-600 font-medium">-@CurrencyService.FormatWithSymbol(gcPayment.Amount, displayCurrencySymbol, decimalPlaces)</span>
+                                    <span class="text-gray-600">@payment.Label</span>
+                                    <span class="text-green-600 font-medium">-@payment.FormattedAmount</span>
                                 </div>
                             }
-                            @if (remainingAfterGiftCards > 0m)
+                            @if (confirmation.AmountDue > 0m)
                             {
                                 <div class="flex justify-between text-sm font-medium text-gray-900 pt-1">
                                     <span>@T("checkout.remainingDue", "Remaining due")</span>
-                                    <span>@CurrencyService.FormatWithSymbol(remainingAfterGiftCards, displayCurrencySymbol, decimalPlaces)</span>
+                                    <span>@confirmation.FormattedAmountDue</span>
                                 </div>
                             }
                         </div>

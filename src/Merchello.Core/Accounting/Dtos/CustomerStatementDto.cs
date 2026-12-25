@@ -79,4 +79,10 @@ public record CustomerStatementDto
     /// ISO 4217 currency code of <see cref="CreditLimit"/> (always the store currency code).
     /// </summary>
     public string? CreditLimitCurrencyCode { get; init; }
+
+    /// <summary>
+    /// How many invoices up to the end of the period are not in this statement, because they were placed with an email
+    /// address that is not the customer's and may be somebody else's. For staff only.
+    /// </summary>
+    public int OmittedInvoiceCount { get; init; }
 }
