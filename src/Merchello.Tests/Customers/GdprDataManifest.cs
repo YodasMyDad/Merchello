@@ -257,7 +257,7 @@ internal static class GdprDataManifest
         ("AddonOptionId AddonSelectionSignature AddonValueId BundleComponentProductId CostAdjustment CustomAddonKey CustomAddonValue " +
          "HeightCm ImageUrl IsAddon LengthCm OptionId OptionValueId ParentBundleLineItemId ParentBundleName ParentBundleSku ParentLineItemId " +
          "ProductRootId ProductRootName ProductTypeId SelectedOptions SkuSuffix VariantName WeightKg WidthCm CollectionIds FilterIds " +
-         "ExpectedReleaseDateUtc IsBackorder IsDigital IsPhysicalProduct IsPreOrder IsSubscription IsTestOrder UseRealSandbox",
+         "DigitalPartIds ExpectedReleaseDateUtc HasDigitalPart IsBackorder IsDigital IsPhysicalProduct IsPreOrder IsSubscription IsTestOrder UseRealSandbox",
             "What was sold, part of the financial record."),
         ("DigitalDeliveryMethod DigitalFileIds DownloadLinkExpiryDays MaxDownloadsPerLink Shopify:Collection Shopify:Handle " +
          "Shopify:ProductCategory Shopify:RequiresShipping Shopify:Tags Shopify:Type Shopify:Vendor " +
