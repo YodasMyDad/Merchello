@@ -592,6 +592,7 @@ public partial class InvoiceEditService(
             ShippingTotal = effectiveShippingTotal,
             ShownShippingTotal = charges.Shipping,
             ShownPaymentFee = charges.PaymentFee,
+            AdjustmentsAfterTax = editPostTaxDelta,
             Tax = tax,
             Total = total,
             PaymentStatus = paymentDetails.Status.ToString(),
@@ -1765,13 +1766,14 @@ public partial class InvoiceEditService(
                 previewPricesIncludeTax && (effectiveIsTaxExempt || previewDynamicVat) ? previewHomeRates : null,
                 currencyCode,
                 currencyService);
+            var adjustmentsAfterTax = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
             var charges = ShownInvoiceCharges.For(
                 prices,
                 previewPricesIncludeTax,
                 effectiveShippingTotal,
                 paymentFeeTotal,
                 tax,
-                total - InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService),
+                total - adjustmentsAfterTax,
                 effectiveShippingTaxRate,
                 previewShippingPricesIncludeTax,
                 currencyService);
@@ -1859,6 +1861,7 @@ public partial class InvoiceEditService(
                 ShippingTotal = effectiveShippingTotal,
                 ShownShippingTotal = charges.Shipping,
                 ShownPaymentFee = charges.PaymentFee,
+                AdjustmentsAfterTax = adjustmentsAfterTax,
                 Tax = tax,
                 PricesIncludeTax = invoice.PricesIncludeTax,
                 Total = total,

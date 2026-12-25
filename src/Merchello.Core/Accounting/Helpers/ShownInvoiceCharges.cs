@@ -102,7 +102,8 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
         var shippingTax = paymentFee <= 0m ? gap : SplitOffShippingTax(gap, shipping, paymentFee, prices, shippingTaxRate, currencyService);
         return new ShownInvoiceCharges(shipping + shippingTax, beforeDiscount.PaymentFee + gap - shippingTax);
 
-        // Older invoices do not say whether delivery includes tax, but most have its rate
+        // Older invoices do not say whether delivery includes tax. Only those with proportional delivery tax or a tax
+        // provider have its rate; the others are shown as they are stored.
         bool IsTaxInShipping(decimal amount) =>
             shippingTaxRate is > 0m and { } rate &&
             Math.Abs(shipping - (shipping / (1m + (rate / 100m))) - amount) <= currencyService.FromMinorUnits(1, prices.CurrencyCode);

@@ -531,7 +531,7 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         var answer = JsonNode.Parse(JsonSerializer.Serialize(tool.Data))!;
         new Shown(
                 answer["orders"]!.AsArray().Sum(o => SumGoods(o!["lineItems"]!, "lineItemType")),
-                Read(answer, "subTotal"), Read(answer, "discount"), Read(answer, "shipping"), Read(answer, "paymentFee"), Read(answer, "tax"), orderPage.Adjustments, Read(answer, "total")) // it has no field for the adjustments
+                Read(answer, "subTotal"), Read(answer, "discount"), Read(answer, "shipping"), Read(answer, "paymentFee"), Read(answer, "tax"), Read(answer, "adjustmentsAfterTax"), Read(answer, "total"))
             .ShouldBe(orderPage, $"assistant {name}");
 
         await EditScreenShouldAddUpAsync(invoice, orderPage, name);
@@ -544,10 +544,10 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         var preview = (await edits.PreviewInvoiceEditAsync(invoice.Id, new EditInvoiceDto { EditReason = "Look" }))!;
 
         // Amounts for the same order: the screen shows what the order page shows, before and after the preview.
-        new[] { edit.ShownSubTotal, edit.ShownDiscountTotal, edit.ShownShippingTotal, edit.ShownPaymentFee, edit.Tax, edit.Total }
-            .ShouldBe([orderPage.SubTotal, orderPage.Discount, orderPage.Shipping, orderPage.Fee, orderPage.Tax, orderPage.Total], $"edit screen {name}");
-        new[] { preview.ShownSubTotal, preview.ShownDiscountTotal, preview.ShownShippingTotal, preview.ShownPaymentFee, preview.Tax, preview.Total }
-            .ShouldBe([orderPage.SubTotal, orderPage.Discount, orderPage.Shipping, orderPage.Fee, orderPage.Tax, orderPage.Total], $"preview {name}");
+        new[] { edit.ShownSubTotal, edit.ShownDiscountTotal, edit.ShownShippingTotal, edit.ShownPaymentFee, edit.Tax, edit.AdjustmentsAfterTax, edit.Total }
+            .ShouldBe([orderPage.SubTotal, orderPage.Discount, orderPage.Shipping, orderPage.Fee, orderPage.Tax, orderPage.Adjustments, orderPage.Total], $"edit screen {name}");
+        new[] { preview.ShownSubTotal, preview.ShownDiscountTotal, preview.ShownShippingTotal, preview.ShownPaymentFee, preview.Tax, preview.AdjustmentsAfterTax, preview.Total }
+            .ShouldBe([orderPage.SubTotal, orderPage.Discount, orderPage.Shipping, orderPage.Fee, orderPage.Tax, orderPage.Adjustments, orderPage.Total], $"preview {name}");
         edit.ShownAdjustedSubTotal.ShouldBe(edit.ShownSubTotal - edit.ShownDiscountTotal, name);
         var lines = edit.Orders.SelectMany(o => o.LineItems).ToList();
         lines.Count.ShouldBe(invoice.Orders!.SelectMany(o => o.LineItems!).Count(l => l.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee)), name);

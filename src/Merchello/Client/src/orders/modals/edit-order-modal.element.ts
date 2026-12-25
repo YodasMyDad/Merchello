@@ -1872,6 +1872,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const shippingTax =
       Math.round((shownShippingTotal - existingOrdersShippingTotal - newItemsShipping) * 1000) / 1000;
     const paymentFee = this._previewResult?.shownPaymentFee ?? this._invoice.shownPaymentFee;
+    const adjustments = this._previewResult?.adjustmentsAfterTax ?? this._invoice.adjustmentsAfterTax;
     const amountPaid = this._previewResult?.amountPaid ?? this._invoice.amountPaid ?? 0;
     const projectedBalanceDue = this._previewResult?.balanceDue ?? this._invoice.balanceDue ?? 0;
     const projectedCreditDue = this._previewResult?.creditDue ?? this._invoice.creditDue ?? 0;
@@ -2169,6 +2170,13 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                 `}
               </div>
             </div>
+
+            ${adjustments ? html`
+              <div class="payment-row adjustments-row">
+                <span>${localizeTerm(this, "merchelloOrders_adjustments", "Adjustments")}</span>
+                <span>${this._formatInvoiceAmount(adjustments)} ${currencyCode}</span>
+              </div>
+            ` : nothing}
 
             <div class="payment-row total ${this._previewLoading ? "loading" : ""}">
               <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>

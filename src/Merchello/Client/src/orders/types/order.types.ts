@@ -1320,6 +1320,8 @@ export interface InvoiceForEditDto {
   /** The shipping and payment fee that make the summary rows add up to the total. */
   shownShippingTotal: number;
   shownPaymentFee: number;
+  /** What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount */
@@ -1611,6 +1613,8 @@ export interface PreviewEditResultDto {
   /** The shipping and payment fee that make the summary rows add up to the total. */
   shownShippingTotal: number;
   shownPaymentFee: number;
+  /** What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off. */
+  adjustmentsAfterTax: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount calculated on discounted amounts */

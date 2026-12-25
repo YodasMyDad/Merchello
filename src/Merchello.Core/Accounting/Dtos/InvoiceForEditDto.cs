@@ -88,6 +88,11 @@ public class InvoiceForEditDto
     public decimal ShownPaymentFee { get; set; }
 
     /// <summary>
+    /// What was added to the total after tax, such as an amount rounded up for charity. Below zero when it was taken off.
+    /// </summary>
+    public decimal AdjustmentsAfterTax { get; set; }
+
+    /// <summary>
     /// Total shipping cost across all orders
     /// </summary>
     public decimal ShippingTotal { get; set; }

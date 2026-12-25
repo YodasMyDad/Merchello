@@ -54,7 +54,7 @@ describe("prices in the edit order window", () => {
     storeCurrencyCode: "GBP",
     pricesIncludeTax: true,
     subTotal: 144, discountTotal: 12, adjustedSubTotal: 110,
-    shownSubTotal: 120, shownDiscountTotal: 10, shownAdjustedSubTotal: 110, shownShippingTotal: 0, shownPaymentFee: 0,
+    shownSubTotal: 120, shownDiscountTotal: 10, shownAdjustedSubTotal: 110, shownShippingTotal: 0, shownPaymentFee: 0, adjustmentsAfterTax: 0,
     total: 110,
     orderDiscounts: [],
     orders: [{
@@ -107,6 +107,21 @@ describe("prices in the edit order window", () => {
 
     expect(summary(modal)).toContain("Tax on shipping £2.00");
     expect(summary(modal)).toContain("Payment Fee £3.00");
+    expect(summary(modal)).not.toContain("Adjustments");
+  });
+
+  it("shows what was added or taken off after tax, before and after the preview", async () => {
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.getInvoiceForEdit.mockResolvedValue({ data: { ...invoiceForExemptBuyer, adjustmentsAfterTax: 2.5, total: 112.5 } });
+    let finish: (result: object) => void = () => {};
+    mocks.api.previewInvoiceEdit.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const modal = await open(".line-item");
+
+    expect(summary(modal)).toMatch(/Tax \(included\).* Adjustments £2\.50 .*Total £112\.50/);
+
+    finish({ data: { ...invoiceForExemptBuyer, adjustmentsAfterTax: -1.25, total: 108.75, warnings: [], lineItems: [] } });
+
+    await vi.waitFor(() => expect(summary(modal)).toMatch(/Adjustments -£1\.25 .*Total £108\.75/));
   });
 
   it("shows gift cards, but does not let staff change them", async () => {

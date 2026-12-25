@@ -77,6 +77,7 @@ public class GetOrderMcpTool(
             shipping = charges.Shipping,
             paymentFee = charges.PaymentFee,
             tax = invoice.Tax,
+            adjustmentsAfterTax = charges.AdjustmentsAfterTax,
             total = invoice.Total,
             totalInStoreCurrency = invoice.TotalInStoreCurrency,
             sourceType = invoice.Source?.Type,
