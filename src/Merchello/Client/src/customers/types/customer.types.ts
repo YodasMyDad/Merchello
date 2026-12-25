@@ -417,6 +417,8 @@ export interface CustomerPrivacySummaryDto {
   invoiceCount: number;
   openOrderCount: number;
   openOrderInvoiceNumbers: string[];
+  /** Invoices with a payment, capture or refund that the payment provider gave no clear answer about */
+  unansweredPaymentInvoiceNumbers?: string[];
   addressCount: number;
   savedPaymentMethodCount: number;
   segmentMembershipCount: number;

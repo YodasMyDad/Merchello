@@ -344,6 +344,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/Customers/Services/CustomerMergeService.cs: kvp.Key", "Copies between two customer records, whose ExtendedData is emptied."),
         ("Merchello.Core/Customers/Services/OrderPlacedWithoutAccount.cs: key", "Copies the marks of an order to its renewal, all listed under the invoice."),
         ("Merchello.Core/Customers/Services/CustomerPrivacyService.cs: kvp.Key", "The erasure itself, and the copy for a data export."),
+        ("Merchello.Core/Customers/Services/PersonalDataEraser.cs: EraseName(name, erased.ContainsKey)", "The erasure itself. Keeps the keys, without the customer's email address or full name when one is in them."),
         ("Merchello.Core/DraftOrders/Helpers/DraftLineFacts.cs: key", "Copies where the tax rate of a quote line comes from, both keys listed under how the price was worked out."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: $\"Fulfilment:{kvp.Key}\"", "Copies what a warehouse or supplier answered. The keys are listed under delivery progress."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: kvp.Key", "Copies the supplier settings into a request. Not saved."),

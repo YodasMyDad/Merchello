@@ -41,7 +41,7 @@ public class UnpaidInvoiceExpirationService(
     /// Extended retention window for invoices with an active pending asynchronous payment
     /// (e.g., SEPA Direct Debit, ACH, bank transfer) before expiration is allowed.
     /// </summary>
-    private static readonly TimeSpan PendingAsyncPaymentMaxAge = TimeSpan.FromDays(14);
+    internal static readonly TimeSpan PendingAsyncPaymentMaxAge = TimeSpan.FromDays(14);
 
     /// <inheritdoc />
     public async Task<int> ExpireUnpaidCheckoutInvoicesAsync(

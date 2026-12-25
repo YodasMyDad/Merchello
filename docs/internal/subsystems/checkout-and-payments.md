@@ -126,6 +126,7 @@ One `PaymentAttempt` per idempotency key is the only record of what is known abo
 - **"Not found" or "belongs to another order" (`payment_not_found`, `invoice_mismatch`) about a session that this order opened itself** is unknown too, because the payment exists. The same answer about any other reference is a failure, so a made-up reference cannot hold an order.
 - **What is known must be saved.** `FinishAsync` and the other writes after the gateway call use `TransientDatabaseRetry`. A lost "declined" would make the shopper wait 15 minutes.
 - **The webhook can be first.** `FindPaymentAsync` finds the recorded payment of an attempt, and the shopper goes on as if the page had been first.
+- **Attempts that cannot be read never count as none.** `StoredAttempts` reads all three lists (payments, captures, refunds). When one is unreadable, it logs an error and gives one attempt with an unknown outcome, so the payment, capture or refund is held. Do not read these keys in any other way.
 
 ### Hidden repeats
 

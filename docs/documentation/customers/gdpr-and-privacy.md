@@ -93,6 +93,7 @@ Content-Type: application/json
   - When `confirmationEmail` is supplied, it must match the customer's email case-insensitively before erasure proceeds.
   - **Active subscription blocker (fail closed):** If the customer has any active subscription (`ActiveSubscriptionCount > 0`), erasure returns **`409 Conflict`** — all active subscriptions must be cancelled or ended before anonymization can proceed.
   - **Open-order guard (fail closed):** If the customer has in-flight orders (`Pending`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `OnHold`), erasure returns **`409 Conflict`** unless `allowEraseWithOpenOrders: true` is explicitly passed.
+  - **Unanswered payment guard (fail closed):** If the payment provider has not said what became of a payment, capture or refund of the customer, erasure returns **`409 Conflict`** too. The privacy summary lists these invoices in `unansweredPaymentInvoiceNumbers`. Settle them first, because you may need the customer's details for that. `allowEraseWithOpenOrders: true` overrides this as well. The payments then stay on hold until you settle them.
   - **Linked Umbraco Member:** `deleteLinkedMember` defaults to **`false`** (opt-in) so erasing commerce data does not unexpectedly delete a shared CMS/community login unless requested.
 
 ### What Gets Scrubbed vs Preserved
@@ -134,6 +135,7 @@ A segment rule that names the customer, such as *Email equals `jane.doe@example.
 - **Payment gateway:** a card saved for a payment that is still on hold is listed in the `externalProcessorChecklist`. Delete it in the gateway's dashboard.
 - **Your own data:** Merchello removes the `ExtendedData` values that it stored about the customer, and the email addresses, names, phone numbers and street addresses it knows. If your code stores other personal data there or in its own tables, remove it in a `CustomerErasedNotification` handler.
 - **Email pickup folder:** if Umbraco writes emails to a folder on disk (`Umbraco:CMS:Global:Smtp:PickupDirectoryLocation`), clean that folder yourself.
+- **Short names in free text:** Merchello removes a name where it is a word of its own, so erasing "Ali" does not change "Alipay". A nickname or another spelling in a note stays. IDs, references, statuses and dates are not changed, unless they hold the email address, the full name or the phone number.
 - **Tracking numbers** stay on shipments.
 
 ### Zero-PII Compliance Response & Sub-Processor Checklist

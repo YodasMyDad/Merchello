@@ -27,7 +27,9 @@ internal static class CaptureAttempts
 
         // The gateway's webhook ends the wait for a pending capture
         var isPending = PaymentService.HasPendingCaptureForPayment(invoice.ExtendedData, null, payment.Id);
-        return Read(invoice).LastOrDefault(a => a.PaymentId == payment.Id && a.IsOpen && (a.State != PaymentAttemptState.Pending || isPending)) ??
+        return Read(invoice)
+                .Select(a => a.PaymentId == Guid.Empty ? a with { PaymentId = payment.Id, Amount = payment.Amount } : a) // Unreadable, so it can be of any payment
+                .LastOrDefault(a => a.PaymentId == payment.Id && a.IsOpen && (a.State != PaymentAttemptState.Pending || isPending)) ??
             (isPending ? CreateForOlderPending(invoice, payment) : null);
     }
 
@@ -183,23 +185,18 @@ internal static class CaptureAttempts
                 ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))
                 : key.Trim();
 
-    private static List<CaptureAttempt> Read(Invoice invoice)
-    {
-        if (!invoice.ExtendedData.TryGetValue(Key, out var value) ||
-            value.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+    private static List<CaptureAttempt> Read(Invoice invoice) =>
+        StoredAttempts.Read(invoice, Key, () => new CaptureAttempt
         {
-            return [];
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<CaptureAttempt>>(json) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+            PaymentId = Guid.Empty,
+            GatewayKey = "unreadable",
+            Number = 0,
+            Amount = 0m,
+            State = PaymentAttemptState.Unknown,
+            // The gateway never got this key, so it must be too old to be sent again
+            StartedUtc = DateTime.UnixEpoch,
+            SentUtc = invoice.DateUpdated
+        });
 
     private static void Write(Invoice invoice, List<CaptureAttempt> attempts)
     {

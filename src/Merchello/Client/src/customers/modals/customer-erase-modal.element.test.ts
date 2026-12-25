@@ -122,6 +122,29 @@ describe("customer erase modal", () => {
     expect(getEraseBtn()?.hasAttribute("disabled")).toBe(false);
   });
 
+  it("asks for the override when a payment has no answer yet, also without an open order", async () => {
+    getCustomerPrivacySummaryMock.mockResolvedValue({
+      data: createSummary({ openOrderCount: 0, openOrderInvoiceNumbers: [], unansweredPaymentInvoiceNumbers: ["INV-7"] }),
+    });
+    const el = new MerchelloCustomerEraseModalElement();
+    el.data = { customer: { id: "cust-1", email: "alice@example.com" } } as never;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    const internals = el as unknown as { _reason: string; _confirmationEmail: string; _canExecuteErase: boolean };
+    internals._reason = "GDPR request";
+    internals._confirmationEmail = "alice@example.com";
+
+    expect(el.shadowRoot?.textContent).toContain("INV-7");
+    expect(internals._canExecuteErase).toBe(false);
+
+    const checkbox = el.shadowRoot!.querySelector("#erase-allow-unanswered-payments") as unknown as HTMLInputElement;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change"));
+
+    expect(internals._canExecuteErase).toBe(true);
+  });
+
   it("blocks erasure when active subscriptions exist", async () => {
     getCustomerPrivacySummaryMock.mockResolvedValue({
       data: createSummary({

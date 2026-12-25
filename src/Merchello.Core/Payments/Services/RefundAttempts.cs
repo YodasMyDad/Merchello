@@ -222,17 +222,17 @@ internal static class RefundAttempts
         }
     }
 
-    private static List<RefundAttempt> Read(Invoice invoice)
-    {
-        if (!invoice.ExtendedData.TryGetValue(Key, out var value) ||
-            value.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+    private static List<RefundAttempt> Read(Invoice invoice) =>
+        StoredAttempts.Read(invoice, Key, () => new RefundAttempt
         {
-            return [];
-        }
-
-        // Unreadable data must not look like "nothing was sent"
-        return JsonSerializer.Deserialize<List<RefundAttempt>>(json) ?? [];
-    }
+            Id = Guid.Empty,
+            PaymentId = Guid.Empty,
+            Key = "unreadable",
+            Amount = 0m,
+            StartedUtc = invoice.DateUpdated,
+            SentUtc = invoice.DateUpdated,
+            IsUnknown = true
+        });
 
     private static void Write(Invoice invoice, List<RefundAttempt> attempts)
     {

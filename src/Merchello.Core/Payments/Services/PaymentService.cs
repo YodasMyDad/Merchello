@@ -6263,8 +6263,11 @@ public partial class PaymentService(
             return true;
         }
 
-        return map.Values.Any(v => Guid.TryParse(v, out var id) && id == paymentId);
+        return map.Values.Any(v => MayBePendingFor(v, paymentId));
     }
+
+    // One that cannot be read can be of any payment
+    private static bool MayBePendingFor(string storedId, Guid paymentId) => !Guid.TryParse(storedId, out var id) || id == paymentId;
 
     internal static bool RemovePendingCaptureEntry(
         Dictionary<string, object> extendedData,
@@ -6284,7 +6287,7 @@ public partial class PaymentService(
         }
 
         var keysForPayment = map
-            .Where(kvp => Guid.TryParse(kvp.Value, out var id) && id == paymentId)
+            .Where(kvp => MayBePendingFor(kvp.Value, paymentId))
             .Select(kvp => kvp.Key)
             .ToList();
         foreach (var key in keysForPayment)

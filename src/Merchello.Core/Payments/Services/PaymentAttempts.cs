@@ -5,7 +5,6 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
-using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Payments.Services;
 
@@ -75,6 +74,14 @@ internal static class PaymentAttempts
     /// As <see cref="HasOpen"/>, but also when the shopper was warned and pays again: the money can still come.
     /// </summary>
     internal static bool HasUnclear(Invoice invoice) => Read(invoice).Any(a => a.MayBeCharged);
+
+    /// <summary>
+    /// Whether the money of a payment can still come, or staff still have to find out about one.
+    /// </summary>
+    /// <param name="invoice">The invoice.</param>
+    /// <param name="sinceUtc">A payment that was sent before this does not come any more.</param>
+    internal static bool HasUnanswered(Invoice invoice, DateTime sinceUtc) =>
+        Read(invoice).Any(a => a.State == PaymentAttemptState.Unsettled ? !invoice.IsCancelled : a.MayBeCharged && a.SentUtc >= sinceUtc);
 
     /// <summary>
     /// Whether another payment than the one with this key may still be charged without the shopper knowing. Staff looked up
@@ -311,23 +318,16 @@ internal static class PaymentAttempts
         return true;
     }
 
-    private static List<PaymentAttempt> Read(Invoice invoice)
-    {
-        if (!invoice.ExtendedData.TryGetValue(Key, out var value) ||
-            value.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+    private static List<PaymentAttempt> Read(Invoice invoice) =>
+        StoredAttempts.Read(invoice, Key, () => new PaymentAttempt
         {
-            return [];
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<PaymentAttempt>>(json) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
+            Key = "unreadable",
+            ProviderAlias = string.Empty,
+            GatewayInvoiceId = invoice.Id,
+            State = PaymentAttemptState.Unsettled,
+            SentUtc = invoice.DateUpdated,
+            IsServerKey = true
+        });
 
     private static void Write(Invoice invoice, List<PaymentAttempt> attempts)
     {

@@ -186,6 +186,7 @@ public class CustomerPrivacyService(
                     .Distinct()
                     .Select(id => invoiceNumberLookup.GetValueOrDefault(id) ?? id.ToString("D"))
                     .ToList();
+                var unansweredPayments = await UnansweredPayments.FindAsync(db, customerId, DateTime.UtcNow, ct);
 
                 var orderIds = new List<Guid>();
                 foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
@@ -349,6 +350,7 @@ public class CustomerPrivacyService(
                     InvoiceCount = invoices.Count,
                     OpenOrderCount = openOrderInvoiceIds.Count,
                     OpenOrderInvoiceNumbers = openOrderInvoiceNumbers,
+                    UnansweredPaymentInvoiceNumbers = unansweredPayments,
                     AddressCount = addressCount,
                     SavedPaymentMethodCount = savedPaymentMethodCount,
                     SegmentMembershipCount = segmentCount,
@@ -1294,12 +1296,13 @@ public class CustomerPrivacyService(
         // Pre-flight guards & metadata collection
         Customer? customer;
         List<string> openOrderInvoiceNumbers;
+        List<string> unansweredPaymentInvoiceNumbers;
         int activeSubscriptionCount;
         List<(Guid MethodId, string ProviderAlias, string? ProviderCustomerId, string? BillingEmail)> savedMethodsToRevoke;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            (customer, openOrderInvoiceNumbers, activeSubscriptionCount, savedMethodsToRevoke) =
+            (customer, openOrderInvoiceNumbers, unansweredPaymentInvoiceNumbers, activeSubscriptionCount, savedMethodsToRevoke) =
                 await readScope.ExecuteWithContextAsync(async db =>
                 {
                     var found = await db.Customers.AsNoTracking()
@@ -1308,6 +1311,7 @@ public class CustomerPrivacyService(
                     {
                         return (
                             (Customer?)null,
+                            new List<string>(),
                             new List<string>(),
                             0,
                             new List<(Guid, string, string?, string?)>());
@@ -1347,6 +1351,7 @@ public class CustomerPrivacyService(
                     return (
                         found,
                         openNumbers,
+                        await UnansweredPayments.FindAsync(db, found.Id, DateTime.UtcNow, ct),
                         activeSubs.Count(IsActiveSubscriptionStatus),
                         methods.Select(m => (m.Id, m.ProviderAlias, m.ProviderCustomerId, m.BillingEmail)).ToList());
                 });
@@ -1384,6 +1389,13 @@ public class CustomerPrivacyService(
         {
             result.AddErrorMessage(
                 $"Conflict: Customer has open orders ({string.Join(", ", openOrderInvoiceNumbers)}). Complete or cancel them first, or explicitly override with allowEraseWithOpenOrders.");
+            return result;
+        }
+
+        if (unansweredPaymentInvoiceNumbers.Count > 0 && !parameters.AllowEraseWithOpenOrders)
+        {
+            result.AddErrorMessage(
+                $"Conflict: The payment provider has not said what became of a payment, capture or refund ({string.Join(", ", unansweredPaymentInvoiceNumbers)}). Settle it first, or explicitly override with allowEraseWithOpenOrders.");
             return result;
         }
 
@@ -1812,7 +1824,6 @@ public class CustomerPrivacyService(
                 if (invoice.ExtendedData is { Count: > 0 })
                 {
                     RefundAttempts.RemovePersonalData(invoice);
-                    var refundAttempts = invoice.ExtendedData.GetValueOrDefault(RefundAttempts.Key);
                     var filteredExtended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                     foreach (var kvp in invoice.ExtendedData)
                     {
@@ -1826,11 +1837,6 @@ public class CustomerPrivacyService(
                     }
 
                     invoice.ExtendedData = ScrubPiiExtendedData(filteredExtended, historicalEmails, originalFullName, pickedUpByTokens);
-                    if (refundAttempts != null)
-                    {
-                        // A name can look like a part of this JSON, and unreadable refunds would block every later one
-                        invoice.ExtendedData[RefundAttempts.Key] = refundAttempts;
-                    }
                 }
 
                 invoice.CancellationReason = RedactCustomerTokens(invoice.CancellationReason, historicalEmails, originalFullName, pickedUpByTokens);
@@ -3578,145 +3584,16 @@ public class CustomerPrivacyService(
             return input;
         }
 
-        var output = input;
-        var tokens = new List<string>();
-        var addresses = emails.Where(e => !string.IsNullOrWhiteSpace(e)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        tokens.AddRange(addresses);
-
-        if (!string.IsNullOrWhiteSpace(originalFullName) && originalFullName.Length >= 3)
-        {
-            tokens.Add(originalFullName);
-        }
-
-        if (additionalPiiTokens != null)
-        {
-            foreach (var token in additionalPiiTokens)
-            {
-                if (!string.IsNullOrWhiteSpace(token) && token.Length >= 3)
-                {
-                    tokens.Add(token);
-                }
-            }
-        }
-
-        // Replace longest tokens first so composite PII strings (e.g. "Sam Collector (Driving Licence)")
-        // are fully redacted before shorter substrings (e.g. "Sam Collector") match partially.
-        foreach (var token in tokens
-                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                     .OrderByDescending(t => t.Length))
-        {
-            if (addresses.Contains(token))
-            {
-                output = PersonalDataText.ReplaceEmail(output, token, RedactedPlaceholder);
-                continue;
-            }
-
-            if (!char.IsLetter(token[0]))
-            {
-                // A phone number or a street, not a name. The same digits inside a longer number are something else, such as an order ID.
-                output = PersonalDataText.ReplaceValue(output, token, RedactedPlaceholder);
-                continue;
-            }
-
-            output = output.Replace(token, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
-
-            var jsonEncodedToken = GetJsonEncodedToken(token);
-            if (!string.Equals(jsonEncodedToken, token, StringComparison.OrdinalIgnoreCase))
-            {
-                output = output.Replace(jsonEncodedToken, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return output;
+        return new PersonalDataEraser(emails, originalFullName, additionalPiiTokens, RedactedPlaceholder).EraseText(input);
     }
 
     internal static Dictionary<string, object> ScrubPiiExtendedData(
         Dictionary<string, object> extendedData,
         IEnumerable<string> emails,
         string originalFullName,
-        IEnumerable<string>? additionalPiiTokens = null)
-    {
-        var scrubbed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kvp in extendedData)
-        {
-            if (LineItemAndOrderPiiExtendedDataKeys.Contains(kvp.Key))
-            {
-                continue;
-            }
-
-            var unwrapped = kvp.Value.UnwrapJsonElement();
-            if (unwrapped is string strVal)
-            {
-                scrubbed[kvp.Key] = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens) ?? string.Empty;
-            }
-            else if (kvp.Value is JsonElement jsonEl &&
-                     jsonEl.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-            {
-                var node = JsonNode.Parse(jsonEl.GetRawText());
-                if (node != null)
-                {
-                    RedactJsonNodeStrings(node, emails, originalFullName, additionalPiiTokens);
-                    scrubbed[kvp.Key] = JsonSerializer.Deserialize<JsonElement>(node.ToJsonString());
-                }
-                else
-                {
-                    scrubbed[kvp.Key] = kvp.Value;
-                }
-            }
-            else
-            {
-                scrubbed[kvp.Key] = kvp.Value;
-            }
-        }
-
-        return scrubbed;
-    }
-
-    private static void RedactJsonNodeStrings(
-        JsonNode node,
-        IEnumerable<string> emails,
-        string originalFullName,
-        IEnumerable<string>? additionalPiiTokens = null)
-    {
-        if (node is JsonObject obj)
-        {
-            foreach (var key in obj.Select(kvp => kvp.Key).ToList())
-            {
-                var child = obj[key];
-                if (child is JsonValue val && val.TryGetValue<string>(out var strVal))
-                {
-                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens);
-                    if (!string.Equals(redacted, strVal, StringComparison.Ordinal))
-                    {
-                        obj[key] = redacted;
-                    }
-                }
-                else if (child != null)
-                {
-                    RedactJsonNodeStrings(child, emails, originalFullName, additionalPiiTokens);
-                }
-            }
-        }
-        else if (node is JsonArray arr)
-        {
-            for (var i = 0; i < arr.Count; i++)
-            {
-                var child = arr[i];
-                if (child is JsonValue val && val.TryGetValue<string>(out var strVal))
-                {
-                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens);
-                    if (!string.Equals(redacted, strVal, StringComparison.Ordinal))
-                    {
-                        arr[i] = redacted;
-                    }
-                }
-                else if (child != null)
-                {
-                    RedactJsonNodeStrings(child, emails, originalFullName, additionalPiiTokens);
-                }
-            }
-        }
-    }
+        IEnumerable<string>? additionalPiiTokens = null) =>
+        new PersonalDataEraser(emails, originalFullName, additionalPiiTokens, RedactedPlaceholder)
+            .EraseExtendedData(extendedData.Where(kvp => !LineItemAndOrderPiiExtendedDataKeys.Contains(kvp.Key)));
 
     internal static string BuildSqlLikeContainsPattern(string token, bool isSqlServer)
     {

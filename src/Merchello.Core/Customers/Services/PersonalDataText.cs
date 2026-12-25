@@ -31,6 +31,7 @@ internal static class PersonalDataText
     private const int MinPhoneDigits = 7;
     private const int MinDifferentPhoneDigits = 3;
     private const int MinStreetLength = 6;
+    private const int MinNameLengthWithEnding = 4;
 
     public static bool ContainsEmail(string? text, IReadOnlyCollection<string> emails) =>
         FindEmail(text, emails) != PersonalDataMatch.None;
@@ -84,6 +85,28 @@ internal static class PersonalDataText
 
     public static string ReplaceValue(string text, string value, string replacement) =>
         ReplaceWhole(text, value, replacement, GetReadings(text).Where(r => r.IsPercentDecoded), ClassifyValue);
+
+    /// <summary>
+    /// Replaces a name where it is a word of its own: "Ali" is not in "Alipay" or "Natalie". A full name may have an ending,
+    /// as some languages give it. Where words are written without spaces, every place counts.
+    /// </summary>
+    public static string ReplaceName(string text, string name, string replacement)
+    {
+        if (!text.AsSpan().ContainsAny("\\%&") && !text.Contains(name, StringComparison.OrdinalIgnoreCase))
+        {
+            return text;
+        }
+
+        var mayHaveEnding = name.Length - name.LastIndexOf(' ') > MinNameLengthWithEnding && name.Contains(' ');
+        return ReplaceWhole(
+            text,
+            name,
+            replacement,
+            GetReadings(text).Where(r => r.IsPercentDecoded),
+            (decoded, start, end) => IsInsideWord(decoded, start) || (!mayHaveEnding && IsInsideWord(decoded, end))
+                ? PersonalDataMatch.None
+                : PersonalDataMatch.Certain);
+    }
 
     /// <summary>
     /// Every email address in the text, in lower case, also those that are only possible.
@@ -357,6 +380,19 @@ internal static class PersonalDataText
             ? PersonalDataMatch.None
             : PersonalDataMatch.Certain;
     }
+
+    /// <summary>
+    /// Whether a word goes on here, so that a name that starts or ends here is only a part of it.
+    /// </summary>
+    private static bool IsInsideWord(string text, int position) =>
+        position > 0 && position < text.Length &&
+        IsWordCharacter(text[position - 1]) && IsWordCharacter(text[position]) &&
+        !IsWrittenWithoutSpaces(text[position - 1]) && !IsWrittenWithoutSpaces(text[position]);
+
+    // Thai, Lao, Burmese, Khmer, Chinese and Japanese. Korean adds endings to names.
+    private static bool IsWrittenWithoutSpaces(char c) =>
+        c is (>= '\u0E00' and <= '\u0EFF') or (>= '\u1000' and <= '\u109F') or (>= '\u1780' and <= '\u17FF') or
+            (>= '\u2E80' and <= '\uDFFF') or (>= '\uF900' and <= '\uFAFF');
 
     private static bool StartsNewSentence(string text, int dot) =>
         text[dot] == '.' && dot > 0 && dot + 1 < text.Length && !char.IsUpper(text[dot - 1]) && char.IsUpper(text[dot + 1]);

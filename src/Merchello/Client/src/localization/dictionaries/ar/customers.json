@@ -171,6 +171,8 @@
     "openOrdersWarning": "الفواتير: %0%. قد يؤدي مسح تفاصيل الشحن قبل اكتمال التنفيذ إلى منع التسليم.",
     "acknowledgeOpenOrdersLabel": "الإقرار بالطلبات المفتوحة والمتابعة مع المحو",
     "acknowledgeOpenOrdersText": "أدرك أن هناك طلبات مفتوحة قيد التنفيذ وأُجيز صراحةً محو PII الآن",
+    "unansweredPaymentsWarning": "الفواتير: %0%. لم يوضح مزود الدفع مصير دفعة أو عملية تحصيل أو استرداد. قم بتسويتها أولاً: بعد المسح لن تتمكن من معرفة صاحبها.",
+    "acknowledgeUnansweredPayments": "أفهم ذلك وأوافق على مسح البيانات الشخصية الآن",
     "deleteLinkedMemberLabel": "حذف حساب عضو Umbraco المرتبط نهائياً أيضاً",
     "deleteLinkedMemberText": "حذف حساب عضو Umbraco المرتبط نهائياً أيضاً (%0%)",
     "deleteLinkedMemberHint": "اتركه غير محدد إذا كان عضو Umbraco مشتركاً مع أقسام غير تجارية من الموقع. يتم مسح ارتباط MemberKey الخاص بالعميل دائماً.",

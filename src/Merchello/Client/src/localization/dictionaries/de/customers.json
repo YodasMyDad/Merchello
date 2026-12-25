@@ -171,6 +171,8 @@
     "openOrdersWarning": "Rechnungen: %0%. Das Bereinigen von Versanddaten vor Abschluss der Auftragsabwicklung kann die Zustellung verhindern.",
     "acknowledgeOpenOrdersLabel": "Offene Bestellungen bestätigen und mit der Löschung fortfahren",
     "acknowledgeOpenOrdersText": "Ich verstehe, dass offene Bestellungen in Bearbeitung sind, und autorisiere ausdrücklich die sofortige Löschung der personenbezogenen Daten",
+    "unansweredPaymentsWarning": "Rechnungen: %0%. Der Zahlungsanbieter hat nicht mitgeteilt, was aus einer Zahlung, einem Einzug oder einer Erstattung geworden ist. Klären Sie das zuerst: Nach der Löschung sehen Sie nicht mehr, zu wem sie gehörte.",
+    "acknowledgeUnansweredPayments": "Ich verstehe das und genehmige, die personenbezogenen Daten jetzt zu löschen",
     "deleteLinkedMemberLabel": "Verknüpftes Umbraco-Mitgliedskonto ebenfalls dauerhaft löschen",
     "deleteLinkedMemberText": "Verknüpftes Umbraco-Mitgliedskonto ebenfalls dauerhaft löschen (%0%)",
     "deleteLinkedMemberHint": "Deaktiviert lassen, wenn das Umbraco-Mitglied auch in nicht-kommerziellen Bereichen der Website genutzt wird. Die MemberKey-Verknüpfung des Kunden wird immer entfernt.",

@@ -171,6 +171,8 @@
     "openOrdersWarning": "청구서: %0%. 주문 처리가 완료되기 전에 배송 상세 정보를 삭제하면 배송이 불가능할 수 있습니다.",
     "acknowledgeOpenOrdersLabel": "미완료 주문을 확인하고 삭제 진행",
     "acknowledgeOpenOrdersText": "진행 중인 미완료 주문이 있음을 이해하며 지금 PII 삭제를 명시적으로 승인합니다",
+    "unansweredPaymentsWarning": "청구서: %0%. 결제 제공업체가 결제, 매입 또는 환불의 결과를 알려 주지 않았습니다. 먼저 해결하세요. 삭제 후에는 누구의 것이었는지 확인할 수 없습니다.",
+    "acknowledgeUnansweredPayments": "이해했으며 지금 개인정보를 삭제하는 것을 승인합니다",
     "deleteLinkedMemberLabel": "연결된 Umbraco 회원 계정도 영구 삭제",
     "deleteLinkedMemberText": "연결된 Umbraco 회원 계정도 영구 삭제 (%0%)",
     "deleteLinkedMemberHint": "Umbraco 회원이 사이트의 비커머스 영역과 공유되는 경우 선택하지 마세요. 고객의 MemberKey 연결은 항상 해제됩니다.",

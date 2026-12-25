@@ -171,6 +171,8 @@
     "openOrdersWarning": "Anfonebau: %0%. Gall glanhau manylion cludo cyn i'r cyflawniad gael ei gwblhau atal y danfon.",
     "acknowledgeOpenOrdersLabel": "Cydnabod archebion agored a bwrw ymlaen â dileu",
     "acknowledgeOpenOrdersText": "Rwy'n deall bod archebion agored ar y gweill ac yn awdurdodi dileu PII nawr yn benodol",
+    "unansweredPaymentsWarning": "Anfonebau: %0%. Nid yw'r darparwr talu wedi dweud beth ddigwyddodd i daliad, cipiad neu ad-daliad. Datryswch hynny'n gyntaf: ar ôl dileu ni allwch weld i bwy yr oedd yn perthyn.",
+    "acknowledgeUnansweredPayments": "Rwy'n deall, ac yn awdurdodi dileu'r data personol nawr",
     "deleteLinkedMemberLabel": "Hefyd dileu'r cyfrif aelod Umbraco cysylltiedig yn barhaol",
     "deleteLinkedMemberText": "Hefyd dileu'r cyfrif aelod Umbraco cysylltiedig yn barhaol (%0%)",
     "deleteLinkedMemberHint": "Gadewch heb ei dicio os yw'r aelod Umbraco yn cael ei rannu ag ardaloedd nad ydynt yn fasnachol ar y wefan. Caiff cyswllt MemberKey y cwsmer ei glirio bob amser.",
