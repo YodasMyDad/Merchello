@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Security;
@@ -215,7 +215,7 @@ public class ShopifyCsvImportValidator : IShopifyCsvImportValidator
             return;
         }
 
-        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        if (DataSyncNumberParser.Parse(value).Value is not { } parsed)
         {
             tracker.Add(ProductSyncIssueSeverity.Error, ProductSyncStage.Validation, "invalid_decimal",
                 $"Column '{column}' value '{value}' is not a valid decimal.",

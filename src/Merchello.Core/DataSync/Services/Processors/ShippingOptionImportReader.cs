@@ -127,7 +127,10 @@ internal sealed class ShippingOptionImportReader(
             }
 
             var isSamePlace = match != null && match.CountryCode == country && match.RegionCode == region;
-            var isSameRate = match != null && DataSyncCellComparer.SameNumber(rate, match.Rate, RateDecimals);
+            // An earlier import of the file may have rounded the rate
+            var isSameRate = match != null &&
+                             (DataSyncCellComparer.SameNumber(rate, match.Rate, RateDecimals) ||
+                              (rate.HasValue && !IsPercentage() && currencyService.Round(rate.Value, storeCurrency) == match.Rate));
             var (min, max) = ReadLimits();
 
             switch (rateType)
@@ -144,11 +147,7 @@ internal sealed class ShippingOptionImportReader(
                 case "price_tier":
                 {
                     var current = match?.Source as ShippingPriceTier;
-                    var tierMode = rateMode == null
-                        ? current?.RateMode ?? ShippingPriceTierRateMode.FixedPerOrder
-                        : rateMode is "percent" or "percentage" or "percentageofsubtotal"
-                            ? ShippingPriceTierRateMode.PercentageOfSubtotal
-                            : ShippingPriceTierRateMode.FixedPerOrder;
+                    var tierMode = IsPercentage() ? ShippingPriceTierRateMode.PercentageOfSubtotal : ShippingPriceTierRateMode.FixedPerOrder;
                     var includeTax = row.GetBool("IncludeTaxInThreshold") ?? current?.IncludeTaxInThreshold ?? false;
                     if (current != null && isSamePlace && isSameRate && IsSameRange() && current.RateMode == tierMode && current.IncludeTaxInThreshold == includeTax)
                     {
@@ -249,6 +248,11 @@ internal sealed class ShippingOptionImportReader(
             // An export may have rounded the rate, and then the exact one stays
             decimal NewRate() => isSameRate ? match!.Rate!.Value : currencyService.Round(rate!.Value, storeCurrency);
 
+            bool IsPercentage() => rateType == "price_tier" &&
+                (rateMode == null
+                    ? match?.Source is ShippingPriceTier { RateMode: ShippingPriceTierRateMode.PercentageOfSubtotal }
+                    : rateMode is "percent" or "percentage" or "percentageofsubtotal");
+
             bool IsSameRange() => min == match!.Min && max == match.Max;
 
             (decimal Min, decimal? Max) ReadLimits()
@@ -315,10 +319,10 @@ internal sealed class ShippingOptionImportReader(
             }
         }
 
-        var isNextDay = Pick("IsNextDay", r => r.GetBool("IsNextDay") != existing?.IsNextDay).GetBool("IsNextDay");
-        var daysFrom = Pick("DaysFrom", r => r.GetInt("DaysFrom") != existing?.DaysFrom).GetInt("DaysFrom");
-        var daysTo = Pick("DaysTo", r => r.GetInt("DaysTo") != existing?.DaysTo).GetInt("DaysTo");
-        var isEnabled = Pick("IsEnabled", r => r.GetBool("IsEnabled") != existing?.IsEnabled).GetBool("IsEnabled");
+        var isNextDay = Pick("IsNextDay", r => r.GetBool("IsNextDay"))?.GetBool("IsNextDay");
+        var daysFrom = Pick("DaysFrom", r => r.GetInt("DaysFrom"))?.GetInt("DaysFrom");
+        var daysTo = Pick("DaysTo", r => r.GetInt("DaysTo"))?.GetInt("DaysTo");
+        var isEnabled = Pick("IsEnabled", r => r.GetBool("IsEnabled"))?.GetBool("IsEnabled");
         var (from, to) = ReadDays();
         return new ShippingOptionUpdate
         {
@@ -340,26 +344,26 @@ internal sealed class ShippingOptionImportReader(
             RowProblems = rowProblems
         };
 
-        // A new option has nothing to clear, so it needs no ID
-        DataSyncRowChanges Changes(DataSyncMappedRow row) => new(row, plan, existing?.Id ?? Guid.Empty, optionRows);
+        // A new option has nothing to clear, so its name is enough
+        DataSyncRowChanges Changes(DataSyncMappedRow row) => new(row, plan, existing?.Id ?? (object)optionName, optionRows);
 
-        // Every row of an option repeats these cells, so an edit in any one of them counts
-        DataSyncMappedRow Pick(string field, Func<DataSyncMappedRow, bool> isChanged) =>
-            (existing == null ? null : optionRows.FirstOrDefault(r => r.Get(field) != null && isChanged(r))) ??
-            optionRows.FirstOrDefault(r => r.Get(field) != null) ??
-            optionRows[0];
+        // Every row of an option repeats these cells. When they are different, an existing option keeps what it has and a
+        // new one gets the value of its first row.
+        DataSyncMappedRow? Pick(string field, Func<DataSyncMappedRow, object?>? read = null) =>
+            Changes(optionRows[0]).IsContradicted(field, read) && existing != null
+                ? null
+                : optionRows.FirstOrDefault(r => r.Get(field) != null) ?? optionRows[0];
 
         string? ReadText(string field, string? current, int maxLength)
         {
-            var cell = Pick(field, r => !DataSyncCellComparer.SameText(r.Get(field), current)).Get(field);
+            var cell = Pick(field)?.Get(field);
             return cell == null || DataSyncCellComparer.SameText(cell, current) ? current : DataSyncHelpers.Truncate(cell, maxLength);
         }
 
         string? ReadServiceType()
         {
             var current = existing?.ServiceType;
-            var row = Pick("ServiceType", r => !DataSyncCellComparer.SameText(r.Get("ServiceType"), current));
-            return Changes(row).Text("ServiceType", current, 50).Or(current);
+            return Pick("ServiceType") is not { } row ? current : Changes(row).Text("ServiceType", current, 50).Or(current);
         }
 
         (int From, int To) ReadDays()
@@ -386,7 +390,11 @@ internal sealed class ShippingOptionImportReader(
         decimal? ReadFixedCost()
         {
             var current = existing?.FixedCost;
-            var row = Pick("FixedCost", r => r.GetDecimal("FixedCost") is >= 0m && !DataSyncCellComparer.SameNumber(r.GetDecimal("FixedCost"), current, RateDecimals));
+            if (Pick("FixedCost", r => r.GetDecimal("FixedCost")) is not { } row)
+            {
+                return current;
+            }
+
             if (row.Get("FixedCost") == null)
             {
                 // A blank never removes the only price an option has

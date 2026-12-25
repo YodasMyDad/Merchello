@@ -43,6 +43,10 @@ public class ReviewDataSyncProcessor(
     IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     private const int BatchSize = 50;
+    private const string UnclearStatus =
+        "the columns \"status\" and \"curated\" say different things, and the review keeps its status. Spam in one of them is enough. To publish a spam review, change both.";
+    private const string UnclearReview =
+        "the row has no review ID, and it can be a review that exists already, so it was skipped. Fill in the ID from the export, or the author, date and text of the review.";
     internal int ExportBatchSize { get; set; } = 500;
 
     public DataSyncEntityType EntityType => DataSyncEntityType.Reviews;
@@ -65,6 +69,7 @@ public class ReviewDataSyncProcessor(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var plan = context.Plan;
         var lookups = await LoadLookupsAsync(mappedRows, ct);
+        var rowsByReview = GroupByReview(mappedRows, lookups);
         bool runPersistedInDb;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -96,6 +101,13 @@ public class ReviewDataSyncProcessor(
             {
                 processed++;
                 var rowNumber = row.RowNumber;
+                if (lookups.UnclearRows.Contains(rowNumber))
+                {
+                    result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Import, "review_not_identified",
+                        $"Row {rowNumber}: {UnclearReview}", rowNumber: rowNumber, field: "ExternalReviewId"));
+                    result.ItemsSkipped++;
+                    continue;
+                }
 
                 if (FindExistingReviewId(row, lookups) is { } existingReviewId &&
                     existingReviews.TryGetValue(existingReviewId, out var existingReview))
@@ -106,7 +118,13 @@ public class ReviewDataSyncProcessor(
                         continue;
                     }
 
-                    var update = ReadUpdate(row, existingReview, lookups, plan);
+                    var update = ReadUpdate(row, rowsByReview.GetValueOrDefault(existingReviewId) ?? [row], existingReview, lookups, plan);
+                    if (update.HasUnclearStatus)
+                    {
+                        result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                            "review_status_unclear", $"Row {rowNumber}: {UnclearStatus}", rowNumber: rowNumber, field: "Status"));
+                    }
+
                     if (update.UnknownProduct != null)
                     {
                         result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
@@ -132,7 +150,10 @@ public class ReviewDataSyncProcessor(
                                 var imported = await ImportPhotosAsync(
                                     [url], existingReview.Review.AuthorName, existingReview.ProductHandle, existingReview.Review.ProductRootId, row);
                                 hasFailedDownload |= imported.Count == 0;
-                                photos.AddRange(imported);
+                                // An earlier import of the file may have downloaded it already
+                                photos.AddRange(imported
+                                    .Select(i => known.FirstOrDefault(p => i.MediaKey.HasValue && p.MediaKey == i.MediaKey) ?? i)
+                                    .Where(i => !photos.Contains(i)));
                             }
                         }
 
@@ -676,16 +697,19 @@ public class ReviewDataSyncProcessor(
         }
 
         var lookups = new ReviewLookups(handleToRootId, skuToProduct, externalProductIdToRootId, emailToCustomerId, purchaseLookup, existingByExternalId, existingIds);
-        return lookups with { ExistingByContent = await FindReviewsWithoutIdAsync(mappedRows, lookups, ct) };
+        var (found, unclear) = await FindReviewsWithoutIdAsync(mappedRows, lookups, ct);
+        return lookups with { ExistingByContent = found, UnclearRows = unclear };
     }
 
     /// <summary>
     /// Finds the review of every row whose ID is blank by its product, author, date and text. Without this, a row of our own
     /// export would add the review a second time. Blank cells are not compared, but the text, or the author and the date, must be there.
+    /// A row that could be an existing review with a blank ID, or fits several reviews equally well, is unclear.
     /// </summary>
-    private async Task<Dictionary<int, Guid>> FindReviewsWithoutIdAsync(List<DataSyncMappedRow> rows, ReviewLookups lookups, CancellationToken ct)
+    private async Task<(Dictionary<int, Guid> Found, HashSet<int> Unclear)> FindReviewsWithoutIdAsync(List<DataSyncMappedRow> rows, ReviewLookups lookups, CancellationToken ct)
     {
         Dictionary<int, List<(Guid Id, int Rating, string? Title)>> found = [];
+        Dictionary<int, List<Guid>> similar = [];
         var rowsByProduct = rows
             .Where(r => GetExternalReviewId(r) == null)
             .Select(r => (
@@ -696,11 +720,11 @@ public class ReviewDataSyncProcessor(
                 Date: r.GetDateTimeUtc("DateReviewedUtc"),
                 Rating: r.GetInt("Rating"),
                 Body: ReviewPhotoService.SanitizePlainText(r.Get("Body"), 5000)))
-            .Where(r => r.ProductRootId.HasValue && (r.Body.Length > 0 || (r.Date.HasValue && (r.Email ?? r.Name) != null)))
+            .Where(r => r.ProductRootId.HasValue && (r.Body.Length > 0 || r.Row.Get("Title") != null || (r.Date.HasValue && (r.Email ?? r.Name) != null)))
             .ToLookup(r => r.ProductRootId!.Value);
         if (rowsByProduct.Count == 0)
         {
-            return [];
+            return ([], []);
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -720,13 +744,24 @@ public class ReviewDataSyncProcessor(
                     var isSameAuthor = email != null && !string.IsNullOrWhiteSpace(review.AuthorEmail)
                         ? string.Equals(email, review.AuthorEmail.Trim(), StringComparison.OrdinalIgnoreCase)
                         : name == null || string.Equals(name, review.AuthorName, StringComparison.OrdinalIgnoreCase);
-                    if (isSameAuthor &&
-                        (date is not { } reviewed || Math.Abs((reviewed - review.DateReviewedUtc).TotalSeconds) < 1) &&
-                        (body.Length == 0 || DataSyncCellComparer.SameText(body, review.Body)) &&
-                        ((email ?? name) != null || date.HasValue || rating == review.Rating))
+                    if (!isSameAuthor || (date is { } reviewed && Math.Abs((reviewed - review.DateReviewedUtc).TotalSeconds) >= 1))
+                    {
+                        continue;
+                    }
+
+                    var hasAuthor = (email ?? name) != null;
+                    var isSameText = body.Length > 0
+                        ? DataSyncCellComparer.SameText(body, review.Body)
+                        : (hasAuthor && date.HasValue) || (row.Get("Title") is { } title && DataSyncCellComparer.SameText(title, review.Title));
+                    if (isSameText && (hasAuthor || date.HasValue || rating == review.Rating))
                     {
                         found.TryAdd(row.RowNumber, []);
                         found[row.RowNumber].Add((review.Id, review.Rating, review.Title));
+                    }
+                    else if (row.IsBlank("ExternalReviewId") && (body.Length == 0 || date.HasValue))
+                    {
+                        similar.TryAdd(row.RowNumber, []);
+                        similar[row.RowNumber].Add(review.Id);
                     }
                 }
             }
@@ -738,18 +773,30 @@ public class ReviewDataSyncProcessor(
         // One person can write the same text twice, so a review that another row names is the last choice
         var taken = rows.Where(r => GetExternalReviewId(r) != null).Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().ToHashSet();
         Dictionary<int, Guid> result = [];
+        HashSet<int> unclear = [];
         foreach (var row in rows.Where(r => found.ContainsKey(r.RowNumber)))
         {
-            var id = found[row.RowNumber]
-                .OrderBy(r => taken.Contains(r.Id))
-                .ThenBy(r => row.HasColumn("Title") && !DataSyncCellComparer.SameText(row.Get("Title"), r.Title))
-                .ThenBy(r => r.Rating != row.GetInt("Rating"))
-                .First().Id;
+            var best = found[row.RowNumber]
+                .GroupBy(r => (
+                    IsTaken: taken.Contains(r.Id),
+                    HasOtherTitle: row.HasColumn("Title") && !DataSyncCellComparer.SameText(row.Get("Title"), r.Title),
+                    HasOtherRating: r.Rating != row.GetInt("Rating")))
+                .OrderBy(g => g.Key)
+                .First()
+                .ToList();
+            if (best.Count > 1)
+            {
+                unclear.Add(row.RowNumber);
+                continue;
+            }
+
+            var id = best[0].Id;
             taken.Add(id);
             result[row.RowNumber] = id;
         }
 
-        return result;
+        unclear.UnionWith(similar.Where(s => !found.ContainsKey(s.Key) && s.Value.Any(id => !taken.Contains(id))).Select(s => s.Key));
+        return (result, unclear);
     }
 
     public async Task<DataSyncImportPlan> PlanImportAsync(
@@ -764,6 +811,8 @@ public class ReviewDataSyncProcessor(
         }
 
         var lookups = await LoadLookupsAsync(rows, cancellationToken);
+        var rowsByReview = GroupByReview(rows, lookups);
+        List<int> unclearStatuses = [];
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var batch in rows.Chunk(BatchSize))
         {
@@ -771,6 +820,12 @@ public class ReviewDataSyncProcessor(
                 batch.Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().Distinct().ToList(), cancellationToken);
             foreach (var row in batch)
             {
+                if (lookups.UnclearRows.Contains(row.RowNumber))
+                {
+                    plan.WillSkipCount++;
+                    continue;
+                }
+
                 if (FindExistingReviewId(row, lookups) is { } id && existingReviews.TryGetValue(id, out var existing))
                 {
                     if (parameters.Options.UpdateMode == DataSyncUpdateMode.CreateOnly || existing.Review.IsAnonymized)
@@ -779,7 +834,12 @@ public class ReviewDataSyncProcessor(
                         continue;
                     }
 
-                    var update = ReadUpdate(row, existing, lookups, plan);
+                    var update = ReadUpdate(row, rowsByReview.GetValueOrDefault(id) ?? [row], existing, lookups, plan);
+                    if (update.HasUnclearStatus)
+                    {
+                        unclearStatuses.Add(row.RowNumber);
+                    }
+
                     var knownUrls = photoService.ParsePhotosJson(existing.Review.PhotosJson).Select(p => p.Url).ToHashSet(StringComparer.Ordinal);
                     plan.NewImageCount += update.PictureUrls?.Count(u => !knownUrls.Contains(u)) ?? 0;
                     plan.WillUpdateCount++;
@@ -800,11 +860,30 @@ public class ReviewDataSyncProcessor(
             }
         }
 
+        if (unclearStatuses.Count > 0)
+        {
+            plan.AddWarning($"{unclearStatuses.Count} row(s) (row {string.Join(", ", unclearStatuses.Take(10))}): {UnclearStatus}");
+        }
+
+        if (lookups.UnclearRows.Count > 0)
+        {
+            plan.AddWarning($"{lookups.UnclearRows.Count} row(s) will be skipped (row {string.Join(", ", lookups.UnclearRows.Order().Take(10))}): {UnclearReview}");
+        }
+
         return plan;
     }
 
     private static string? GetExternalReviewId(DataSyncMappedRow row) =>
         DataSyncHelpers.Truncate(row.Get("ExternalReviewId"), 200);
+
+    /// <summary>
+    /// The rows of each review that exists. A file can name one review twice.
+    /// </summary>
+    private static Dictionary<Guid, List<DataSyncMappedRow>> GroupByReview(IEnumerable<DataSyncMappedRow> rows, ReviewLookups lookups) =>
+        rows.Select(r => (Row: r, Id: FindExistingReviewId(r, lookups)))
+            .Where(r => r.Id.HasValue)
+            .GroupBy(r => r.Id!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.Row).ToList());
 
     /// <summary>
     /// Exports write the review's own ID for reviews that were written in Merchello, so that ID finds the review again.
@@ -880,18 +959,20 @@ public class ReviewDataSyncProcessor(
     /// </summary>
     private ReviewRowUpdate ReadUpdate(
         DataSyncMappedRow row,
+        IReadOnlyCollection<DataSyncMappedRow> rowsOfReview,
         ReviewExportItem current,
         ReviewLookups lookups,
         DataSyncImportPlan plan)
     {
         var review = current.Review;
         var exported = BuildExportRow(current);
-        var changes = new DataSyncRowChanges(row, plan, review.Id);
+        var changes = new DataSyncRowChanges(row, plan, review.Id, rowsOfReview);
+        var (newStatus, hasUnclearStatus) = ReadStatus();
 
         var update = new ReviewRowUpdate
         {
             ReviewId = review.Id,
-            Rating = row.GetInt("Rating") is { } rating && rating is >= 1 and <= 5 && rating != review.Rating ? rating : null,
+            Rating = row.GetInt("Rating") is { } rating && rating is >= 1 and <= 5 && rating != review.Rating && !changes.IsContradicted("Rating", r => r.GetInt("Rating")) ? rating : null,
             AuthorName = Required("AuthorName", review.AuthorName, 200),
             Body = Required("Body", review.Body, 5000),
             Title = Text("Title", review.Title, 200),
@@ -901,9 +982,10 @@ public class ReviewDataSyncProcessor(
             MerchantReply = Text("MerchantReply", review.MerchantReply, 4000),
             MerchantReplyDateUtc = changes.Date("MerchantReplyDateUtc", review.MerchantReplyDateUtc),
             DateReviewedUtc = row.Get("DateReviewedUtc") == null ? null : changes.Date("DateReviewedUtc", review.DateReviewedUtc).Value,
-            Status = ReadStatus(),
+            Status = newStatus,
+            HasUnclearStatus = hasUnclearStatus,
             // A purchase match or an earlier import may have verified the buyer. An import never takes that away.
-            IsVerifiedBuyer = !review.IsVerifiedBuyer && IsVerifiedSignal(row.Get("IsVerifiedBuyer"), null) ? true : null
+            IsVerifiedBuyer = !review.IsVerifiedBuyer && IsVerifiedSignal(row.Get("IsVerifiedBuyer"), null) && !changes.IsContradicted("IsVerifiedBuyer") ? true : null
         };
 
         // A review imported before its order gets its verified badge when it is imported again, unless the file says "false"
@@ -942,14 +1024,21 @@ public class ReviewDataSyncProcessor(
         string? Required(string field, string value, int maxLength) =>
             row.Get(field) == null ? null : Text(field, value, maxLength).Value;
 
-        ReviewStatus? ReadStatus()
+        (ReviewStatus? Status, bool IsUnclear) ReadStatus()
         {
-            // Only a cell that no longer says what the export wrote is an instruction to change the status
+            // Only a cell that no longer says what the export wrote is an instruction to change the status. What it changes to
+            // depends on both cells, as for a new review. With the changed cell alone, a second import would read the other one.
             var curated = ChangedCell("Curated", "curated");
             var status = ChangedCell("Status", "status");
-            return (curated ?? status) == null || ResolveReviewStatus(curated, status) is var resolved && resolved == review.Status
-                ? null
-                : ResolveReviewStatus(curated, status);
+            if ((curated ?? status) == null || changes.IsContradicted("Curated") || changes.IsContradicted("Status"))
+            {
+                return default;
+            }
+
+            var resolved = ResolveReviewStatus(row.Get("Curated"), row.Get("Status"));
+            return resolved != review.Status
+                ? (resolved, false)
+                : (null, (curated != null && ResolveReviewStatus(curated, null) != resolved) || (status != null && ResolveReviewStatus(null, status) != resolved));
         }
 
         string? ChangedCell(string field, string exportHeader) =>
@@ -963,7 +1052,7 @@ public class ReviewDataSyncProcessor(
             var isSameSku = sku == null ||
                             DataSyncCellComparer.SameText(sku, current.ProductSku) ||
                             DataSyncCellComparer.SameText(sku, current.DefaultSku);
-            if (isSameHandle && isSameSku)
+            if ((isSameHandle && isSameSku) || changes.IsContradicted("ProductHandle", r => NormalizeHandle(r.Get("ProductHandle"))) || changes.IsContradicted("ProductSku"))
             {
                 return result;
             }
@@ -988,6 +1077,7 @@ public class ReviewDataSyncProcessor(
                 {
                     PictureUrls = WithUnlistedPhotos(change.Value!
                         .Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(FindDownloadedPhoto)
                         .Distinct(StringComparer.Ordinal)
                         .Where(u => IsKnownPhoto(u) || SplitPictureUrls(u).Count > 0)
                         .Take(10)
@@ -1006,6 +1096,10 @@ public class ReviewDataSyncProcessor(
                 .Where(u => u.Length > 0 && !urls.Contains(u, StringComparer.Ordinal) && !plan.TryRemove(DataSyncRemovalKind.Picture, review.Id, u, u)),
             .. urls
         ];
+
+        // The address that an earlier import downloaded a picture from stands for that picture
+        string FindDownloadedPhoto(string url) =>
+            IsKnownPhoto(url) ? url : photoService.ParsePhotosJson(review.PhotosJson).FirstOrDefault(p => DataSyncMediaService.IsImportedFrom(p.Url, url))?.Url ?? url;
 
         bool IsKnownPhoto(string url) =>
             photoService.ParsePhotosJson(review.PhotosJson).Any(p => string.Equals(p.Url, url, StringComparison.Ordinal));
@@ -1303,6 +1397,11 @@ public class ReviewDataSyncProcessor(
         /// The reviews of rows without a review ID, by row number.
         /// </summary>
         public IReadOnlyDictionary<int, Guid> ExistingByContent { get; init; } = new Dictionary<int, Guid>();
+
+        /// <summary>
+        /// The row numbers without a review ID that do not say which review they are about.
+        /// </summary>
+        public IReadOnlySet<int> UnclearRows { get; init; } = new HashSet<int>();
     }
 
     private sealed record ReviewRowUpdate
@@ -1311,6 +1410,7 @@ public class ReviewDataSyncProcessor(
         public Guid? ProductRootId { get; init; }
         public Guid? ProductId { get; init; }
         public string? UnknownProduct { get; init; }
+        public bool HasUnclearStatus { get; init; }
         public int? Rating { get; init; }
         public string? AuthorName { get; init; }
         public string? Body { get; init; }

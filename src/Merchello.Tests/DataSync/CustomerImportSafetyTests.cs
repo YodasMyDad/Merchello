@@ -266,7 +266,6 @@ public class CustomerImportSafetyTests : IClassFixture<ServiceTestFixture>
     // The same address twice, and nothing that tells them apart: the columns are named after the default address
     [InlineData("Unit 2//0222", "Unit 2//0222", "Unit 2", "", "0999", "Unit 2//0999", "Unit 2//0222")]
     [InlineData("Unit 2//0222", "Unit 2//0111", "Unit 2", "", "0111", "Unit 2//0222", "Unit 2//0111")]
-    [InlineData("Unit 2//0222", "Unit 1//0111", "Unit 5", "", "0222", "Unit 5//0222", "Unit 1//0111")]
     public async Task AddressesInOneBuilding_AreToldApart(
         string defaultAddress, string otherAddress, string? secondLine, string company, string phone, string expectedDefault, string expectedOther)
     {
@@ -281,6 +280,73 @@ public class CustomerImportSafetyTests : IClassFixture<ServiceTestFixture>
         static (string?, string?, string?) Split(string address) => address.Split('/') is [var line, var company, var phone]
             ? (line.Length == 0 ? null : line, company.Length == 0 ? null : company, phone)
             : default;
+    }
+
+    /// <summary>
+    /// Another flat is another address, also when an old file still has the flat number that was corrected in the shop.
+    /// </summary>
+    [Theory]
+    [InlineData(DataSyncUpdateMode.CreateAndUpdate)]
+    [InlineData(DataSyncUpdateMode.PatchNonEmpty)]
+    public async Task ASecondLineThatNoAddressHas_IsAddedAsAnotherAddress(DataSyncUpdateMode mode)
+    {
+        await SeedBuildingAsync(("Unit 5", "Acme", "0222"));
+        var csv = BuildingRow("Unit 2", "Acme", "0333");
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Customers, csv, o => o.UpdateMode = mode);
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv, o => o.UpdateMode = mode);
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv, o => o.UpdateMode = mode);
+
+        preview.DryRunPreview!.Warnings.ShouldContain(w => w.Contains("added next to the existing addresses"));
+        (await AddressesAsync("pat@example.com")).OrderByDescending(a => a.IsDefault).Select(a => $"{a.IsDefault} {a.AddressTwo}/{a.Company}/{a.Phone}")
+            .ShouldBe(["True Unit 5/Acme/0222", "False Unit 2/Acme/0333"]);
+    }
+
+    [Fact]
+    public async Task ASecondLine_IsFilledInWhenTheOnlyAddressHasNone()
+    {
+        await SeedBuildingAsync((null, "Acme", "0222"));
+
+        await _runner.ImportAsync(DataSyncEntityType.Customers, BuildingRow("Unit 2", "Acme", "0222"));
+
+        (await AddressesAsync("pat@example.com")).ShouldHaveSingleItem().AddressTwo.ShouldBe("Unit 2");
+    }
+
+    [Fact]
+    public async Task ARowAboutAnAddressStoredWithoutPostcode_LeavesTheOtherFlatAlone()
+    {
+        await SeedBuildingAsync(("Unit 1", "Bolt", "0111"), ("Unit 2", "Acme", "0222"), (null, "Crux", "0444"));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.CustomerAddresses.SingleAsync(a => a.AddressTwo == "Unit 1")).PostalCode = null;
+            await db.SaveChangesAsync();
+        }
+
+        await _runner.ImportAsync(DataSyncEntityType.Customers, BuildingRow("Unit 1", "Bolt", "0999"));
+
+        (await AddressesAsync("pat@example.com")).Select(a => $"{a.AddressTwo}/{a.Company}/{a.Phone}/{a.PostalCode}").Order(StringComparer.Ordinal)
+            .ShouldBe(["/Crux/0444/LS1 1AA", "Unit 1/Bolt/0111/", "Unit 1/Bolt/0999/LS1 1AA", "Unit 2/Acme/0222/LS1 1AA"]);
+    }
+
+    /// <summary>
+    /// The Shopify API sends every address of a customer. Two that differ only in the second line are two addresses.
+    /// </summary>
+    [Theory]
+    [InlineData("Flat 1", "Flat 2")]
+    [InlineData("Flat 1", "")]
+    [InlineData("", "Flat 2")]
+    public async Task AShopifyAddressThatDiffersOnlyInTheSecondLine_IsAdded(string first, string second)
+    {
+        await SeedBuildingAsync((first.Length == 0 ? null : first, null, null));
+        const string street = "\"\"address1\"\":\"\"1 High Street\"\",\"\"city\"\":\"\"Leeds\"\",\"\"zip\"\":\"\"LS1 1AA\"\",\"\"countryCodeV2\"\":\"\"GB\"\"";
+        var csv = "Email,First Name,Last Name,Default Address Address1,Default Address Address2,Default Address City,Default Address Zip,Default Address Country Code,Merchello:AdditionalAddressesJson\n" +
+                  $"pat@example.com,Pat,Smith,1 High Street,{first},Leeds,LS1 1AA,GB,\"[{{{street},\"\"address2\"\":\"\"{first}\"\"}},{{{street},\"\"address2\"\":\"\"{second}\"\"}}]\"\n";
+
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv);
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv);
+
+        (await AddressesAsync("pat@example.com")).Select(a => a.AddressTwo ?? string.Empty).Order(StringComparer.Ordinal)
+            .ShouldBe(new[] { first, second }.Order(StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -321,6 +387,27 @@ public class CustomerImportSafetyTests : IClassFixture<ServiceTestFixture>
         var id = (await CustomerAsync(email)).Id;
         await using var db = _fixture.CreateDbContext();
         return await db.CustomerAddresses.AsNoTracking().Where(a => a.CustomerId == id).ToListAsync();
+    }
+
+    /// <summary>
+    /// The customer ID and the email address were emptied, so nothing names the customer any more.
+    /// </summary>
+    [Theory]
+    [InlineData("plain@example.com")]
+    [InlineData("empty@example.com")]
+    public async Task ARowWithoutIdAndEmail_NeverAddsASecondCustomer(string email)
+    {
+        await SeedAsync();
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Customers);
+        csv = CsvTestEditor.Edit(CsvTestEditor.Edit(csv, "Email", email, "Customer ID", ""), "Email", email, "Email", "");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Customers, csv);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Customers, csv);
+
+        (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, 1));
+        preview.DryRunPreview.Warnings.Count(w => w.Contains("no customer ID and no email address")).ShouldBe(1);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
     }
 
     internal async Task SeedAsync()

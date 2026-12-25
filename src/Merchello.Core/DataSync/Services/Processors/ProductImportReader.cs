@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Markets.Dtos;
@@ -35,6 +36,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         ReadDigital(update, variantRows);
         ReadImages(update);
         var variants = ReadVariants(update, variantRows);
+        ReadExtended(update, variants);
         ReadAvailability(update, variants);
         return update;
     }
@@ -111,7 +113,13 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
                 ? null
                 : root.ShoppingFeedCondition,
             Limit(20));
-        if (condition.IsChange)
+        if (condition.IsSet && condition.Value?.Trim().ToLowerInvariant() is not ("new" or "used" or "refurbished"))
+        {
+            update.Problems.Add(new ProductImportProblem("product_condition_unknown",
+                $"'{update.Group.Handle}' keeps its condition, because \"{condition.Value}\" is not new, used or refurbished.",
+                Product(update, "GoogleCondition").Row.RowNumber, "GoogleCondition"));
+        }
+        else if (condition.IsChange)
         {
             update.Edit().ShoppingFeedCondition = condition.Value ?? DefaultCondition;
         }
@@ -211,20 +219,32 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         var current = update.Root.TaxGroup ?? settings.TaxGroups.FirstOrDefault(t => t.Id == update.Root.TaxGroupId);
         update.TaxRatePercent = current?.TaxPercentage ?? 0m;
         var code = variantRows.Select(r => r.Get("VariantTaxCode")).FirstOrDefault(c => c != null);
-        var named = code == null || DataSyncCellComparer.SameText(code, current?.Name)
-            ? null
+        var named = code == null ? null
+            : DataSyncCellComparer.SameText(code, current?.Name) ? current
             : settings.TaxGroups.FirstOrDefault(t => string.Equals(t.Name?.Trim(), code, StringComparison.OrdinalIgnoreCase));
-        if (named == null)
+
+        // The variants share one tax group. A blank cell says nothing, so it neither makes the product taxable nor lets the
+        // other rows decide for its variant.
+        var cells = variantRows.Select(r => r.GetBool("VariantTaxable")).ToList();
+        if (cells.All(c => c == false) && named is not { TaxPercentage: <= 0m })
         {
-            // The variants share one tax group. A blank cell says nothing, so it neither makes the product taxable nor
-            // lets the other rows decide for its variant.
-            var cells = variantRows.Select(r => r.GetBool("VariantTaxable")).ToList();
-            if (cells.All(c => c == false) && update.TaxRatePercent > 0m)
+            // Not taxable also wins from the name of a group with tax, whether or not the product has that group now
+            named = null;
+            if (update.TaxRatePercent > 0m)
             {
                 update.UsesNoTaxGroup = true;
                 update.TaxRatePercent = 0m;
             }
-            else if (cells.Any(c => c == true) && update.TaxRatePercent == 0m)
+        }
+        else if (named is { TaxPercentage: <= 0m } && cells.Any(c => c == true))
+        {
+            update.Problems.Add(new ProductImportProblem("product_tax_unclear",
+                $"'{update.Group.Handle}' is taxable in the file, but its tax code \"{code}\" has no tax. The tax code was used. Change it to a group with tax to make the product taxable.",
+                variantRows[0].RowNumber, "VariantTaxable"));
+        }
+        else if (named == null)
+        {
+            if (cells.Any(c => c == true) && update.TaxRatePercent == 0m)
             {
                 named = settings.TaxGroups.FirstOrDefault(t => t.Id == Options.DefaultTaxGroupId && t.TaxPercentage > 0m);
             }
@@ -316,12 +336,12 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         }
     }
 
-    private static bool IsSameImage(string? cell, string? url)
+    private bool IsSameImage(string? cell, string? url)
     {
         return string.Equals(cell, url, StringComparison.OrdinalIgnoreCase) ||
                // The file may come from the same shop on another domain
                (MediaPath(cell) is { } path && string.Equals(path, MediaPath(url), StringComparison.OrdinalIgnoreCase)) ||
-               DataSyncMediaService.IsImportedFrom(url, cell);
+               settings.IsImportedImage(url, cell);
 
         static string? MediaPath(string? value)
         {
@@ -352,7 +372,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
 
             update.Problems.Add(new ProductImportProblem("product_option_not_added",
                 $"'{update.Group.Handle}' does not have the option '{string.Join("', '", options.NewOptionNames)}'. Adding an option replaces all {root.Products.Count} variant(s) of the product. " +
-                (IsPatch ? "This update mode does not do that, so add the option in the backoffice and import the file again."
+                (IsPatch ? "This import does not do that, so add the option in the backoffice and import the file again."
                     : hasReservations ? "Some of them are reserved for orders, so add the option in the backoffice and import the file again."
                     : !fits ? $"A product can have {ProductExportCells.MaxOptions} options at most."
                     : "That only happens after confirmation. Price, cost, stock, barcode, HS code, pictures and packages that are not in the file are copied from the old variant with the same SKU, " +
@@ -386,12 +406,38 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         return options;
     }
 
+    private static void ReadExtended(ProductUpdate update, ProductOptionReader reader)
+    {
+        var rows = update.Group.Rows;
+        var options = update.Options ?? reader.BuildOptions([], addsOptions: false);
+        var hasAddonChanges = ProductExtendedReader.ApplyAddonOptions(options, rows, update.Problems);
+        if (ProductExtendedReader.ApplyOptionTypes(options, rows, update.Problems) || hasAddonChanges)
+        {
+            update.Options = options;
+        }
+
+        var isDigital = update.Fields?.IsDigitalProduct ?? update.Root.IsDigitalProduct;
+        foreach (var (key, value) in ProductExtendedReader.ReadExtendedData(update.Root.ExtendedData, isDigital, rows, update.Problems))
+        {
+            update.ExtendedData[key] = value;
+        }
+    }
+
     private void ReadAvailability(ProductUpdate update, ProductOptionReader options)
     {
         var root = update.Root;
         var status = ProductDataSyncProcessor.ParseProductStatus(Product(update, "Status").Row.Get("Status")) is { } cell && cell != root.Status
             ? cell
             : (ProductStatus?)null;
+        if (status.HasValue && HasStatusOfVariants(update.Group.Rows))
+        {
+            update.Problems.Add(new ProductImportProblem("product_status_not_used",
+                $"'{update.Group.Handle}' keeps the status {root.Status}. The file is from an earlier release, which wrote in this column whether a variant can be bought, not the status of the product. " +
+                "Change the status in the backoffice or in a new export.",
+                Product(update, "Status").Row.RowNumber, "Status"));
+            status = null;
+        }
+
         if (status.HasValue)
         {
             update.Edit().Status = status;
@@ -402,15 +448,28 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         var published = cells.FirstOrDefault();
         update.NewVariantsAreAvailable = isActive && (published ?? root.Products.Any(p => p.AvailableForPurchase));
 
+        // Compared with the status after this import. With the old status, "Published" would only count at the second import.
+        if (status == ProductStatus.Active &&
+            update.Variants.Any(v => v.Variant.AvailableForPurchase && (cells.Count > 1 ? v.Row.GetBool("Published") : published) == false))
+        {
+            update.Problems.Add(new ProductImportProblem("product_published_unclear",
+                $"'{update.Group.Handle}' becomes active, but nobody can buy it or a variant of it, because \"Published\" is still false. Change \"Published\" to true as well to sell it.",
+                Product(update, "Published").Row.RowNumber, "Published"));
+        }
+
         if (cells.Count > 1)
         {
-            // The file has a value for each variant. A blank one says nothing.
-            foreach (var variant in update.Variants.Where(v => v.Row.GetBool("Published").HasValue))
+            // The file has a value for each variant. A blank one says nothing, and neither does the value an export writes.
+            foreach (var variant in update.Variants)
             {
-                SetAvailable(variant, variant.Row.GetBool("Published")!.Value);
+                if (variant.Row.GetBool("Published") is { } isAvailable &&
+                    isAvailable != (isActive && variant.Variant.AvailableForPurchase))
+                {
+                    SetAvailable(variant, isAvailable);
+                }
             }
         }
-        else if (published.HasValue && published.Value != ProductExportCells.IsPublished(root))
+        else if (published.HasValue && published.Value != (isActive && root.Products.Any(p => p.AvailableForPurchase)))
         {
             foreach (var variant in update.Variants)
             {
@@ -444,6 +503,14 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         }
     }
 
+    /// <summary>
+    /// True when each status is what the older product sync made of the "Published" cell next to it.
+    /// </summary>
+    private static bool HasStatusOfVariants(IReadOnlyList<DataSyncMappedRow> rows) =>
+        ProductExportCells.IsOldProductSyncFile(rows) &&
+        rows.Where(r => r.Get("Status") != null).All(r => r.GetBool("Published") is { } isAvailable &&
+            ProductDataSyncProcessor.ParseProductStatus(r.Get("Status")) == (isAvailable ? ProductStatus.Active : ProductStatus.Draft));
+
     private ProductVariantUpdate ReadVariant(ProductUpdate product, DataSyncMappedRow row, Product variant)
     {
         var update = new ProductVariantUpdate(row, variant);
@@ -454,7 +521,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             update.Edit().Sku = DataSyncHelpers.Truncate(sku, 150);
         }
 
-        var barcode = changes.Text("VariantBarcode", variant.Gtin, Limit(150));
+        var barcode = changes.Text("VariantBarcode", variant.Gtin, Limit(150), _ => Barcode(row, variant.Gtin));
         if (barcode.IsChange)
         {
             update.Edit().Gtin = barcode.Value ?? string.Empty;
@@ -497,6 +564,12 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             product.Problems.Add(problem with { Message = $"{Label(update.Variant)}: {problem.Message}" });
         }
     }
+
+    /// <summary>
+    /// The one barcode of the row's cell, which can list several in Shopify's current files.
+    /// </summary>
+    internal static string? Barcode(DataSyncMappedRow row, string? current = null) =>
+        ShopifyProductHeaders.Barcode(row.Get("VariantBarcode"), row.GetSourceColumn("VariantBarcode"), current);
 
     /// <summary>
     /// Shopify's grams column is in grams whatever its unit column says: that unit is only how the shop shows the weight.
@@ -580,7 +653,8 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         var quantity = row.GetInt("VariantInventoryQty");
         // Shopify writes 0 for items it does not track, which says nothing about our stock
         var isMeaningless = quantity <= 0 && exported == null && isTracked && tracker != true && row.HasColumn("VariantInventoryTracker");
-        if (quantity == (exported ?? onHand) || isMeaningless)
+        // The shop has the edited figure already when the file was imported before
+        if (quantity == (exported ?? onHand) || quantity == onHand || isMeaningless)
         {
             quantity = null;
         }
@@ -663,7 +737,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
     /// For values a product cannot do without: a blank cell never clears them.
     /// </summary>
     private static string? NewValue(DataSyncMappedRow row, string field, string? current) =>
-        row.Get(field) is { } value && !DataSyncCellComparer.SameText(value, current) ? value : null;
+        row.Get(field) is { } value && !DataSyncCellComparer.SameText(value, current) && !row.IsWithoutApostropheOf(field, current) ? value : null;
 
     private static string Text(decimal value) => value.ToString("0.00##", CultureInfo.InvariantCulture);
 

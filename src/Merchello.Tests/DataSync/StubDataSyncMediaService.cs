@@ -31,7 +31,7 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
 
     public Task<Guid?> ImportImageAsync(DataSyncImportImageParameters parameters, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(parameters.ImageUrl))
+        if (!Uri.TryCreate(parameters.ImageUrl, UriKind.Absolute, out _))
         {
             return Task.FromResult<Guid?>(null);
         }

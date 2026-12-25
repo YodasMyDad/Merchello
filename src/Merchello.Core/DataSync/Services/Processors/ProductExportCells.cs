@@ -124,6 +124,64 @@ internal static class ProductExportCells
         (rows[0].HasRawColumn(ProductIdHeader) ||
          rows.Any(r => string.Equals(r.Get("VariantInventoryTracker"), OwnInventoryTracker, StringComparison.OrdinalIgnoreCase)));
 
+    // The older product sync writes these columns for Shopify and never fills them. Shopify always fills the first five.
+    private static readonly string[] _unusedHeaders =
+    [
+        "Variant Inventory Policy", "Variant Fulfillment Service", "Variant Grams", "Variant Requires Shipping", "Variant Taxable",
+        "Variant Inventory Tracker", "Variant Inventory Qty", "Variant Weight Unit", "Image Alt Text", "SEO Title", "SEO Description",
+        "Google Shopping / Google Product Category", "Google Shopping / MPN", "Google Shopping / Condition"
+    ];
+    private static readonly string _unusedHeaderList = string.Join(DataSyncMappedRow.NotSentSeparator, _unusedHeaders);
+
+    // Files of release 2.14.2 and before have it empty
+    public const string GiftCardHeader = "Gift Card";
+
+    /// <summary>
+    /// The columns that tell a file of the older product sync apart.
+    /// </summary>
+    public static IReadOnlyList<string> ProductSyncHeaders { get; } = [GiftCardHeader, .. _unusedHeaders.Take(5)];
+
+    /// <summary>
+    /// The older product sync leaves the columns empty that it does not know. That says nothing about the product, so for
+    /// such a file they count as missing.
+    /// </summary>
+    public static void MarkUnusedColumns(IReadOnlyList<DataSyncMappedRow> rows)
+    {
+        if (IsProductSyncFile(rows))
+        {
+            foreach (var row in rows)
+            {
+                row.RawRow[DataSyncMappedRow.NotSentHeader] = _unusedHeaderList;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True for a file that the older product sync exported in release 2.14.2 or before. It wrote default and guessed
+    /// values for things it did not know.
+    /// </summary>
+    public static bool IsOldProductSyncFile(IReadOnlyList<DataSyncMappedRow> rows) =>
+        IsProductSyncFile(rows) && IsUnused(rows, GiftCardHeader);
+
+    private static bool IsProductSyncFile(IReadOnlyList<DataSyncMappedRow> rows) =>
+        rows.Count > 0 && _unusedHeaders.Take(5).All(h => IsUnused(rows, h));
+
+    private static bool IsUnused(IReadOnlyList<DataSyncMappedRow> rows, string header) =>
+        rows[0].RawRow.Values.ContainsKey(header) && rows.All(r => r.GetFromColumn(header) == null);
+
+    /// <summary>
+    /// The option type that release 2.14.2 of the older product sync wrote for an option without one.
+    /// </summary>
+    public static string GuessedOptionType(string optionName)
+    {
+        var name = optionName.Trim().ToLowerInvariant();
+        return name.Contains("color") || name.Contains("colour") ? "colour"
+            : name.Contains("size") ? "size"
+            : name.Contains("material") ? "material"
+            : name.Contains("pattern") ? "pattern"
+            : name.Replace(" ", "-");
+    }
+
     public static Guid? ProductId(DataSyncMappedRow row) => ReadId(row, "ProductId", ProductIdHeader);
 
     public static Guid? VariantId(DataSyncMappedRow row) => ReadId(row, "VariantId", VariantIdHeader);

@@ -469,7 +469,8 @@ public class OrderStatusAnnouncementTests : IClassFixture<ServiceTestFixture>
         var product = builder.CreateProduct("Imported Variant", root, price: 5m);
         var invoice = builder.CreateInvoice(customer: builder.CreateCustomer(email: "import@example.com"), total: 5m);
         (invoice.SubTotal, invoice.Tax, invoice.InvoiceNumber) = (5m, 0m, number);
-        invoice.Source = new InvoiceSource { Type = Constants.InvoiceSources.Import };
+        // Every import writes its adapter. It tells that the order came from another store.
+        invoice.Source = new InvoiceSource { Type = Constants.InvoiceSources.Import, SourceName = "shopify-csv" };
         var warehouse = builder.CreateWarehouse("Main", "GB");
         builder.CreateProductWarehouse(product, warehouse, stock: 0, reservedStock: 1, trackStock: !isDigital);
         var order = builder.CreateOrder(invoice, warehouse, status: status);

@@ -22,6 +22,7 @@ internal sealed class ShippingRateMatcher
     {
         _entries = entries;
         MatchIds(rows);
+        MatchRowsWithoutKeyColumn([.. rows.Where(r => !_matches.ContainsKey(r) && IsOwnRow(r) && LacksKeyColumn(r))]);
         // An unchanged row takes its entry before a row that was edited, or that has a blank, can take it
         MatchEach(rows, row => Free().FirstOrDefault(e => HasKeyOf(row, e) && HasRateOf(row, e)));
         MatchEach(rows, row => Free().FirstOrDefault(e => HasKeyOf(row, e)));
@@ -55,12 +56,12 @@ internal sealed class ShippingRateMatcher
         Guid.TryParse(row.GetFromColumn(RateIdHeader), out var id) && id != Guid.Empty ? id : null;
 
     /// <summary>
-    /// The rate type of a row. A blank cell is a flat rate, unless the row has the limits of a tier.
+    /// The rate type of a row. Without one it is a flat rate, unless the row has the limits of a tier.
     /// </summary>
     public static string? RateType(DataSyncMappedRow row)
     {
         var cell = row.Get("RateType");
-        return cell == null && row.HasColumn("RateType") && LimitFields.Keys.Any(t => HasLimits(row, t))
+        return cell == null && LimitFields.Keys.Any(t => HasLimits(row, t))
             ? null
             : ShippingDataSyncProcessor.NormalizeRateType(cell);
     }
@@ -89,9 +90,32 @@ internal sealed class ShippingRateMatcher
         }
     }
 
+    /// <summary>
+    /// Matches the rows of an export from which the column for the type, the country, the state or a limit was removed. Such
+    /// a row says less than it seems to: "GB" may be one region of GB. It is only matched when one entry fits, and it is
+    /// only new when no entry fits.
+    /// </summary>
+    private void MatchRowsWithoutKeyColumn(IReadOnlyList<DataSyncMappedRow> rows)
+    {
+        MatchEach(rows, row => Free().Where(e => CanBe(row, e) && HasRateOf(row, e)).OrderByDescending(e => HasKeyOf(row, e)).FirstOrDefault());
+        var left = rows.Where(r => !_matches.ContainsKey(r)).ToList();
+        var free = Free().ToList();
+        foreach (var row in left)
+        {
+            if (free.Where(e => CanBe(row, e)).Take(2).ToList() is [var only] && left.Count(r => CanBe(r, only)) == 1)
+            {
+                Take(row, only);
+            }
+            else if (_entries.Any(e => CanBe(row, e)))
+            {
+                _unclear.Add(row);
+            }
+        }
+    }
+
     private void MatchEach(IReadOnlyList<DataSyncMappedRow> rows, Func<DataSyncMappedRow, ShippingRateEntry?> find, bool takesAgain = false)
     {
-        foreach (var row in rows.Where(r => !_matches.ContainsKey(r)))
+        foreach (var row in rows.Where(r => !_matches.ContainsKey(r) && !_unclear.Contains(r)))
         {
             if (find(row) is { } entry && (takesAgain || !_taken.Contains(entry)))
             {
@@ -119,11 +143,17 @@ internal sealed class ShippingRateMatcher
         }
     }
 
+    private static bool LacksKeyColumn(DataSyncMappedRow row) =>
+        !row.HasColumn("RateType") || !row.HasColumn("CountryCode") || !row.HasColumn("RegionCode") ||
+        (RateType(row) is { } type && LimitFields.TryGetValue(type, out var fields) && (!row.HasColumn(fields.Min) || !row.HasColumn(fields.Max)));
+
     /// <summary>
-    /// True for a row of our own export. In any other file, a blank state simply is the whole country.
+    /// True for a row of our own export, also without its ID columns. In any other file, a blank state simply is the whole
+    /// country.
     /// </summary>
     private static bool IsOwnRow(DataSyncMappedRow row) =>
-        row.HasRawColumn(RateIdHeader) || Guid.TryParse(row.Get("OptionKey"), out _);
+        row.HasRawColumn(RateIdHeader) || Guid.TryParse(row.Get("OptionKey"), out _) ||
+        (row.HasColumn("FixedCost") && row.HasColumn("IncludeTaxInThreshold"));
 
     /// <summary>
     /// True when the row has a blank cell where our export writes what kind of entry it is, or where it applies.
@@ -142,7 +172,7 @@ internal sealed class ShippingRateMatcher
     /// True when no filled cell of the row contradicts the entry.
     /// </summary>
     private static bool CanBe(DataSyncMappedRow row, ShippingRateEntry entry) =>
-        (row.IsBlank("RateType")
+        (row.Get("RateType") == null
             ? LimitFields.Keys.All(t => t == entry.RateType || !HasLimits(row, t))
             : ShippingDataSyncProcessor.NormalizeRateType(row.Get("RateType")) == entry.RateType) &&
         (row.Get("CountryCode") == null || ShippingDataSyncProcessor.NormalizeCountry(row.Get("CountryCode")) == entry.CountryCode) &&

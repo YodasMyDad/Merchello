@@ -32,7 +32,7 @@ internal sealed class ProductUpdate(ProductRoot root, ProductRowGroup group)
     /// <summary>
     /// Extended data to set, or to remove when the value is null.
     /// </summary>
-    public Dictionary<string, string?> ExtendedData { get; } = [];
+    public Dictionary<string, object?> ExtendedData { get; } = [];
 
     /// <summary>
     /// All options of the product with the changes of the file, or null when they stay as they are.

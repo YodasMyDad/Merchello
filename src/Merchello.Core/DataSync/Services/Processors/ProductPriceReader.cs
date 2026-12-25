@@ -29,32 +29,33 @@ internal static class ProductPriceReader
     {
         problem = null;
         var row = changes.Row;
-        var updated = ReadPricesInForce(changes, current, utcNow, toNet, round, ref problem);
+        var describesSale = row.GetDecimal("SalePrice").HasValue;
+        var updated = describesSale
+            ? ReadDescribedSale(changes, current, utcNow, toNet, round, ref problem)
+            : ReadPricesInForce(changes, current, utcNow, toNet, round, ref problem);
+        if (describesSale && updated.Sale == null)
+        {
+            return updated == current ? null : updated;
+        }
 
         // Untimed sales are exported without these columns, so a blank cell only clears a timed one
-        var salePrice = changes.Number("SalePrice", current.IsTimed ? current.Sale : null, ExportedDecimals, toNet);
+        var salePrice = describesSale ? default : changes.Number("SalePrice", current.IsTimed ? current.Sale : null, ExportedDecimals, toNet);
         var start = changes.Date("SaleStartUtc", current.SaleStartUtc);
         var end = changes.Date("SaleEndUtc", current.SaleEndUtc);
         if (salePrice.IsClear)
         {
             updated = new ProductPrice(updated.Regular);
         }
-        else if (salePrice.IsSet || start.IsChange || end.IsChange)
+        else if (start.IsChange || end.IsChange)
         {
-            var sale = salePrice is { IsSet: true, Value: { } value } ? round(value) : updated.Sale;
-            if (sale == null)
+            if (updated.Sale == null)
             {
                 problem ??= new ProductImportProblem("sale_dates_without_price",
                     "The row has sale dates but no sale price, so the dates were not saved.", row.RowNumber, "SalePrice");
             }
             else
             {
-                updated = updated with
-                {
-                    Sale = sale,
-                    SaleStartUtc = start.Or(updated.SaleStartUtc),
-                    SaleEndUtc = end.Or(updated.SaleEndUtc)
-                };
+                updated = updated with { SaleStartUtc = start.Or(updated.SaleStartUtc), SaleEndUtc = end.Or(updated.SaleEndUtc) };
             }
         }
 
@@ -73,6 +74,61 @@ internal static class ProductPriceReader
         }
 
         return updated == current ? null : updated;
+    }
+
+    /// <summary>
+    /// Reads a row with a sale price. Then two cells can have the price of the sale, and the result only depends on the row:
+    /// if it depended on which cell differs from the shop, a second import of the file would take the other one.
+    /// </summary>
+    private static ProductPrice ReadDescribedSale(
+        DataSyncRowChanges changes,
+        ProductPrice current,
+        DateTime utcNow,
+        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal> round,
+        ref ProductImportProblem? problem)
+    {
+        var row = changes.Row;
+        var price = row.GetDecimal("VariantPrice");
+        var compareAt = row.GetDecimal("VariantCompareAtPrice");
+        var salePrice = row.GetDecimal("SalePrice")!.Value;
+        var isInForce = !(current.SaleEndUtc <= utcNow) && !(current.SaleStartUtc > utcNow);
+        if (compareAt.HasValue && compareAt <= (price ?? 0m))
+        {
+            if (current.Sale == null)
+            {
+                problem = new ProductImportProblem("sale_price_unclear",
+                    "\"Variant Compare At Price\" says that there is no sale, so \"Sale Price\" was not used. Clear \"Variant Compare At Price\" to add the sale.",
+                    row.RowNumber, "SalePrice");
+            }
+
+            return new ProductPrice(price.HasValue ? Convert(price.Value, current.Regular) : isInForce ? current.Sale ?? current.Regular : current.Regular);
+        }
+
+        // Exported while the sale was running, so the price in force is the price of the sale
+        if (compareAt.HasValue)
+        {
+            if (price.HasValue && price != salePrice)
+            {
+                problem = new ProductImportProblem("sale_price_unclear",
+                    $"\"Variant Price\" is {Text(price.Value)} and \"Sale Price\" is {Text(salePrice)}, but both are the price of the running sale. \"Variant Price\" was used.",
+                    row.RowNumber, "SalePrice");
+            }
+
+            return current with { Regular = Convert(compareAt.Value, current.Regular), Sale = Convert(price ?? salePrice, current.Sale) };
+        }
+
+        if (price.HasValue && price != salePrice)
+        {
+            return current with { Regular = Convert(price.Value, current.Regular), Sale = Convert(salePrice, current.Sale) };
+        }
+
+        return current.Sale is { } sale && (isInForce || (price.HasValue && Convert(price.Value, sale) == sale)) &&
+               changes.TryClearBlank("VariantCompareAtPrice", Text(current.Regular))
+            ? new ProductPrice(price.HasValue ? Convert(price.Value, sale) : sale)
+            : current with { Sale = Convert(salePrice, current.Sale) };
+
+        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toNet, round);
     }
 
     private static ProductPrice ReadPricesInForce(
@@ -169,14 +225,19 @@ internal static class ProductPriceReader
         bool HasEnded() => current.SaleEndUtc <= utcNow;
         bool IsInForce() => !HasEnded() && !(current.SaleStartUtc > utcNow);
 
-        bool Same(decimal cell, decimal stored) => toNet == null
-            ? DataSyncCellComparer.SameNumber(cell, stored, ExportedDecimals)
-            : DataSyncCellComparer.SameNumber(toNet(cell), stored) || toNet(cell) == round(stored);
-
-        // Keeps the exact stored price when the file only has a rounded copy of it
-        decimal Convert(decimal cell, decimal? stored) =>
-            stored.HasValue && Same(cell, stored.Value) ? stored.Value : round(toNet?.Invoke(cell) ?? cell);
+        bool Same(decimal cell, decimal stored) => IsSamePrice(cell, stored, toNet, round);
+        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toNet, round);
     }
+
+    private static bool IsSamePrice(decimal cell, decimal stored, Func<decimal, decimal>? toNet, Func<decimal, decimal> round) => toNet == null
+        ? DataSyncCellComparer.SameNumber(cell, stored, ExportedDecimals)
+        : DataSyncCellComparer.SameNumber(toNet(cell), stored) || toNet(cell) == round(stored);
+
+    /// <summary>
+    /// Keeps the exact stored price when the file only has a rounded copy of it.
+    /// </summary>
+    private static decimal ConvertPrice(decimal cell, decimal? stored, Func<decimal, decimal>? toNet, Func<decimal, decimal> round) =>
+        stored.HasValue && IsSamePrice(cell, stored.Value, toNet, round) ? stored.Value : round(toNet?.Invoke(cell) ?? cell);
 
     private static ProductImportProblem NotLower(decimal sale, decimal regular, int rowNumber) =>
         new("sale_price_not_lower",

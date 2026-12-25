@@ -15,8 +15,10 @@ namespace Merchello.Core.DataSync.Models;
 public class DataSyncImportPlan
 {
     private const int KeyLength = 16;
+    private const int MaxContradictions = 10;
     private readonly Dictionary<string, DataSyncImportLoss> _losses = new(StringComparer.Ordinal);
     private readonly List<string> _warnings = [];
+    private readonly Dictionary<(string Column, object Record), int[]> _contradictions = [];
 
     /// <summary>
     /// An import that only patches non-empty fields never loses anything, so its list stays empty.
@@ -48,7 +50,19 @@ public class DataSyncImportPlan
     /// </summary>
     public DataSyncLossSummary Left => DataSyncLossSummary.Create(_losses.Values.Where(l => !l.IsConfirmed));
 
-    public IReadOnlyList<string> Warnings => _warnings;
+    public IReadOnlyList<string> Warnings => [.. _warnings, .. Contradictions];
+
+    /// <summary>
+    /// Tells which rows of one record have different values in a column, so that the value was kept.
+    /// </summary>
+    public IReadOnlyList<string> Contradictions =>
+    [
+        .. _contradictions.Take(MaxContradictions).Select(c =>
+            $"Rows {string.Join(", ", c.Value.Take(MaxContradictions))} are about the same record, but have different values in \"{c.Key.Column}\". The value was kept. Make these rows the same to change it."),
+        .. _contradictions.Count > MaxContradictions
+            ? [$"{_contradictions.Count - MaxContradictions} more value(s) were kept, because rows about the same record have different values."]
+            : Array.Empty<string>()
+    ];
 
     /// <summary>
     /// Record counts, when the entity can tell them exactly.
@@ -115,6 +129,9 @@ public class DataSyncImportPlan
     }
 
     public void AddWarning(string warning) => _warnings.Add(warning);
+
+    public void AddContradiction(string column, object record, IEnumerable<int> rowNumbers) =>
+        _contradictions.TryAdd((column, record), rowNumbers.Distinct().Order().ToArray());
 
     /// <summary>
     /// Identifies a list of losses, so that a confirmation can be compared with what the person saw.

@@ -45,6 +45,15 @@ public class DataSyncMappedRow(DataSyncTableRow rawRow, IReadOnlyDictionary<stri
         rawRow[NotSentHeader]!.Split(NotSentSeparator).Contains(header, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// True when the cell is the current value without the apostrophe that the automatic correction took off. Files of
+    /// earlier releases do not mark an apostrophe that the merchant typed.
+    /// </summary>
+    public bool IsWithoutApostropheOf(string targetField, string? current) =>
+        targetToSourceMap.TryGetValue(targetField, out var sourceHeader) &&
+        rawRow.IsWithoutApostrophe(sourceHeader) &&
+        DataSyncCellComparer.SameText($"'{rawRow[sourceHeader]}", current);
+
+    /// <summary>
     /// Reads a column that has no target field, such as the price column of a market.
     /// </summary>
     public string? GetFromColumn(string header) => Clean(rawRow[header]);

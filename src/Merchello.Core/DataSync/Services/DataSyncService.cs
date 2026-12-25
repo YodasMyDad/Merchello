@@ -3218,6 +3218,9 @@ public class DataSyncService(
             throw;
         }
 
+        processingResult.Issues.AddRange(context.Plan.Contradictions.Select(message =>
+            IssueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import, "rows_disagree", message)));
+
         var (cleared, left) = (context.Plan.CarriedOut, context.Plan.Left);
         if (!cleared.IsEmpty)
         {

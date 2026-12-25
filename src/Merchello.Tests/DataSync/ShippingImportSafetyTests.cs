@@ -1,7 +1,10 @@
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Warehouses.Models;
+using Merchello.Tests.DataSync.Release2142;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
@@ -357,6 +360,296 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>
+    /// A person removed the columns that say which option a row is about. Name and delivery days are all that is left, so an
+    /// option is only found when it is the only one they fit.
+    /// </summary>
+    [Theory]
+    [InlineData("Option Key", "Merchello Rate ID", "Warehouse / Location")]
+    [InlineData("Option Key", "Merchello Rate ID")]
+    [InlineData("Option Key")]
+    [InlineData("Merchello Rate ID", "Warehouse / Location")]
+    public async Task AnExportWithoutTheColumnsThatNameTheOption_AddsAndChangesNothing(params string[] columns)
+    {
+        await SeedAsync();
+        var csv = CsvTestEditor.WithoutColumns(await _runner.ExportAsync(DataSyncEntityType.Shipping), columns);
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        foreach (var mode in new[] { DataSyncUpdateMode.PatchNonEmpty, DataSyncUpdateMode.CreateAndUpdate })
+        {
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv, o => o.UpdateMode = mode);
+            var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.UpdateMode = mode, clearBlankValues: true);
+
+            before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+            (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated).ShouldBe((0, 0));
+        }
+    }
+
+    /// <summary>
+    /// Without the keys, new delivery days could be an edit of either option or a new option.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NewDeliveryDaysInAnExportWithoutKeys_AreAnError_WhenSeveralOptionsHaveTheName(bool hasLocation)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Main");
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 5m, daysFrom: 1, daysTo: 2);
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 6m, daysFrom: 3, daysTo: 5);
+        await builder.SaveChangesAsync();
+        var csv = CsvTestEditor.WithoutColumns(
+            await _runner.ExportAsync(DataSyncEntityType.Shipping),
+            hasLocation ? ["Option Key", "Merchello Rate ID"] : ["Option Key", "Merchello Rate ID", "Warehouse / Location"]);
+        csv = CsvTestEditor.Edit(csv, "Min Delivery Days", "3", "Max Delivery Days", "9");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, csv);
+
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, 2));
+        preview.DryRunPreview.Warnings.ShouldContain(w => w.Contains("no Option Key"));
+    }
+
+    /// <summary>
+    /// The key columns are there but blank, or gone, and the delivery days were edited: a changed option or a new one.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public async Task NewDeliveryDaysWithoutAKey_NeverMakeASecondOption(bool isOld, bool hasTwoOptions, bool hasKeyColumns)
+    {
+        await SeedPostAsync(hasTwoOptions);
+        var csv = await ExportAsync(isOld);
+        string[] keys = isOld ? ["Option Key"] : ["Option Key", "Merchello Rate ID"];
+        csv = hasKeyColumns ? keys.Aggregate(csv, CsvTestEditor.Blank) : CsvTestEditor.WithoutColumns(csv, keys);
+        csv = CsvTestEditor.Edit(csv, "Min Delivery Days", "1", "Max Delivery Days", "9");
+
+        await ShouldBeErrorsAsync(csv, hasTwoOptions ? 2 : 1);
+    }
+
+    /// <summary>
+    /// One of the two rows of an option got other delivery days. The other row still fits the option, but it must not look
+    /// as if the option had lost a rate.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NewDeliveryDaysInOneRowOfAnOption_WithoutKeys_AreAnError(bool isOld)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Leeds");
+        warehouse.SetServiceRegions([]);
+        builder.CreateShippingOption("Weight", warehouse, fixedCost: 5m, daysFrom: 2, daysTo: 5).SetShippingWeightTiers(
+        [
+            new ShippingWeightTier { CountryCode = "GB", MinWeightKg = 0m, MaxWeightKg = 1m, Surcharge = 1m },
+            new ShippingWeightTier { CountryCode = "GB", MinWeightKg = 1m, Surcharge = 2m }
+        ]);
+        await builder.SaveChangesAsync();
+        var (headers, rows) = CsvTestEditor.Read(CsvTestEditor.WithoutColumns(await ExportAsync(isOld), "Option Key", "Merchello Rate ID"));
+        rows.Count.ShouldBe(2);
+        rows[0]["Min Delivery Days"] = "3";
+
+        await ShouldBeErrorsAsync(CsvTestEditor.Write(headers, rows), 2);
+    }
+
+    /// <summary>
+    /// Costs do not tell options apart: this one was edited to the cost of the other option.
+    /// </summary>
+    [Fact]
+    public async Task TwoOptionsThatOnlyDifferInCost_WithoutKeys_AreAnError()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Leeds");
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 5m, daysFrom: 1, daysTo: 2);
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 6m, daysFrom: 1, daysTo: 2);
+        await builder.SaveChangesAsync();
+        var (headers, rows) = CsvTestEditor.Read(CsvTestEditor.WithoutColumns(await ExportAsync(false), "Option Key", "Merchello Rate ID"));
+        rows.ForEach(r => r["Fixed Cost"] = "5.00");
+
+        await ShouldBeErrorsAsync(CsvTestEditor.Write(headers, rows), 2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewNameWithoutAKey_IsANewOption_AndImportingAgainAddsNoOther(bool isOld)
+    {
+        await SeedPostAsync(hasTwoOptions: true);
+        var csv = CsvTestEditor.WithoutColumns(await ExportAsync(isOld), "Option Key", "Merchello Rate ID");
+        csv = CsvTestEditor.Edit(csv, "Min Delivery Days", "1", "Shipping Option", "Express");
+
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv);
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv);
+
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        await using var db = _fixture.CreateDbContext();
+        (await db.ShippingOptions.Select(o => o.Name).OrderBy(n => n).ToListAsync()).ShouldBe(["Express", "Post", "Post"]);
+    }
+
+    /// <summary>
+    /// The key says which option a row is about, so nobody has to choose a warehouse, and no warehouse with the old name is made.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    public async Task RowsWithAKey_NeedNoLocation(bool isOld, bool createsWarehouses, bool hasLocation)
+    {
+        var warehouseId = await SeedPostAsync(hasTwoOptions: true);
+        var csv = await ExportAsync(isOld);
+        csv = CsvTestEditor.Edit(hasLocation ? csv : CsvTestEditor.WithoutColumns(csv, "Warehouse / Location"), "Min Delivery Days", "1", "Rate", "8.00");
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Warehouses.SingleAsync(w => w.Id == warehouseId)).Name = "Leeds North";
+            await db.SaveChangesAsync();
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv, o => o.CreateMissingWarehouses = createsWarehouses);
+            var run = await _runner.RunAsync(preview);
+            (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, 0));
+        }
+
+        await using var after = _fixture.CreateDbContext();
+        (await after.Warehouses.CountAsync()).ShouldBe(2);
+        var options = await after.ShippingOptions.AsNoTracking().OrderBy(o => o.DaysFrom).ToListAsync();
+        options.Select(o => (o.WarehouseId, o.ShippingCosts.Single().Cost)).ShouldBe([(warehouseId, 8m), (warehouseId, 4m)]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AKeyAndTheNameOfAnotherWarehouse_AreAnError(bool isOld)
+    {
+        await SeedPostAsync(hasTwoOptions: false);
+
+        await ShouldBeErrorsAsync(CsvTestEditor.Edit(await ExportAsync(isOld), "Shipping Option", "Post", "Warehouse / Location", "York"), 1, "does not move options");
+    }
+
+    /// <summary>
+    /// The row is an error, or belongs to the option by its rate ID, so a warehouse with the old name would be of no use.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARenamedWarehouse_IsNotMadeAgain_WhenRowsHaveNoOptionKey(bool hasRateIds)
+    {
+        var warehouseId = await SeedPostAsync(hasTwoOptions: false);
+        string[] removed = hasRateIds ? ["Option Key"] : ["Option Key", "Merchello Rate ID"];
+        var csv = CsvTestEditor.WithoutColumns(await ExportAsync(false), removed);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Warehouses.SingleAsync(w => w.Id == warehouseId)).Name = "Leeds North";
+            await db.SaveChangesAsync();
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.CreateMissingWarehouses = true);
+
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        run.ErrorCount.ShouldBe(hasRateIds ? 0 : 1);
+    }
+
+    /// <summary>
+    /// Staff of a store that may use only some of the warehouses.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task AFileWithoutAKnownLocation_NeverReachesTheWarehouseOfAnotherStore(int ownWarehouses, bool namesOther)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var other = builder.CreateWarehouse("A other");
+        other.SetServiceRegions([]);
+        builder.CreateShippingOption("Post", other, fixedCost: 9m, daysFrom: 1, daysTo: 2);
+        Warehouse[] own = [builder.CreateWarehouse("B own"), builder.CreateWarehouse("C own")];
+        own[0].SetServiceRegions([]);
+        own[1].SetServiceRegions([]);
+        await builder.SaveChangesAsync();
+        var store = new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "store-b", StoreName = "B", IsActive = true, SortOrder = 1 };
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.MerchelloStores.AddRange(new MerchelloStore { Id = Guid.NewGuid(), StoreKey = "store-a", StoreName = "A", IsActive = true, IsDefault = true }, store);
+            await db.SaveChangesAsync();
+        }
+
+        (await _fixture.GetService<IMerchelloMultiStoreService>().SetStoreWarehousesAsync(store.Id, true, own.Take(ownWarehouses).Select(w => w.Id).ToList())).Success.ShouldBeTrue();
+        using var scope = _fixture.GetService<IStoreContext>().BeginScope(store.Id, store.StoreKey, isDefaultStore: false, isMultiStoreActive: true);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, namesOther
+            ? "Shipping Option,Warehouse / Location,Country Code,Rate Type,Rate\nPost,A other,GB,flat,4.00\n"
+            : "Shipping Option,Country Code,Rate Type,Rate\nPost,GB,flat,4.00\n");
+
+        await using var after = _fixture.CreateDbContext();
+        var options = await after.ShippingOptions.AsNoTracking().ToListAsync();
+        var untouched = options.Single(o => o.WarehouseId == other.Id);
+        (untouched.FixedCost, untouched.ShippingCosts.Count).ShouldBe((9m, 0));
+        options.Where(o => o != untouched).Select(o => o.WarehouseId).ShouldBe(ownWarehouses == 1 ? [own[0].Id] : []);
+        run.ErrorCount.ShouldBe(ownWarehouses == 1 ? 0 : 1);
+    }
+
+    private async Task ShouldBeErrorsAsync(string csv, int expected, string message = "no Option Key")
+    {
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        foreach (var mode in new[] { DataSyncUpdateMode.PatchNonEmpty, DataSyncUpdateMode.CreateAndUpdate })
+        {
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv, o => o.UpdateMode = mode);
+            var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.UpdateMode = mode, clearBlankValues: true);
+
+            before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+            (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, expected));
+            preview.DryRunPreview.Warnings.ShouldContain(w => w.Contains(message));
+        }
+    }
+
+    private Task<string> ExportAsync(bool isOld) =>
+        isOld ? Release2142Shipping.ExportAsync(_fixture, "USD") : _runner.ExportAsync(DataSyncEntityType.Shipping);
+
+    private async Task<Guid> SeedPostAsync(bool hasTwoOptions)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Leeds");
+        warehouse.SetServiceRegions([]);
+        builder.CreateWarehouse("York").SetServiceRegions([]);
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 5m, daysFrom: 1, daysTo: 2).SetShippingCosts([new ShippingCost { CountryCode = "GB", Cost = 7m }]);
+        if (hasTwoOptions)
+        {
+            builder.CreateShippingOption("Post", warehouse, fixedCost: 6m, daysFrom: 3, daysTo: 5).SetShippingCosts([new ShippingCost { CountryCode = "GB", Cost = 4m }]);
+        }
+
+        await builder.SaveChangesAsync();
+        return warehouse.Id;
+    }
+
+    [Fact]
+    public async Task AFileWithoutALocation_IsAnError_WhenThereAreSeveralWarehousesAndNoneWasChosen()
+    {
+        await WarehouseAsync("North");
+        var south = await WarehouseAsync("South");
+        const string csv = "Shipping Option,Country Code,Rate Type,Rate\nPost,GB,flat,4.00\n";
+
+        (await _runner.ImportAsync(DataSyncEntityType.Shipping, csv)).ErrorCount.ShouldBe(1);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.ShippingOptions.CountAsync()).ShouldBe(0);
+        }
+
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.DefaultWarehouseId = south.Id);
+        await using var after = _fixture.CreateDbContext();
+        (await after.ShippingOptions.AsNoTracking().SingleAsync()).WarehouseId.ShouldBe(south.Id);
+    }
+
+    /// <summary>
     /// A file of another system has no Option Key, so it cannot say which of two equal options it is about.
     /// </summary>
     [Fact]
@@ -414,6 +707,65 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
         await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, o => o.DefaultWarehouseId = south.Id);
         await using var after = _fixture.CreateDbContext();
         (await after.ShippingOptions.AsNoTracking().SingleAsync()).WarehouseId.ShouldBe(south.Id);
+    }
+
+    /// <summary>
+    /// The warehouse got another name after the export, and the person chose a default warehouse for unknown locations.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, 0)]
+    [InlineData(true, true, 0)]
+    [InlineData(false, false, 1)]
+    [InlineData(false, true, 0)]
+    public async Task ARenamedWarehouse_NeverMakesASecondOption(bool hasKeys, bool isDefaultTheSame, int expectedErrors)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Leeds");
+        warehouse.SetServiceRegions([]);
+        var other = builder.CreateWarehouse("York");
+        other.SetServiceRegions([]);
+        builder.CreateShippingOption("Post", warehouse, fixedCost: 5m).SetShippingCosts([new ShippingCost { CountryCode = "GB", Cost = 7m }]);
+        await builder.SaveChangesAsync();
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Shipping);
+        if (!hasKeys)
+        {
+            csv = CsvTestEditor.Edit(CsvTestEditor.Edit(csv, "Shipping Option", "Post", "Option Key", ""), "Shipping Option", "Post", "Merchello Rate ID", "");
+        }
+
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Warehouses.SingleAsync(w => w.Id == warehouse.Id)).Name = "Leeds North";
+            await db.SaveChangesAsync();
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        void Configure(DataSyncImportOptionsDto o) => o.DefaultWarehouseId = isDefaultTheSame ? warehouse.Id : other.Id;
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv, Configure);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, Configure);
+
+        (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, expectedErrors));
+        preview.DryRunPreview.Warnings.Count(w => w.Contains("exists in another warehouse")).ShouldBe(expectedErrors);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// Our own export without a column that says what a rate is: the row must never change another rate or widen this one.
+    /// </summary>
+    [Theory]
+    [InlineData("State / Province Code")]
+    [InlineData("Rate Type")]
+    [InlineData("Min Weight (kg)")]
+    [InlineData("Min Order Total")]
+    public async Task AnExportWithoutAnIdentifyingColumn_ChangesNoRate(string column)
+    {
+        await TieredOptionAsync();
+        var csv = CsvTestEditor.WithoutColumns(await _runner.ExportAsync(DataSyncEntityType.Shipping), "Merchello Rate ID");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, CsvTestEditor.WithoutColumns(csv, column));
+
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
     }
 
     private async Task<Warehouse> WarehouseAsync(string name, params string[] countries)

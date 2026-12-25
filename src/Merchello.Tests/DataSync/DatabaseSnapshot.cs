@@ -20,7 +20,7 @@ internal sealed class DatabaseSnapshot
         await using var db = fixture.CreateDbContext();
         var tables = db.Model.GetEntityTypes()
             .Select(t => (Name: t.GetTableName(), Key: t.FindPrimaryKey()?.Properties.Select(p => p.GetColumnName()).ToList()))
-            .Where(t => t.Name != null && !t.Name.Contains("DataSync", StringComparison.OrdinalIgnoreCase))
+            .Where(t => t.Name != null && !t.Name.Contains("DataSync", StringComparison.OrdinalIgnoreCase) && !t.Name.Contains("ProductSync", StringComparison.OrdinalIgnoreCase))
             .DistinctBy(t => t.Name)
             .ToList();
 

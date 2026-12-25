@@ -78,15 +78,13 @@ public class ShippingDataSyncProcessor(
             checkScope.Complete();
         }
 
+        var options = await LoadOptionsAsync(allowedWarehouseIdSet, ct);
         if (opts.CreateMissingWarehouses)
         {
-            var missingLocationNames = mappedRows
-                .Select(r => r.Get("Location")?.Trim())
-                .Where(loc => !string.IsNullOrWhiteSpace(loc))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var missingLocationNames = ShippingRowResolver.FindNeededLocations(mappedRows, options)
                 .Where(loc =>
-                    !(opts.LocationWarehouseMap.TryGetValue(loc!, out var mappedId) && allowedWarehouseIdSet.Contains(mappedId)) &&
-                    !warehousesByName.ContainsKey(loc!))
+                    !(opts.LocationWarehouseMap.TryGetValue(loc, out var mappedId) && allowedWarehouseIdSet.Contains(mappedId)) &&
+                    !warehousesByName.ContainsKey(loc))
                 .ToList();
 
             if (missingLocationNames.Count > 0)
@@ -98,11 +96,11 @@ public class ShippingDataSyncProcessor(
                         var whRecords = new List<DataSyncRunRecord>();
                         foreach (var locName in missingLocationNames)
                         {
-                            var safeName = DataSyncHelpers.Truncate(locName!, 200)!;
+                            var safeName = DataSyncHelpers.Truncate(locName, 200)!;
                             var wh = warehouseFactory.Create(safeName);
                             db.Warehouses.Add(wh);
 
-                            warehousesByName[locName!] = wh.Id;
+                            warehousesByName[locName] = wh.Id;
                             allowedWarehouseIdSet.Add(wh.Id);
                             newlyCreatedWarehouseIds.Add(wh.Id);
                             if (defaultWarehouseId == Guid.Empty)
@@ -151,7 +149,7 @@ public class ShippingDataSyncProcessor(
 
         // Resolve the warehouse and the option of each row, then group cleanly (respecting OptionKey and distinct transit windows)
         var importRows = new ShippingRowResolver(
-            await LoadOptionsAsync(allowedWarehouseIdSet, ct), opts, warehousesByName, allowedWarehouseIdSet, defaultWarehouseId,
+            options, opts, warehousesByName, allowedWarehouseIdSet, defaultWarehouseId,
             ShippingRowResolver.FindSharedNames(warehouses)).Resolve(mappedRows);
         var resolvedRows = importRows
             .Where(r => r.WarehouseId != Guid.Empty)
@@ -808,9 +806,10 @@ public class ShippingDataSyncProcessor(
         var allowedIdSet = warehouses.Keys.ToHashSet();
 
         var createdIds = new HashSet<Guid>();
+        var options = await LoadOptionsAsync(allowedIdSet, cancellationToken);
         if (opts.CreateMissingWarehouses)
         {
-            foreach (var name in rows.Select(r => r.Get("Location")).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (var name in ShippingRowResolver.FindNeededLocations(rows, options))
             {
                 if (warehousesByName.ContainsKey(name) || (opts.LocationWarehouseMap.TryGetValue(name, out var mapped) && allowedIdSet.Contains(mapped)))
                 {
@@ -827,7 +826,7 @@ public class ShippingDataSyncProcessor(
         }
 
         var importRows = new ShippingRowResolver(
-            await LoadOptionsAsync(allowedIdSet, cancellationToken), opts, warehousesByName, allowedIdSet, defaultWarehouseId,
+            options, opts, warehousesByName, allowedIdSet, defaultWarehouseId,
             ShippingRowResolver.FindSharedNames(warehouses.Values)).Resolve(rows);
         plan.WillSkipCount += importRows.Count(r => r.WarehouseId == Guid.Empty);
         AddProblemWarnings(importRows.Select(r => r.Problem));

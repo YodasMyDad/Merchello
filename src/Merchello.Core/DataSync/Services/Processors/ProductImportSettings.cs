@@ -7,7 +7,7 @@ namespace Merchello.Core.DataSync.Services.Processors;
 /// <summary>
 /// What <see cref="ProductImportReader"/> needs to know about the shop. Everything is loaded before the first product.
 /// </summary>
-internal sealed class ProductImportSettings
+internal sealed record ProductImportSettings
 {
     public required DataSyncImportOptionsDto Options { get; init; }
     public required DataSyncImportPlan Plan { get; init; }
@@ -26,6 +26,11 @@ internal sealed class ProductImportSettings
     /// Turns a picture reference into the URL an export writes for it.
     /// </summary>
     public required Func<string?, string?> ImageUrl { get; init; }
+
+    /// <summary>
+    /// Tells whether a stored picture (its URL) was downloaded from the URL in a cell.
+    /// </summary>
+    public Func<string?, string?, bool> IsImportedImage { get; init; } = DataSyncMediaService.IsImportedFrom;
     public required Func<decimal, decimal, decimal> ToNetPrice { get; init; }
     public required Func<decimal, string?, decimal> Round { get; init; }
     public required Func<string, string>? NormalizeOptionValue { get; init; }

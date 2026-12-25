@@ -1,5 +1,4 @@
 using System.Globalization;
-using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DataSync.Dtos;
@@ -7,13 +6,11 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.DataSync.Services.Processors;
-using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
-using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -1143,6 +1140,7 @@ public class DataSyncValidator(
         return preview;
     }
 
+    // The counts come from OrderDataSyncProcessor.PlanImportAsync
     private async Task<DataSyncDryRunPreviewDto> BuildOrdersPreviewAsync(
         List<DataSyncMappedRow> rows,
         DataSyncImportOptionsDto importOptions,
@@ -1151,103 +1149,14 @@ public class DataSyncValidator(
         var preview = new DataSyncDryRunPreviewDto { EntityType = DataSyncEntityType.Orders };
         var allowedProductRootIds = await ResolveAllowedProductRootIdsAsync(cancellationToken);
 
-        Dictionary<string, ExistingOrderSyncSnapshot> existingInvoices;
         HashSet<string> existingCustomerEmails;
         HashSet<string> existingSkus;
         Dictionary<string, Guid> catalogTitleLookup;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (existingInvoices, existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
+            (existingCustomerEmails, existingSkus, catalogTitleLookup) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var invoiceSnapshots = new Dictionary<string, ExistingOrderSyncSnapshot>(StringComparer.OrdinalIgnoreCase);
-
-                var rawInvoices = await db.Invoices
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .AsSplitQuery()
-                    .Select(i => new
-                    {
-                        i.Id,
-                        i.InvoiceNumber,
-                        i.Source,
-                        i.IsCancelled,
-                        i.Total,
-                        Orders = i.Orders!.Select(o => new
-                        {
-                            o.Status,
-                            Shipments = o.Shipments!.Select(s => new
-                            {
-                                s.Status,
-                                s.TrackingNumber,
-                                s.TrackingUrl,
-                                s.Carrier,
-                                s.ExtendedData
-                            }).ToList()
-                        }).ToList(),
-                        Payments = i.Payments!.Select(p => new
-                        {
-                            p.PaymentSuccess,
-                            p.PaymentType,
-                            p.Amount
-                        }).ToList()
-                    })
-                    .ToListAsync(cancellationToken);
-
-                foreach (var inv in rawInvoices)
-                {
-                    if (string.IsNullOrWhiteSpace(inv.InvoiceNumber))
-                    {
-                        continue;
-                    }
-
-                    var firstOrder = inv.Orders.FirstOrDefault();
-                    var firstShipment = firstOrder?.Shipments.FirstOrDefault();
-                    var trackingNumbers = firstOrder?.Shipments
-                        .Where(s => !string.IsNullOrWhiteSpace(s.TrackingNumber))
-                        .Select(s => s.TrackingNumber!.Trim())
-                        .ToList();
-                    var hasUndeliveredShipments = firstOrder?.Shipments.Any(s => s.Status != ShipmentStatus.Delivered) ?? false;
-                    var externalFulfillmentIds = firstOrder?.Shipments
-                        .Select(s => s.ExtendedData != null &&
-                                     s.ExtendedData.TryGetValue(OrderDataSyncProcessor.ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
-                            ? extIdObj.UnwrapJsonElement()?.ToString()?.Trim()
-                            : null)
-                        .Where(id => !string.IsNullOrWhiteSpace(id))
-                        .Select(id => id!)
-                        .ToList();
-                    var paidTotal = inv.Payments
-                        .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
-                        .Sum(p => p.Amount);
-                    var refundedTotal = inv.Payments
-                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
-                        .Sum(p => Math.Abs(p.Amount));
-                    var hasSuccessfulPayment = inv.Payments.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
-
-                    invoiceSnapshots.TryAdd(
-                        inv.InvoiceNumber,
-                        new ExistingOrderSyncSnapshot(
-                            InvoiceId: inv.Id,
-                            InvoiceNumber: inv.InvoiceNumber,
-                            IsImported: string.Equals(inv.Source?.Type, Constants.InvoiceSources.Import, StringComparison.OrdinalIgnoreCase),
-                            IsCancelled: inv.IsCancelled,
-                            Total: inv.Total,
-                            PrimaryOrderStatus: firstOrder?.Status,
-                            HasOrders: inv.Orders.Count > 0,
-                            HasShipments: (firstOrder?.Shipments.Count ?? 0) > 0,
-                            PrimaryShipmentStatus: firstShipment?.Status,
-                            PrimaryTrackingNumber: firstShipment?.TrackingNumber,
-                            PrimaryTrackingUrl: firstShipment?.TrackingUrl,
-                            PrimaryCarrier: firstShipment?.Carrier,
-                            ExistingPaidTotal: paidTotal,
-                            ExistingRefundedTotal: refundedTotal,
-                            HasSuccessfulPayment: hasSuccessfulPayment,
-                            ExistingTrackingNumbers: trackingNumbers,
-                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0,
-                            HasUndeliveredShipments: hasUndeliveredShipments,
-                            ExistingExternalFulfillmentIds: externalFulfillmentIds));
-                }
-
                 var emails = new HashSet<string>(
                     await db.Customers.AsNoTracking().Select(c => c.Email).ToListAsync(cancellationToken),
                     StringComparer.OrdinalIgnoreCase);
@@ -1284,7 +1193,7 @@ public class DataSyncValidator(
                     }
                 }
 
-                return (invoiceSnapshots, emails, skus, titleLookup);
+                return (emails, skus, titleLookup);
             });
             scope.Complete();
         }
@@ -1293,8 +1202,6 @@ public class DataSyncValidator(
             .Where(r => !string.IsNullOrWhiteSpace(r.Get("OrderNumber")))
             .GroupBy(r => r.Get("OrderNumber")!, StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-        var unchangedOrderIds = await FindUnchangedOrderIdsAsync(grouped, existingInvoices, importOptions, cancellationToken);
 
         if (grouped.Count > 0)
         {
@@ -1315,25 +1222,7 @@ public class DataSyncValidator(
         {
             var rawOrderNumber = group.Key.Trim();
             var orderNumber = OrderDataSyncResyncHelper.ResolveInvoiceNumber(rawOrderNumber, importOptions);
-            var groupRows = group.ToList();
-            var primary = groupRows[0];
-
-            if (existingInvoices.TryGetValue(orderNumber, out var existingSnapshot))
-            {
-                if (!unchangedOrderIds.Contains(existingSnapshot.InvoiceId) &&
-                    OrderDataSyncResyncHelper.HasPendingResyncChanges(existingSnapshot, groupRows, importOptions))
-                {
-                    preview.WillUpdateCount++;
-                }
-                else
-                {
-                    preview.WillSkipCount++;
-                }
-            }
-            else
-            {
-                preview.WillCreateCount++;
-            }
+            var primary = group.First();
 
             if (primary.Get("Location") is string loc && !string.IsNullOrWhiteSpace(loc))
             {
@@ -1433,48 +1322,6 @@ public class DataSyncValidator(
         preview.HistoricalSafetyGuarantees.Add("Full run rollback ('Revert Run') is recorded for every newly imported invoice.");
 
         return preview;
-    }
-
-    /// <summary>
-    /// The orders in a file of our own that nobody edited. The import skips them.
-    /// </summary>
-    private async Task<HashSet<Guid>> FindUnchangedOrderIdsAsync(
-        List<IGrouping<string, DataSyncMappedRow>> groups,
-        Dictionary<string, ExistingOrderSyncSnapshot> existingInvoices,
-        DataSyncImportOptionsDto importOptions,
-        CancellationToken cancellationToken)
-    {
-        const int batchSize = 200;
-        var candidates = new Dictionary<Guid, List<DataSyncMappedRow>>();
-        foreach (var group in groups)
-        {
-            var rows = group.ToList();
-            if (OrderExportComparer.IsOwnExport(rows) &&
-                existingInvoices.TryGetValue(OrderDataSyncResyncHelper.ResolveInvoiceNumber(group.Key.Trim(), importOptions), out var snapshot) &&
-                OrderDataSyncResyncHelper.HasPendingResyncChanges(snapshot, rows, importOptions))
-            {
-                candidates.TryAdd(snapshot.InvoiceId, rows);
-            }
-        }
-
-        var unchanged = new HashSet<Guid>();
-        foreach (var ids in candidates.Keys.Chunk(batchSize))
-        {
-            var idList = ids.ToList();
-            using var scope = efCoreScopeProvider.CreateScope();
-            var invoices = await scope.ExecuteWithContextAsync(async db => await db.Invoices
-                .AsNoTracking()
-                .AsSplitQuery()
-                .Include(i => i.Orders!).ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders!).ThenInclude(o => o.Shipments)
-                .Include(i => i.Payments)
-                .Where(i => idList.Contains(i.Id))
-                .ToListAsync(cancellationToken));
-            scope.Complete();
-            unchanged.UnionWith(invoices.Where(i => OrderExportComparer.IsUnchanged(i, candidates[i.Id])).Select(i => i.Id));
-        }
-
-        return unchanged;
     }
 
     // The counts come from ShippingDataSyncProcessor.PlanImportAsync

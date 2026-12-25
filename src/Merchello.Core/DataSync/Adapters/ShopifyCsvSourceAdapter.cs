@@ -9,7 +9,7 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
 {
     public const string AdapterAlias = "shopify-csv";
 
-    private static readonly Dictionary<string, string> ProductHeaderMap = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, string> ProductHeaderMap = WithCurrentNames(new(StringComparer.OrdinalIgnoreCase)
     {
         ["Handle"] = "Handle",
         ["Title"] = "Title",
@@ -59,7 +59,7 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         [ProductExportCells.ProductIdHeader] = "ProductId",
         [ProductExportCells.VariantIdHeader] = "VariantId",
         [ProductExportCells.OnHandHeader] = "ExportedOnHand"
-    };
+    });
 
     private static readonly Dictionary<string, string> InventoryHeaderMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -351,7 +351,29 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
             return true;
         }
 
+        // Shopify's current product file names the same columns differently.
+        if (headerSet.Contains(ShopifyProductHeaders.CurrentHandle) &&
+            (headerSet.Contains("Title") || headerSet.Contains("SKU") || headerSet.Contains("Price")))
+        {
+            detectedEntityType = DataSyncEntityType.Products;
+            confidence = 0.96;
+            return true;
+        }
+
         return false;
+    }
+
+    private static Dictionary<string, string> WithCurrentNames(Dictionary<string, string> map)
+    {
+        foreach (var (current, older) in ShopifyProductHeaders.OlderNames)
+        {
+            if (map.TryGetValue(older, out var target))
+            {
+                map.TryAdd(current, target);
+            }
+        }
+
+        return map;
     }
 
     public virtual List<DataSyncColumnMappingDto> SuggestMappings(

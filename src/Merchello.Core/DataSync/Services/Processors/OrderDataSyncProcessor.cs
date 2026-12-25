@@ -10,10 +10,12 @@ using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
@@ -26,6 +28,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -51,7 +54,7 @@ public class OrderDataSyncProcessor(
     ILogger<OrderDataSyncProcessor> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IMerchelloNotificationPublisher? notificationPublisher = null) : IDataSyncEntityProcessor
+    IMerchelloNotificationPublisher? notificationPublisher = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     private const int BatchSize = 50;
     internal const string ExternalFulfillmentIdExtendedDataKey = "DataSync:ExternalFulfillmentId";
@@ -83,10 +86,6 @@ public class OrderDataSyncProcessor(
 
         var warehouses = await warehouseService.GetWarehouses(ct);
         var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
-        var warehousesByName = warehouses
-            .Where(w => !string.IsNullOrWhiteSpace(w.Name))
-            .GroupBy(w => w.Name!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
         var defaultWarehouseId = opts.DefaultWarehouseId.HasValue && allowedWarehouseIds.Contains(opts.DefaultWarehouseId.Value)
             ? opts.DefaultWarehouseId.Value
             : warehouses.FirstOrDefault()?.Id ?? Guid.Empty;
@@ -97,6 +96,7 @@ public class OrderDataSyncProcessor(
 
         // Preload existing Invoices, Customers, and 2-tier Product Catalog lookup
         Dictionary<string, Guid> existingInvoiceIdsByNumber;
+        HashSet<string> ambiguousNumbers;
         Dictionary<string, Guid> customerByEmail;
         HashSet<Guid> currentStoreCustomerIds;
         HashSet<Guid> otherStoreCustomerIds;
@@ -106,7 +106,7 @@ public class OrderDataSyncProcessor(
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
-            (existingInvoiceIdsByNumber, customerByEmail, currentStoreCustomerIds, otherStoreCustomerIds, productBySku, productByNormalizedTitle, runPersistedInDb) =
+            (existingInvoiceIdsByNumber, ambiguousNumbers, customerByEmail, currentStoreCustomerIds, otherStoreCustomerIds, productBySku, productByNormalizedTitle, runPersistedInDb) =
                 await preloadScope.ExecuteWithContextAsync(async db =>
                 {
                     var existingInvRows = await db.Invoices
@@ -114,14 +114,7 @@ public class OrderDataSyncProcessor(
                         .ApplyStoreScope(storeContext, i => i.StoreId)
                         .Select(i => new { i.Id, i.InvoiceNumber })
                         .ToListAsync(ct);
-                    var invMap = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var invRow in existingInvRows)
-                    {
-                        if (!string.IsNullOrWhiteSpace(invRow.InvoiceNumber))
-                        {
-                            invMap.TryAdd(invRow.InvoiceNumber, invRow.Id);
-                        }
-                    }
+                    var (invMap, ambiguous) = IndexByNumber(existingInvRows.Select(i => (i.Id, i.InvoiceNumber)));
 
                     var customers = await db.Customers.AsNoTracking()
                         .Where(c => !c.IsAnonymized && !string.IsNullOrWhiteSpace(c.Email))
@@ -220,7 +213,7 @@ public class OrderDataSyncProcessor(
 
                     var hasRunRow = await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == context.Run.Id, ct);
 
-                    return (invMap, custMap, inCurrentStore, inOtherStore, bySku, byTitle, hasRunRow);
+                    return (invMap, ambiguous, custMap, inCurrentStore, inOtherStore, bySku, byTitle, hasRunRow);
                 });
             preloadScope.Complete();
         }
@@ -321,6 +314,13 @@ public class OrderDataSyncProcessor(
                             continue;
                         }
 
+                        if (ambiguousNumbers.Contains(invoiceNumber))
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, AmbiguousNumber));
+                            continue;
+                        }
+
                         if (!batchExistingInvoicesById.TryGetValue(existingInvoiceId, out var existingInvoice))
                         {
                             result.ItemsSkipped++;
@@ -330,6 +330,12 @@ public class OrderDataSyncProcessor(
                         if (!OrderDataSyncResyncHelper.IsImportedInvoice(existingInvoice))
                         {
                             result.ItemsSkipped++;
+                            if (DescribeHoldOfNativeOrder(existingInvoice, rows) is { } holdKept)
+                            {
+                                result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, holdKept, DataSyncIssueSeverity.Warning));
+                                continue;
+                            }
+
                             result.Issues.Add(issueFactory.Create(
                                 context.Run.Id,
                                 DataSyncIssueSeverity.Info,
@@ -351,17 +357,20 @@ public class OrderDataSyncProcessor(
 
                         try
                         {
-                            if (TrySyncExistingImportedInvoice(
-                                    db,
-                                    existingInvoice,
-                                    rows,
-                                    context.Run.Id,
-                                    opts,
-                                    out var createdShipmentCountOnSync))
+                            var sync = SyncExistingImportedInvoice(existingInvoice, rows, context.Run.Id, opts, entity => db.Add(entity));
+                            if (sync.Problem is { } problem)
+                            {
+                                result.ItemsSkipped++;
+                                result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, problem));
+                                continue;
+                            }
+
+                            result.Issues.AddRange((sync.Kept ?? []).Select(k => CreateProblemIssue(context.Run.Id, primary, invoiceNumber, k, DataSyncIssueSeverity.Warning)));
+                            if (sync.IsChanged)
                             {
                                 result.ItemsUpdated++;
                                 ordersStatusSyncedTotal++;
-                                shipmentsCreatedOnSyncTotal += createdShipmentCountOnSync;
+                                shipmentsCreatedOnSyncTotal += sync.CreatedShipmentCount;
 
                                 var updatedRecord = recordFactory.Create(
                                     context.Run.Id,
@@ -391,6 +400,23 @@ public class OrderDataSyncProcessor(
                                 rawOrderNumber));
                         }
 
+                        continue;
+                    }
+
+                    var newFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
+                    var newTracking = OrderTrackingCells.Apply(rows, newFulfillments, shipment: null);
+                    if (newTracking.Problem is { } trackingProblem)
+                    {
+                        result.ItemsSkipped++;
+                        result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, trackingProblem));
+                        continue;
+                    }
+
+                    var (resolvedWarehouseId, warehouseProblem) = ResolveWarehouse(primary, opts, warehouses, allowedWarehouseIds, defaultWarehouseId);
+                    if (warehouseProblem != null)
+                    {
+                        result.ItemsSkipped++;
+                        result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, warehouseProblem));
                         continue;
                     }
 
@@ -656,7 +682,8 @@ public class OrderDataSyncProcessor(
                                 Type = Constants.InvoiceSources.Import,
                                 DisplayName = $"Imported ({channelDisplay})",
                                 SourceId = primary.Get("ExternalOrderId"),
-                                SourceName = context.Run.SourceAdapterAlias,
+                                // Tells OrderHoldImportRule that the order did not come from another kind of store
+                                SourceName = OrderExportComparer.IsOwnExport(rows) ? MerchelloExtendedCsvSourceAdapter.AdapterAlias : context.Run.SourceAdapterAlias,
                                 RecordedAtUtc = DateTime.UtcNow
                             },
                             Notes = invoiceNotes,
@@ -664,15 +691,26 @@ public class OrderDataSyncProcessor(
                         });
 
                         // 5. Create Order with mapped OrderStatus and backdated timestamps
-                        var warehouseId = ResolveWarehouseId(primary.Get("Location"), opts, warehousesByName, allowedWarehouseIds, defaultWarehouseId);
-                        var orderStatus = ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
+                        var warehouseId = resolvedWarehouseId;
+                        var orderStatus = OrderDataSyncResyncHelper.ReadTargetStatus(rows, isCancelled);
+                        if (OrderDataSyncResyncHelper.IsReleaseUncertain(rows, isCancelled))
+                        {
+                            result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, UncertainRelease, DataSyncIssueSeverity.Warning));
+                        }
+
                         var order = orderFactory.Create(
                             invoice,
                             warehouseId,
                             Guid.Empty,
                             shippingCost: currencyService.Round(shippingCost, currencyCode),
                             shippingCostInStoreCurrency: ConvertToStoreCurrency(shippingCost, fxRate, storeCurrency),
-                            status: orderStatus);
+                            status: orderStatus == OrderStatus.OnHold
+                                ? financialStatus == "paid" ? OrderStatus.ReadyToFulfill : OrderStatus.Pending
+                                : orderStatus);
+                        if (orderStatus == OrderStatus.OnHold)
+                        {
+                            OrderHoldState.SetStatus(order, OrderStatus.OnHold, details: new OrderHoldDetails("The order was on hold in the file it was imported from.", null));
+                        }
 
                         order.DateCreated = createdAtUtc;
                         order.DateUpdated = fulfilledAtUtc ?? paidAtUtc ?? createdAtUtc;
@@ -689,7 +727,7 @@ public class OrderDataSyncProcessor(
                             order.ShippedDate = fulfilledAtUtc ?? createdAtUtc;
                             order.CompletedDate = fulfilledAtUtc ?? createdAtUtc;
                         }
-                        else if (orderStatus == OrderStatus.PartiallyShipped)
+                        else if (orderStatus is OrderStatus.Shipped or OrderStatus.PartiallyShipped)
                         {
                             order.ShippedDate = fulfilledAtUtc ?? createdAtUtc;
                         }
@@ -801,9 +839,14 @@ public class OrderDataSyncProcessor(
                         order.LineItems = orderLineItems;
 
                         // 7. Create Historical Shipment(s) supporting multi-fulfillment & multi-tracking orders
-                        var incomingFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
+                        var incomingFulfillments = newFulfillments;
+                        if (newTracking.Note is { } trackingNote)
+                        {
+                            result.Issues.Add(CreateProblemIssue(context.Run.Id, primary, invoiceNumber, trackingNote, DataSyncIssueSeverity.Warning));
+                        }
+
                         if (!isCancelled &&
-                            (orderStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0))
+                            (orderStatus is OrderStatus.Completed or OrderStatus.Shipped or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0))
                         {
                             order.Shipments = BuildImportedShipments(
                                 order,
@@ -819,18 +862,33 @@ public class OrderDataSyncProcessor(
                         invoice.Orders = [order];
 
                         // 8. Reconcile Payments & Negative Refunds (matching PaymentService.CalculatePaymentStatus 1:1!)
+                        var paymentAmounts = OrderDataSyncResyncHelper.ReadPayments(primary, total, existingPaid: 0m, opts.PaymentReconciliationMode);
+                        if (paymentAmounts.IsAmountUnknown)
+                        {
+                            var unknownAmount = paymentAmounts.Paid > 0m && paymentAmounts.Paid < total
+                                ? "The file does not say if the outstanding balance is from before or after the refund, so the total without that balance was recorded as paid. Check its payments."
+                                : paymentAmounts.Paid > 0m
+                                ? "The file does not say how much was paid before the refund, so the order was imported as paid in full. Check its payments."
+                                : "The order is partially paid, but the file does not say how much was paid, so no payment was recorded. Add the payment by hand.";
+                            invoice.Notes.Add(new InvoiceNote
+                            {
+                                DateCreated = DateTime.UtcNow,
+                                Author = "DataSync",
+                                VisibleToCustomer = false,
+                                Description = unknownAmount
+                            });
+                            result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                                "order_paid_amount_unknown", $"Order '{invoiceNumber}': {unknownAmount}", primary.RowNumber, invoiceNumber, field: "FinancialStatus"));
+                        }
+
                         var payments = BuildHistoricalPayments(
                             invoice,
                             primary,
-                            financialStatus,
-                            total,
-                            refundedAmount,
-                            outstandingBalance,
+                            paymentAmounts,
                             currencyCode,
                             storeCurrency,
                             fxRate,
-                            paidAtUtc ?? createdAtUtc,
-                            opts.PaymentReconciliationMode);
+                            paidAtUtc ?? createdAtUtc);
 
                         if (payments.Count > 0)
                         {
@@ -920,6 +978,150 @@ public class OrderDataSyncProcessor(
         return result;
     }
 
+    public async Task<DataSyncImportPlan> PlanImportAsync(PlanDataSyncImportParameters parameters, CancellationToken cancellationToken = default)
+    {
+        const int batchSize = 1000;
+        const int namedOrders = 5;
+        var opts = parameters.Options;
+        var plan = new DataSyncImportPlan { UpdateMode = opts.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0 };
+        var orders = parameters.Document.Rows
+            .Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap))
+            .Where(r => r.Get("OrderNumber") != null)
+            .GroupBy(r => r.Get("OrderNumber")!, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Number: OrderDataSyncResyncHelper.ResolveInvoiceNumber(g.Key.Trim(), opts), Rows: g.ToList()))
+            .ToList();
+        var warehouses = await warehouseService.GetWarehouses(cancellationToken);
+        var allowedWarehouseIds = warehouses.Select(w => w.Id).ToHashSet();
+        Dictionary<string, Guid> idsByNumber;
+        HashSet<string> ambiguousNumbers;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var invoices = await scope.ExecuteWithContextAsync(async db => await db.Invoices.AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Select(i => new { i.Id, i.InvoiceNumber })
+                .ToListAsync(cancellationToken));
+            scope.Complete();
+            (idsByNumber, ambiguousNumbers) = IndexByNumber(invoices.Select(i => (i.Id, i.InvoiceNumber)));
+        }
+
+        var problems = new List<(string Number, OrderRowProblem Problem)>();
+        var kept = new List<(string Number, OrderRowProblem Kept)>();
+        var (unknownPayments, unknownRefunds) = (0, 0);
+        var createdNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var batch in orders.Chunk(batchSize))
+        {
+            var ids = opts.UpdateMode == DataSyncUpdateMode.CreateOnly
+                ? []
+                : batch.Select(o => idsByNumber.GetValueOrDefault(o.Number)).Where(id => id != Guid.Empty).Distinct().ToList();
+            Dictionary<Guid, Invoice> existing = [];
+            if (ids.Count > 0)
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                existing = await scope.ExecuteWithContextAsync(async db => await db.Invoices.AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .AsSplitQuery()
+                    .Include(i => i.Orders!).ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders!).ThenInclude(o => o.Shipments)
+                    .Include(i => i.Payments)
+                    .Where(i => ids.Contains(i.Id))
+                    .ToDictionaryAsync(i => i.Id, cancellationToken));
+                scope.Complete();
+            }
+
+            foreach (var (number, rows) in batch)
+            {
+                if (ambiguousNumbers.Contains(number) && opts.UpdateMode != DataSyncUpdateMode.CreateOnly)
+                {
+                    AddProblem(number, AmbiguousNumber);
+                    plan.WillSkipCount++;
+                    continue;
+                }
+
+                if (idsByNumber.TryGetValue(number, out var id))
+                {
+                    if (existing.GetValueOrDefault(id) is { } native && DescribeHoldOfNativeOrder(native, rows) is { } holdKept)
+                    {
+                        kept.Add((number, holdKept));
+                    }
+
+                    // The import runs on the copy that was loaded here, and nothing is saved
+                    var sync = existing.TryGetValue(id, out var invoice) &&
+                               OrderDataSyncResyncHelper.IsImportedInvoice(invoice) &&
+                               !OrderExportComparer.IsUnchanged(invoice, rows)
+                        ? SyncExistingImportedInvoice(invoice, rows, Guid.Empty, opts, static _ => { })
+                        : new OrderSyncResult(false, 0);
+                    AddProblem(number, sync.Problem);
+                    kept.AddRange((sync.Kept ?? []).Select(k => (number, k)));
+                    plan.WillUpdateCount += sync.IsChanged ? 1 : 0;
+                    plan.WillSkipCount += sync.IsChanged ? 0 : 1;
+                    continue;
+                }
+
+                var (_, problem) = ResolveWarehouse(rows[0], opts, warehouses, allowedWarehouseIds, Guid.Empty);
+                AddProblem(number, problem);
+                if (problem != null || !createdNumbers.Add(number))
+                {
+                    plan.WillSkipCount++;
+                    continue;
+                }
+
+                var tracking = OrderTrackingCells.Apply(rows, OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows), shipment: null);
+                if (tracking.Problem != null)
+                {
+                    AddProblem(number, tracking.Problem);
+                    plan.WillSkipCount++;
+                    continue;
+                }
+
+                if (tracking.Note != null)
+                {
+                    kept.Add((number, tracking.Note));
+                }
+
+                plan.WillCreateCount++;
+                if (OrderDataSyncResyncHelper.IsReleaseUncertain(rows, rows[0].GetDateTimeUtc("CancelledAt").HasValue))
+                {
+                    kept.Add((number, UncertainRelease));
+                }
+
+                var payments = OrderDataSyncResyncHelper.ReadPayments(
+                    rows[0], rows[0].GetDecimal("Total") ?? 0m, existingPaid: 0m, opts.PaymentReconciliationMode);
+                unknownPayments += payments is { IsAmountUnknown: true, Paid: <= 0m } ? 1 : 0;
+                unknownRefunds += payments is { IsAmountUnknown: true, Paid: > 0m } ? 1 : 0;
+            }
+        }
+
+        foreach (var problem in problems.GroupBy(p => p.Problem))
+        {
+            plan.AddWarning($"{problem.Count()} order(s) will not be imported ({string.Join(", ", problem.Take(namedOrders).Select(p => p.Number))}): {problem.Key.Message}");
+        }
+
+        foreach (var item in kept.GroupBy(k => k.Kept))
+        {
+            plan.AddWarning($"{item.Count()} order(s) ({string.Join(", ", item.Take(namedOrders).Select(k => k.Number))}): {item.Key.Message}");
+        }
+
+        if (unknownPayments > 0)
+        {
+            plan.AddWarning($"{unknownPayments} partially paid order(s) will be imported without a payment, because the file does not say how much was paid. Export the orders again with this version, or add an 'Outstanding Balance' column.");
+        }
+
+        if (unknownRefunds > 0)
+        {
+            plan.AddWarning($"{unknownRefunds} partially refunded order(s): the file does not say exactly how much was paid before the refund. An order with an outstanding balance is imported without that balance as paid, any other order as paid in full. Check the payments of these orders.");
+        }
+
+        return plan;
+
+        void AddProblem(string number, OrderRowProblem? problem)
+        {
+            if (problem != null)
+            {
+                problems.Add((number, problem));
+            }
+        }
+    }
+
     internal int ExportBatchSize { get; set; } = 500;
 
     public async Task<(int ItemCount, IReadOnlyList<string> Headers, List<Dictionary<string, string?>> Rows)> ExportAsync(
@@ -971,7 +1173,8 @@ public class OrderDataSyncProcessor(
         "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
         "Billing Name", "Billing Address1", "Billing City", "Billing Province", "Billing Country", "Billing Zip",
         "Shipping Name", "Shipping Address1", "Shipping City", "Shipping Province", "Shipping Country", "Shipping Zip",
-        "Source"
+        "Source",
+        OrderExportComparer.OrderStatusHeader, OrderExportComparer.AmountPaidHeader, OrderExportComparer.TrackingAtExportHeader
     ];
 
     private async IAsyncEnumerable<IReadOnlyDictionary<string, string?>> StreamExportRowsAsync(
@@ -1061,12 +1264,7 @@ public class OrderDataSyncProcessor(
             : paidTotal > 0 ? "partially_paid"
             : "pending";
 
-        var fulfillmentStatus = primaryOrder?.Status switch
-        {
-            OrderStatus.Completed or OrderStatus.Shipped => "fulfilled",
-            OrderStatus.PartiallyShipped => "partial",
-            _ => "unfulfilled"
-        };
+        var fulfillmentStatus = OrderDataSyncResyncHelper.ExportedFulfillmentStatus(primaryOrder?.Status);
 
         var allShipments = inv.Orders?.SelectMany(o => o.Shipments ?? []).ToList() ?? [];
         var firstShipment = allShipments.FirstOrDefault();
@@ -1144,6 +1342,9 @@ public class OrderDataSyncProcessor(
                 row["Shipping Country"] = inv.ShippingAddress?.CountryCode;
                 row["Shipping Zip"] = inv.ShippingAddress?.PostalCode;
                 row["Source"] = inv.Channel;
+                row[OrderExportComparer.OrderStatusHeader] = primaryOrder?.Status.ToString();
+                row[OrderExportComparer.TrackingAtExportHeader] = OrderTrackingCells.Export(firstShipment);
+                row[OrderExportComparer.AmountPaidHeader] = paidTotal.ToString("0.00##", CultureInfo.InvariantCulture);
             }
 
             if (i < productLines.Count)
@@ -1162,23 +1363,14 @@ public class OrderDataSyncProcessor(
     private List<Payment> BuildHistoricalPayments(
         Invoice invoice,
         DataSyncMappedRow primary,
-        string financialStatus,
-        decimal total,
-        decimal refundedAmount,
-        decimal outstandingBalance,
+        OrderImportPayments amounts,
         string currencyCode,
         string storeCurrency,
         decimal? fxRate,
-        DateTime paidAtUtc,
-        DataSyncPaymentReconciliationMode mode)
+        DateTime paidAtUtc)
     {
         var list = new List<Payment>();
-        var (paymentAmount, effectiveRefund, isPartial) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
-            financialStatus,
-            total,
-            refundedAmount,
-            outstandingBalance,
-            mode);
+        var (paymentAmount, effectiveRefund, isPartial, _) = amounts;
 
         if (paymentAmount <= 0m)
         {
@@ -1224,15 +1416,18 @@ public class OrderDataSyncProcessor(
         return list;
     }
 
-    private bool TrySyncExistingImportedInvoice(
-        MerchelloDbContext db,
+    /// <summary>
+    /// Brings an order that exists up to date with the rows of a file. The preview runs it on a copy.
+    /// </summary>
+    /// <param name="add">Stores a new shipment or payment.</param>
+    private OrderSyncResult SyncExistingImportedInvoice(
         Invoice existingInvoice,
         IReadOnlyList<DataSyncMappedRow> rows,
         Guid runId,
         DataSyncImportOptionsDto opts,
-        out int createdShipmentCount)
+        Action<object> add)
     {
-        createdShipmentCount = 0;
+        var createdShipmentCount = 0;
         var changed = false;
         var primary = rows[0];
 
@@ -1241,11 +1436,67 @@ public class OrderDataSyncProcessor(
         var paidAtUtc = primary.GetDateTimeUtc("PaidAt");
         var fulfilledAtUtc = primary.GetDateTimeUtc("FulfilledAt");
         var cancelledAtUtc = primary.GetDateTimeUtc("CancelledAt");
-        var refundedAmount = Math.Max(0m, primary.GetDecimal("RefundedAmount") ?? 0m);
         var isCancelled = cancelledAtUtc.HasValue;
 
         var orders = existingInvoice.Orders?.ToList() ?? [];
         var primaryOrder = orders.FirstOrDefault();
+        var isOwnExport = OrderExportComparer.IsOwnExport(rows);
+        var incomingFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
+        var existingShipments = primaryOrder?.Shipments?.ToList() ?? [];
+
+        // A hold in this shop only ends when the store that the order came from says so
+        var isHeld = !existingInvoice.IsCancelled && orders.Any(o => o.Status == OrderStatus.OnHold);
+        var endingStatus = isHeld && (isCancelled || primaryOrder?.Status == OrderStatus.OnHold) ? OrderHoldImportRule.ReadEndingStatus(rows) : null;
+        var mayEndHold = isHeld && OrderHoldImportRule.MayEndHold(existingInvoice, rows);
+        isCancelled &= !isHeld || mayEndHold;
+        // Another store's parcels say that the order was sent, which this shop did not accept
+        var skipsParcels = primaryOrder?.Status == OrderStatus.OnHold && !mayEndHold && !isOwnExport;
+
+        var shipmentMatches = OrderShipmentMatcher.Match(
+            incomingFulfillments, existingShipments, primaryOrder?.LineItems?.ToList() ?? [], OrderTrackingCells.FirstNumber(rows));
+        if (shipmentMatches == null && !isCancelled && !existingInvoice.IsCancelled && !skipsParcels)
+        {
+            return new OrderSyncResult(false, 0, new OrderRowProblem("order_shipment_ambiguous", "TrackingNumber",
+                "the file does not say which of its parcels is which shipment of the order, so the order was skipped. Change the shipments in the backoffice."));
+        }
+
+        var firstMatch = shipmentMatches?.GetValueOrDefault(0);
+        var kept = new List<OrderRowProblem>();
+        var tracking = OrderTrackingCells.Apply(rows, incomingFulfillments, firstMatch);
+        if (tracking.Problem != null)
+        {
+            return new OrderSyncResult(false, 0, tracking.Problem);
+        }
+
+        if (tracking.Note != null)
+        {
+            kept.Add(tracking.Note);
+        }
+
+        if (tracking.IsEdited && firstMatch != null && opts.UpdateMode == DataSyncUpdateMode.PatchNonEmpty)
+        {
+            kept.Add(new OrderRowProblem("order_tracking_kept", "TrackingNumber",
+                "a tracking cell was edited, but this import only fills in what is empty, so tracking details that the shipment already has were kept."));
+        }
+
+        if (endingStatus is { } ending)
+        {
+            kept.Add(mayEndHold ? OrderHoldImportRule.Ended(ending) : OrderHoldImportRule.Kept(existingInvoice, ending));
+            if (mayEndHold)
+            {
+                existingInvoice.Notes =
+                [
+                    .. existingInvoice.Notes ?? [],
+                    new InvoiceNote
+                    {
+                        DateCreated = DateTime.UtcNow,
+                        Author = "Import",
+                        VisibleToCustomer = false,
+                        Description = $"The hold ended during an import, because the store that the order came from says {ending}."
+                    }
+                ];
+            }
+        }
 
         // 1. Cancellation sync (forward-only; never un-cancels an already cancelled invoice)
         if (isCancelled && !existingInvoice.IsCancelled)
@@ -1275,13 +1526,25 @@ public class OrderDataSyncProcessor(
         }
 
         // 2. Forward-only core OrderStatus sync (preserves CustomOrderStatusId if core status does not advance)
-        var targetStatus = OrderDataSyncResyncHelper.ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
+        var targetStatus = primaryOrder?.Status == OrderStatus.OnHold && !mayEndHold
+            ? OrderStatus.OnHold
+            : OrderDataSyncResyncHelper.ReadTargetStatus(rows, isCancelled, primaryOrder?.Status);
+        if (isOwnExport && endingStatus == null && !isCancelled && primaryOrder != null && OrderDataSyncResyncHelper.ReadNamedStatus(primary) is { } named &&
+            named != primaryOrder.Status && !OrderDataSyncResyncHelper.ShouldAdvanceOrderStatus(primaryOrder.Status, targetStatus))
+        {
+            kept.Add(new OrderRowProblem("order_status_kept", "FulfillmentStatus",
+                $"the order is {primaryOrder.Status} and the file says {named}. The status was kept, because an export can be older than the order. Change it in the backoffice."));
+        }
+
+        // Our own files have the status of each shipment
+        var areAllDelivered = targetStatus == OrderStatus.Completed && !isOwnExport;
+        var isAdvanced = false;
         if (primaryOrder != null && OrderDataSyncResyncHelper.ShouldAdvanceOrderStatus(primaryOrder.Status, targetStatus))
         {
             var transitionDate = targetStatus switch
             {
                 OrderStatus.Cancelled => cancelledAtUtc ?? DateTime.UtcNow,
-                OrderStatus.Completed or OrderStatus.PartiallyShipped => fulfilledAtUtc ?? DateTime.UtcNow,
+                OrderStatus.Completed or OrderStatus.Shipped or OrderStatus.PartiallyShipped => fulfilledAtUtc ?? DateTime.UtcNow,
                 _ => paidAtUtc ?? DateTime.UtcNow
             };
 
@@ -1295,7 +1558,7 @@ public class OrderDataSyncProcessor(
                 primaryOrder.ShippedDate ??= transitionDate;
                 primaryOrder.CompletedDate ??= transitionDate;
             }
-            else if (targetStatus == OrderStatus.PartiallyShipped)
+            else if (targetStatus is OrderStatus.Shipped or OrderStatus.PartiallyShipped)
             {
                 primaryOrder.ShippedDate ??= transitionDate;
             }
@@ -1305,24 +1568,22 @@ public class OrderDataSyncProcessor(
                 primaryOrder.CancellationReason ??= "Cancelled in source store";
             }
 
+            isAdvanced = true;
             changed = true;
         }
 
         // 3. Shipment creation, multi-fulfillment addition, delivery upgrade, and tracking backfill/update
-        if (primaryOrder != null && !isCancelled && !existingInvoice.IsCancelled)
+        if (primaryOrder != null && !isCancelled && !existingInvoice.IsCancelled && !skipsParcels)
         {
-            var incomingFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
-            var incomingTrackingNumber = DataSyncHelpers.Truncate(primary.Get("TrackingNumber"), 200);
-            var incomingTrackingUrl = DataSyncHelpers.Truncate(primary.Get("TrackingUrl"), 1000);
-            var incomingCarrier = DataSyncHelpers.Truncate(primary.Get("TrackingCompany"), 100);
             var shipDate = fulfilledAtUtc ?? DateTime.UtcNow;
 
-            var existingShipments = primaryOrder.Shipments?.ToList() ?? [];
             if (existingShipments.Count == 0)
             {
-                if (targetStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0)
+                // Our own files list the shipments of an order, so one that lists none has none
+                var isShipped = targetStatus is OrderStatus.Completed or OrderStatus.Shipped or OrderStatus.PartiallyShipped;
+                if ((isShipped && (isAdvanced || !isOwnExport)) || incomingFulfillments.Count > 0)
                 {
-                    var effectiveStatus = targetStatus == OrderStatus.Completed || primaryOrder.Status == OrderStatus.Completed
+                    var effectiveStatus = targetStatus == OrderStatus.Completed || (primaryOrder.Status == OrderStatus.Completed && !isOwnExport)
                         ? OrderStatus.Completed
                         : OrderStatus.PartiallyShipped;
                     var newShipments = BuildImportedShipments(
@@ -1338,7 +1599,7 @@ public class OrderDataSyncProcessor(
                     primaryOrder.Shipments ??= [];
                     foreach (var shipment in newShipments)
                     {
-                        db.Shipments.Add(shipment);
+                        add(shipment);
                         primaryOrder.Shipments.Add(shipment);
                         createdShipmentCount++;
                     }
@@ -1349,80 +1610,14 @@ public class OrderDataSyncProcessor(
                     }
                 }
             }
-            else if (incomingFulfillments.Count > 1)
+            else
             {
-                var matchedExistingIds = new HashSet<Guid>();
-                var matchedShipmentByEntryIndex = new Dictionary<int, Shipment>();
                 var remainingQtyByLineItem = BuildRemainingLineItemQuantities(primaryOrder.LineItems?.ToList() ?? [], existingShipments);
                 primaryOrder.Shipments ??= [];
-
-                // Pass 1: Match strictly by ExternalId, then by exact TrackingNumber so later entries cannot be hijacked by untracked fallbacks
                 for (var i = 0; i < incomingFulfillments.Count; i++)
                 {
                     var entry = incomingFulfillments[i];
-                    Shipment? matched = null;
-                    if (!string.IsNullOrWhiteSpace(entry.ExternalId))
-                    {
-                        var extId = entry.ExternalId.Trim();
-                        matched = existingShipments.FirstOrDefault(s =>
-                            !matchedExistingIds.Contains(s.Id) &&
-                            s.ExtendedData.TryGetValue(ExternalFulfillmentIdExtendedDataKey, out var storedIdObj) &&
-                            string.Equals(storedIdObj.UnwrapJsonElement()?.ToString()?.Trim(), extId, StringComparison.OrdinalIgnoreCase));
-                    }
-
-                    if (matched == null && !string.IsNullOrWhiteSpace(entry.TrackingNumber))
-                    {
-                        matched = existingShipments.FirstOrDefault(s =>
-                            !matchedExistingIds.Contains(s.Id) &&
-                            string.Equals(s.TrackingNumber?.Trim(), entry.TrackingNumber.Trim(), StringComparison.OrdinalIgnoreCase));
-                    }
-
-                    if (matched != null)
-                    {
-                        matchedExistingIds.Add(matched.Id);
-                        matchedShipmentByEntryIndex[i] = matched;
-                    }
-                }
-
-                // Pass 2: Untracked fallback ONLY when the existing shipment has no conflicting ExternalFulfillmentId
-                for (var i = 0; i < incomingFulfillments.Count; i++)
-                {
-                    if (matchedShipmentByEntryIndex.ContainsKey(i))
-                    {
-                        continue;
-                    }
-
-                    var entry = incomingFulfillments[i];
-                    var entryExtId = entry.ExternalId?.Trim();
-                    var fallback = existingShipments.FirstOrDefault(s =>
-                    {
-                        if (matchedExistingIds.Contains(s.Id) || !string.IsNullOrWhiteSpace(s.TrackingNumber))
-                        {
-                            return false;
-                        }
-
-                        string? storedExtId = null;
-                        if (s.ExtendedData.TryGetValue(ExternalFulfillmentIdExtendedDataKey, out var storedIdObj))
-                        {
-                            storedExtId = storedIdObj.UnwrapJsonElement()?.ToString()?.Trim();
-                        }
-
-                        return string.IsNullOrWhiteSpace(storedExtId) ||
-                               (!string.IsNullOrWhiteSpace(entryExtId) &&
-                                string.Equals(storedExtId, entryExtId, StringComparison.OrdinalIgnoreCase));
-                    });
-
-                    if (fallback != null)
-                    {
-                        matchedExistingIds.Add(fallback.Id);
-                        matchedShipmentByEntryIndex[i] = fallback;
-                    }
-                }
-
-                for (var i = 0; i < incomingFulfillments.Count; i++)
-                {
-                    var entry = incomingFulfillments[i];
-                    if (matchedShipmentByEntryIndex.TryGetValue(i, out var matched))
+                    if (shipmentMatches!.TryGetValue(i, out var matched))
                     {
                         var shipmentModified = false;
                         if (!string.IsNullOrWhiteSpace(entry.ExternalId) &&
@@ -1434,7 +1629,7 @@ public class OrderDataSyncProcessor(
                             };
                             shipmentModified = true;
                         }
-                        var isEntryDelivered = targetStatus == OrderStatus.Completed ||
+                        var isEntryDelivered = areAllDelivered ||
                                                entry.DeliveredAtUtc.HasValue ||
                                                IsDeliveredFulfillmentStatus(entry.Status);
 
@@ -1483,14 +1678,14 @@ public class OrderDataSyncProcessor(
                             targetStatus,
                             fulfilledAtUtc,
                             shipDate);
-                        db.Shipments.Add(newShipment);
+                        add(newShipment);
                         primaryOrder.Shipments.Add(newShipment);
                         createdShipmentCount++;
                         changed = true;
                     }
                 }
 
-                if (targetStatus == OrderStatus.Completed)
+                if (areAllDelivered)
                 {
                     foreach (var s in existingShipments.Where(s => s.Status != ShipmentStatus.Delivered))
                     {
@@ -1502,73 +1697,6 @@ public class OrderDataSyncProcessor(
                     }
                 }
             }
-            else
-            {
-                var primaryShipment = existingShipments[0];
-                var singleEntry = incomingFulfillments.FirstOrDefault();
-                var effTrackNum = singleEntry?.TrackingNumber ?? incomingTrackingNumber;
-                var effTrackUrl = singleEntry?.TrackingUrl ?? incomingTrackingUrl;
-                var effCarrier = singleEntry?.TrackingCompany ?? incomingCarrier;
-                var shipmentModified = false;
-
-                if (!string.IsNullOrWhiteSpace(singleEntry?.ExternalId) &&
-                    !primaryShipment.ExtendedData.ContainsKey(ExternalFulfillmentIdExtendedDataKey))
-                {
-                    primaryShipment.ExtendedData = new Dictionary<string, object>(primaryShipment.ExtendedData, StringComparer.OrdinalIgnoreCase)
-                    {
-                        [ExternalFulfillmentIdExtendedDataKey] = singleEntry.ExternalId.Trim()
-                    };
-                    shipmentModified = true;
-                }
-
-                var isSingleDelivered = targetStatus == OrderStatus.Completed ||
-                                        singleEntry?.DeliveredAtUtc.HasValue == true ||
-                                        IsDeliveredFulfillmentStatus(singleEntry?.Status);
-
-                if (isSingleDelivered && primaryShipment.Status != ShipmentStatus.Delivered)
-                {
-                    primaryShipment.Status = ShipmentStatus.Delivered;
-                    primaryShipment.ShippedDate ??= singleEntry?.FulfilledAtUtc ?? shipDate;
-                    primaryShipment.ActualDeliveryDate ??= singleEntry?.DeliveredAtUtc ?? singleEntry?.FulfilledAtUtc ?? shipDate;
-                    shipmentModified = true;
-                }
-
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingNumber, effTrackNum, opts.UpdateMode))
-                {
-                    primaryShipment.TrackingNumber = effTrackNum;
-                    shipmentModified = true;
-                }
-
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingUrl, effTrackUrl, opts.UpdateMode))
-                {
-                    primaryShipment.TrackingUrl = effTrackUrl;
-                    shipmentModified = true;
-                }
-
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.Carrier, effCarrier, opts.UpdateMode))
-                {
-                    primaryShipment.Carrier = effCarrier;
-                    shipmentModified = true;
-                }
-
-                if (shipmentModified)
-                {
-                    primaryShipment.RowVersion = Guid.NewGuid().ToByteArray();
-                    changed = true;
-                }
-
-                if (targetStatus == OrderStatus.Completed)
-                {
-                    foreach (var extraShipment in existingShipments.Skip(1).Where(s => s.Status != ShipmentStatus.Delivered))
-                    {
-                        extraShipment.Status = ShipmentStatus.Delivered;
-                        extraShipment.ShippedDate ??= shipDate;
-                        extraShipment.ActualDeliveryDate ??= shipDate;
-                        extraShipment.RowVersion = Guid.NewGuid().ToByteArray();
-                        changed = true;
-                    }
-                }
-            }
         }
 
         // 4. Payment capture & refund delta reconciliation (reuses invoice's locked currency & FX rate)
@@ -1576,12 +1704,8 @@ public class OrderDataSyncProcessor(
         var existingPaid = existingInvoice.Payments
             .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
             .Sum(p => p.Amount);
-        var (desiredPaid, desiredRefund, _) = OrderDataSyncResyncHelper.CalculateDesiredPaymentAmounts(
-            financialStatus,
-            existingInvoice.Total,
-            refundedAmount,
-            OrderDataSyncResyncHelper.ReadOutstandingBalance(primary, financialStatus, existingInvoice.Total, existingPaid),
-            opts.PaymentReconciliationMode);
+        var (desiredPaid, desiredRefund, _, _) = OrderDataSyncResyncHelper.ReadPayments(
+            primary, existingInvoice.Total, existingPaid, opts.PaymentReconciliationMode);
 
         if (desiredPaid > existingPaid + OrderDataSyncResyncHelper.ReconciliationEpsilon)
         {
@@ -1607,16 +1731,14 @@ public class OrderDataSyncProcessor(
                     methodDisplayName: method);
                 payment.DateCreated = paidAtUtc ?? DateTime.UtcNow;
 
-                db.Payments.Add(payment);
+                add(payment);
                 existingInvoice.Payments.Add(payment);
                 existingPaid += payDelta;
                 changed = true;
             }
         }
 
-        var existingRefunded = existingInvoice.Payments
-            .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
-            .Sum(p => Math.Abs(p.Amount));
+        var existingRefunded = OrderDataSyncResyncHelper.SumRefunds(existingInvoice.Payments);
 
         var parentPayment = existingInvoice.Payments
             .FirstOrDefault(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment);
@@ -1644,7 +1766,7 @@ public class OrderDataSyncProcessor(
                     isPartialRefund: isPartial);
                 refund.DateCreated = cancelledAtUtc ?? DateTime.UtcNow;
 
-                db.Payments.Add(refund);
+                add(refund);
                 existingInvoice.Payments.Add(refund);
                 changed = true;
             }
@@ -1662,7 +1784,7 @@ public class OrderDataSyncProcessor(
             existingInvoice.DateUpdated = DateTime.UtcNow;
         }
 
-        return changed;
+        return new OrderSyncResult(changed, createdShipmentCount, Kept: kept);
     }
 
     private static string NextImportTransactionId(ICollection<Payment> existingPayments, string prefix)
@@ -1874,12 +1996,13 @@ public class OrderDataSyncProcessor(
             carrier: entry.TrackingCompany);
 
         var shipDate = entry.FulfilledAtUtc ?? orderFulfilledAtUtc ?? fallbackDateUtc;
+        var ownStatus = OrderDataSyncResyncHelper.ParseOwnShipmentStatus(entry.Status);
         var isDelivered = entry.DeliveredAtUtc.HasValue ||
                           IsDeliveredFulfillmentStatus(entry.Status) ||
-                          orderStatus == OrderStatus.Completed;
+                          (orderStatus == OrderStatus.Completed && ownStatus == null);
         shipment.DateCreated = shipDate;
         shipment.ShippedDate = shipDate;
-        shipment.Status = isDelivered ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
+        shipment.Status = isDelivered ? ShipmentStatus.Delivered : ownStatus ?? ShipmentStatus.Shipped;
         if (isDelivered)
         {
             shipment.ActualDeliveryDate = entry.DeliveredAtUtc ?? shipDate;
@@ -1967,32 +2090,74 @@ public class OrderDataSyncProcessor(
         !string.IsNullOrWhiteSpace(row.Get($"{prefix}City")) ||
         !string.IsNullOrWhiteSpace(row.Get($"{prefix}Country"));
 
-    private static OrderStatus ResolveOrderStatus(string financialStatus, string fulfillmentStatus, bool isCancelled) =>
-        OrderDataSyncResyncHelper.ResolveOrderStatus(financialStatus, fulfillmentStatus, isCancelled);
-
-    private static Guid ResolveWarehouseId(
-        string? locationName,
+    /// <summary>
+    /// Finds the warehouse that a new order belongs to. A name that several warehouses have does not tell which one.
+    /// </summary>
+    private static (Guid WarehouseId, OrderRowProblem? Problem) ResolveWarehouse(
+        DataSyncMappedRow primary,
         DataSyncImportOptionsDto opts,
-        Dictionary<string, Guid> warehousesByName,
+        IReadOnlyList<Warehouse> warehouses,
         HashSet<Guid> allowedWarehouseIds,
         Guid fallbackWarehouseId)
     {
-        if (!string.IsNullOrWhiteSpace(locationName))
+        if (primary.Get("Location") is not { } location)
         {
-            if (opts.LocationWarehouseMap.TryGetValue(locationName, out var mappedId) &&
-                allowedWarehouseIds.Contains(mappedId))
-            {
-                return mappedId;
-            }
+            return (fallbackWarehouseId, null);
+        }
 
-            if (warehousesByName.TryGetValue(locationName, out var exactId))
+        if (opts.LocationWarehouseMap.TryGetValue(location, out var mappedId) && allowedWarehouseIds.Contains(mappedId))
+        {
+            return (mappedId, null);
+        }
+
+        var named = warehouses.Where(w => string.Equals(w.Name?.Trim(), location, StringComparison.OrdinalIgnoreCase)).ToList();
+        return named.Count switch
+        {
+            0 => (fallbackWarehouseId, null),
+            1 => (named[0].Id, null),
+            _ => (default, new OrderRowProblem("order_location_ambiguous", "Location",
+                $"several warehouses are named '{location}', so the order was skipped. Match the location to a warehouse in the import options."))
+        };
+    }
+
+    private static readonly OrderRowProblem AmbiguousNumber = new("order_number_ambiguous", "OrderNumber",
+        "several orders have this number, so the order was skipped. Choose the store that the file belongs to, or change the order in the backoffice.");
+
+    private static readonly OrderRowProblem UncertainRelease = new("order_status_unknown", "FinancialStatus",
+        "the file is from an earlier release, which did not write if a paid order was on hold or waiting for stock. It gets the status Ready to Fulfill, so check it before it is sent.");
+
+    /// <summary>
+    /// An order that was made in this shop is never changed. When it is on hold, the person must know that the hold stays.
+    /// </summary>
+    private static OrderRowProblem? DescribeHoldOfNativeOrder(Invoice invoice, IReadOnlyList<DataSyncMappedRow> rows) =>
+        !OrderDataSyncResyncHelper.IsImportedInvoice(invoice) && !invoice.IsCancelled &&
+        invoice.Orders?.Any(o => o.Status == OrderStatus.OnHold) == true &&
+        OrderHoldImportRule.ReadEndingStatus(rows) is { } reported
+            ? OrderHoldImportRule.Kept(invoice, reported)
+            : null;
+
+    /// <summary>
+    /// The invoices by their number. Stores can use the same numbers, and then a number does not say which invoice it means.
+    /// </summary>
+    private static (Dictionary<string, Guid> Ids, HashSet<string> Ambiguous) IndexByNumber(IEnumerable<(Guid Id, string Number)> invoices)
+    {
+        var ids = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, number) in invoices)
+        {
+            if (!string.IsNullOrWhiteSpace(number) && !ids.TryAdd(number, id))
             {
-                return exactId;
+                ambiguous.Add(number);
             }
         }
 
-        return fallbackWarehouseId;
+        return (ids, ambiguous);
     }
+
+    private DataSyncIssue CreateProblemIssue(
+        Guid runId, DataSyncMappedRow row, string invoiceNumber, OrderRowProblem problem, DataSyncIssueSeverity severity = DataSyncIssueSeverity.Error) =>
+        issueFactory.Create(runId, severity, DataSyncStage.Validation, problem.Code,
+            $"Order '{invoiceNumber}': {problem.Message}", row.RowNumber, invoiceNumber, field: problem.Field, rawValue: row.Get(problem.Field));
 
     private Task<HashSet<Guid>?> ResolveAllowedProductRootIdsAsync(CancellationToken ct) =>
         storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);

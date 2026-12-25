@@ -148,6 +148,7 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             }
 
             var values = new Dictionary<string, string?>(headers.Count, StringComparer.OrdinalIgnoreCase);
+            List<string>? withoutApostrophe = null;
             for (var c = 0; c < headers.Count; c++)
             {
                 var header = headers[c];
@@ -184,6 +185,7 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
                         if (stripLeadingApostrophe)
                         {
                             cell = cell[1..];
+                            (withoutApostrophe ??= []).Add(header);
                         }
                     }
 
@@ -217,7 +219,9 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
             }
 
             // Spreadsheet row number: row 1 is header, row 2 is first data record
-            rows.Add(new DataSyncTableRow(r + 1, values));
+            var row = new DataSyncTableRow(r + 1, values);
+            withoutApostrophe?.ForEach(row.MarkWithoutApostrophe);
+            rows.Add(row);
         }
 
         health.EmbeddedShopifyCdnImageCount = embeddedCdnUrls.Count;

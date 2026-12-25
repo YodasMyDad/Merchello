@@ -82,7 +82,7 @@ An import compares each cell with what an export would write today. A cell that 
 - **To clear a value on purpose**, keep its column, leave the cell blank, import with **Create new & update existing**, and tick the box in step 4.
 - **To keep values you typed in Merchello** when you re-import a Shopify file with blank columns (for example `SEO Title`), leave the box unticked. To clear only some columns, delete the other blank columns from the file first.
 - **Lists** (tags, collections, product and review pictures): new entries are added. Entries that the file does not list are only removed in the full mode, after you tick the box. A picture that cannot be downloaded never removes the old ones.
-- **Addresses:** a blank street, city, postcode or country leaves the customer's address as it is. An address that is not complete is not added to an existing customer.
+- **Addresses:** an address that fits none of the customer's addresses is added, also when only its second line is different. It never replaces an existing one. A blank street, city, postcode or country leaves the customer's address as it is. An address that is not complete is not added to an existing customer.
 - **Create new only (skip existing)** leaves existing records alone. Inventory has no new records to create, so inventory imports always update.
 
 **Numbers.** `12.50`, `12,50`, `1,250.00` and `1.250,00` are all read correctly. One value can be read two ways: a single comma with exactly three digits after it (`1,250`) is read as one thousand two hundred and fifty. A single dot is always a decimal point (`1.250` is one and a quarter), as in Merchello and Shopify exports. The preview shows a warning with the value that will be used. A number that cannot be read is an error on that row and is never read as 0.
@@ -91,11 +91,21 @@ An import compares each cell with what an export would write today. A cell that 
 
 **ID columns.** Exports have columns such as `Merchello Product ID` and `Merchello Variant ID`. Leave them as they are: they find the right record when two share a handle or SKU, or when you edit a SKU. They are optional, and files without them still work. To make a copy of a product, copy its rows and give them a new handle. Without the ID columns, a row that fits two products, or a shipping rate that fits two options or warehouses with the same name, is skipped with a message instead of changing one of them.
 
+**When two records fit.** A row that fits two records equally well is an error, never a guess. This covers warehouses, shipments, tax groups, product types, collections, price lists and reviews with the same name or content. Give them different names, or map the location in the import options. Names that differ only in capitals count as the same name.
+
+**Rows that repeat a value.** Some cells are about the whole record and are in each of its rows, such as the delivery days in the tiers of a shipping option. Change them in all of its rows. When the rows of a customer, review, variant or existing shipping option have different values, the value stays as it is, with a warning that names the rows and the column. Blank cells do not count. Two rows of a Merchello export with different stock for the same variant and warehouse are both an error. In a file from another system, the last of them is used, with a warning in the preview. A row without a figure, such as a Shopify location with `not stocked`, never replaces the figure of another row.
+
+**Importing a file again.** A second import of the same file gives the same result as the first one, also when you edited it.
+
+**Shopify column names.** DataSync reads the names in [Shopify's current product file](https://help.shopify.com/en/manual/products/import-export/using-csv) (`URL handle`, `SKU`, `Price`, `Barcodes`, `Weight value (grams)`) and the older ones (`Handle`, `Variant SKU`, `Variant Price`, `Variant Barcode`, `Variant Grams`). When `Barcodes` lists several, a variant keeps its barcode if it is in the list, and otherwise gets the first one.
+
 ### Prices and Timed Sales
 
 - `Variant Price` and `Variant Compare At Price` hold the prices **in force when the file is exported**. A new `Variant Price` changes the price in force and keeps the dates of a timed sale.
 - A sale with a start or end date also has `Sale Price`, `Sale Start (UTC)` and `Sale End (UTC)`. Edit these to change or move the sale. Blank all three in the full mode, and confirm in step 4, to end it.
 - A blank compare-at price ends the current sale in the full mode after you confirm it. `0` ends it without a confirmation. A compare-at price that is not higher than the price means no sale.
+- **When the columns disagree:** in a row with a `Sale Price` and a compare-at price, `Variant Price` is the price of the running sale, so change both. If they are different, `Variant Price` is used, with a warning. Without a compare-at price, `Variant Price` is the regular price when it is different from `Sale Price`.
+- **Tax:** `Variant Tax Code` is the name of a tax group. `Variant Taxable` = `false` on all variants makes the product tax free. `true` next to a tax group of 0 % changes nothing, with a warning: change the tax code.
 - A sale price that is not lower than the regular price is not saved, and the row gets a warning with both prices.
 - A market price that is not lower than that market's compare-at price is saved, and the compare-at price is kept. The row gets a warning, because shoppers then see no reduction. Enter `0` to remove the compare-at price.
 
@@ -110,7 +120,7 @@ An import compares each cell with what an export would write today. A cell that 
 
 - **Sales are never undone.** An unedited figure changes nothing, even if units were sold after the export. Sales made while the import runs are kept.
 - **An edited figure is refused when stock has moved** since the export, and the message shows both figures. Export again. To save your figure anyway, blank `Merchello On Hand At Export` for that row, and also the stock figure that you did not edit.
-- **`On hand` and `Available` must agree.** If you edit only one of them, that one is used. If it is not clear which one you edited, the row is refused and the message says so.
+- **`On hand` and `Available` must agree.** If you edit only one of them, that one is used. If it is not clear which one you edited, the row is refused and the message says so. For files without `Merchello On Hand At Export`, a second import finds the first one in the import history. When that history was cleaned up, do not import such a file again: export a new one.
 - **Figures that are too large** to be stored are an error on that row.
 - **Several warehouses:** an edited `Variant Inventory Qty` is not shared out by guesswork. Use an **Inventory** import.
 - **Which warehouse:** in an inventory file, `Merchello Warehouse ID` decides, and otherwise `Location`. A row that names no known warehouse is an error, and so is a row whose location and ID name two different warehouses. The default warehouse is only used when you choose it in the import options, or when the file has no warehouse column and the store has one warehouse.
@@ -118,11 +128,31 @@ An import compares each cell with what an export would write today. A cell that 
 
 ### Products: Options, Variants and Pictures
 
+- **`Status` and `Published`:** the export writes `Published` = `false` for a draft or archived product. To sell such a product again, change `Status` to `active` and `Published` to `true`. With only `Status` changed, it becomes active but nobody can buy it, and a warning says so.
 - Options and values are never removed by an import. A corrected name or value renames the existing one, and a new value adds the variants in the file.
 - A **new option** has to rebuild the product's variants. This only happens in the full mode after you tick the box, and never while stock is reserved. The variants keep their data when their SKU is in the file, but price list entries, feed settings and shipping settings of the old variants are lost. The box counts them as removed variants.
 - Deleting rows from a Merchello export changes nothing. When a **third-party** file with option columns leaves out existing variants, the full mode makes them unavailable after you tick the box.
 - To remove a picture with a Merchello export, blank its `Image Src`, keep its `Image Position`, and tick the box. A blank `Image Position` leaves the picture where it is.
+- **Merchello Extended CSV** also has the add-on options (`Merchello:AddonOptionsJson`), the option types (`Merchello:OptionTypeMapJson`) and the extended data (`Merchello:RootExtendedDataJson`) of each product. An import adds what is new in these cells and changes what is different. It never removes an add-on option, a value or a key that the cell leaves out: do that in the backoffice. A cell that is not valid JSON is an error, and that part of the product stays as it is.
+- **Extended files of version 2.14.2 or earlier** hold a guessed type for each option and the same default type for each add-on of a product sync export. The import does not use these, so a text add-on stays a text add-on. It also does not use the `Status` of a product sync file from those versions unless you edit it, because that column was the state of a variant.
 - Weights in `Variant Grams` are always in grams. As in Shopify, `Variant Weight Unit` only says how the weight is shown.
+
+### Orders: Status and Payments
+
+- **Shipped is not completed.** `Fulfillment Status` is `fulfilled` for shipped and for completed orders, so exports also have `Merchello:OrderStatus`. An edited shipped order stays shipped, and its shipments are not marked as delivered. To complete an order with a Merchello export, change `Merchello:OrderStatus` to `Completed`. In a Shopify file, `fulfilled` still means completed.
+- **Statuses only move forward.** A new order gets the status in `Merchello:OrderStatus`: an order on hold stays on hold and needs somebody to release it. An existing order can only move to partially shipped, shipped or completed. A Merchello export never does this while the fulfilment of the order has failed. Otherwise the order keeps its status, with a warning.
+- **Orders on hold** depend on where the order came from, not on the columns of the file:
+    - An order that was made in your shop keeps its hold with every file. No import releases or cancels it.
+    - An order that you imported from another store, such as Shopify, follows that store. When a file from that store says that the order was shipped or cancelled, the hold ends. The import result and the order's timeline say so.
+    - A Merchello export never ends a hold, also when columns were added or removed. The same goes for a file that does not show that it is from the order's store: it needs a `Paid at` or `Fulfilled at` column, and an `Id` that is not another order's.
+    - When the file says that a held order was shipped or cancelled and the hold is kept, a warning names the order. Release or cancel it in the backoffice.
+- **Tracking:** `Tracking Number`, `Tracking Company` and `Tracking URL` show the first shipment of the order, and an edited cell changes that shipment. For the others, edit `Merchello:FulfillmentsJson`. If you edit the same detail in both places and they are different, the order is skipped with an error. **Patch non-empty fields only** fills in what is empty and never replaces tracking details, and the row says so with a warning.
+- **Do not edit `Merchello:TrackingAtExport`.** It holds the tracking details at the time of the export, so that an import can tell which cell you edited. Files of earlier versions do not have it: there the tracking columns win over the JSON column, with a warning when it is not clear which one you edited.
+- **An order number that two orders have** is an error. Choose the store that the file belongs to.
+- **Only money in the file is recorded.** `Merchello:AmountPaid` holds what was paid. An import never adds a payment because of a status alone when the order already has payments.
+- **Exports of earlier versions** do not have `Merchello:OrderStatus` and `Merchello:AmountPaid`. A partially paid order that is new in the store is then imported without a payment, and a partially refunded one as paid in full, both with a warning and a staff note. Export the orders again to keep the real amounts. The files of version 2.14.2 also do not say if a paid order was on hold: as a new order it becomes Ready to Fulfill with a warning, so check it before you send it.
+- **Shopify orders with a refund and an `Outstanding Balance`:** Shopify does not say if the refund is part of the balance. The import records the total minus the balance as paid, and warns you to check it.
+- **Several shipments:** a parcel is matched by its ID, its tracking number, and then its items. When it is not clear which shipment a row changes, the order is skipped with an error.
 
 ### Staged Migration Cutovers & Order Re-Sync
 
@@ -153,6 +183,7 @@ Because Shopify Admin has no native Shipping CSV export button, DataSync support
 - **Which rate a row means:** the export has the column `Merchello Rate ID`, so you can edit the state, the rate type or the limits of a rate. Leave it blank for a new rate. Files without the column match a rate by its type, place and limits. Rates, tiers and excluded regions of an option that the file does not list are only removed in the full mode, after you tick the box.
 - **Blank limits:** in a **new** tier, a blank `Max` means "no upper limit". In a tier that exists, a blank limit changes nothing in the patch mode, and in the full mode the limit is only removed after you tick the box. A tier that would end before it starts keeps its limits, and the row is an error.
 - **Which warehouse:** when a store has several warehouses, a row with a blank or unknown `Location` is skipped with an error, unless you choose a default warehouse or the row belongs to an option that exists.
+- **Which option a row changes:** `Option Key` and `Merchello Rate ID` decide, and such a row needs no location. If it names another warehouse that exists, it is an error, because an import does not move options. In a Merchello export without the two IDs, a row changes an option only when its name, delivery days and warehouse fit exactly one. Otherwise the row is an error, and so are the other rows without IDs for that name. No second option is made. To add an option, give it a name that no option has. In a store with several warehouses, a file without a location needs a default warehouse in the import options.
 - **Carrier-calculated rates & safe updates:** Live carrier-calculated rates (`DeliveryParticipant`) are flagged with a warning rather than silently dropped so you can enable Merchello's native dynamic carriers (`FedEx`, `UPS`, `DHL`, `EasyPost`, `Shipmondo`). Updating existing options preserves existing postcode rules and delivery-date schedules, invalidates `ShippingQuotes` cache automatically, and **Revert Run** safely removes newly created options/warehouses that aren't referenced by live orders.
 
 ### Product Reviews CSV Migration
@@ -161,7 +192,7 @@ Move historical ratings and UGC into Merchello's native reviews engine (Step 6 i
 
 - **Zero-mapping platform auto-detection:** Automatically detects **Judge.me** (both 2026 17-column and legacy CSV schemas), **REVIEWS.io**, **Feefo**, **Trustpilot**, **Yotpo**, and **Merchello Reviews CSV** exports—matching products by `product_handle`/`slug`, `sku`/`product_sku`/`productsearchcode`, or `external_product_id`.
 - **Verified buyer cross-matching & deduplication:** Preserves platform verified flags and automatically cross-matches reviewer emails against your imported Customers and Invoices to award `IsVerifiedBuyer = true`. Re-running an import updates the same reviews and does not duplicate them. They are matched by `ExternalReviewId` (`metaobject_handle`, `review_id`, `id`), or by product, author email and text when the file has no ID. In a Merchello export the ID is the review's own ID, so edited reviews are updated.
-- **Photos, replies & privacy:** Imports merchant replies (`reply`, `reply_date`), re-hosts external review photo URLs (`picture_urls`, `photo_urls`, `images`) safely through SSRF validation, maps curation/moderation status (`curated`, `status`), and **explicitly ignores IP address columns** (`ip_address`, `ipaddress`, `ip`, `reviewer_ip`, `client_ip`) so raw reviewer IP PII is never persisted. See [Product Reviews & Ratings](./product-reviews.md).
+- **Photos, replies & privacy:** Imports merchant replies (`reply`, `reply_date`), re-hosts external review photo URLs (`picture_urls`, `photo_urls`, `images`) safely through SSRF validation, maps curation/moderation status (`curated`, `status`; to publish a review that is marked as spam, change both, otherwise it stays spam with a warning), and **explicitly ignores IP address columns** (`ip_address`, `ipaddress`, `ip`, `reviewer_ip`, `client_ip`) so raw reviewer IP PII is never persisted. See [Product Reviews & Ratings](./product-reviews.md).
 
 !!! tip "AI-Assisted Catalog Imports via MCP & Umbraco.AI"
     Both the [Built-In MCP Server](../ai/mcp-server.md) and [`Umbraco.Community.Merchello.AI`](../ai/umbraco-ai.md) (`merchello_stage_product_import`) stage products into an uncommitted `DataSyncSession` so a human reviews diffs and starts the import inside **Import & Export**—AI never writes products directly to the database. A field that the assistant leaves out stays as it is. If it asks to clear or remove something, its reply says what, and you confirm it in step 4.
@@ -228,6 +259,8 @@ if (sessionResult.Success && sessionResult.ResultObject is { } session)
 
 ??? info "Legacy `ProductSync` Compatibility (`/umbraco/api/v1/product-sync/*`)"
     Merchello's v1.x product-only `ProductSyncApiController` (`/umbraco/api/v1/product-sync/*`) and `IProductSyncService` remain available for backwards compatibility with existing automation scripts, but all new integrations, UI workflows, multi-entity migrations, Shopify API pulls, and rollback support use **Universal DataSync** (`/umbraco/api/v1/data-sync/*` and `IDataSyncService`).
+
+    Its imports follow the same rules, with one difference: there is no step to confirm what is lost, so **nothing is ever cleared or removed**. A missing column, a blank cell and a picture that is not in the file change nothing. The run then has a `values_kept` warning that counts what was kept. To end a sale, write `0` as `Variant Compare At Price`; a blank cell leaves the product on sale. Variants that are not in the file stay on sale too, so switch them off in the backoffice. A new option for an existing product is an error, and an unknown tax code keeps the product's tax group. Its exports write the product's own `Status` (`active`, `draft` or `archived`), and `Published` is `TRUE` only for an active product with a variant that can be bought.
 
 ## Related Guides
 

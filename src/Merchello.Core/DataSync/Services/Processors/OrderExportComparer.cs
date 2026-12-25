@@ -9,11 +9,24 @@ namespace Merchello.Core.DataSync.Services.Processors;
 /// </summary>
 internal static class OrderExportComparer
 {
-    // Only our own exports have this column
-    private const string OwnExportHeader = "Merchello:FulfillmentsJson";
+    public const string OrderStatusHeader = "Merchello:OrderStatus";
+    public const string AmountPaidHeader = "Merchello:AmountPaid";
+    public const string TrackingAtExportHeader = "Merchello:TrackingAtExport";
     private const string LineHeaderPrefix = "Lineitem ";
 
-    public static bool IsOwnExport(IReadOnlyList<DataSyncMappedRow> rows) => rows.Count > 0 && rows[0].HasRawColumn(OwnExportHeader);
+    private static readonly string[] _ownHeaders = [OrderStatusHeader, AmountPaidHeader, TrackingAtExportHeader];
+
+    // Orders that are read from the Shopify API have these as well, and the ID of the Shopify order
+    private static readonly string[] _sharedHeaders = ["Merchello:FulfillmentsJson", "Shop Total"];
+    private const string ShopifyIdHeader = "Id";
+
+    /// <summary>
+    /// True for a file that this release or an earlier one exported, also when columns were removed from it.
+    /// </summary>
+    public static bool IsOwnExport(IReadOnlyList<DataSyncMappedRow> rows) =>
+        rows.Count > 0 &&
+        (_ownHeaders.Any(rows[0].HasRawColumn) ||
+         (!rows[0].HasRawColumn(ShopifyIdHeader) && _sharedHeaders.Any(rows[0].HasRawColumn)));
 
     /// <summary>
     /// True when the rows are what an export would write now. Columns that were removed from the file and cells that were

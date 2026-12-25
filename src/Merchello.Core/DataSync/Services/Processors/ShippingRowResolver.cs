@@ -17,15 +17,11 @@ internal sealed class ShippingRowResolver(
     Guid firstWarehouseId,
     IReadOnlySet<string> sharedWarehouseNames)
 {
-    private const int RateDecimals = 4;
+    private const string NotIdentified = "shipping_option_not_identified";
 
     private readonly Dictionary<Guid, ShippingOption> _optionsById = options.ToDictionary(o => o.Id);
 
-    private readonly Dictionary<Guid, ShippingOption> _optionsByRateId = options
-        .SelectMany(o => ShippingRateEntry.ReadAll(o).Where(e => e.Id != Guid.Empty).Select(e => (e.Id, Option: o)))
-        .GroupBy(e => e.Id)
-        .Where(g => g.Count() == 1)
-        .ToDictionary(g => g.Key, g => g.Single().Option);
+    private readonly Dictionary<Guid, ShippingOption> _optionsByRateId = MapByRateId(options);
 
     /// <summary>
     /// The names that several warehouses have, so that a location with this name does not say which one it is.
@@ -40,8 +36,45 @@ internal sealed class ShippingRowResolver(
     public List<ShippingImportRow> Resolve(IReadOnlyList<DataSyncMappedRow> rows)
     {
         var claimed = rows.Select(FindByIds).OfType<ShippingOption>().Select(o => o.Id).ToHashSet();
-        return rows.Select(r => Resolve(r, claimed)).ToList();
+        var resolved = rows.Select(r => Resolve(r, claimed)).ToList();
+
+        // A row that was skipped may belong to an option that other rows without a key were matched to. That option would
+        // then look as if it had lost a rate.
+        var unclearNames = resolved
+            .Where(r => r.ProblemCode == NotIdentified && FindByIds(r.Row) == null)
+            .Select(r => r.OptionName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return resolved
+            .Select(r => r.ProblemCode == null && unclearNames.Contains(r.OptionName) && r.Row.Get("OptionKey") == null && FindByIds(r.Row) == null
+                ? CreateNotIdentified(r.Row, r.OptionName, $"another row of shipping option '{r.OptionName}' does not say which option it is about")
+                : r)
+            .ToList();
     }
+
+    /// <summary>
+    /// The locations that can get a new option. A row that belongs to an existing option, or that is an error because it does
+    /// not say to which one, does not need its location.
+    /// </summary>
+    public static IEnumerable<string> FindNeededLocations(IEnumerable<DataSyncMappedRow> rows, IReadOnlyList<ShippingOption> options)
+    {
+        var ids = options.Select(o => o.Id).ToHashSet();
+        var optionsByRateId = MapByRateId(options);
+        return rows
+            .Where(r => r.Get("OptionKey") is { } key
+                ? !Guid.TryParse(key, out var id) || !ids.Contains(id)
+                : !IsOwnExport(r) ||
+                  (!(ShippingRateMatcher.RateId(r) is { } rateId && optionsByRateId.ContainsKey(rateId)) && !options.Any(o => HasName(o, r))))
+            .Select(r => r.Get("Location")?.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Select(l => l!)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static Dictionary<Guid, ShippingOption> MapByRateId(IReadOnlyList<ShippingOption> options) => options
+        .SelectMany(o => ShippingRateEntry.ReadAll(o).Where(e => e.Id != Guid.Empty).Select(e => (e.Id, Option: o)))
+        .GroupBy(e => e.Id)
+        .Where(g => g.Count() == 1)
+        .ToDictionary(g => g.Key, g => g.Single().Option);
 
     private ShippingImportRow Resolve(DataSyncMappedRow row, HashSet<Guid> claimed)
     {
@@ -52,11 +85,21 @@ internal sealed class ShippingRowResolver(
             var option = FindByIds(row);
             if (option == null)
             {
-                var candidates = FindByCells(row, claimed);
+                var candidates = FindByCells(row, claimed, out var isElsewhere);
+                if (isElsewhere)
+                {
+                    return CreateNotIdentified(row, optionName, $"there is no warehouse named '{row.Get("Location")}', and shipping option '{optionName}' exists in another warehouse");
+                }
+
                 if (candidates.Count > 1)
                 {
-                    return new ShippingImportRow(default, optionName, null, row, "shipping_option_not_identified", "OptionKey",
-                        $"Row {row.RowNumber}: {candidates.Count} shipping options are named '{optionName}' and the row has no Option Key, so it was skipped. Fill in the key of the option from the export.");
+                    return CreateNotIdentified(row, optionName, $"{candidates.Count} shipping options are named '{optionName}'");
+                }
+
+                // It may be an edited option or a new one, and only a new name says that it is new
+                if (candidates.Count == 0 && options.Any(o => HasName(o, row)))
+                {
+                    return CreateNotIdentified(row, optionName, $"shipping option '{optionName}' exists with other delivery days or in another warehouse");
                 }
 
                 option = candidates.SingleOrDefault();
@@ -67,14 +110,22 @@ internal sealed class ShippingRowResolver(
 
         var location = row.Get("Location");
         var found = FindWarehouse(location, optionKey);
+        if (Guid.TryParse(optionKey, out var keyId) && _optionsById.TryGetValue(keyId, out var keyed))
+        {
+            // The key decides. A warehouse can have another name now, but another warehouse is a different answer.
+            return found is { } other && other != keyed.WarehouseId
+                ? new ShippingImportRow(default, optionName, optionKey, row, "shipping_location_conflict", "Location",
+                    $"Row {row.RowNumber}: shipping option '{optionName}' is in warehouse '{keyed.Warehouse?.Name}' and not in '{location}', so the row was skipped. An import does not move options. Fill in the warehouse of the option, or blank the Option Key and give the option another name to add a new one.")
+                : new ShippingImportRow(keyed.WarehouseId, optionName, optionKey, row);
+        }
+
         if (found == null && location != null && sharedWarehouseNames.Contains(location))
         {
             return new ShippingImportRow(default, optionName, optionKey, row, "shipping_location_ambiguous", "Location",
                 $"Row {row.RowNumber}: several warehouses are named '{location}', so the row was skipped. Match the location to a warehouse in the import options.");
         }
 
-        var warehouseId = found ?? DefaultWarehouse(row);
-        return warehouseId is { } id
+        return (found ?? DefaultWarehouse()) is { } id
             ? new ShippingImportRow(id, optionName, optionKey, row)
             : new ShippingImportRow(default, optionName, optionKey, row, "shipping_warehouse_not_identified", "Location",
                 $"Row {row.RowNumber}: " +
@@ -82,12 +133,19 @@ internal sealed class ShippingRowResolver(
                 ", so the row was skipped. Fill in the location, match it to a warehouse, or choose a default warehouse in the import options.");
     }
 
+    private static ShippingImportRow CreateNotIdentified(DataSyncMappedRow row, string optionName, string reason) =>
+        new(default, optionName, null, row, NotIdentified, "OptionKey",
+            $"Row {row.RowNumber}: {reason}, and the row has no Option Key, so it was skipped. Fill in the key of the option from the export, or give a new option another name.");
+
     /// <summary>
     /// True for a file that this release or an earlier one exported.
     /// </summary>
     private static bool IsOwnExport(DataSyncMappedRow row) =>
-        row.HasRawColumn(ShippingRateMatcher.RateIdHeader) ||
-        (row.HasColumn("OptionKey") && row.HasColumn("FixedCost") && row.HasColumn("IncludeTaxInThreshold"));
+        row.HasRawColumn(ShippingRateMatcher.RateIdHeader) || (row.HasColumn("FixedCost") && row.HasColumn("IncludeTaxInThreshold"));
+
+    private static bool HasName(ShippingOption option, DataSyncMappedRow row) =>
+        DataSyncCellComparer.SameText(row.Get("OptionName"), option.Name) ||
+        string.Equals(row.Get("OptionName"), option.Name?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private ShippingOption? FindByIds(DataSyncMappedRow row)
     {
@@ -102,34 +160,34 @@ internal sealed class ShippingRowResolver(
     /// <summary>
     /// Finds the options that a row without a key can belong to. More than one means that nothing tells which.
     /// </summary>
-    private List<ShippingOption> FindByCells(DataSyncMappedRow row, HashSet<Guid> claimed)
+    private List<ShippingOption> FindByCells(DataSyncMappedRow row, HashSet<Guid> claimed, out bool isElsewhere)
     {
         var location = row.Get("Location");
         var warehouseId = FindWarehouse(location, null);
         var isNextDay = row.GetBool("IsNextDay");
         var candidates = options
-            .Where(o => DataSyncCellComparer.SameText(row.Get("OptionName"), o.Name) || string.Equals(row.Get("OptionName"), o.Name?.Trim(), StringComparison.OrdinalIgnoreCase))
-            .Where(o => location == null || o.WarehouseId == warehouseId || DataSyncCellComparer.SameText(location, o.Warehouse?.Name))
+            .Where(o => HasName(o, row))
             .Where(o => (isNextDay ?? o.IsNextDay) == o.IsNextDay &&
                         (row.GetInt("DaysFrom") ?? o.DaysFrom) == o.DaysFrom &&
                         (row.GetInt("DaysTo") ?? o.DaysTo) == o.DaysTo)
             .ToList();
-        if (candidates.Count > 1)
+        var here = candidates
+            .Where(o => location == null || o.WarehouseId == warehouseId || DataSyncCellComparer.SameText(location, o.Warehouse?.Name))
+            .ToList();
+
+        // The warehouse may have another name now. The option is only certain when it is in the warehouse the row goes to
+        var isUnknownLocation = location != null && warehouseId == null && here.Count == 0 && !sharedWarehouseNames.Contains(location);
+        if (isUnknownLocation && DefaultWarehouse() is { } defaultId)
         {
-            candidates = Narrow(candidates, o =>
-                (row.GetBool("IsEnabled") ?? o.IsEnabled) == o.IsEnabled &&
-                (row.Get("ProviderKey") == null || DataSyncCellComparer.SameText(row.Get("ProviderKey"), o.ProviderKey)) &&
-                DataSyncCellComparer.SameText(row.Get("ServiceType"), o.ServiceType) &&
-                DataSyncCellComparer.SameNumber(row.GetDecimal("FixedCost"), o.FixedCost, RateDecimals));
-            // The other rows of the file have their keys, so an option without a row is the one that is missing
-            candidates = Narrow(candidates, o => !claimed.Contains(o.Id));
+            here = candidates.Where(o => o.WarehouseId == defaultId).ToList();
         }
 
-        return candidates;
-    }
+        isElsewhere = isUnknownLocation && here.Count == 0 && candidates.Count > 0;
 
-    private static List<ShippingOption> Narrow(List<ShippingOption> candidates, Func<ShippingOption, bool> isMatch) =>
-        candidates.Where(isMatch).ToList() is { Count: > 0 } matches ? matches : candidates;
+        // The other rows of the file have their keys, so an option without a row is the one that is missing. Costs do not
+        // tell options apart, because they may be what was edited.
+        return here.Count > 1 && here.Where(o => !claimed.Contains(o.Id)).ToList() is { Count: > 0 } missing ? missing : here;
+    }
 
     private Guid? FindWarehouse(string? location, string? optionKey)
     {
@@ -149,14 +207,14 @@ internal sealed class ShippingRowResolver(
         return location != null && !sharedWarehouseNames.Contains(location) && warehousesByName.TryGetValue(location, out var namedId) ? namedId : null;
     }
 
-    private Guid? DefaultWarehouse(DataSyncMappedRow row)
+    private Guid? DefaultWarehouse()
     {
         if (importOptions.DefaultWarehouseId is { } chosen && allowedWarehouseIds.Contains(chosen))
         {
             return chosen;
         }
 
-        // With several warehouses, a row that has a location column but no known location must not go to just any of them
-        return allowedWarehouseIds.Count > 1 && row.HasColumn("Location") ? null : firstWarehouseId;
+        // With several warehouses, a row without a known location must not go to just any of them
+        return allowedWarehouseIds.Count > 1 ? null : firstWarehouseId;
     }
 }

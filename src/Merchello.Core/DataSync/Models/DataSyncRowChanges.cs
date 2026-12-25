@@ -10,6 +10,8 @@ namespace Merchello.Core.DataSync.Models;
 /// <param name="record">The ID of the record that the row belongs to.</param>
 /// <param name="rowsOfRecord">
 /// All rows of the file for that record, when there can be several. A blank next to a filled cell does not ask to clear.
+/// When the rows have different values, nothing tells which one was edited. Taking the one that is new would make a second
+/// import of the file take the other one, so the value stays.
 /// </param>
 public class DataSyncRowChanges(
     DataSyncMappedRow row,
@@ -28,9 +30,9 @@ public class DataSyncRowChanges(
         }
 
         var incoming = maxLength.HasValue && cell.Length > maxLength.Value ? cell[..maxLength.Value] : cell;
-        return DataSyncCellComparer.SameText(cell, current) || DataSyncCellComparer.SameText(incoming, current)
+        return DataSyncCellComparer.SameText(cell, current) || DataSyncCellComparer.SameText(incoming, current) || row.IsWithoutApostropheOf(field, current)
             ? default
-            : new DataSyncCellChange<string>(DataSyncCellChangeKind.Set, incoming);
+            : Set(field, incoming, r => DataSyncCellComparer.Normalize(clean == null ? r.Get(field) : clean(r.Get(field)!)));
     }
 
     /// <summary>
@@ -55,7 +57,7 @@ public class DataSyncRowChanges(
         var incoming = convert?.Invoke(cell) ?? cell;
         return DataSyncCellComparer.SameNumber(incoming, current, exportedDecimals)
             ? default
-            : new DataSyncCellChange<decimal?>(DataSyncCellChangeKind.Set, incoming);
+            : Set<decimal?>(field, incoming, r => r.GetDecimal(field));
     }
 
     public DataSyncCellChange<DateTime?> Date(string field, DateTime? current)
@@ -69,7 +71,7 @@ public class DataSyncRowChanges(
         return row.GetDateTimeUtc(field) is not { } incoming ||
                (current.HasValue && Math.Abs((incoming - current.Value).TotalSeconds) < 1)
             ? default
-            : new DataSyncCellChange<DateTime?>(DataSyncCellChangeKind.Set, incoming);
+            : Set<DateTime?>(field, incoming, r => r.GetDateTimeUtc(field));
     }
 
     /// <summary>
@@ -77,8 +79,32 @@ public class DataSyncRowChanges(
     /// </summary>
     public DataSyncCellChange<bool?> Flag(string field, bool current) =>
         row.GetBool(field) is { } incoming && incoming != current
-            ? new DataSyncCellChange<bool?>(DataSyncCellChangeKind.Set, incoming)
+            ? Set<bool?>(field, incoming, r => r.GetBool(field))
             : default;
+
+    /// <summary>
+    /// True when another row of the record has a different value in this column. The value must then stay, and the plan
+    /// tells about it.
+    /// </summary>
+    /// <param name="read">Reads the value, when cells that are written differently can mean the same.</param>
+    public bool IsContradicted(string field, Func<DataSyncMappedRow, object?>? read = null)
+    {
+        if (rowsOfRecord is not { Count: > 1 })
+        {
+            return false;
+        }
+
+        read ??= r => DataSyncCellComparer.Normalize(r.Get(field));
+        // A blank cell, or one that has no value of this kind such as "not stocked", is no other value
+        var filled = rowsOfRecord.Where(r => r.Get(field) != null && read(r) is not (null or "")).ToList();
+        if (filled.Select(read).Distinct().Count() < 2)
+        {
+            return false;
+        }
+
+        plan.AddContradiction(row.GetSourceColumn(field) ?? field, record, filled.Select(r => r.RowNumber));
+        return true;
+    }
 
     /// <summary>
     /// Asks to clear an existing value because its cell is blank. Returns false when the value stays.
@@ -95,6 +121,9 @@ public class DataSyncRowChanges(
     /// </summary>
     public bool TryClear(string field, string? oldValue, object? part = null) =>
         plan.TryClear(row.GetSourceColumn(field) ?? field, record, oldValue, part);
+
+    private DataSyncCellChange<T> Set<T>(string field, T value, Func<DataSyncMappedRow, object?> read) =>
+        IsContradicted(field, read) ? default : new DataSyncCellChange<T>(DataSyncCellChangeKind.Set, value);
 
     private DataSyncCellChange<T> Blank<T>(string field, string? oldValue) =>
         oldValue != null && TryClearBlank(field, oldValue)

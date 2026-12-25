@@ -38,6 +38,7 @@ public class InventoryDataSyncProcessor(
     internal const string VariantIdHeader = "Merchello Variant ID";
     internal const string WarehouseIdHeader = "Merchello Warehouse ID";
 
+    private const string StockRecordKind = "InventoryStock";
     private const string FiguresDisagreeCode = "inventory_figures_disagree";
     private const string FigureOutOfRangeCode = "inventory_figure_out_of_range";
     private const string UnknownWarehouseCode = "inventory_warehouse_not_identified";
@@ -58,6 +59,7 @@ public class InventoryDataSyncProcessor(
         var warehouseProblems = new List<InventoryRowProblem>();
         var figureProblems = new List<InventoryRowProblem>();
         var rows = FindVariants(parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)), catalog);
+        await LoadEarlierImportsAsync(rows, cancellationToken);
         foreach (var row in rows)
         {
             var change = ReadRow(row, catalog, parameters.Options, plan);
@@ -71,7 +73,7 @@ public class InventoryDataSyncProcessor(
             }
 
             ambiguous += change.Problem is { Code: "inventory_sku_ambiguous" or "inventory_location_ambiguous" } ? 1 : 0;
-            if (change.Problem is { Code: FiguresDisagreeCode or FigureOutOfRangeCode } problem)
+            if (change.Problem is { Code: FiguresDisagreeCode or FigureOutOfRangeCode or "inventory_rows_disagree" } problem)
             {
                 figureProblems.Add(problem);
             }
@@ -120,6 +122,7 @@ public class InventoryDataSyncProcessor(
         }
 
         var mappedRows = FindVariants(context.Document.Rows.Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap)), catalog);
+        await LoadEarlierImportsAsync(mappedRows, ct);
         for (var i = 0; i < mappedRows.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -302,7 +305,7 @@ public class InventoryDataSyncProcessor(
             var wasTracked = known?.TrackStock ?? true;
             var record = recordFactory.Create(
                 context.Run.Id,
-                "InventoryStock",
+                StockRecordKind,
                 variant.ProductId,
                 DataSyncRecordAction.Updated,
                 $"stock:{variant.ProductRootId:N}:{change.WarehouseId:N}:{stockBefore}:{(wasTracked ? 1 : 0)}:{known?.ReorderPoint?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{known?.ReorderQuantity?.ToString(CultureInfo.InvariantCulture) ?? string.Empty}:{stockAfter.ToString(CultureInfo.InvariantCulture)}:{(change.TrackStock ?? wasTracked ? 1 : 0)}");
@@ -442,18 +445,55 @@ public class InventoryDataSyncProcessor(
             return new InventoryRowChange { Variant = variant, Problem = warehouseProblem };
         }
 
+        // Two rows for the same stock cannot both be right. Our exports have one row, so one of them was edited. In a file of
+        // another system, the last one is the newest. A row without a figure says nothing about the stock.
+        var rowsOfStock = inventoryRow.RowsOfVariant
+            .Where(r => FindWarehouse(r, catalog, options) is { Problem: null } other && other.WarehouseId == warehouseId)
+            .ToList();
+        var contradiction = rowsOfStock.LastOrDefault(r => r != row && HasOtherFigure(r));
+        if (contradiction != null && IsOwnExport(row))
+        {
+            return new InventoryRowChange
+            {
+                Variant = variant,
+                Problem = new InventoryRowProblem("inventory_rows_disagree", "Sku",
+                    $"Rows {Math.Min(row.RowNumber, contradiction.RowNumber)} and {Math.Max(row.RowNumber, contradiction.RowNumber)} are about the same stock, but have different figures, so both were skipped. Remove one of them or make them the same.",
+                    IsError: true)
+            };
+        }
+
         var stock = variant.Stocks.GetValueOrDefault(warehouseId);
         var exportedOnHand = inventoryRow.IsExportedVariant && isExportedWarehouse
             ? row.GetInt("ExportedOnHand") ?? DataSyncMappedRow.ToInt(row.GetFromColumn(ExportedOnHandHeader))
             : null;
-        var (newOnHand, uneditedFigure, figureProblem) = ReadOnHand(row, stock, exportedOnHand, options.InventoryStockSource);
+        var isReplaced = contradiction?.RowNumber > row.RowNumber;
+        if (isReplaced)
+        {
+            plan.AddWarning($"Rows {row.RowNumber} and {contradiction!.RowNumber} are about the same stock, but have different figures. The figures of the last row are used.");
+        }
+
+        var (newOnHand, uneditedFigure, figureProblem) = isReplaced
+            ? default
+            : ReadOnHand(row, stock, exportedOnHand, options.InventoryStockSource, variant.EarlierImports.GetValueOrDefault(warehouseId));
+        if (newOnHand == stock?.Stock && newOnHand == stock?.ImportedStock)
+        {
+            // An earlier import of the file already stored the figure
+            newOnHand = null;
+        }
+
         if (figureProblem != null)
         {
             return new InventoryRowChange { Variant = variant, Problem = figureProblem };
         }
 
-        var trackStock = stock == null ? row.GetBool("Tracked") : changes.Flag("Tracked", stock.TrackStock).Value;
-        if (stock == null && !hasQuantity)
+        // Each warehouse has its own setting, so the rows of the others say nothing about it. The last filled cell counts.
+        var trackStock = rowsOfStock.Select(r => r.GetBool("Tracked")).LastOrDefault(t => t.HasValue);
+        if (trackStock == stock?.TrackStock)
+        {
+            trackStock = null;
+        }
+
+        if (isReplaced || (stock == null && !hasQuantity))
         {
             // A new stock row needs a figure. "Tracked" alone must not create one with stock 0.
             trackStock = null;
@@ -468,7 +508,7 @@ public class InventoryDataSyncProcessor(
         {
             Variant = variant,
             WarehouseId = warehouseId,
-            HasQuantity = hasQuantity,
+            HasQuantity = hasQuantity && !isReplaced,
             NewOnHand = newOnHand,
             ExportedOnHand = newOnHand.HasValue ? exportedOnHand : null,
             TrackStock = trackStock,
@@ -476,6 +516,22 @@ public class InventoryDataSyncProcessor(
             Packages = packages,
             UneditedFigure = uneditedFigure
         };
+
+        bool HasOtherFigure(DataSyncMappedRow other)
+        {
+            var (onHand, available) = (row.GetInt("OnHand"), row.GetInt("Available"));
+            var (otherOnHand, otherAvailable) = (other.GetInt("OnHand"), other.GetInt("Available"));
+            if ((onHand ?? available) == null || (otherOnHand ?? otherAvailable) == null)
+            {
+                return false;
+            }
+
+            return (onHand.HasValue && otherOnHand.HasValue) || (available.HasValue && otherAvailable.HasValue)
+                ? Differ(onHand, otherOnHand) || Differ(available, otherAvailable) || Differ(row.GetBool("Tracked"), other.GetBool("Tracked"))
+                : true; // "On hand" in one row and "Available" in the other cannot be compared
+        }
+
+        static bool Differ<T>(T? left, T? right) where T : struct => left.HasValue && right.HasValue && !left.Equals(right);
     }
 
     /// <summary>
@@ -486,7 +542,8 @@ public class InventoryDataSyncProcessor(
         DataSyncMappedRow row,
         InventoryStockSnapshot? stock,
         int? exportedOnHand,
-        DataSyncInventoryStockSource source)
+        DataSyncInventoryStockSource source,
+        (int Before, int After)? earlierImport)
     {
         var onHand = row.GetInt("OnHand");
         var available = row.GetInt("Available");
@@ -526,8 +583,15 @@ public class InventoryDataSyncProcessor(
             }
             else
             {
-                // The figure that the shop does not have is the edited one
+                // The figure that the shop does not have is the edited one, unless an import already saved the edited one. Then
+                // it is the old one, and it would undo that import.
                 var isCurrentAvailable = stock != null && available == Free(current, reserved);
+                if (earlierImport is { } earlier && earlier.After == current &&
+                    ((isCurrentAvailable && onHand == earlier.Before) || (isCurrentOnHand && available == Free(earlier.Before, reserved))))
+                {
+                    return Disagree();
+                }
+
                 return isCurrentAvailable || (isOnHandChosen && !isCurrentOnHand)
                     ? UseOnHand()
                     : isCurrentOnHand ? UseAvailable(reserved) : Disagree();
@@ -559,6 +623,48 @@ public class InventoryDataSyncProcessor(
             (null, null, new InventoryRowProblem(FiguresDisagreeCode, "OnHand",
                 $"Row {row.RowNumber}: \"On hand\" is {onHand}, but \"Available\" is {available} with {committed} reserved. It is not clear which figure is right, so the row was skipped. " +
                 "Clear the wrong cell, or choose On Hand as the stock source."));
+    }
+
+    /// <summary>
+    /// True for a file that this release or an earlier one exported. Shopify's file also has the "Unavailable" column.
+    /// </summary>
+    private static bool IsOwnExport(DataSyncMappedRow row) =>
+        row.HasRawColumn(ExportedOnHandHeader) || row.HasRawColumn(VariantIdHeader) || row.HasRawColumn(WarehouseIdHeader) ||
+        (row.HasColumn("Committed") && row.HasColumn("Available") && row.HasColumn("OnHand") && row.HasColumn("Handle") &&
+         !row.RawRow.Values.Keys.Any(h => h.Contains("Unavailable", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Reads what the last import did to the stock of rows whose figures do not agree. Files without the stock at export do
+    /// not tell the edited figure from the old one after they were imported.
+    /// </summary>
+    private async Task LoadEarlierImportsAsync(IReadOnlyList<InventoryRow> rows, CancellationToken ct)
+    {
+        var variants = rows
+            .Where(r => r.Variant != null && r.Row.GetInt("OnHand") is { } onHand && r.Row.GetInt("Available") is { } available &&
+                        r.Row.GetInt("Committed") is { } committed && available != Math.Max(0L, (long)onHand - committed))
+            .Select(r => r.Variant!)
+            .DistinctBy(v => v.ProductId)
+            .ToList();
+        foreach (var batch in variants.Chunk(500))
+        {
+            var ids = batch.Select(v => v.ProductId).ToList();
+            using var scope = efCoreScopeProvider.CreateScope();
+            var records = await scope.ExecuteWithContextAsync(async db => await db.DataSyncRunRecords.AsNoTracking()
+                .Where(r => r.EntityKind == StockRecordKind && ids.Contains(r.EntityId))
+                .Select(r => new { r.EntityId, r.ExternalKey, r.DateCreatedUtc })
+                .ToListAsync(ct));
+            scope.Complete();
+            foreach (var record in records.OrderBy(r => r.DateCreatedUtc))
+            {
+                // Written by ApplyChangeAsync: stock, product, warehouse, before, tracked, reorder point, reorder quantity, after, tracked
+                var parts = record.ExternalKey?.Split(':') ?? [];
+                if (parts.Length >= 8 && Guid.TryParse(parts[2], out var warehouseId) && int.TryParse(parts[3], CultureInfo.InvariantCulture, out var before) &&
+                    int.TryParse(parts[7], CultureInfo.InvariantCulture, out var after) && before != after)
+                {
+                    batch.First(v => v.ProductId == record.EntityId).EarlierImports[warehouseId] = (before, after);
+                }
+            }
+        }
     }
 
     private static List<ProductPackageDto>? ReadPackages(DataSyncMappedRow row, DataSyncRowChanges changes, InventoryVariantSnapshot variant)
@@ -862,6 +968,11 @@ public class InventoryDataSyncProcessor(
         public required Dictionary<Guid, InventoryStockSnapshot> Stocks { get; init; }
         public required List<ProductPackageDto> Packages { get; set; }
         public required List<ProductPackageDto> RootPackages { get; init; }
+
+        /// <summary>
+        /// The stock before and after the last import that changed it, by warehouse. Only read for rows that need it.
+        /// </summary>
+        public Dictionary<Guid, (int Before, int After)?> EarlierImports { get; } = [];
     }
 
     private sealed record InventoryRowProblem(string Code, string Field, string Message, bool IsError = false);

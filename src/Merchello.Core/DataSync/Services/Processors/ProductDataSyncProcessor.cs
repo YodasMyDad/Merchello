@@ -6,6 +6,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
@@ -50,6 +51,7 @@ public class ProductDataSyncProcessor(
     IPriceListService? priceListService = null) : IDataSyncEntityProcessor, IDataSyncImportPlanner
 {
     private const string NoTaxGroupName = "No Tax";
+    private const string AmbiguousPriceListCode = "market_price_list_ambiguous";
     private const int MaxStockWriteAttempts = 5;
     private const int PlanBatchSize = 200;
     private const string DigitalWithVariantsCode = "digital_product_with_variants_imported_as_standard";
@@ -61,7 +63,6 @@ public class ProductDataSyncProcessor(
     internal const string ShopifyCollectionKey = "Shopify:Collection";
     private const string ShopifyRequiresShippingKey = "Shopify:RequiresShipping";
     internal const string MarketPriceHeaderPrefix = "Price / ";
-    internal const string MarketCompareAtPriceHeaderPrefix = "Compare At Price / ";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -79,12 +80,15 @@ public class ProductDataSyncProcessor(
         var options = parameters.Options;
         var plan = new DataSyncImportPlan { UpdateMode = options.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0 };
         var rows = parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)).ToList();
+        ProductExportCells.MarkUnusedColumns(rows);
         var index = await LoadProductIndexAsync(cancellationToken);
         var groups = ProductRowGroup.Create(rows, index);
         var matcher = new ProductRootMatcher(index, groups, await ResolveAllowedProductRootIdsAsync(cancellationToken));
-        var marketColumns = await ResolveMarketPriceColumnsAsync(parameters.Document, Guid.Empty, sharedRecords: null, new DataSyncProcessingResult(), cancellationToken);
+        var columnResult = new DataSyncProcessingResult();
+        var marketColumns = await ResolveMarketPriceColumnsAsync(parameters.Document, Guid.Empty, sharedRecords: null, columnResult, cancellationToken);
         var settings = await LoadImportSettingsAsync(options, plan, rows, marketColumns, cancellationToken);
         var reader = new ProductImportReader(settings);
+        var ties = await LoadNameTiesAsync(settings.TaxGroups, cancellationToken);
 
         var newImages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<ProductImportProblem> problems = [];
@@ -95,6 +99,11 @@ public class ProductDataSyncProcessor(
             if (match.Problem != null)
             {
                 problems.Add(match.Problem);
+                plan.WillSkipCount++;
+            }
+            else if (match.RootId == null && ties.Find(null, group.Rows) is { } tie)
+            {
+                problems.Add(tie);
                 plan.WillSkipCount++;
             }
             else if (match.RootId == null)
@@ -108,7 +117,6 @@ public class ProductDataSyncProcessor(
             }
             else
             {
-                plan.WillUpdateCount++;
                 existing.Add((match.RootId.Value, group));
             }
         }
@@ -123,6 +131,14 @@ public class ProductDataSyncProcessor(
                     continue;
                 }
 
+                if (ties.Find(root, group.Rows) is { } tie)
+                {
+                    problems.Add(tie);
+                    plan.WillSkipCount++;
+                    continue;
+                }
+
+                plan.WillUpdateCount++;
                 var update = reader.Read(root, group);
                 problems.AddRange(update.Problems);
                 newImages.UnionWith((update.Images ?? []).Concat(update.Variants.Select(v => v.FirstImage).OfType<ProductImageSource>())
@@ -133,6 +149,10 @@ public class ProductDataSyncProcessor(
         }
 
         plan.NewImageCount = newImages.Count;
+        foreach (var issue in columnResult.Issues.Where(i => i.Code == AmbiguousPriceListCode))
+        {
+            plan.AddWarning(issue.Message);
+        }
 
         // The digital product warning is already on the row, from the validator
         foreach (var group in problems.Where(p => p.Code != DigitalWithVariantsCode).GroupBy(p => p.Code))
@@ -152,6 +172,7 @@ public class ProductDataSyncProcessor(
         var opts = context.Options;
 
         var rows = context.Document.Rows.Select(r => new DataSyncMappedRow(r, context.TargetToSourceMap)).ToList();
+        ProductExportCells.MarkUnusedColumns(rows);
         var index = await LoadProductIndexAsync(ct);
         var groups = ProductRowGroup.Create(rows, index);
         var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
@@ -187,6 +208,7 @@ public class ProductDataSyncProcessor(
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
         };
         var reader = new ProductImportReader(settings);
+        var ties = await LoadNameTiesAsync(taxGroups, ct);
         var localizedBodyImagesTotal = 0;
         var variantsSyncedTotal = 0;
 
@@ -202,7 +224,9 @@ public class ProductDataSyncProcessor(
                 var root = match.RootId is { } rootId && opts.UpdateMode != DataSyncUpdateMode.CreateOnly
                     ? (await LoadRootsAsync([rootId], ct)).GetValueOrDefault(rootId)
                     : null;
-                if (match.Problem is { } problem)
+                var problem = match.Problem ??
+                              (match.RootId == null || root != null ? ties.Find(root, group.Rows) : null);
+                if (problem != null)
                 {
                     result.ItemsSkipped++;
                     AddIssue(run, handle, problem);
@@ -312,6 +336,15 @@ public class ProductDataSyncProcessor(
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Read before the first product, so that a type or collection this import creates is not a second one with its name.
+    /// </summary>
+    private async Task<ProductNameTies> LoadNameTiesAsync(IReadOnlyList<TaxGroup> taxGroups, CancellationToken ct) =>
+        new(
+            taxGroups.Select(t => t.Name),
+            (await productTypeService.GetProductTypes(ct)).Select(t => t.Name),
+            (await productCollectionService.GetProductCollections(ct)).Select(c => c.Name));
+
     private async Task<ProductRootIndex> LoadProductIndexAsync(CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
@@ -398,7 +431,7 @@ public class ProductDataSyncProcessor(
     /// <summary>
     /// Everything the export writes, which is also what the import compares with.
     /// </summary>
-    private static IQueryable<ProductRoot> WithExportData(IQueryable<ProductRoot> roots) =>
+    internal static IQueryable<ProductRoot> WithExportData(IQueryable<ProductRoot> roots) =>
         roots
             .AsNoTracking()
             .Include(r => r.Products)
@@ -475,7 +508,7 @@ public class ProductDataSyncProcessor(
 
         if (extended)
         {
-            headers.AddRange(["Merchello:AddonOptionsJson", "Merchello:OptionTypeMapJson", "Merchello:RootExtendedDataJson"]);
+            headers.AddRange([ProductExtendedReader.AddonOptionsHeader, ProductExtendedReader.OptionTypeMapHeader, ProductExtendedReader.ExtendedDataHeader]);
         }
 
         return headers;
@@ -609,12 +642,21 @@ public class ProductDataSyncProcessor(
                     var addons = root.ProductOptions.Where(o => !o.IsVariant).ToList();
                     if (addons.Count > 0)
                     {
-                        row["Merchello:AddonOptionsJson"] = JsonSerializer.Serialize(addons, JsonOptions);
+                        row[ProductExtendedReader.AddonOptionsHeader] = JsonSerializer.Serialize(addons, JsonOptions);
+                    }
+
+                    var optionTypes = variantOptions
+                        .Where(o => !string.IsNullOrWhiteSpace(o.Name) && !string.IsNullOrWhiteSpace(o.OptionTypeAlias))
+                        .DistinctBy(o => o.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(o => o.Name!, o => o.OptionTypeAlias!);
+                    if (optionTypes.Count > 0)
+                    {
+                        row[ProductExtendedReader.OptionTypeMapHeader] = JsonSerializer.Serialize(optionTypes, JsonOptions);
                     }
 
                     if (root.ExtendedData.Count > 0)
                     {
-                        row["Merchello:RootExtendedDataJson"] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
+                        row[ProductExtendedReader.ExtendedDataHeader] = JsonSerializer.Serialize(root.ExtendedData, JsonOptions);
                     }
                 }
             }
@@ -797,7 +839,14 @@ public class ProductDataSyncProcessor(
 
         if (update.CollectionNames != null)
         {
-            update.Edit().CollectionIds = await ResolveCollectionsAsync(update.CollectionNames, opts.CreateMissingCollections, run.Collections, ct);
+            // The collections the product is in stay, also when another one has the same name
+            var kept = root.Collections.Where(c => update.CollectionNames.Contains(c.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)).ToList();
+            var added = update.CollectionNames.Except(kept.Select(c => c.Name!), StringComparer.OrdinalIgnoreCase).ToList();
+            update.Edit().CollectionIds =
+            [
+                .. kept.Select(c => c.Id),
+                .. await ResolveCollectionsAsync(added, opts.CreateMissingCollections, run.Collections, ct)
+            ];
         }
 
         if (update.UsesNoTaxGroup &&
@@ -887,8 +936,8 @@ public class ProductDataSyncProcessor(
 
         if (hasFailed)
         {
-            // A download that failed must not cost the product a picture it has
-            references.AddRange(current.Except(references, StringComparer.OrdinalIgnoreCase));
+            // A download that failed must not cost the product a picture it has, or change their order
+            references = [.. current, .. references.Except(current, StringComparer.OrdinalIgnoreCase)];
         }
 
         references = references.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -1227,7 +1276,7 @@ public class ProductDataSyncProcessor(
             {
                 Name = title,
                 Sku = DataSyncHelpers.Truncate(firstVariantRow.Get("VariantSku"), 150),
-                Gtin = DataSyncHelpers.Truncate(firstVariantRow.Get("VariantBarcode"), 150),
+                Gtin = DataSyncHelpers.Truncate(ProductImportReader.Barcode(firstVariantRow), 150),
                 Price = initialPrice,
                 CostOfGoods = firstVariantRow.GetDecimal("CostPerItem") ?? 0m,
                 AvailableForPurchase = isPublishedRoot,
@@ -1277,7 +1326,17 @@ public class ProductDataSyncProcessor(
             ct);
         AddRedirect(run, handle, rootUrl);
 
+        List<ProductImportProblem> problems = [];
+        var extendedData = ProductExtendedReader.ReadExtendedData(new Dictionary<string, object>(), isDigitalProduct, rows, problems);
+        if (extendedData.Count > 0)
+        {
+            await SaveExtendedDataChangesAsync(productRootId, extendedData, ct);
+        }
+
         var options = BuildNewOptions(rows, opts.NormalizeOptionValues);
+        ProductExtendedReader.ApplyAddonOptions(options, rows, problems);
+        ProductExtendedReader.ApplyOptionTypes(options, rows, problems);
+        problems.ForEach(p => AddIssue(run, handle, p));
         if (options.Count > 0)
         {
             var saveOptRes = await productService.SaveProductOptions(productRootId, options, ct);
@@ -1336,7 +1395,7 @@ public class ProductDataSyncProcessor(
 
             matchedVariantIds.Add(variant.Id);
             var replaced = sku == null ? null : replacedVariants.FirstOrDefault(p => string.Equals(p.Sku?.Trim(), sku, StringComparison.OrdinalIgnoreCase));
-            var barcode = row.Get("VariantBarcode") ?? replaced?.Gtin;
+            var barcode = ProductImportReader.Barcode(row) ?? replaced?.Gtin;
             var hsCode = row.Get("HsCode") ?? replaced?.HsCode;
             if (run.Settings.TruncatesText)
             {
@@ -1478,7 +1537,7 @@ public class ProductDataSyncProcessor(
             $"Product '{handle}' has Variant Requires Shipping = false with multiple variants. Imported with all variants preserved as a standard product (Merchello digital products support single-variant roots with add-on options).",
             rowNumber, "VariantRequiresShipping");
 
-    private async Task SaveExtendedDataChangesAsync(Guid productRootId, IReadOnlyDictionary<string, string?> changes, CancellationToken ct)
+    private async Task SaveExtendedDataChangesAsync(Guid productRootId, IReadOnlyDictionary<string, object?> changes, CancellationToken ct)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync(async db =>
@@ -1489,15 +1548,15 @@ public class ProductDataSyncProcessor(
                 return false;
             }
 
-            foreach (var (key, text) in changes)
+            foreach (var (key, change) in changes)
             {
-                if (text == null)
+                if (change == null)
                 {
                     root.ExtendedData.Remove(key);
                 }
                 else
                 {
-                    root.ExtendedData[key] = text;
+                    root.ExtendedData[key] = change;
                 }
             }
 
@@ -1897,13 +1956,9 @@ public class ProductDataSyncProcessor(
         var compareAtByMarket = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in headers)
         {
-            if (header.StartsWith(MarketCompareAtPriceHeaderPrefix, StringComparison.OrdinalIgnoreCase))
+            if (ShopifyProductHeaders.CompareAtPriceMarket(header) is { } marketName)
             {
-                var marketName = header[MarketCompareAtPriceHeaderPrefix.Length..].Trim();
-                if (!string.IsNullOrWhiteSpace(marketName))
-                {
-                    compareAtByMarket.TryAdd(marketName, header);
-                }
+                compareAtByMarket.TryAdd(marketName, header);
             }
         }
 
@@ -1965,20 +2020,22 @@ public class ProductDataSyncProcessor(
             var slugName = ProductInputValidation.SlugifyOptionAlias(normalizedName);
 
             // 1. Direct match against existing PriceList by Name or Alias
-            var matchedPriceList = priceLists.FirstOrDefault(pl =>
-                string.Equals(pl.Name, marketName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(pl.Name, normalizedName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(pl.Alias, marketName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(pl.Alias, slugName, StringComparison.OrdinalIgnoreCase));
+            var matchedPriceList = FindByName(priceLists, pl => (pl.Name, pl.Alias, pl.CurrencyCode), out var isAmbiguous);
+            if (isAmbiguous)
+            {
+                AddAmbiguous("price lists");
+                continue;
+            }
 
             // 2. Match against existing Market by Name or Alias -> find or create an assigned PriceList
             if (matchedPriceList == null)
             {
-                var matchedMarket = markets.FirstOrDefault(m =>
-                    string.Equals(m.Name, marketName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(m.Name, normalizedName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(m.Alias, marketName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(m.Alias, slugName, StringComparison.OrdinalIgnoreCase));
+                var matchedMarket = FindByName(markets, m => (m.Name, m.Alias, m.CurrencyCode), out isAmbiguous);
+                if (isAmbiguous)
+                {
+                    AddAmbiguous("markets");
+                    continue;
+                }
 
                 if (matchedMarket != null)
                 {
@@ -2094,6 +2151,35 @@ public class ProductDataSyncProcessor(
                 CompareAtHeader: compareAtHeader,
                 PriceListId: matchedPriceList.Id,
                 CurrencyCode: matchedPriceList.CurrencyCode));
+
+            T? FindByName<T>(IEnumerable<T> items, Func<T, (string? Name, string? Alias, string? Currency)> describe, out bool hasSeveral) where T : class
+            {
+                var matches = items
+                    .Select(i => (Item: i, Text: describe(i)))
+                    .Where(i => Is(i.Text.Name, marketName) || Is(i.Text.Name, normalizedName) || Is(i.Text.Alias, marketName) || Is(i.Text.Alias, slugName))
+                    .ToList();
+                // The full name or the currency in the header can still say which one it is
+                foreach (var isMeant in new Func<(string? Name, string? Alias, string? Currency), bool>[] { t => Is(t.Name, marketName), t => Is(t.Currency, explicitCurrencyCode) })
+                {
+                    if (matches.Count > 1 && matches.Where(m => isMeant(m.Text)).ToList() is { Count: > 0 } meant)
+                    {
+                        matches = meant;
+                    }
+                }
+
+                hasSeveral = matches.Count > 1;
+                return matches.Count == 1 ? matches[0].Item : null;
+            }
+
+            void AddAmbiguous(string kind) => result.Issues.Add(issueFactory.Create(
+                runId,
+                DataSyncIssueSeverity.Error,
+                DataSyncStage.Import,
+                AmbiguousPriceListCode,
+                $"Several {kind} are named '{normalizedName}', so the prices in the column '{priceHeader}' were not imported. Give each of them its own name, or add its currency to the header, such as \"{MarketPriceHeaderPrefix}{normalizedName} (EUR)\".",
+                field: priceHeader));
+
+            static bool Is(string? value, string? name) => value != null && string.Equals(value.Trim(), name, StringComparison.OrdinalIgnoreCase);
         }
 
         return resolved;
@@ -2169,7 +2255,7 @@ public class ProductDataSyncProcessor(
     /// <summary>
     /// Changes the HTML and keeps the blocks of the rich text editor.
     /// </summary>
-    private static string ReplaceTipTapMarkup(string? description, string html)
+    internal static string ReplaceTipTapMarkup(string? description, string html)
     {
         try
         {

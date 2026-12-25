@@ -7,6 +7,7 @@ using Merchello.Core.DataSync.Services;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Warehouses.Models;
@@ -261,6 +262,108 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
             var p = await VariantAsync(variant);
             (p.Price, p.PreviousPrice, p.OnSale).ShouldBe((expectedSale, expectedRegular, true));
             (p.SaleStartUtc, p.SaleEndUtc).ShouldBe((dates.SaleStartUtc, dates.SaleEndUtc));
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, "9", "10.00", "8.00", 9, 10, "sale_price_unclear")] // running: the price in force wins
+    [InlineData(-1, "8.00", "10.00", "7", 8, 10, "sale_price_unclear")]
+    [InlineData(-1, "7", "10.00", "7", 7, 10, null)]
+    [InlineData(-1, "8.00", "12", "8.00", 8, 12, null)]
+    [InlineData(-1, "8.00", "0", "8.00", 8, null, null)] // no sale any more
+    [InlineData(2, "10.00", "", "7", 7, 10, null)] // scheduled: the price in force is the regular one
+    [InlineData(2, "12", "", "7", 7, 12, null)]
+    [InlineData(2, "7", "", "8.00", 8, 10, "sale_price_not_lower")]
+    public async Task ARowWithASalePrice_IsReadFromItsCellsAlone(
+        int startDays, string price, string compareAt, string salePrice, int expected, int? expectedRegular, string? expectedCode)
+    {
+        var variant = await SeedTimedSaleAsync("TIMED", startDays, 5);
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Products);
+        foreach (var (column, value) in new[] { ("Variant Price", price), ("Variant Compare At Price", compareAt), ("Sale Price", salePrice) })
+        {
+            csv = CsvTestEditor.Edit(csv, "Variant SKU", "TIMED", column, value);
+        }
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+        (await IssuesAsync(run.Id)).Where(i => i.Code.StartsWith("sale_")).Select(i => i.Code).ShouldBe(expectedCode == null ? [] : [expectedCode]);
+        for (var i = 0; i < 2; i++)
+        {
+            var after = await VariantAsync(variant);
+            (after.Price, after.PreviousPrice, after.OnSale).ShouldBe((expected, expectedRegular, expectedRegular != null));
+            await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+        }
+    }
+
+    [Theory]
+    [InlineData("Variant Taxable", "false", 0, null)]
+    [InlineData("Variant Tax Code", "Zero", 0, "product_tax_unclear")] // "Variant Taxable" is still true
+    [InlineData("Variant Tax Code", "Reduced", 5, null)]
+    [InlineData("Google Shopping / Condition", "used", 20, null)]
+    [InlineData("Google Shopping / Condition", "shiny", 20, "product_condition_unknown")]
+    public async Task AnEditedTaxOrConditionCell_CountsOnce(string column, string value, int expectedRate, string? expectedCode)
+    {
+        var (rootId, _) = await SeedProductAsync("TAXED");
+        var builder = _fixture.CreateDataBuilder();
+        builder.CreateTaxGroup("Zero", 0m);
+        builder.CreateTaxGroup("Reduced", 5m);
+        await builder.SaveChangesAsync();
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Products), "Variant SKU", "TAXED", column, value);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+            await using var db = _fixture.CreateDbContext();
+            var root = await db.RootProducts.AsNoTracking().Include(r => r.TaxGroup).SingleAsync(r => r.Id == rootId);
+            root.TaxGroup!.TaxPercentage.ShouldBe(expectedRate);
+            root.ShoppingFeedCondition.ShouldBe(value == "used" ? "used" : "new");
+            (await IssuesAsync(run.Id)).Select(issue => issue.Code).ShouldBe(expectedCode == null ? [] : [expectedCode]);
+        }
+    }
+
+    [Theory]
+    [InlineData("false", false)] // what the export wrote, because nobody could buy the archived product
+    [InlineData("true", true)]
+    public async Task AnArchivedProductThatBecomesActive_FollowsThePublishedCell_AtTheFirstImport(string published, bool isAvailable)
+    {
+        var (rootId, variant) = await SeedProductAsync("ARCHIVED", configure: (root, _) => root.Status = ProductStatus.Archived);
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Products), "Variant SKU", "ARCHIVED", "Status", "active");
+        CsvTestEditor.Cell(csv, "Variant SKU", "ARCHIVED", "Published").ShouldBe("false");
+        csv = CsvTestEditor.Edit(csv, "Variant SKU", "ARCHIVED", "Published", published);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+            await using var db = _fixture.CreateDbContext();
+            (await db.RootProducts.SingleAsync(r => r.Id == rootId)).Status.ShouldBe(ProductStatus.Active);
+            (await VariantAsync(variant)).AvailableForPurchase.ShouldBe(isAvailable);
+            (await IssuesAsync(run.Id)).Any(issue => issue.Code == "product_published_unclear").ShouldBe(i == 0 && !isAvailable);
+        }
+    }
+
+    [Fact]
+    public async Task ADigitalProductThatNeedsShippingNow_DoesNotGetItsDownloadsBack_FromTheNextImport()
+    {
+        var (rootId, _) = await SeedProductAsync("EBOOK", configure: (root, _) =>
+        {
+            root.IsDigitalProduct = true;
+            root.ExtendedData["MaxDownloadsPerLink"] = "3";
+            root.ExtendedData["Season"] = "Spring";
+        });
+        const string csv = "Handle,Variant SKU,Variant Requires Shipping,Merchello:RootExtendedDataJson\n" +
+                           "ebook,EBOOK,true,\"{\"\"MaxDownloadsPerLink\"\":\"\"3\"\",\"\"Season\"\":\"\"Autumn\"\"}\"\n";
+
+        for (var i = 0; i < 2; i++)
+        {
+            await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+            await using var db = _fixture.CreateDbContext();
+            var root = await db.RootProducts.AsNoTracking().SingleAsync(r => r.Id == rootId);
+            root.IsDigitalProduct.ShouldBeFalse();
+            root.ExtendedData.ShouldNotContainKey("MaxDownloadsPerLink");
+            root.ExtendedData["Season"].UnwrapJsonElement()!.ToString().ShouldBe("Autumn");
         }
     }
 

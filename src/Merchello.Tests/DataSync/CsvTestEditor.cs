@@ -26,6 +26,16 @@ internal static class CsvTestEditor
             : throw new InvalidOperationException($"No cell \"{column}\" for \"{key}\".");
     }
 
+    /// <summary>
+    /// Empties a column in every row.
+    /// </summary>
+    public static string Blank(string csv, string column)
+    {
+        var (headers, rows) = Read(csv);
+        rows.ForEach(r => r[column] = string.Empty);
+        return Write(headers, rows);
+    }
+
     public static string WithoutColumns(string csv, params string[] columns)
     {
         var (headers, rows) = Read(csv);
@@ -47,7 +57,7 @@ internal static class CsvTestEditor
     public static string Cell(string csv, string keyColumn, string key, string column) =>
         Read(csv).Rows.First(r => r[keyColumn] == key)[column];
 
-    private static (List<string> Headers, List<Dictionary<string, string>> Rows) Read(string csv)
+    public static (List<string> Headers, List<Dictionary<string, string>> Rows) Read(string csv)
     {
         var document = new DataSyncCsvEngine().ParseAndInspectBytes(Encoding.UTF8.GetBytes(csv));
         return (document.Headers.ToList(), document.Rows
@@ -55,7 +65,7 @@ internal static class CsvTestEditor
             .ToList());
     }
 
-    private static string Write(List<string> headers, List<Dictionary<string, string>> rows)
+    public static string Write(List<string> headers, List<Dictionary<string, string>> rows)
     {
         var builder = new StringBuilder();
         builder.AppendJoin(',', headers.Select(Quote)).Append("\r\n");

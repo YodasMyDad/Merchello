@@ -35,6 +35,8 @@ public class CustomerDataSyncProcessor(
     private const string AcceptsSmsKey = "Shopify:AcceptsSmsMarketing";
     private const string AcceptsWhatsAppKey = "Shopify:AcceptsWhatsAppMarketing";
     private const string SynthesizedEmailKey = "DataSync:SynthesizedEmail";
+    private const string UnclearCustomer =
+        "the row has no customer ID and no email address, and it can be a customer that exists already, so it was skipped. Fill in the ID or the email address from the export.";
 
     public DataSyncEntityType EntityType => DataSyncEntityType.Customers;
 
@@ -106,7 +108,16 @@ public class CustomerDataSyncProcessor(
                         var lastName = DataSyncHelpers.Truncate(row.Get("LastName"), 200);
                         var rawEmail = row.Get("Email");
                         var phone = DataSyncHelpers.Truncate(CleanLeadingApostrophe(row.Get("Phone")), 50);
-                        var (existingId, externalId, isErased) = FindExisting(row, lookups, opts, truncateEnabled);
+                        var match = FindExisting(row, lookups, opts, truncateEnabled);
+                        var (existingId, externalId, isErased) = match;
+                        if (match.IsUnclear)
+                        {
+                            result.ItemsSkipped++;
+                            result.Issues.Add(issueFactory.Create(context.Run.Id, DataSyncIssueSeverity.Error, DataSyncStage.Validation,
+                                "customer_not_identified", $"Row {row.RowNumber}: {UnclearCustomer}", row.RowNumber, $"Row {row.RowNumber}", field: "Email"));
+                            continue;
+                        }
+
                         if (isErased)
                         {
                             result.ItemsSkipped++;
@@ -534,7 +545,13 @@ public class CustomerDataSyncProcessor(
         var addrPhone = DataSyncHelpers.Truncate(CleanLeadingApostrophe(row.Get("AddressPhone")), 50);
         var fullName = DataSyncHelpers.Truncate($"{firstName} {lastName}".Trim(), 200);
 
-        if (HasAddress(row) && FindAddress(row, existingAddresses) == null)
+        // The addresses that the row has told about. Another one of the row is never about the same address.
+        var known = new List<CustomerAddress>();
+        if (HasAddress(row) && FindAddress(row, existingAddresses) is { } found)
+        {
+            known.Add(found);
+        }
+        else if (HasAddress(row))
         {
             if (!isNewCustomer && !IsCompleteAddress(addr1, city, zip, countryCode))
             {
@@ -561,6 +578,7 @@ public class CustomerDataSyncProcessor(
 
                 db.CustomerAddresses.Add(entity);
                 existingAddresses.Add(entity);
+                known.Add(entity);
                 created++;
             }
         }
@@ -575,7 +593,8 @@ public class CustomerDataSyncProcessor(
                 if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 {
                     var idx = 1;
-                    foreach (var el in doc.RootElement.EnumerateArray())
+                    // An address without a second line may be one that got its second line in the shop, so it chooses last
+                    foreach (var el in doc.RootElement.EnumerateArray().OrderBy(e => string.IsNullOrWhiteSpace(GetJsonStr(e, "address2"))))
                     {
                         var a1 = DataSyncHelpers.Truncate(GetJsonStr(el, "address1"), 500);
                         var cty = DataSyncHelpers.Truncate(GetJsonStr(el, "city"), 200);
@@ -587,9 +606,14 @@ public class CustomerDataSyncProcessor(
                             continue;
                         }
 
+                        var a2 = DataSyncHelpers.Truncate(GetJsonStr(el, "address2"), 500);
                         var hash = BuildAddressHash(a1, cty, zp, cc);
-                        if (existingAddresses.Any(a => BuildAddressHash(a) == hash))
+                        var sameBuilding = existingAddresses.Where(a => BuildAddressHash(a) == hash).ToList();
+                        var same = sameBuilding.FirstOrDefault(a => IgnoreCaseAndSpaces(a.AddressTwo) == IgnoreCaseAndSpaces(a2)) ??
+                                   (string.IsNullOrWhiteSpace(a2) ? sameBuilding.FirstOrDefault(a => !known.Contains(a)) : null);
+                        if (same != null)
                         {
+                            known.Add(same);
                             continue;
                         }
 
@@ -608,7 +632,7 @@ public class CustomerDataSyncProcessor(
                             name: DataSyncHelpers.Truncate(GetJsonStr(el, "name"), 200),
                             company: DataSyncHelpers.Truncate(GetJsonStr(el, "company"), 200),
                             addressOne: a1,
-                            addressTwo: DataSyncHelpers.Truncate(GetJsonStr(el, "address2"), 500),
+                            addressTwo: a2,
                             townCity: cty,
                             countyState: pc,
                             countyStateCode: pc,
@@ -619,6 +643,7 @@ public class CustomerDataSyncProcessor(
 
                         db.CustomerAddresses.Add(extraEntity);
                         existingAddresses.Add(extraEntity);
+                        known.Add(extraEntity);
                         created++;
                     }
                 }
@@ -672,15 +697,24 @@ public class CustomerDataSyncProcessor(
 
     /// <summary>
     /// Finds the address a row describes: street, city, postcode and country agree. A blank cell or a missing column cannot
-    /// disagree. Addresses can share a building, and then a filled second line decides before the other details do. When
-    /// nothing tells them apart, the row is about the default address, which is the one the columns are named after.
+    /// disagree. Addresses can share a building, and then a filled second line decides: another flat is another address, and
+    /// only the single address of a street that has no second line yet can get one. When nothing tells them apart, the row
+    /// is about the default address, which is the one the columns are named after.
     /// </summary>
-    private static CustomerAddress? FindAddress(DataSyncMappedRow row, IEnumerable<CustomerAddress> addresses)
+    private static CustomerAddress? FindAddress(DataSyncMappedRow row, IReadOnlyCollection<CustomerAddress> addresses)
     {
-        return addresses
-            .Where(a => Agrees(a, blankAgrees: true))
+        var candidates = addresses.Where(a => Agrees(a, blankAgrees: true)).ToList();
+        if (row.Get("AddressTwo") != null)
+        {
+            var isOnlyOneInStreet = addresses.Count(a => candidates.Any(c => HasSameStreet(a, c))) == 1;
+            var sameSecondLine = candidates.Where(HasSameSecondLine).ToList();
+            candidates = sameSecondLine.Count > 0 ? sameSecondLine
+                : isOnlyOneInStreet && string.IsNullOrWhiteSpace(candidates[0].AddressTwo) ? candidates
+                : [];
+        }
+
+        return candidates
             .OrderByDescending(a => Agrees(a, blankAgrees: false))
-            .ThenByDescending(a => row.Get("AddressTwo") != null && HasSameSecondLine(a))
             .ThenByDescending(a => HasSameSecondLine(a) && Details(a).All(IsSameDetail))
             .ThenByDescending(a => Details(a).Count(d => row.Get(d.Field) != null && IsSameDetail(d)))
             .ThenByDescending(HasSameSecondLine)
@@ -696,6 +730,9 @@ public class CustomerDataSyncProcessor(
             bool Same(string field, string? current, int maxLength) =>
                 (blankAgrees && row.Get(field) == null) || IsSameDetail((field, current, maxLength));
         }
+
+        static bool HasSameStreet(CustomerAddress left, CustomerAddress right) =>
+            IgnoreCaseAndSpaces(left.AddressOne) == IgnoreCaseAndSpaces(right.AddressOne);
 
         bool HasSameSecondLine(CustomerAddress address) => IsSameDetail(("AddressTwo", address.AddressTwo, 500));
 
@@ -714,10 +751,10 @@ public class CustomerDataSyncProcessor(
             return !row.HasColumn(detail.Field) ||
                    DataSyncCellComparer.SameText(IgnoreCaseAndSpaces(DataSyncHelpers.Truncate(cell, detail.MaxLength)), IgnoreCaseAndSpaces(detail.Current));
         }
-
-        static string IgnoreCaseAndSpaces(string? value) =>
-            string.Join(' ', (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
     }
+
+    private static string IgnoreCaseAndSpaces(string? value) =>
+        string.Join(' ', (value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 
     private static string BuildAddressHash(CustomerAddress address) =>
         BuildAddressHash(address.AddressOne, address.TownCity, address.PostalCode, address.CountryCode);
@@ -739,6 +776,8 @@ public class CustomerDataSyncProcessor(
         var createdEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ignoredEmails = 0;
         var incompleteAddresses = 0;
+        var extraAddresses = 0;
+        List<int> unclearRows = [];
 
         foreach (var batch in rows.Chunk(BatchSize))
         {
@@ -767,9 +806,19 @@ public class CustomerDataSyncProcessor(
 
                     var customerAddresses = addresses.GetValueOrDefault(id) ?? [];
                     ignoredEmails += ReadUpdate(row, rowsByCustomer.GetValueOrDefault(id), customer, customerAddresses, match.ExternalId, plan).IgnoresEmail ? 1 : 0;
-                    incompleteAddresses += HasAddress(row) && FindAddress(row, customerAddresses) == null &&
-                                           !IsCompleteAddress(row.Get("AddressOne"), row.Get("AddressCity"), row.Get("AddressPostalCode"), row.Get("AddressCountryCode")) ? 1 : 0;
+                    if (HasAddress(row) && FindAddress(row, customerAddresses) == null)
+                    {
+                        var isComplete = IsCompleteAddress(row.Get("AddressOne"), row.Get("AddressCity"), row.Get("AddressPostalCode"), row.Get("AddressCountryCode"));
+                        incompleteAddresses += isComplete ? 0 : 1;
+                        extraAddresses += isComplete && customerAddresses.Count > 0 ? 1 : 0;
+                    }
+
                     plan.WillUpdateCount++;
+                }
+                else if (match.IsUnclear)
+                {
+                    unclearRows.Add(row.RowNumber);
+                    plan.WillSkipCount++;
                 }
                 else if (match.IsErased || (match.Email == null && options.MissingEmailPolicy != DataSyncMissingEmailPolicy.SynthesizePlaceholder))
                 {
@@ -790,9 +839,19 @@ public class CustomerDataSyncProcessor(
             }
         }
 
+        if (unclearRows.Count > 0)
+        {
+            plan.AddWarning($"{unclearRows.Count} row(s) will be skipped (row {string.Join(", ", unclearRows.Take(10))}): {UnclearCustomer}");
+        }
+
         if (ignoredEmails > 0)
         {
             plan.AddWarning($"{ignoredEmails} customer(s) were found by ID and have another email address in the file. An import does not change the email address of an existing customer.");
+        }
+
+        if (extraAddresses > 0)
+        {
+            plan.AddWarning($"{extraAddresses} row(s) have an address that the customer does not have, for example another second address line. It will be added next to the existing addresses, which do not change.");
         }
 
         if (incompleteAddresses > 0)
@@ -841,10 +900,29 @@ public class CustomerDataSyncProcessor(
                 externalId, CleanLeadingApostrophe(row.Get("Phone")), row.Get("FirstName"), row.Get("LastName"), row.RowNumber);
         }
 
-        return new CustomerMatch(
-            email != null && lookups.EmailToCustomerId.TryGetValue(email, out var byEmail) ? byEmail : null,
-            externalId, false, email);
+        var found = email != null && lookups.EmailToCustomerId.TryGetValue(email, out var byEmail) ? byEmail : (Guid?)null;
+        return new CustomerMatch(found, externalId, false, email) { IsUnclear = found == null && IsUnclear(row, lookups) };
     }
+
+    /// <summary>
+    /// True when the cells that name a customer were emptied, and the other cells fit a customer that exists or say nothing.
+    /// Adding a customer for such a row would make a second record of the same person.
+    /// </summary>
+    private static bool IsUnclear(DataSyncMappedRow row, CustomerLookups lookups)
+    {
+        if (!row.IsBlank("ExternalId") || !row.IsBlank("Email"))
+        {
+            return false;
+        }
+
+        var name = PersonName(row.Get("FirstName"), row.Get("LastName"));
+        var phone = PhoneDigits(row.Get("Phone"));
+        return (name.Length == 0 && phone.Length == 0) || lookups.Names.Contains(name) || lookups.Phones.Contains(phone);
+    }
+
+    private static string PersonName(string? firstName, string? lastName) => IgnoreCaseAndSpaces(DataSyncCellComparer.Normalize($"{firstName} {lastName}"));
+
+    private static string PhoneDigits(string? phone) => string.Concat((phone ?? string.Empty).Where(char.IsAsciiDigit));
 
     private static bool IsTaxExemptBlocked(Customer customer, CustomerLookups lookups, bool isRestrictedStoreScope) =>
         isRestrictedStoreScope && (lookups.OtherStoreCustomerIds.Contains(customer.Id) || customer.MemberKey.HasValue);
@@ -863,7 +941,12 @@ public class CustomerDataSyncProcessor(
         var changes = new DataSyncRowChanges(row, plan, customer.Id, rowsOfCustomer);
         var extendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         // A GUID is the ID of another Merchello site, which must not replace a Shopify customer ID
-        ApplyCustomerExtendedData(extendedData, Guid.TryParse(externalId, out _) ? null : externalId, row.GetBool("AcceptsSmsMarketing"), row.GetBool("AcceptsWhatsAppMarketing"), false);
+        ApplyCustomerExtendedData(
+            extendedData,
+            Guid.TryParse(externalId, out _) || changes.IsContradicted("ExternalId") ? null : externalId,
+            changes.IsContradicted("AcceptsSmsMarketing", r => r.GetBool("AcceptsSmsMarketing")) ? null : row.GetBool("AcceptsSmsMarketing"),
+            changes.IsContradicted("AcceptsWhatsAppMarketing", r => r.GetBool("AcceptsWhatsAppMarketing")) ? null : row.GetBool("AcceptsWhatsAppMarketing"),
+            false);
         foreach (var (key, value) in extendedData.ToList())
         {
             if (customer.ExtendedData.TryGetValue(key, out var current) &&
@@ -941,7 +1024,8 @@ public class CustomerDataSyncProcessor(
                 return null;
             }
 
-            var addressChanges = new DataSyncRowChanges(row, plan, address.Id);
+            var rowsOfAddress = rowsOfCustomer is { Count: > 1 } ? rowsOfCustomer.Where(r => FindAddress(r, addresses) == address).ToList() : null;
+            var addressChanges = new DataSyncRowChanges(row, plan, address.Id, rowsOfAddress);
             var update = new CustomerAddressUpdate(
                 address,
                 addressChanges.Text("AddressCompany", address.Company, 200),
@@ -963,13 +1047,15 @@ public class CustomerDataSyncProcessor(
         HashSet<Guid> otherStoreCustomerIds;
         HashSet<Guid> customerIds = [];
         HashSet<Guid> erasedCustomerIds = [];
+        HashSet<string> names = [];
+        HashSet<string> phones = [];
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
             (emailToCustomerId, externalIdToCustomerId, currentStoreCustomerIds, otherStoreCustomerIds) = await preloadScope.ExecuteWithContextAsync(async db =>
             {
                 var existing = await db.Customers.AsNoTracking()
-                    .Select(c => new { c.Id, c.Email, c.ExtendedData, c.IsAnonymized })
+                    .Select(c => new { c.Id, c.Email, c.FirstName, c.LastName, c.Phone, c.ExtendedData, c.IsAnonymized })
                     .ToListAsync(ct);
 
                 var byEmail = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
@@ -984,6 +1070,8 @@ public class CustomerDataSyncProcessor(
                     }
 
                     customerIds.Add(c.Id);
+                    names.Add(PersonName(c.FirstName, c.LastName));
+                    phones.Add(PhoneDigits(c.Phone));
                     if (!string.IsNullOrWhiteSpace(c.Email))
                     {
                         byEmail.TryAdd(c.Email.Trim(), c.Id);
@@ -1045,7 +1133,9 @@ public class CustomerDataSyncProcessor(
             preloadScope.Complete();
         }
 
-        return new CustomerLookups(emailToCustomerId, externalIdToCustomerId, customerIds, erasedCustomerIds, currentStoreCustomerIds, otherStoreCustomerIds);
+        names.Remove(string.Empty);
+        phones.Remove(string.Empty);
+        return new CustomerLookups(emailToCustomerId, externalIdToCustomerId, customerIds, erasedCustomerIds, currentStoreCustomerIds, otherStoreCustomerIds, names, phones);
     }
 
     private static void ApplyCustomerExtendedData(
@@ -1082,10 +1172,14 @@ public class CustomerDataSyncProcessor(
         HashSet<Guid> CustomerIds,
         HashSet<Guid> ErasedCustomerIds,
         HashSet<Guid> CurrentStoreCustomerIds,
-        HashSet<Guid> OtherStoreCustomerIds);
+        HashSet<Guid> OtherStoreCustomerIds,
+        HashSet<string> Names,
+        HashSet<string> Phones);
 
     private sealed record CustomerMatch(Guid? CustomerId, string? ExternalId, bool IsErased, string? Email)
     {
+        public bool IsUnclear { get; init; }
+
         public void Deconstruct(out Guid? customerId, out string? externalId, out bool isErased) =>
             (customerId, externalId, isErased) = (CustomerId, ExternalId, IsErased);
     }

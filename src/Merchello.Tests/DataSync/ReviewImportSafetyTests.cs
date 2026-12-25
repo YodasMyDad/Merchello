@@ -203,6 +203,79 @@ public class ReviewImportSafetyTests : IClassFixture<ServiceTestFixture>
         (await db.ProductReviews.AsNoTracking().SingleAsync(r => r.Id == reviews[2].Id)).Title.ShouldBe("New title");
     }
 
+    /// <summary>
+    /// The review ID and other cells that say which review it is were emptied. The row is matched by what is left, or it is an error.
+    /// </summary>
+    [Theory]
+    [InlineData("body")]
+    [InlineData("body", "title")]
+    [InlineData("body", "review_date")]
+    [InlineData("body", "review_date", "reviewer_name", "reviewer_email")]
+    [InlineData("reviewer_name", "reviewer_email")]
+    [InlineData("body", "review_date", "title")]
+    [InlineData("body", "review_date", "title", "reviewer_name", "reviewer_email")]
+    public async Task BlankingTheIdAndOtherCells_NeverAddsAReview(params string[] columns)
+    {
+        await SeedReviewsAsync();
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Reviews);
+        foreach (var column in columns.Append("external_review_id").OrderBy(c => c == "body"))
+        {
+            csv = CsvTestEditor.Edit(csv, "body", "Hidden body", column, "");
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Reviews, csv);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+        (preview.DryRunPreview!.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, 0));
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// The title was edited and the other cells were emptied, so the row can be a new review or one that exists.
+    /// </summary>
+    [Fact]
+    public async Task ARowThatMayBeAnExistingReview_IsAnError()
+    {
+        await SeedReviewsAsync();
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Reviews);
+        csv = CsvTestEditor.Edit(csv, "body", "Hidden body", "title", "Another title");
+        foreach (var column in new[] { "external_review_id", "review_date", "body" })
+        {
+            csv = CsvTestEditor.Edit(csv, "title", "Another title", column, "");
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Reviews, csv);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+        preview.DryRunPreview!.Warnings.Count(w => w.Contains("has no review ID")).ShouldBe(1);
+        (preview.DryRunPreview.WillCreateCount, run.ItemsCreated, run.ErrorCount).ShouldBe((0, 0, 1));
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task ARowThatFitsTwoEqualReviews_IsAnError()
+    {
+        var product = (await SeedReviewsAsync())[0].ProductRootId;
+        var when = new DateTime(2025, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.ProductReviews.AddRange(Enumerable.Range(0, 2).Select(_ =>
+                new ReviewFactory().CreateReview(product, "Kim", 5, "Love it", status: ReviewStatus.Approved, dateReviewedUtc: when)));
+            await db.SaveChangesAsync();
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, "product_handle,rating,body,reviewer_name,location\nshop/red-boot,5,Love it,Kim,Leeds\n");
+
+        (run.ItemsCreated, run.ItemsUpdated, run.ErrorCount).ShouldBe((0, 0, 1));
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
     internal async Task<List<ProductReview>> SeedReviewsAsync()
     {
         var builder = _fixture.CreateDataBuilder();

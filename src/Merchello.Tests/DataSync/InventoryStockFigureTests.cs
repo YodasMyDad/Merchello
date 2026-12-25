@@ -85,6 +85,114 @@ public class InventoryStockFigureTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    [Theory]
+    [InlineData("On hand", 50)]
+    [InlineData("Available", 52)]
+    public async Task WithoutTheStockAtExport_AFileImportedAgain_NeverRestoresTheOldFigure(string column, int expected)
+    {
+        await SeedAsync(stock: 10, reserved: 2);
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Inventory), "SKU", "STOCK", column, "50");
+        csv = CsvTestEditor.WithoutColumns(csv, Marker);
+        await _runner.ImportAsync(DataSyncEntityType.Inventory, csv);
+        (await StockAsync()).ShouldBe(expected);
+
+        foreach (var stock in new[] { expected, expected - 1 }) // the second time after a sale
+        {
+            await SetStockAsync(stock);
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Inventory, csv);
+            preview.DryRunPreview!.Warnings.ShouldHaveSingleItem().ShouldContain("On hand");
+            var run = await _runner.RunAsync(preview);
+
+            (await StockAsync()).ShouldBe(stock);
+            (await IssuesAsync(run.Id)).ShouldHaveSingleItem().Code.ShouldBe("inventory_figures_disagree");
+        }
+    }
+
+    [Fact]
+    public async Task TwoRowsOfAnotherSystemForTheSameStock_TheLastOneIsUsed_AndThePreviewSaysSo()
+    {
+        await SeedAsync(stock: 10, reserved: 2);
+        const string csv = "SKU,Location,On hand\nSTOCK,Main,30\nSTOCK,Main,40\n";
+
+        for (var i = 0; i < 2; i++)
+        {
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Inventory, csv);
+            preview.DryRunPreview!.Warnings.ShouldContain(w => w.Contains("The figures of the last row are used"));
+            await _runner.RunAsync(preview);
+            (await StockAsync()).ShouldBe(40);
+        }
+    }
+
+    [Theory]
+    [InlineData("10,10", "not stocked,not stocked", true, 10, false)] // Shopify has a row for every location
+    [InlineData("10,10", "not stocked,not stocked", false, 10, false)]
+    [InlineData("10,10", ",", true, 10, false)]
+    [InlineData(",", "10,10", true, 10, false)]
+    [InlineData("10,10", ",10", true, 10, false)]
+    [InlineData("10,10", "12,12", true, 12, true)]
+    [InlineData("10,", ",12", true, 12, true)]
+    public async Task TwoLocationsOfAnotherSystemInOneWarehouse_OnlyAFilledFigureReplacesAnother(
+        string london, string leeds, bool usesDefault, int expected, bool isTold)
+    {
+        await SeedAsync(stock: 3, reserved: 0);
+        var csv = "Handle,Title,SKU,HS Code,COO,Location,Incoming (not editable),Unavailable (not editable),Committed (not editable),Available (not editable),On hand (current),On hand (new)\n" +
+                  $"stock,Stock,STOCK,,,London,0,0,0,{london},\nstock,Stock,STOCK,,,Leeds,0,0,0,{leeds},\n";
+        await using var db = _fixture.CreateDbContext();
+        var warehouseId = await db.Warehouses.Select(w => w.Id).SingleAsync();
+
+        for (var i = 0; i < 2; i++)
+        {
+            var preview = await _runner.PreviewAsync(DataSyncEntityType.Inventory, csv, o =>
+            {
+                if (usesDefault)
+                {
+                    o.DefaultWarehouseId = warehouseId;
+                }
+                else
+                {
+                    o.LocationWarehouseMap = new Dictionary<string, Guid> { ["London"] = warehouseId, ["Leeds"] = warehouseId };
+                }
+            });
+            await _runner.RunAsync(preview);
+
+            (await StockAsync()).ShouldBe(expected);
+            preview.DryRunPreview!.Warnings.Any(w => w.Contains("about the same stock")).ShouldBe(isTold);
+        }
+    }
+
+    [Theory]
+    [InlineData("10,true", ",false", false)] // the last filled cell counts, also from a row without a figure
+    [InlineData("10,false", ",", false)]
+    [InlineData("10,false", "10,true", true)]
+    public async Task TheTrackingOfTwoRowsForOneStock_IsTheSameAfterEveryImport(string first, string second, bool expected)
+    {
+        await SeedAsync(stock: 3, reserved: 0);
+        var csv = $"SKU,Location,On hand,Tracked\nSTOCK,Main,{first}\nSTOCK,Main,{second}\n";
+
+        for (var i = 0; i < 3; i++)
+        {
+            await _runner.ImportAsync(DataSyncEntityType.Inventory, csv);
+
+            await using var db = _fixture.CreateDbContext();
+            var stock = await db.ProductWarehouses.AsNoTracking().SingleAsync();
+            (stock.Stock, stock.TrackStock).ShouldBe((10, expected));
+        }
+    }
+
+    [Fact]
+    public async Task ABlankFigureInASecondRowOfOurExport_IsNoError()
+    {
+        await SeedAsync(stock: 10, reserved: 2);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Inventory));
+        rows.Add(new Dictionary<string, string>(rows[0]) { ["On hand"] = "", ["Available"] = "" });
+        rows[0]["On hand"] = "20";
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Inventory, CsvTestEditor.Write(headers, rows));
+
+        (await IssuesAsync(run.Id)).ShouldBeEmpty();
+        (await StockAsync()).ShouldBe(20);
+    }
+
     [Fact]
     public async Task TwoEditedFiguresThatDisagree_AreRefused_UnlessThePersonChoseOnHand()
     {
