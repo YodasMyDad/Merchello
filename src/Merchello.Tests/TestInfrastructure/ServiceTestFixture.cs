@@ -1140,11 +1140,17 @@ public class ServiceTestFixture : IDisposable
     /// Creates a scope provider on the shared test database whose DbContexts carry extra EF Core interceptors.
     /// </summary>
     internal IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(params IInterceptor[] interceptors)
+        => CreateScopeProvider(options => options.AddInterceptors(interceptors));
+
+    /// <summary>
+    /// Creates a scope provider on the shared test database whose DbContexts have other options.
+    /// </summary>
+    internal IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(Action<DbContextOptionsBuilder> configure)
         => _database.CreateScopeProvider(() =>
         {
             var options = new DbContextOptionsBuilder<MerchelloDbContext>();
             ConfigureDbContext(options);
-            options.AddInterceptors(interceptors);
+            configure(options);
             return new MerchelloDbContext(options.Options);
         });
 

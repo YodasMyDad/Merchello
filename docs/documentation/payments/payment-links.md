@@ -68,6 +68,8 @@ Configured in **Merchello → Configuration → Store Settings → General & Pol
 
 - `ReminderDaysBeforeDue`: **`7`** · `OverdueReminderIntervalDays`: **`7`** (min `1`) · `MaxOverdueReminders`: **`3`** · `CheckIntervalHours`: **`24`** (min `1`)
 - Deduplicated via `Invoice.ExtendedData`: `InvoiceReminder:LastSent` (ISO-8601 UTC), `InvoiceReminder:OverdueCount`, `InvoiceReminder:LastOverdueSent`.
+- An invoice gets at most one overdue reminder per check, and the interval counts from the last one that was sent.
+- **Late reminders:** when a second or later reminder is overdue itself, for example because the site was switched off or after an upgrade (2.x, 3.x and 4.x releases until 2.14.2, 3.14.2 and 4.14.1 never sent one), the late ones are spread: at most one a day per customer and about 50 a day per store, the oldest invoice first. Reminders that are on time do not wait. To send no more reminders for old invoices, lower `MaxOverdueReminders`.
 
 Configure **`invoice.reminder`** / **`invoice.overdue`** templates in Email Builder (embed the invoice's payment link for one-click settlement) or implement `INotificationAsyncHandler<InvoiceReminderNotification>` / `INotificationAsyncHandler<InvoiceOverdueNotification>`.
 

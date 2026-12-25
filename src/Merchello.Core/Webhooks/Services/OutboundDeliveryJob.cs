@@ -213,6 +213,7 @@ public class OutboundDeliveryJob(
                     .Where(d => d.EntityType == "GiftCard" && d.EmailSubject != null)
                     .Join(db.GiftCards, d => d.EntityId, g => g.Id, (d, g) => new { Delivery = d, g.Code })
                     .Where(x => x.Delivery.EmailSubject!.Contains(x.Code))
+                    .OrderBy(x => x.Delivery.Id)
                     .Take(MaxSubjectsPerRun)
                     .ToListAsync(stoppingToken);
                 var returnSubjects = await finished
@@ -220,6 +221,7 @@ public class OutboundDeliveryJob(
                     .Join(db.Returns, d => d.EntityId, r => r.Id, (d, r) => new { Delivery = d, r.GiftCardId })
                     .Join(db.GiftCards, x => x.GiftCardId, g => g.Id, (x, g) => new { x.Delivery, g.Code })
                     .Where(x => x.Delivery.EmailSubject!.Contains(x.Code))
+                    .OrderBy(x => x.Delivery.Id)
                     .Take(MaxSubjectsPerRun)
                     .ToListAsync(stoppingToken);
 

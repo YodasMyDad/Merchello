@@ -37,20 +37,20 @@ public class McpMaintenanceService(
                 var values = new HashSet<string>(StringComparer.Ordinal);
                 values.UnionWith(await db.McpApiKeys
                     .Where(k => k.LastUsedIpHash != null && !k.LastUsedIpHash.StartsWith(McpIpHasher.Prefix))
-                    .Select(k => k.LastUsedIpHash!).Distinct().Take(MaxIpHashesPerRun).ToListAsync(ct));
+                    .Select(k => k.LastUsedIpHash!).Distinct().OrderBy(h => h).Take(MaxIpHashesPerRun).ToListAsync(ct));
                 values.UnionWith(await db.McpOAuthGrants
                     .Where(g => g.LastUsedIpHash != null && !g.LastUsedIpHash.StartsWith(McpIpHasher.Prefix))
-                    .Select(g => g.LastUsedIpHash!).Distinct().Take(MaxIpHashesPerRun).ToListAsync(ct));
+                    .Select(g => g.LastUsedIpHash!).Distinct().OrderBy(h => h).Take(MaxIpHashesPerRun).ToListAsync(ct));
                 values.UnionWith(await db.McpOAuthClients
                     .Where(c => c.RegisteredIpHash != null && !c.RegisteredIpHash.StartsWith(McpIpHasher.Prefix))
-                    .Select(c => c.RegisteredIpHash!).Distinct().Take(MaxIpHashesPerRun).ToListAsync(ct));
+                    .Select(c => c.RegisteredIpHash!).Distinct().OrderBy(h => h).Take(MaxIpHashesPerRun).ToListAsync(ct));
                 values.UnionWith(await db.CommerceApiKeys
                     .Where(k => k.LastUsedIpHash != null && !k.LastUsedIpHash.StartsWith(McpIpHasher.Prefix))
-                    .Select(k => k.LastUsedIpHash!).Distinct().Take(MaxIpHashesPerRun).ToListAsync(ct));
+                    .Select(k => k.LastUsedIpHash!).Distinct().OrderBy(h => h).Take(MaxIpHashesPerRun).ToListAsync(ct));
                 values.UnionWith(await db.AuditTrailEntries
                     .Where(a => a.Source == McpAuditService.AuditSource &&
                                 a.IpAddress != null && a.IpAddress.StartsWith(McpIpHasher.UnkeyedAuditPrefix))
-                    .Select(a => a.IpAddress!).Distinct().Take(MaxIpHashesPerRun).ToListAsync(ct));
+                    .Select(a => a.IpAddress!).Distinct().OrderBy(h => h).Take(MaxIpHashesPerRun).ToListAsync(ct));
                 return values.ToList();
             });
             readScope.Complete();
