@@ -68,6 +68,7 @@ import "@orders/components/payment-panel.element.js";
 
 // Import the hold panel component
 import "@orders/components/order-hold-panel.element.js";
+import "@orders/components/subscription-set-up-panel.element.js";
 import "@orders/components/waiting-gift-cards-panel.element.js";
 
 // Import the payment link panel component
@@ -2646,6 +2647,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               </div>
             `
           : html`
+        <merchello-subscription-set-up-panel
+          invoiceId=${order.id}
+          ?canSetUp=${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)}
+          .refreshTrigger=${this._refreshTrigger}
+          @subscription-set-up=${() => void this._reloadOrderAndPanels(order.id)}
+        ></merchello-subscription-set-up-panel>
+
         <!-- Top Status Banners -->
         ${order.isCancelled ? html`
           <div class="status-banner status-banner--danger" role="status">

@@ -275,6 +275,7 @@ public class StorefrontApiController(
                 availability: null,
                 isTaxExempt: isTaxExempt);
             await PopulateLineItemImagesAsync(basket, dto, ct);
+            await storefrontDtoMapper.PopulateRenewalShippingAsync(dto, basket, ct);
 
             // Enrich line items with live backorder/pre-order flags even when full availability map is omitted
             // (so mini-cart and headless consumers display accurate backorder badges without extra query params).
@@ -317,6 +318,7 @@ public class StorefrontApiController(
             availability,
             isTaxExempt);
         await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        await storefrontDtoMapper.PopulateRenewalShippingAsync(dtoWithAvailability, basket, ct);
         dtoWithAvailability.PendingDiscountCode = PeekPendingDiscountCode(dtoWithAvailability.AppliedDiscounts.Select(d => d.Code));
         return Ok(dtoWithAvailability);
     }

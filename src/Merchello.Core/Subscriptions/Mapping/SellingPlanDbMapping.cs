@@ -21,6 +21,7 @@ public class SellingPlanDbMapping : IEntityTypeConfiguration<SellingPlan>
         builder.Property(x => x.StripePriceId).HasMaxLength(200);
         builder.Property(x => x.PayPalPlanId).HasMaxLength(200);
         builder.Property(x => x.BraintreePlanId).HasMaxLength(200);
+        builder.Property(x => x.FreeRenewalShipping).HasDefaultValue(false);
         builder.Property(x => x.IsActive).HasDefaultValue(true);
         builder.Property(x => x.SortOrder).HasDefaultValue(0);
 

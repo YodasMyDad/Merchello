@@ -4,6 +4,8 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
@@ -17,6 +19,7 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.PublishedCache;
@@ -32,7 +35,10 @@ public class CheckoutDtoMapper(
     IProductService? productService = null,
     IPublishedMediaCache? mediaCache = null,
     IMediaService? mediaService = null,
-    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ICheckoutDtoMapper
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null,
+    ICheckoutService? checkoutService = null,
+    ICheckoutSessionService? checkoutSessionService = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : ICheckoutDtoMapper
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
 
@@ -49,6 +55,7 @@ public class CheckoutDtoMapper(
     {
         var dto = MapBasketToDto(basket, displayContext);
         await PopulateLineItemImagesAsync(dto.LineItems, ct);
+        await PopulateRenewalTotalsAsync(basket, dto.LineItems, ct);
 
         // Enrich checkout line items with live backorder / pre-order disclosure before payment
         if (basket.LineItems.Any(li => li.ProductId.HasValue))
@@ -82,6 +89,51 @@ public class CheckoutDtoMapper(
         }
 
         return dto;
+    }
+
+    /// <summary>
+    /// Shows what each renewal charges in full, so that the shopper agrees to the amount that is billed.
+    /// </summary>
+    private async Task PopulateRenewalTotalsAsync(
+        Basket basket,
+        IReadOnlyCollection<CheckoutLineItemDto> lineItems,
+        CancellationToken ct)
+    {
+        if (renewalQuoteService == null || !lineItems.Any(li => li.IsSubscription))
+        {
+            return;
+        }
+
+        var session = checkoutSessionService == null ? null : await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var groups = checkoutService == null || session is not { SelectedShippingOptions.Count: > 0 }
+            ? []
+            : (await checkoutService.GetOrderGroupsAsync(
+                new GetOrderGroupsParameters { Basket = basket, Session = session },
+                ct)).Groups;
+        var quotesByLineId = await renewalQuoteService.QuoteBasketAsync(basket, session, groups, ct);
+        foreach (var line in lineItems)
+        {
+            if (!quotesByLineId.TryGetValue(line.Id, out var quotes) || quotes.Count == 0)
+            {
+                continue;
+            }
+
+            line.RenewalShipping = quotes[0].Shipping?.Mode.ToString();
+            line.RenewalPlanPriceProviders = quotes[0].PlanPriceProviders;
+            if (quotes.Any(q => !q.IsShippingKnown))
+            {
+                continue;
+            }
+
+            var currency = currencyService.GetCurrency(quotes[0].CurrencyCode);
+            var shipping = quotes.Sum(q => q.Shipping?.Amount ?? 0m);
+            line.RenewalTotal = quotes.Sum(q => q.RenewalTotal);
+            line.FormattedRenewalTotal =
+                currencyService.FormatWithSymbol(line.RenewalTotal.Value, currency.Symbol, currency.DecimalPlaces);
+            line.FormattedRenewalShipping = shipping > 0m
+                ? currencyService.FormatWithSymbol(shipping, currency.Symbol, currency.DecimalPlaces)
+                : null;
+        }
     }
 
     public async Task PopulateLineItemImagesAsync(

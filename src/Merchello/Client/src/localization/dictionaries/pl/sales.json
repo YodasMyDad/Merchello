@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Opłacone subskrypcje, których nie skonfigurowano",
+    "subscriptionSetUpHint": "Klient zapłacił za pierwszy okres, ale odnowienia nie będą pobierane, dopóki subskrypcja nie zostanie skonfigurowana. Konfiguracja nie pobiera ponownie opłaty za ten okres.",
+    "subscriptionSetUpChecked": "Sprawdzono w panelu dostawcy płatności: tej subskrypcji tam nie ma",
+    "subscriptionSetUpAction": "Skonfiguruj subskrypcję",
+    "subscriptionSetUpDone": "Subskrypcja została skonfigurowana",
+    "subscriptionSetUpFailed": "Subskrypcja nie została skonfigurowana",
+    "subscriptionSetUpLastTry": "Ostatnia próba %0%",
+    "subscriptionSetUpLoadError": "Strona nie mogła sprawdzić, czy subskrypcje tego zamówienia zostały skonfigurowane. Wczytaj ją ponownie.",
     "orderSingular": "Zamówienie",
     "orderNumberTitle": "Zamówienie %0%",
     "failedToLoadOrder": "Nie udało się załadować zamówienia",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Nie udało się załadować szkiców zamówień."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Darmowa dostawa przy odnowieniach",
+    "freeRenewalShippingHint": "Gdy wyłączone, każde odnowienie produktu fizycznego obejmuje także opłatę za dostawę, a klient widzi pełną kwotę przed subskrypcją. Własna cena Stripe lub plan PayPal jest zawsze pobierana bez zmian. Istniejące subskrypcje się nie zmieniają.",
+    "renewalTotalLabel": "Każde odnowienie",
+    "pendingRenewalTotal": "Zmiana na %0% czeka, aż klient zatwierdzi ją u dostawcy płatności.",
+    "renewalPriceChangeHeadline": "Odnowienia będą kosztować więcej",
+    "renewalPriceChangeConfirm": "Dostawa pod ten adres podnosi każde odnowienie z %0% do %1%. Upewnij się, że klient się zgadza. Nic się jeszcze nie zmieniło.",
+    "renewalQuantityPriceChangeConfirm": "Ta ilość podnosi każde odnowienie z %0% do %1%. Upewnij się, że klient się zgadza. Nic się jeszcze nie zmieniło.",
+    "renewalPriceChangeSave": "Zapisz i pobieraj %0% za odnowienie",
     "cadenceDaily": "Codziennie",
     "cadenceWeekly": "Co tydzień",
     "cadenceMonthly": "Co miesiąc",

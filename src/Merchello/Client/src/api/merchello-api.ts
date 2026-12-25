@@ -143,11 +143,22 @@ async function extractApiErrorMessage(response: Response): Promise<string> {
 /** Error for a refused save. Keeps the stock or setting conflicts of the response when there are any. */
 async function toSaveError(response: Response): Promise<Error> {
   const rawText = await readErrorBody(response);
+  const priceChange = response.status === 409 ? parseRenewalPriceChange(rawText) : null;
+  if (priceChange) return new RenewalPriceChangeError(priceChange);
   const message = toApiErrorMessage(response, rawText);
   const stockConflicts = parseConflicts<StockConflictDto>(rawText, 'stockConflicts');
   if (stockConflicts.length > 0) return new StockConflictError(message, stockConflicts);
   const settingConflicts = parseConflicts<StoreSettingConflictDto>(rawText, 'settingConflicts');
   return settingConflicts.length > 0 ? new SettingConflictError(message, settingConflicts) : new Error(message);
+}
+
+function parseRenewalPriceChange(rawText: string): SubscriptionRenewalPriceChangeDto | null {
+  try {
+    const body = JSON.parse(rawText) as SubscriptionRenewalPriceChangeDto | null;
+    return typeof body?.newRenewalTotal === 'number' ? body : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseConflicts<T>(rawText: string, name: 'stockConflicts' | 'settingConflicts'): T[] {
@@ -905,6 +916,7 @@ import type {
   SubscriptionDetailDto,
   SubscriptionMetricsDto,
   SubscriptionPageDto,
+  SubscriptionSetUpDto,
   SearchProviderInfoDto,
   SearchIndexStatsDto,
   ProductBundleConfigDto,
@@ -913,6 +925,7 @@ import type {
   UpdateSellingPlanGroupDto,
   ProductSellingPlansDto,
   SubscriptionAddressDto,
+  SubscriptionRenewalPriceChangeDto,
 } from '@subscriptions/types/subscription.types.js';
 import type {
   StoreConfigSnapshotDto,
@@ -921,6 +934,7 @@ import type {
 } from '@settings/types/config-sync.types.js';
 import type { ChangeStoreConfigurationDto, StoreSettingConflictDto } from '@settings/types/setting-change.types.js';
 import { SettingConflictError } from '@settings/types/setting-conflict-error.js';
+import { RenewalPriceChangeError } from '@subscriptions/types/renewal-price-change-error.js';
 
 // Import localization types (Milestone P4)
 import type {
@@ -4762,20 +4776,37 @@ export const MerchelloApi = {
       reason: body?.reason ?? null,
     }),
 
-  updateSubscriptionQuantity: (id: string, quantity: number) =>
-    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
+  /** With a confirmed total that is not the real one, nothing is changed and the answer is a RenewalPriceChangeError. */
+  updateSubscriptionQuantity: (id: string, quantity: number, confirmedRenewalTotal?: number) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity, confirmedRenewalTotal }),
 
   syncSubscription: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/sync`),
 
-  updateSubscriptionShippingAddress: (id: string, shippingAddress: SubscriptionAddressDto) =>
-    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, { shippingAddress }),
+  /** Without the confirmed total, an address that makes each renewal cost more is refused with a RenewalPriceChangeError. */
+  updateSubscriptionShippingAddress: (
+    id: string,
+    shippingAddress: SubscriptionAddressDto,
+    confirmedRenewalTotal?: number,
+  ) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, {
+      shippingAddress,
+      confirmedRenewalTotal,
+    }),
 
   skipSubscriptionNextDelivery: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/skip`),
 
   updateSubscriptionPaymentMethod: (id: string, savedPaymentMethodId: string) =>
     apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/payment-method`, { savedPaymentMethodId }),
+
+  /** The subscriptions of an order that were paid but not set up. */
+  getSubscriptionSetUp: (invoiceId: string) =>
+    apiGet<SubscriptionSetUpDto>(`orders/${encodeURIComponent(invoiceId)}/subscription-set-up`),
+
+  /** Sets one of them up. The customer is not charged again. Answers with what is still missing. */
+  setUpSubscription: (invoiceId: string, lineItemId: string, hasCheckedProvider: boolean) =>
+    apiPost<SubscriptionSetUpDto>(`orders/${encodeURIComponent(invoiceId)}/subscription-set-up`, { lineItemId, hasCheckedProvider }),
 
   getSellingPlanGroups: (includeInactive = true) =>
     apiGet<SellingPlanGroupDto[]>(`selling-plans?includeInactive=${includeInactive ? 'true' : 'false'}`),

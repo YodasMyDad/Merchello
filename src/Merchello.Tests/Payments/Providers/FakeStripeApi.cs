@@ -69,6 +69,12 @@ internal sealed class FakeStripeApi : HttpMessageHandler
     /// <summary>Runs when payments are looked up, for what happens at the same moment elsewhere.</summary>
     internal Func<Task>? OnLookup { get; set; }
 
+    /// <summary>What the last change of a subscription asked for.</summary>
+    internal Dictionary<string, string>? LastSubscriptionUpdate { get; private set; }
+
+    /// <summary>Stripe keeps a key for a day at least. See https://docs.stripe.com/api/idempotent_requests</summary>
+    internal void ForgetsKeys() => _answers.Clear();
+
     internal IEnumerable<JsonObject> Charges => PaymentIntents.Where(p => p["status"]!.GetValue<string>() == "succeeded");
 
     internal async Task<StripePaymentProvider> CreateProviderAsync()
@@ -316,6 +322,14 @@ internal sealed class FakeStripeApi : HttpMessageHandler
             return (HttpStatusCode.OK, refund.ToJsonString());
         }
 
+        if (parts[1] == "subscriptions" && parts.Length > 2)
+        {
+            var subscription = Subscriptions.Single(s => s["id"]!.GetValue<string>() == parts[2]);
+            LastSubscriptionUpdate = form;
+            SetItem(subscription, form);
+            return (HttpStatusCode.OK, subscription.ToJsonString());
+        }
+
         var isDeclined = NextStatus == "declined";
         var created = new JsonObject
         {
@@ -361,6 +375,7 @@ internal sealed class FakeStripeApi : HttpMessageHandler
             case "subscriptions":
                 created["id"] = $"sub_{id}";
                 created["start_date"] = created["created"]!.DeepClone();
+                SetItem(created, form);
                 Subscriptions.Add(created);
                 break;
             default:
@@ -369,6 +384,38 @@ internal sealed class FakeStripeApi : HttpMessageHandler
         }
 
         return (HttpStatusCode.OK, created.ToJsonString());
+    }
+
+    private static void SetItem(JsonObject subscription, Dictionary<string, string> form)
+    {
+        if (!form.TryGetValue("items[0][price_data][unit_amount]", out var amount))
+        {
+            // The price stays
+            if (form.TryGetValue("items[0][quantity]", out var quantity) && subscription["items"]?["data"]?[0] is JsonObject item)
+            {
+                item["quantity"] = long.Parse(quantity);
+            }
+
+            return;
+        }
+
+        subscription["items"] = new JsonObject
+        {
+            ["object"] = "list",
+            ["data"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "si_1",
+                ["object"] = "subscription_item",
+                ["quantity"] = long.Parse(form.GetValueOrDefault("items[0][quantity]", "1")),
+                ["price"] = new JsonObject
+                {
+                    ["id"] = "price_1",
+                    ["object"] = "price",
+                    ["unit_amount"] = long.Parse(amount),
+                    ["product"] = form.GetValueOrDefault("items[0][price_data][product]")
+                }
+            })
+        };
     }
 
     private static void AddMetadata(JsonObject target, Dictionary<string, string> form)

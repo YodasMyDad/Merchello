@@ -14,6 +14,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Dtos;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Microsoft.Extensions.Options;
@@ -24,8 +25,23 @@ public class StorefrontDtoMapper(
     ICurrencyService currencyService,
     ICurrencyConversionService currencyConversion,
     IOptions<MerchelloSettings>? settings = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IStorefrontDtoMapper
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : IStorefrontDtoMapper
 {
+    public async Task PopulateRenewalShippingAsync(StorefrontBasketDto dto, Basket? basket, CancellationToken ct = default)
+    {
+        if (renewalQuoteService == null || basket == null || !dto.Items.Any(i => i.IsSubscription))
+        {
+            return;
+        }
+
+        var quotesByLineId = await renewalQuoteService.QuoteBasketAsync(basket, session: null, groups: [], ct);
+        foreach (var item in dto.Items)
+        {
+            item.RenewalShipping = quotesByLineId.GetValueOrDefault(item.Id)?.FirstOrDefault()?.Shipping?.Mode.ToString();
+        }
+    }
+
     private int GetStoreCurrencyDecimalPlaces(string? storeCurrencyCode = null)
     {
         var code = !string.IsNullOrWhiteSpace(storeCurrencyCode)

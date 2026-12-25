@@ -81,7 +81,8 @@ public class CustomerPrivacyService(
         "PaymentLink:Url",
         "PaymentLink:CreatedBy",
         HeldSubscriptionPaymentMethodKey,
-        "CheckoutPaymentState"
+        "CheckoutPaymentState",
+        Constants.ExtendedDataKeys.SubscriptionSetUp // Keeps the payment provider's error text
     };
 
     /// <summary>

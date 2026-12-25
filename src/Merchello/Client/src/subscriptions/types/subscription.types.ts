@@ -49,6 +49,16 @@ export function normalizeSellingPlanDiscountType(
   return "None";
 }
 
+/** The answer to a change that makes each renewal cost more. Nothing was changed yet. */
+export interface SubscriptionRenewalPriceChangeDto {
+  error: string;
+  currentRenewalTotal: number;
+  formattedCurrentRenewalTotal: string;
+  newRenewalTotal: number;
+  formattedNewRenewalTotal: string;
+  currencyCode: string;
+}
+
 export interface SubscriptionAddressDto {
   name?: string | null;
   company?: string | null;
@@ -75,6 +85,8 @@ export interface SellingPlanDto {
   pricingAdjustmentValue: number;
   trialDays?: number | null;
   isZeroUpfrontTrial: boolean;
+  /** Renewals never charge shipping. Off: a physical product's renewals charge shipping. */
+  freeRenewalShipping?: boolean;
   stripePriceId?: string | null;
   payPalPlanId?: string | null;
   braintreePlanId?: string | null;
@@ -106,6 +118,8 @@ export interface CreateSellingPlanDto {
   pricingAdjustmentValue: number;
   trialDays?: number | null;
   isZeroUpfrontTrial: boolean;
+  /** Renewals never charge shipping. Off: a physical product's renewals charge shipping. */
+  freeRenewalShipping?: boolean;
   stripePriceId?: string | null;
   payPalPlanId?: string | null;
   braintreePlanId?: string | null;
@@ -257,6 +271,9 @@ export interface SubscriptionListItemDto {
   isDigitalProduct?: boolean;
   shippingAddress?: SubscriptionAddressDto | null;
   estimatedShippingCost?: number | null;
+  renewalTotal?: number;
+  hasFreeRenewalShipping?: boolean;
+  pendingRenewalTotal?: number | null;
   shippingServiceName?: string | null;
   paymentFailureCount?: number;
   approvalRedirectUrl?: string | null;
@@ -265,6 +282,24 @@ export interface SubscriptionListItemDto {
   currentPeriodEnd?: string | null;
   nextBillingDate?: string | null;
   dateCreated: string;
+}
+
+export interface SubscriptionSetUpLineDto {
+  lineItemId: string;
+  name: string;
+  quantity: number;
+  statusLabel: string;
+  statusCssClass: string;
+  message?: string | null;
+  lastAttemptUtc?: string | null;
+  canSetUp: boolean;
+  requiresProviderCheck: boolean;
+}
+
+/** The subscriptions of an order that were paid but not set up. */
+export interface SubscriptionSetUpDto {
+  invoiceId: string;
+  lines: SubscriptionSetUpLineDto[];
 }
 
 export interface SubscriptionInvoiceDto {

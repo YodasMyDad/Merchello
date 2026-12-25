@@ -1577,7 +1577,7 @@ public partial class BraintreePaymentProvider(
                 "local_payment_completed" => WebhookEventType.PaymentCompleted,
                 "local_payment_reversed" => WebhookEventType.RefundCompleted,
                 "local_payment_expired" => WebhookEventType.PaymentFailed,
-                "subscription_charged_successfully" => WebhookEventType.SubscriptionRenewed,
+                "subscription_charged_successfully" or "subscription_billing_skipped" => WebhookEventType.SubscriptionRenewed,
                 "subscription_charged_unsuccessfully" or "subscription_went_past_due" => WebhookEventType.SubscriptionPaymentFailed,
                 "subscription_went_active" => WebhookEventType.SubscriptionResumed,
                 "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
@@ -1659,7 +1659,13 @@ public partial class BraintreePaymentProvider(
                 var subEl = doc.Descendants("subscription").FirstOrDefault();
                 var subId = subEl?.Element("id")?.Value ?? transactionId;
                 var txEl = subEl?.Descendants("transaction").FirstOrDefault();
-                var txId = txEl?.Element("id")?.Value;
+                var isFree = eventType == "subscription_billing_skipped";
+                var txId = isFree ? $"{subId}_free" : txEl?.Element("id")?.Value;
+                if (isFree)
+                {
+                    amount = 0m;
+                }
+
                 if (!string.IsNullOrWhiteSpace(txId))
                 {
                     transactionId = txId;
@@ -1670,7 +1676,8 @@ public partial class BraintreePaymentProvider(
                     ProviderSubscriptionId = subId,
                     ProviderPlanId = subEl?.Element("plan-id")?.Value,
                     ProviderInvoiceId = txId,
-                    Amount = amount,
+                    Amount = merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed ? amount : null,
+                    IsRegularRenewal = isFree,
                     CurrencyCode = currencyCode?.Trim().ToUpperInvariant()
                 };
             }
@@ -1743,6 +1750,10 @@ public partial class BraintreePaymentProvider(
             case WebhookKind.SUBSCRIPTION_CHARGED_SUCCESSFULLY:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed);
 
+            // A discount or a credit covers this period
+            case WebhookKind.SUBSCRIPTION_BILLING_SKIPPED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed, isFree: true);
+
             case WebhookKind.SUBSCRIPTION_CHARGED_UNSUCCESSFULLY:
             case WebhookKind.SUBSCRIPTION_WENT_PAST_DUE:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionPaymentFailed);
@@ -1790,7 +1801,8 @@ public partial class BraintreePaymentProvider(
 
     private static WebhookProcessingResult HandleBraintreeSubscriptionNotification(
         WebhookNotification notification,
-        WebhookEventType eventType)
+        WebhookEventType eventType,
+        bool isFree = false)
     {
         var sub = notification.Subscription;
         if (sub == null || string.IsNullOrWhiteSpace(sub.Id))
@@ -1799,10 +1811,23 @@ public partial class BraintreePaymentProvider(
             return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: fallbackId, eventId: BuildNotificationEventId(notification, fallbackId));
         }
 
-        var latestTx = sub.Transactions?
-            .OrderByDescending(t => t.CreatedAt)
-            .FirstOrDefault();
-        var txId = latestTx?.Id ?? sub.Id;
+        // The latest transaction of a period that nothing was charged for belongs to an earlier one
+        var latestTx = isFree
+            ? null
+            : sub.Transactions?
+                .OrderByDescending(t => t.CreatedAt)
+                .FirstOrDefault();
+        var freePeriodId = isFree
+            ? $"{sub.Id}_free_{sub.BillingPeriodStartDate ?? notification.Timestamp:yyyyMMdd}_{sub.CurrentBillingCycle}"
+            : null;
+        var txId = latestTx?.Id ?? freePeriodId ?? sub.Id;
+
+        // Braintree knows one price for all items together, so it is no price for one item
+        decimal? amount = isFree
+            ? 0m
+            : eventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed
+                ? latestTx?.Amount ?? sub.Price
+                : null;
         var failureReason = eventType == WebhookEventType.SubscriptionPaymentFailed
             ? (!string.IsNullOrWhiteSpace(latestTx?.ProcessorResponseText)
                 ? latestTx.ProcessorResponseText
@@ -1812,9 +1837,10 @@ public partial class BraintreePaymentProvider(
         {
             ProviderSubscriptionId = sub.Id,
             ProviderPlanId = sub.PlanId,
-            ProviderInvoiceId = latestTx?.Id,
+            ProviderInvoiceId = latestTx?.Id ?? freePeriodId,
             Status = MapBraintreeSubscriptionStatus(sub),
-            Amount = latestTx?.Amount ?? sub.Price,
+            Amount = amount,
+            IsRegularRenewal = isFree,
             CurrencyCode = latestTx?.CurrencyIsoCode,
             CurrentPeriodStartUtc = sub.BillingPeriodStartDate,
             CurrentPeriodEndUtc = sub.BillingPeriodEndDate,
@@ -2310,6 +2336,14 @@ public partial class BraintreePaymentProvider(
             },
             new()
             {
+                EventType = "subscription_billing_skipped",
+                DisplayName = "Subscription Billing Skipped",
+                Description = "Fired when a discount or a credit covers a billing cycle, so nothing is charged for it.",
+                Category = WebhookEventCategory.Payment,
+                MerchelloEventType = WebhookEventType.SubscriptionRenewed
+            },
+            new()
+            {
                 EventType = "subscription_charged_unsuccessfully",
                 DisplayName = "Subscription Charged Unsuccessfully",
                 Description = "Fired when a recurring subscription billing charge fails.",
@@ -2400,6 +2434,7 @@ public partial class BraintreePaymentProvider(
             "local_payment_reversed" => "local_payment_reversed",
             "local_payment_expired" => "local_payment_expired",
             "subscription_charged_successfully" => "subscription_charged_successfully",
+            "subscription_billing_skipped" => "subscription_billing_skipped",
             "subscription_charged_unsuccessfully" => "subscription_charged_unsuccessfully",
             "subscription_went_past_due" => "subscription_went_past_due",
             "subscription_went_active" => "subscription_went_active",
@@ -2518,7 +2553,7 @@ public partial class BraintreePaymentProvider(
                     </subject>
                 </notification>
                 """,
-            "subscription_charged_successfully" or "subscription_charged_unsuccessfully" or "subscription_went_past_due" or "subscription_went_active" or "subscription_canceled" or "subscription_expired" => $"""
+            "subscription_charged_successfully" or "subscription_billing_skipped" or "subscription_charged_unsuccessfully" or "subscription_went_past_due" or "subscription_went_active" or "subscription_canceled" or "subscription_expired" => $"""
                 <?xml version="1.0" encoding="UTF-8"?>
                 <notification>
                     <kind>{kind}</kind>
@@ -3236,7 +3271,10 @@ public partial class BraintreePaymentProvider(
         SupportsTrialPeriods = true,
         SupportsCancelAtPeriodEnd = false,
         SupportsSkipNextBilling = false,
-        SupportsPaymentMethodChange = true
+        SupportsPaymentMethodChange = true,
+        SupportsRenewalShipping = true,
+        SupportsSafeCreateRetry = true,
+        ReportsRenewalTotal = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -3257,19 +3295,18 @@ public partial class BraintreePaymentProvider(
                 return ProviderSubscriptionResult.Failed(accountError);
             }
 
-            var rawTotalPrice = request.UnitAmount * Math.Max(1, request.Quantity);
-            var roundedTotalPrice = currencyService != null && !string.IsNullOrWhiteSpace(request.CurrencyCode)
-                ? currencyService.Round(rawTotalPrice, request.CurrencyCode)
-                : Math.Round(rawTotalPrice, 2, MidpointRounding.AwayFromZero);
-
             var hasDeferredFirstBilling = request.FirstBillingDateUtc.HasValue &&
                                           request.FirstBillingDateUtc.Value > DateTime.UtcNow.AddMinutes(5);
+            var subscriptionId = GetBraintreeSubscriptionId(request);
             var btRequest = new global::Braintree.SubscriptionRequest
             {
+                Id = subscriptionId,
                 PaymentMethodToken = request.ProviderPaymentMethodId,
                 PlanId = request.ProviderPlanId,
-                Price = roundedTotalPrice,
-                HasTrialPeriod = !hasDeferredFirstBilling && request.TrialDays is > 0
+                Price = RoundSubscriptionPrice(request.RenewalTotal, request.CurrencyCode),
+                HasTrialPeriod = !hasDeferredFirstBilling && request.TrialDays is > 0,
+                // The price is the whole renewal amount. Add-ons or discounts of the plan would change what the shopper was shown.
+                Options = new SubscriptionOptionsRequest { DoNotInheritAddOnsOrDiscounts = true }
             };
 
             if (hasDeferredFirstBilling)
@@ -3287,32 +3324,147 @@ public partial class BraintreePaymentProvider(
                 btRequest.MerchantAccountId = resolvedMerchantAccountId;
             }
 
-            var res = await _gateway.Subscription.CreateAsync(btRequest);
-            if (!res.IsSuccess() || res.Target == null)
+            Result<global::Braintree.Subscription> res;
+            try
             {
-                return ProviderSubscriptionResult.Failed(
-                    FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription creation failed."));
+                res = await _gateway.Subscription.CreateAsync(btRequest);
+            }
+            catch (Exception ex) when (IsSaleOutcomeUnknown(ex))
+            {
+                logger.LogWarning(ex, "Braintree gave no clear answer about subscription {SubscriptionId}.", subscriptionId);
+                return await FindCreatedSubscriptionAsync(_gateway, subscriptionId);
             }
 
-            var trialEndsAt = res.Target.HasTrialPeriod == true &&
-                              res.Target.FirstBillingDate.HasValue &&
-                              res.Target.FirstBillingDate.Value > DateTime.UtcNow
-                ? res.Target.FirstBillingDate
-                : null;
+            if (res.IsSuccess())
+            {
+                return res.Target != null
+                    ? MapCreatedSubscription(res.Target)
+                    : await FindCreatedSubscriptionAsync(_gateway, subscriptionId);
+            }
 
-            return ProviderSubscriptionResult.Succeeded(
-                providerSubscriptionId: res.Target.Id,
-                status: MapBraintreeSubscriptionStatus(res.Target),
-                providerPlanId: res.Target.PlanId,
-                currentPeriodStartUtc: res.Target.BillingPeriodStartDate,
-                currentPeriodEndUtc: res.Target.BillingPeriodEndDate,
-                nextBillingDateUtc: res.Target.NextBillingDate,
-                trialEndsAtUtc: trialEndsAt);
+            // Braintree has no idempotency key for subscriptions. Our own ID does the same: the second one is refused.
+            return res.Errors?.DeepAll().Any(e => e.Code == ValidationErrorCode.SUBSCRIPTION_ID_IS_IN_USE) == true
+                ? await FindCreatedSubscriptionAsync(_gateway, subscriptionId)
+                : ProviderSubscriptionResult.Failed(
+                    FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription creation failed."));
         }
         catch (Exception ex)
         {
             return ProviderSubscriptionResult.Failed(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Our own ID for the subscription of an order line, so that a retry finds the first one. At most 36 letters, digits,
+    /// hyphens and underscores. See https://developer.paypal.com/braintree/docs/reference/request/subscription/create/dotnet
+    /// </summary>
+    private static string? GetBraintreeSubscriptionId(CreateProviderSubscriptionRequest request) =>
+        request.Metadata.TryGetValue("initialLineItemId", out var lineId) && Guid.TryParse(lineId, out var id)
+            ? request.Attempt > 1 ? $"m{id:N}-{request.Attempt % 100}" : $"m{id:N}"
+            : null;
+
+    private async Task<ProviderSubscriptionResult> FindCreatedSubscriptionAsync(IBraintreeGateway gateway, string? subscriptionId)
+    {
+        const string unknownMessage =
+            "Braintree did not confirm whether the subscription was created. Check the customer's subscriptions in Braintree.";
+        if (subscriptionId == null)
+        {
+            return ProviderSubscriptionResult.Unknown(unknownMessage);
+        }
+
+        try
+        {
+            var subscription = await gateway.Subscription.FindAsync(subscriptionId);
+            if (subscription == null)
+            {
+                return ProviderSubscriptionResult.Unknown(unknownMessage);
+            }
+
+            return subscription.Status == global::Braintree.SubscriptionStatus.CANCELED
+                ? ProviderSubscriptionResult.Failed("Braintree already has this subscription, but it was cancelled there.")
+                : MapCreatedSubscription(subscription);
+        }
+        catch (Exception ex)
+        {
+            // Not found is no proof either: the first request may still be on its way
+            logger.LogWarning(ex, "Braintree subscription {SubscriptionId} could not be looked up.", subscriptionId);
+            return ProviderSubscriptionResult.Unknown(unknownMessage);
+        }
+    }
+
+    private static ProviderSubscriptionResult MapCreatedSubscription(global::Braintree.Subscription subscription) =>
+        ProviderSubscriptionResult.Succeeded(
+            providerSubscriptionId: subscription.Id,
+            status: MapBraintreeSubscriptionStatus(subscription),
+            providerPlanId: subscription.PlanId,
+            currentPeriodStartUtc: subscription.BillingPeriodStartDate,
+            currentPeriodEndUtc: subscription.BillingPeriodEndDate,
+            nextBillingDateUtc: subscription.NextBillingDate,
+            trialEndsAtUtc: subscription.HasTrialPeriod == true && subscription.FirstBillingDate > DateTime.UtcNow
+                ? subscription.FirstBillingDate
+                : null);
+
+    private decimal RoundSubscriptionPrice(decimal amount, string? currencyCode) =>
+        currencyService != null && !string.IsNullOrWhiteSpace(currencyCode)
+            ? currencyService.Round(amount, currencyCode)
+            : Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionRenewalAmountAsync(
+        UpdateProviderSubscriptionAmountRequest request,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+
+        var price = RoundSubscriptionPrice(request.RenewalTotal, request.CurrencyCode);
+        try
+        {
+            var res = await _gateway.Subscription.UpdateAsync(
+                request.ProviderSubscriptionId,
+                new global::Braintree.SubscriptionRequest
+                {
+                    Price = price,
+                    // Otherwise a setting in the Braintree Control Panel decides about a charge for the current period
+                    Options = new SubscriptionOptionsRequest { ProrateCharges = false }
+                });
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(request.ProviderSubscriptionId, MapBraintreeSubscriptionStatus(res.Target))
+                : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription update failed."));
+        }
+        catch (Exception ex) when (IsSaleOutcomeUnknown(ex))
+        {
+            logger.LogWarning(ex, "Braintree gave no clear answer about the new amount of subscription {SubscriptionId}.", request.ProviderSubscriptionId);
+            return await ReadNewPriceAsync(
+                _gateway, request.ProviderSubscriptionId, price, "Braintree did not confirm the new renewal amount. Please try again.");
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Looks up whether a change without a clear answer was made.
+    /// </summary>
+    private async Task<ProviderSubscriptionResult> ReadNewPriceAsync(
+        IBraintreeGateway gateway,
+        string subscriptionId,
+        decimal price,
+        string unknownMessage)
+    {
+        try
+        {
+            var subscription = await gateway.Subscription.FindAsync(subscriptionId);
+            if (subscription?.Price == price)
+            {
+                return ProviderSubscriptionResult.Succeeded(subscriptionId, MapBraintreeSubscriptionStatus(subscription));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Braintree subscription {SubscriptionId} could not be looked up.", subscriptionId);
+        }
+
+        return ProviderSubscriptionResult.Unknown(unknownMessage);
     }
 
     public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
@@ -3354,6 +3506,7 @@ public partial class BraintreePaymentProvider(
                 "Braintree subscription quantity updates require a positive unitAmount to compute the updated recurring price.");
         }
 
+        decimal? updatedTotalPrice = null;
         try
         {
             var existing = await _gateway.Subscription.FindAsync(providerSubscriptionId);
@@ -3365,18 +3518,29 @@ public partial class BraintreePaymentProvider(
                 .Key
                 ?? existing.Transactions?.OrderByDescending(t => t.CreatedAt).FirstOrDefault()?.CurrencyIsoCode
                 ?? "USD";
-            var updatedTotalPrice = currencyService != null
+            updatedTotalPrice = currencyService != null
                 ? currencyService.Round(unitAmount.Value * effectiveQty, matchedCurrency)
                 : Math.Round(unitAmount.Value * effectiveQty, 2, MidpointRounding.AwayFromZero);
 
             var res = await _gateway.Subscription.UpdateAsync(
                 providerSubscriptionId,
-                new global::Braintree.SubscriptionRequest { Price = updatedTotalPrice });
+                new global::Braintree.SubscriptionRequest
+                {
+                    Price = updatedTotalPrice,
+                    // Otherwise a setting in the Braintree Control Panel decides about a charge for the current period
+                    Options = new SubscriptionOptionsRequest { ProrateCharges = false }
+                });
             return res.IsSuccess()
                 ? ProviderSubscriptionResult.Succeeded(
                     providerSubscriptionId,
                     MapBraintreeSubscriptionStatus(res.Target))
                 : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription update failed."));
+        }
+        catch (Exception ex) when (updatedTotalPrice.HasValue && IsSaleOutcomeUnknown(ex))
+        {
+            logger.LogWarning(ex, "Braintree gave no clear answer about the new quantity of subscription {SubscriptionId}.", providerSubscriptionId);
+            return await ReadNewPriceAsync(
+                _gateway, providerSubscriptionId, updatedTotalPrice.Value, "Braintree did not confirm the new quantity. Please try again.");
         }
         catch (Exception ex)
         {
@@ -3437,14 +3601,18 @@ public partial class BraintreePaymentProvider(
                 ? subscription.FirstBillingDate
                 : null;
 
-            return ProviderSubscriptionResult.Succeeded(
-                providerSubscriptionId: subscription.Id,
-                status: MapBraintreeSubscriptionStatus(subscription),
-                providerPlanId: subscription.PlanId,
-                currentPeriodStartUtc: subscription.BillingPeriodStartDate,
-                currentPeriodEndUtc: subscription.BillingPeriodEndDate,
-                nextBillingDateUtc: subscription.NextBillingDate,
-                trialEndsAtUtc: trialEndsAt);
+            return new ProviderSubscriptionResult
+            {
+                Success = true,
+                ProviderSubscriptionId = subscription.Id,
+                Status = MapBraintreeSubscriptionStatus(subscription),
+                ProviderPlanId = subscription.PlanId,
+                CurrentPeriodStartUtc = subscription.BillingPeriodStartDate,
+                CurrentPeriodEndUtc = subscription.BillingPeriodEndDate,
+                NextBillingDateUtc = subscription.NextBillingDate,
+                TrialEndsAtUtc = trialEndsAt,
+                RenewalTotal = subscription.Price
+            };
         }
         catch (NotFoundException)
         {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
 import { MerchelloApi, setApiConfig } from "@api/merchello-api.js";
 import { StockConflictError } from "@products/types/stock-conflict-error.js";
+import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 
 interface MockResponseOptions {
   ok?: boolean;
@@ -44,6 +45,37 @@ describe("merchello api client", () => {
       token: undefined,
       baseUrl: "",
       credentials: "same-origin",
+    });
+  });
+
+  it("keeps the new renewal total of a refused address, and sends the confirmed one", async () => {
+    const priceChange = { error: "Each renewal would cost more.", newRenewalTotal: 19, formattedNewRenewalTotal: "£19.00" };
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: priceChange }))
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { error: "Changed by someone else." } }));
+
+    const { error } = await MerchelloApi.updateSubscriptionShippingAddress("s", { countryCode: "FR" });
+    expect(error).toBeInstanceOf(RenewalPriceChangeError);
+    expect((error as RenewalPriceChangeError).priceChange).toEqual(priceChange);
+
+    const { error: other } = await MerchelloApi.updateSubscriptionShippingAddress("s", { countryCode: "FR" }, 19);
+    expect(other).not.toBeInstanceOf(RenewalPriceChangeError);
+    expect(JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body))).toEqual({
+      shippingAddress: { countryCode: "FR" },
+      confirmedRenewalTotal: 19,
+    });
+  });
+
+  it("sends the known renewal total with a quantity, and keeps the new one of the answer", async () => {
+    const priceChange = { error: "Each renewal would cost more.", newRenewalTotal: 34 };
+    fetchMock.mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: priceChange }));
+
+    const { error } = await MerchelloApi.updateSubscriptionQuantity("s", 3, 14);
+
+    expect((error as RenewalPriceChangeError).priceChange).toEqual(priceChange);
+    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({
+      quantity: 3,
+      confirmedRenewalTotal: 14,
     });
   });
 

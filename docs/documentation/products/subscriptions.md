@@ -68,6 +68,49 @@ flowchart LR
 - **Per-plan gateway plan overrides:** Each `SellingPlan` exposes optional explicit gateway override properties—`StripePriceId`, `PayPalPlanId`, and `BraintreePlanId`—so individual cadence/discount tiers can bind directly to pre-created provider plans without overriding the whole product.
 - **$0 upfront free trials:** Enable **Trial Days > 0** and **$0 upfront free trial** (`IsZeroUpfrontTrial = true`) on a selling plan to collect and vault a shopper's payment method today at `$0.00` without charging upfront—using Stripe `SetupIntent`, Braintree card verification vaulting, PayPal Vault Setup, or an existing saved payment method—while provisioning the recurring discounted rate once the trial ends. Regular non-trial `$0` checkouts remain blocked for subscriptions.
 
+## Shipping on Renewals
+
+Every renewal of a physical product charges its delivery as well. The shopper sees the full amount in checkout before they subscribe, and later in the account portal and the subscription emails.
+
+| Plan | What a renewal charges | What the shopper reads |
+| --- | --- | --- |
+| Default | Product + delivery, tax included | The full amount, *"Includes £4.00 shipping"*. Before a delivery option is chosen: *"Plus shipping on each renewal"* |
+| **Free shipping on renewals** switched on (`SellingPlan.FreeRenewalShipping`) | Product only | *"Free shipping on renewals"* |
+| Your own **Stripe Price ID** or **PayPal Plan ID**, paid with that provider | Exactly the price of that Stripe price or PayPal plan. Merchello never adds shipping, because your price may already include it | The product amount |
+| Digital product | Product only | The product amount |
+
+- **How delivery is priced:** a flat rate is worked out for the subscribed product alone. A carrier's live rate is only known for the whole first parcel, so a product that shipped with others pays its share by weight.
+- **An ID counts for its own provider only.** With only a Stripe Price ID on the plan, a shopper who pays with PayPal or Braintree is charged delivery as usual. The checkout text follows the chosen payment method. The product page shows *"Plus shipping on each renewal"* unless every enabled subscription provider has its own ID.
+- **Braintree** needs a plan for its billing cycle, but always charges the amount Merchello sends. The price, add-ons and discounts of the Braintree plan are not used.
+- **Changing quantity or address:** Merchello changes the amount at the payment provider first and saves the change only when the provider accepts it. A flat rate is worked out again; a live carrier rate stays as it was.
+- **Correcting a street never changes the price.** An address in the same country, region and postcode keeps its price, also when you raised your rates or removed the delivery option, warehouse or supplier since.
+- **A dearer address needs a yes first.** When a new address makes each renewal cost more, the portal shows the old and the new total, and saves only after the customer agrees. Staff see the same question in the Backoffice. A cheaper or equal price is saved at once.
+- **A higher quantity asks too.** The portal and the Backoffice show the old and the new total before they save it. A lower quantity is saved at once.
+- **PayPal** asks the customer to approve every new amount. Until they do, the old amount, quantity and address stay in use, and the portal says so. Correcting the street in the meantime changes nothing about that. An approval link keeps working after the customer took the change back: if they approve it anyway, they get what they pay for, and a staff note on the next renewal says so.
+- **Renewals that arrive late:** a renewal can be billed just before a change and reach Merchello after it. The order then holds what was paid for, not what the subscription says today. When the quantity or address was changed recently and the paid amount does not show which one was paid for, the order goes **on hold** with the reason. Check it against the payment before you release it.
+- **Discounts in the provider's dashboard**, such as a Stripe coupon, do not stop renewals. The invoice records what was paid, a staff note shows the paid and the expected amount, and the order is sent. That also counts for a regular renewal with nothing left to pay, such as with a 100 % coupon or a credit: its invoice is paid and nobody gets a reminder. If less than a tenth of the price was paid, or nothing while the provider does not say that it is a regular renewal, the order goes **on hold**, because it may be a mistake.
+- **Braintree:** also switch on the webhook `subscription_billing_skipped` in the Control Panel. Braintree sends it instead of a charge when a credit or a discount covers a renewal.
+- **Charges in the middle of a period:** when you change a subscription in the Stripe dashboard with proration, Stripe charges the difference at once. Merchello records that payment as an invoice with an order **on hold**, because no new period starts. Release it only when something extra should be sent. A digital product gets a staff note and no new downloads. Merchello never prorates by itself.
+- **Skipping a delivery** at Stripe makes an invoice of 0.00 there. Merchello ignores it. A renewal that a coupon or a credit covers in full is still sent, also right after a skip. When Merchello cannot tell the two apart, the order goes **on hold** with the reason, and the skipped date stays. That happens when an invoice has no price at all and does not end on the skipped date, such as free time you gave in the Stripe dashboard.
+- **Paused subscriptions** stay paused when a payment for a bill from before the pause arrives. The renewal itself is made as usual.
+- **Existing subscriptions** keep the amount they were sold at. Changing a plan or a shipping rate never changes them.
+
+### Braintree Subscriptions With a Wrong Price
+
+Earlier versions could save the price of all items together as the price of one item. A Braintree subscription for 2 items at £10 then shows £40 per renewal, while Braintree charges £20.
+
+- Click **Sync** on Braintree subscriptions with a quantity above 1. Merchello then takes the amount that Braintree really charges.
+- Until then, the quantity of such a subscription cannot be changed. The customer is asked to contact you, and the log shows both amounts.
+- When the quantity was already changed, Braintree itself charges the wrong amount. **Sync** cannot see that, so the quantity stays locked. Compare the subscription with its first order, refund what was too much, and let the customer subscribe again.
+
+## Paid Subscriptions That Were Not Set Up
+
+The first payment and the subscription at the provider are two steps, so the second can fail. The order then shows **Paid subscriptions that were not set up**, with the reason and a **Set up subscription** button. It does not charge the first period again: billing starts at the next date.
+
+- **The provider gave no clear answer:** the subscription may exist already. Look in the provider's dashboard first; the button works after you confirm that it is not there.
+- **Part of the order was refunded:** the subscription still starts when the refund clearly belongs to other products. When that is not certain, it waits for you. When its own money was given back, it never starts.
+- **Orders on hold for a late or second payment:** the subscription starts when you release the order.
+
 ## Checkout Guardrails (`ICheckoutPaymentGuardService`)
 
 When a basket contains one or more subscription items, Merchello enforces seven strict safety rules automatically:
@@ -81,7 +124,7 @@ When a basket contains one or more subscription items, Merchello enforces seven 
 7. **Zero-dollar / 100%-gift-card checkout disabled (except vaulted $0 free trials):** `POST /complete-free-order` blocks all subscription baskets, and non-trial `$0` subscriptions require a positive charge; only verified **$0 upfront free trial** selling plans with a vaulted payment method on file may settle at `$0.00` today.
 
 !!! info "Physical & Digital Renewals, Tax Handling & Entitlement Revocation"
-    - **Physical product renewals:** `SubscriptionService.ProcessRenewalWebhookAsync` creates a `LineItemType.Product` renewal order assigned to the subscription's saved/priority warehouse with `OrderStatus.ReadyToFulfill`, reserves warehouse stock via `IInventoryService` (transitioning to `OrderStatus.AwaitingStock` and skipping 3PL submission on shortage), and submits eligible orders to `IFulfilmentSubmissionService` post-commit.
+    - **Physical product renewals:** `SubscriptionService.ProcessRenewalWebhookAsync` creates a `LineItemType.Product` renewal order assigned to the subscription's saved/priority warehouse with `OrderStatus.ReadyToFulfill`, reserves warehouse stock via `IInventoryService` (backordered stock moves the order to `OrderStatus.AwaitingStock`; without any stock the order goes on hold with the reason on the order page, and nothing is reserved until you release it), and submits eligible orders to `IFulfilmentSubmissionService` post-commit.
     - **Digital product renewals & revocation:** Digital renewals mark the order `Completed`, issue fresh download links via `IDigitalProductService.CreateDownloadLinksWithStatusAsync`, and publish `DigitalProductDeliveredNotification`. `DigitalProductService` automatically revokes subscription download access when a subscription enters `Cancelled`, `Ended`, `Paused`, or `Unpaid` while keeping access active during `Active` (including `CancelAtPeriodEnd`), `Trialing`, and `PastDue`, and never revoking one-time digital items purchased in mixed carts.
     - **Tax & deduplication:** On net-priced stores (`PricesIncludeTax = false`), Merchello provisions the recurring gateway amount as **net + destination tax** (stamping `SubscriptionTaxIncludedInRenewal` in `Subscription.ExtendedData`) and splits each settled renewal webhook back into accurate `SubTotal`, `Tax`, and `Total` amounts. Tax-exempt authenticated B2B members are billed net with `Tax = 0`. Every renewal webhook deduplicates on `ProviderInvoiceId` and fallback `transactionId` so replayed webhooks never create duplicate renewal invoices.
 
@@ -91,7 +134,18 @@ When a basket contains one or more subscription items, Merchello enforces seven 
 | --- | --- |
 | **Customer Portal (`/api/merchello/account`)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/skip`, `PUT /subscriptions/{id}/quantity`, `PUT /subscriptions/{id}/shipping-address`, `PUT /subscriptions/{id}/payment-method`, `POST /subscriptions/{id}/portal` *(hosted provider billing portal URL)* |
 | **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `POST /{id}/skip`, `PUT /{id}/quantity`, `PUT /{id}/shipping-address`, `PUT /{id}/payment-method`, `POST /{id}/sync` *(pull latest state from payment provider)* |
+| **Backoffice Orders (`/umbraco/api/v1`)** | `GET /orders/{invoiceId}/subscription-set-up` *(paid subscriptions that do not exist)*, `POST /orders/{invoiceId}/subscription-set-up` *(`lineItemId`, `hasCheckedProvider`)* |
 | **Backoffice Selling Plans (`/umbraco/api/v1`)** | `GET/POST /selling-plans`, `GET/PUT/DELETE /selling-plans/{id}`, `GET/PUT /products/{productRootId}/selling-plans` |
+
+`PUT /subscriptions/{id}/shipping-address` answers **`409 Conflict`** when each renewal would cost more. Nothing has been changed then. Show the customer `formattedCurrentRenewalTotal` and `formattedNewRenewalTotal`, and send the request again with the total they agreed to:
+
+```json
+{ "shippingAddress": { "addressOne": "1 Rue de la Paix", "countryCode": "FR" }, "confirmedRenewalTotal": 19.00 }
+```
+
+If the price changed again in the meantime, the answer is another `409` with the newest total.
+
+`PUT /subscriptions/{id}/quantity` does not ask by itself: `{ "quantity": 3 }` is saved at once. To show the new total first, also send the total the customer sees now (`renewalTotal`) as `confirmedRenewalTotal`. When that is not the total for the new quantity, nothing is changed and you get the same `409` answer. Send the request again with `newRenewalTotal` once the customer agrees.
 
 Drop `<merchello-account-portal>` (or `@await Component.InvokeAsync("MerchelloAccountPortal")`) onto `/account` to give subscribers capability-aware self-service actions—`pause`, `resume`, `cancel`, `skip` next delivery, `quantity` updates, `shipping-address` updates (with one-click copy from saved addresses and recalculated shipping validation), `payment-method` switching across saved vaulted methods, and hosted billing `portal` launch—plus dunning alerts, PayPal recurring approval CTAs, and expandable billing invoice history ([Customer Account Portal](../storefront/drop-in-widgets.md)).
 
@@ -113,7 +167,10 @@ public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymen
         SupportsCancelAtPeriodEnd = true,
         SupportsTrialPeriods = true,
         SupportsSkipNextBilling = true,
-        SupportsPaymentMethodChange = true
+        SupportsPaymentMethodChange = true,
+        SupportsRenewalShipping = true,
+        SupportsSafeCreateRetry = true,
+        ReportsRenewalTotal = false
     };
 
     public Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -137,6 +194,17 @@ public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymen
 
 !!! note "Braintree seat quantity updates require `unitAmount`"
     Braintree stores total recurring price rather than a separate seat-count field. `ISubscriptionService.UpdateQuantityAsync` calls the 3-argument `UpdateSubscriptionQuantityAsync(providerSubscriptionId, quantity, unitAmount)` overload automatically (`Price = Round(unitAmount * Math.Max(1, quantity))`).
+
+!!! warning "Bill `RenewalTotal`, not `UnitAmount`"
+    `CreateProviderSubscriptionRequest.ShippingAmount` is the delivery of one renewal, tax included. `RenewalTotal` is what each renewal must charge: `UnitAmount × Quantity + ShippingAmount`.
+
+    - **Set `SupportsRenewalShipping = true`** when your provider bills `RenewalTotal`, and implement `UpdateSubscriptionRenewalAmountAsync` so that quantity and address changes can change it.
+    - **Without the flag nothing is charged short.** Merchello then sends the whole renewal as one item: `Quantity = 1`, `UnitAmount = RenewalTotal`, no `ShippingAmount`. A change that needs another amount is refused, and the customer is asked to cancel and subscribe again.
+    - **Set `SupportsSafeCreateRetry = true`** only when a second create for the same order cannot make a second subscription. `Metadata["idempotencyKey"]` and `Metadata["initialLineItemId"]` stay the same for a retry; `Attempt` goes up only after a definite refusal. When `IsRetry` is true, look for the first subscription before you create one.
+    - **Return `ProviderSubscriptionResult.Unknown(message)`** after a timeout or a lost connection, never `Failed`. Staff are then asked to look at the provider before they try again. A change of quantity or amount without a clear answer is kept, and applied once a webhook reports it.
+    - **In `SubscriptionWebhookData`**, set `IsRegularRenewal = true` when the provider says that it is the bill for a new period, also when nothing had to be paid. Set `IsBetweenPeriods = true` for a charge that starts no period. Do not report an event without any charge or new period, such as a moved billing date, as a renewal.
+    - **`Amount` in other events** is the price of one item. Send `Quantity` with it, or leave it out when you only know the total.
+    - **Set `ReportsRenewalTotal = true`** when the provider knows one price and no quantity, and return it as `ProviderSubscriptionResult.RenewalTotal`. Merchello compares it with its own price before it changes a quantity.
 
 ### Emails, Webhooks, Automation & AI Copilot
 

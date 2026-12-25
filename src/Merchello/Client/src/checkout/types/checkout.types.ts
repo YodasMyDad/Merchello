@@ -69,6 +69,13 @@ export interface CheckoutLineItemDto {
   formattedDisplayRecurringUnitPrice?: string | null;
   displayRecurringLineTotal?: number | null;
   formattedDisplayRecurringLineTotal?: string | null;
+  /** "Free", "Charged" or "InPlanPrice"; null for a digital product. */
+  renewalShipping?: string | null;
+  renewalTotal?: number | null;
+  /** Payment providers that charge their own price for this plan, without delivery on top. */
+  renewalPlanPriceProviders?: string[] | null;
+  formattedRenewalTotal?: string | null;
+  formattedRenewalShipping?: string | null;
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;

@@ -25,6 +25,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Parameters;
 using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -688,6 +689,7 @@ public class CustomerAccountApiController(
     [HttpPut("subscriptions/{id:guid}/shipping-address")]
     [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<SubscriptionRenewalPriceChangeDto>(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateSubscriptionShippingAddress(
@@ -706,7 +708,15 @@ public class CustomerAccountApiController(
         if (existing == null || existing.CustomerId != customer.Id) return NotFound();
         if (dto?.ShippingAddress == null) return BadRequest(new { error = "Shipping address is required." });
 
-        var res = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
+        var res = await subscriptionService.UpdateShippingAddressAsync(
+            new UpdateSubscriptionShippingAddressParameters
+            {
+                SubscriptionId = id,
+                ShippingAddress = dto.ShippingAddress.ToAddress(),
+                ConfirmedRenewalTotal = dto.ConfirmedRenewalTotal
+            },
+            ct);
+        if (res.RequiredConfirmation != null) return Conflict(res.RequiredConfirmation);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update shipping address." });
         return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
     }
@@ -736,6 +746,7 @@ public class CustomerAccountApiController(
     [HttpPut("subscriptions/{id:guid}/quantity")]
     [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<SubscriptionRenewalPriceChangeDto>(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateSubscriptionQuantity(
@@ -753,7 +764,15 @@ public class CustomerAccountApiController(
         var existing = await subscriptionService.GetByIdAsync(id, ct);
         if (existing == null || existing.CustomerId != customer.Id) return NotFound();
 
-        var res = await subscriptionService.UpdateQuantityAsync(id, dto.Quantity, ct);
+        var res = await subscriptionService.UpdateQuantityAsync(
+            new UpdateSubscriptionQuantityParameters
+            {
+                SubscriptionId = id,
+                Quantity = dto.Quantity,
+                ConfirmedRenewalTotal = dto.ConfirmedRenewalTotal
+            },
+            ct);
+        if (res.RequiredConfirmation != null) return Conflict(res.RequiredConfirmation);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update subscription quantity." });
         return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
     }

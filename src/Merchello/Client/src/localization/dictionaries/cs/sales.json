@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Zaplacená předplatná, která nebyla nastavena",
+    "subscriptionSetUpHint": "Zákazník zaplatil první období, ale obnovení se mu nebudou účtovat, dokud nebude předplatné nastaveno. Nastavením se toto období neúčtuje znovu.",
+    "subscriptionSetUpChecked": "Ověřeno v administraci poskytovatele plateb: toto předplatné tam není",
+    "subscriptionSetUpAction": "Nastavit předplatné",
+    "subscriptionSetUpDone": "Předplatné bylo nastaveno",
+    "subscriptionSetUpFailed": "Předplatné nebylo nastaveno",
+    "subscriptionSetUpLastTry": "Poslední pokus %0%",
+    "subscriptionSetUpLoadError": "Stránka nemohla ověřit, zda byla předplatná této objednávky nastavena. Načtěte ji znovu.",
     "orderSingular": "Objednávka",
     "orderNumberTitle": "Objednávka %0%",
     "failedToLoadOrder": "Nepodařilo se načíst objednávku",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Nepodařilo se načíst koncepty objednávek."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Doprava při obnovení zdarma",
+    "freeRenewalShippingHint": "Pokud je vypnuto, účtuje se při každém obnovení fyzického produktu také doprava a zákazník vidí celou částku před předplacením. Vaše vlastní cena Stripe nebo plán PayPal se vždy účtuje beze změny. Stávající předplatná se nemění.",
+    "renewalTotalLabel": "Každé obnovení",
+    "pendingRenewalTotal": "Změna na %0% čeká, až ji zákazník schválí u poskytovatele plateb.",
+    "renewalPriceChangeHeadline": "Obnovení budou stát více",
+    "renewalPriceChangeConfirm": "Doručení na tuto adresu zvýší každé obnovení z %0% na %1%. Ověřte, že zákazník souhlasí. Zatím se nic nezměnilo.",
+    "renewalQuantityPriceChangeConfirm": "Toto množství zvýší každé obnovení z %0% na %1%. Ověřte, že zákazník souhlasí. Zatím se nic nezměnilo.",
+    "renewalPriceChangeSave": "Uložit a účtovat %0% za obnovení",
     "cadenceDaily": "Denně",
     "cadenceWeekly": "Týdně",
     "cadenceMonthly": "Měsíčně",

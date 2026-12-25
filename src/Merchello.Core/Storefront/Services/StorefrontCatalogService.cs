@@ -30,6 +30,7 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -63,7 +64,8 @@ public class StorefrontCatalogService(
     IExchangeRateCache? exchangeRateCache = null,
     IMarketService? marketService = null,
     ISellingPlanService? sellingPlanService = null,
-    ILogger<StorefrontCatalogService>? logger = null) : IStorefrontCatalogService
+    ILogger<StorefrontCatalogService>? logger = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : IStorefrontCatalogService
 {
     private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromSeconds(60);
 
@@ -969,6 +971,9 @@ public class StorefrontCatalogService(
         var activeSellingPlans = activeSellingPlanGroups
             .SelectMany(g => g.SellingPlans)
             .ToList();
+        var subscriptionProviders = renewalQuoteService != null && activeSellingPlans.Count > 0
+            ? await renewalQuoteService.GetSubscriptionProvidersAsync(ct)
+            : [];
         var fxRateCacheByCurrency = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
 
         var variants = new List<CatalogProductVariantDto>();
@@ -1196,6 +1201,7 @@ public class StorefrontCatalogService(
                     PricingAdjustmentValue = p.PricingAdjustmentValue,
                     TrialDays = p.TrialDays,
                     IsZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0,
+                    RenewalShipping = root.GetRenewalShippingMode(p.FreeRenewalShipping, p.StripePriceId, p.PayPalPlanId, subscriptionProviders)?.ToString(),
                     SortOrder = p.SortOrder
                 }).ToList()
             }).ToList(),

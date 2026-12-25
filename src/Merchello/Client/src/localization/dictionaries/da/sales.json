@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Betalte abonnementer, der ikke blev oprettet",
+    "subscriptionSetUpHint": "Kunden har betalt for den første periode, men bliver ikke opkrævet for fornyelser, før abonnementet er oprettet. Oprettelsen opkræver ikke den periode igen.",
+    "subscriptionSetUpChecked": "Jeg har kigget i betalingsudbyderens kontrolpanel, og dette abonnement findes ikke der",
+    "subscriptionSetUpAction": "Opret abonnement",
+    "subscriptionSetUpDone": "Abonnementet blev oprettet",
+    "subscriptionSetUpFailed": "Abonnementet blev ikke oprettet",
+    "subscriptionSetUpLastTry": "Sidst forsøgt %0%",
+    "subscriptionSetUpLoadError": "Siden kunne ikke kontrollere, om ordrens abonnementer blev oprettet. Genindlæs den.",
     "orderSingular": "Ordre",
     "orderNumberTitle": "Ordre %0%",
     "failedToLoadOrder": "Kunne ikke indlæse ordre",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Kunne ikke indlæse ordrekladder."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Gratis fragt ved fornyelse",
+    "freeRenewalShippingHint": "Når det er slået fra, opkræver hver fornyelse af et fysisk produkt også fragt, og kunden ser det fulde beløb, før de abonnerer. Din egen Stripe-pris eller PayPal-plan opkræves altid, som den er. Eksisterende abonnementer ændres ikke.",
+    "renewalTotalLabel": "Hver fornyelse",
+    "pendingRenewalTotal": "En ændring til %0% venter på, at kunden godkender den hos betalingsudbyderen.",
+    "renewalPriceChangeHeadline": "Fornyelser kommer til at koste mere",
+    "renewalPriceChangeConfirm": "Levering til denne adresse hæver hver fornyelse fra %0% til %1%. Sørg for, at kunden er indforstået. Intet er ændret endnu.",
+    "renewalQuantityPriceChangeConfirm": "Dette antal hæver hver fornyelse fra %0% til %1%. Sørg for, at kunden er indforstået. Intet er ændret endnu.",
+    "renewalPriceChangeSave": "Gem og opkræv %0% pr. fornyelse",
     "cadenceDaily": "Dagligt",
     "cadenceWeekly": "Ugentligt",
     "cadenceMonthly": "Månedligt",

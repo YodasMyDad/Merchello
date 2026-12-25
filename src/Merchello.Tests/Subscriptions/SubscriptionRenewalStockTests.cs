@@ -1,0 +1,108 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
+using Moq;
+using Shouldly;
+using Xunit;
+
+namespace Merchello.Tests.Subscriptions;
+
+/// <summary>
+/// A paid renewal without stock is held. The order says why, and what it never reserved is never given back.
+/// </summary>
+[Collection("Integration Tests")]
+public class SubscriptionRenewalStockTests : IClassFixture<ServiceTestFixture>
+{
+    private readonly ServiceTestFixture _fixture;
+
+    public SubscriptionRenewalStockTests(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARenewalWithoutStock_IsHeldWithAReason_AndCancelledWithoutReturningStock(bool wholeInvoice)
+    {
+        var site = new SubscriptionRenewalTestHost(_fixture, inventoryService: _fixture.GetService<IInventoryService>());
+        var subscription = await site.SubscribeAsync(await site.CreateOrderAsync(quantity: 3));
+        await SetStockAsync(stock: 5, reserved: 4); // Only one is free, another order holds four
+
+        var order = (await site.RenewAsync(subscription, amount: null)).Orders!.Single();
+
+        order.Status.ShouldBe(OrderStatus.OnHold);
+        OrderHoldState.GetDetails(order).Reason.ShouldNotBeNullOrWhiteSpace();
+        UnreservedStock.Get(order).ShouldBe(new Dictionary<Guid, int> { [order.LineItems!.Single().Id] = 3 });
+
+        var invoices = _fixture.GetService<IInvoiceService>();
+        if (wholeInvoice)
+        {
+            (await invoices.CancelInvoiceAsync(new CancelInvoiceParameters { InvoiceId = order.InvoiceId, Reason = "No stock" })).Success.ShouldBeTrue();
+        }
+        else
+        {
+            (await invoices.CancelOrderAsync(order.Id, "No stock")).Success.ShouldBeTrue();
+        }
+
+        (await ReadStockAsync()).ShouldBe((5, 4));
+    }
+
+    [Fact]
+    public async Task ARenewalWithoutStock_ReservesItWhenStaffReleaseIt()
+    {
+        var site = new SubscriptionRenewalTestHost(_fixture, inventoryService: _fixture.GetService<IInventoryService>());
+        var subscription = await site.SubscribeAsync(await site.CreateOrderAsync(quantity: 3));
+        await SetStockAsync(stock: 1, reserved: 0);
+        var order = (await site.RenewAsync(subscription, amount: null)).Orders!.Single();
+        await SetStockAsync(stock: 10, reserved: 0);
+
+        var released = await _fixture.GetService<IInvoiceService>().UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+        {
+            OrderId = order.Id,
+            NewStatus = OrderStatus.ReadyToFulfill
+        });
+
+        released.Success.ShouldBeTrue(string.Join("; ", released.Messages.Select(m => m.Message)));
+        (await ReadStockAsync()).ShouldBe((10, 3));
+    }
+
+    [Fact]
+    public async Task StockThatCannotBeChecked_HoldsTheRenewalToo()
+    {
+        var inventory = new Mock<IInventoryService>();
+        inventory
+            .Setup(i => i.ReserveStockDetailedAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+        var site = new SubscriptionRenewalTestHost(_fixture, inventoryService: inventory.Object);
+        var subscription = await site.SubscribeAsync(await site.CreateOrderAsync());
+
+        var order = (await site.RenewAsync(subscription, amount: null)).Orders!.Single();
+
+        order.Status.ShouldBe(OrderStatus.OnHold);
+        OrderHoldState.GetDetails(order).Reason.ShouldNotBeNullOrWhiteSpace();
+        UnreservedStock.Has(order).ShouldBeTrue();
+    }
+
+    private async Task SetStockAsync(int stock, int reserved)
+    {
+        await using var db = _fixture.CreateDbContext();
+        var row = await db.ProductWarehouses.SingleAsync();
+        (row.Stock, row.ReservedStock) = (stock, reserved);
+        await db.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+    }
+
+    private async Task<(int Stock, int Reserved)> ReadStockAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        var row = await db.ProductWarehouses.AsNoTracking().SingleAsync();
+        return (row.Stock, row.ReservedStock);
+    }
+}

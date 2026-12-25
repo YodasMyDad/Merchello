@@ -3,6 +3,7 @@
 @using System.Text.Json
 @using System.Text.Json.Serialization
 @using Merchello.Core.Products.Extensions
+@using Merchello.Core.Subscriptions.Extensions
 @using Merchello.Extensions
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Site.Shared.Services
@@ -20,6 +21,7 @@
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerService CustomerService
 @inject Merchello.Core.Products.Services.Interfaces.IProductBundleService ProductBundleService
 @inject Merchello.Core.Subscriptions.Services.Interfaces.ISellingPlanService SellingPlanService
+@inject Merchello.Core.Subscriptions.Services.Interfaces.ISubscriptionRenewalQuoteService RenewalQuoteService
 @inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
 @inject Umbraco.Cms.Core.Security.IMemberManager MemberManager
 @inherits UmbracoViewPage<MerchelloProductViewModel>
@@ -257,6 +259,9 @@
         .Where(g => g.IsActive && g.SellingPlans.Count > 0)
         .ToList();
     var activeSellingPlansFlat = activeSellingPlanGroups.SelectMany(g => g.SellingPlans).ToList();
+    var subscriptionProviders = activeSellingPlanGroups.Count > 0
+        ? await RenewalQuoteService.GetSubscriptionProvidersAsync(Context.RequestAborted)
+        : [];
     ViewData["ProductSellingPlans"] = productSellingPlans;
 
     var config = new
@@ -296,7 +301,8 @@
                     pricingAdjustmentType = p.PricingAdjustmentType.ToString(),
                     pricingAdjustmentValue = p.PricingAdjustmentValue,
                     trialDays = p.TrialDays,
-                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0
+                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0,
+                    renewalShipping = productRoot.GetRenewalShippingMode(p.FreeRenewalShipping, p.StripePriceId, p.PayPalPlanId, subscriptionProviders)?.ToString()
                 }).ToList()
             }).ToList()
         },

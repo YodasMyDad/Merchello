@@ -258,6 +258,12 @@ public class SavedPaymentMethodService(
         !method.StoreId.HasValue && !HasStampedStoreScope(method);
 
     /// <summary>
+    /// Whether the card can be charged with these credentials: it was saved with them, or it is not known with which.
+    /// </summary>
+    internal static bool BelongsToAccount(SavedPaymentMethod method, Guid? credentialsStoreId) =>
+        method.StoreId == credentialsStoreId || IsLegacyStoreScope(method);
+
+    /// <summary>
     /// Records the store scope of the provider configuration that owns the vaulted token and marks it authoritative.
     /// </summary>
     private static void StampStoreScope(SavedPaymentMethod method, Guid? providerSettingStoreId)

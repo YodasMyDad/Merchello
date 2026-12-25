@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Suscripciones pagadas que no se configuraron",
+    "subscriptionSetUpHint": "El cliente pagó el primer periodo, pero no se le cobrarán las renovaciones hasta que se configure la suscripción. Configurarla no vuelve a cobrar ese periodo.",
+    "subscriptionSetUpChecked": "He mirado en el panel del proveedor de pago y esta suscripción no está allí",
+    "subscriptionSetUpAction": "Configurar suscripción",
+    "subscriptionSetUpDone": "La suscripción se configuró",
+    "subscriptionSetUpFailed": "La suscripción no se configuró",
+    "subscriptionSetUpLastTry": "Último intento %0%",
+    "subscriptionSetUpLoadError": "La página no pudo comprobar si se configuraron las suscripciones de este pedido. Vuelve a cargarla.",
     "orderSingular": "Pedido",
     "orderNumberTitle": "Pedido %0%",
     "failedToLoadOrder": "Error al cargar el pedido",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "No se pudieron cargar los borradores de pedidos."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Envío gratis en las renovaciones",
+    "freeRenewalShippingHint": "Si está desactivado, cada renovación de un producto físico también cobra el envío, y el cliente ve el importe completo antes de suscribirse. Un precio de Stripe o un plan de PayPal propio se cobra siempre tal cual. Las suscripciones existentes no cambian.",
+    "renewalTotalLabel": "Cada renovación",
+    "pendingRenewalTotal": "Un cambio a %0% espera a que el cliente lo apruebe en el proveedor de pago.",
+    "renewalPriceChangeHeadline": "Las renovaciones costarán más",
+    "renewalPriceChangeConfirm": "El envío a esta dirección sube cada renovación de %0% a %1%. Asegúrese de que el cliente está de acuerdo. Todavía no ha cambiado nada.",
+    "renewalQuantityPriceChangeConfirm": "Esta cantidad sube cada renovación de %0% a %1%. Asegúrese de que el cliente está de acuerdo. Todavía no ha cambiado nada.",
+    "renewalPriceChangeSave": "Guardar y cobrar %0% por renovación",
     "cadenceDaily": "Diaria",
     "cadenceWeekly": "Semanal",
     "cadenceMonthly": "Mensual",

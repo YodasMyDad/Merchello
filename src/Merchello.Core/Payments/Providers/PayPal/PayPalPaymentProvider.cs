@@ -1988,6 +1988,10 @@ public partial class PayPalPaymentProvider(
                 HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionResumed),
             "BILLING.SUBSCRIPTION.EXPIRED" =>
                 HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionEnded),
+            // Such as a new plan that the buyer approved. The subscription is still ACTIVE after a failed payment, so the
+            // status says nothing new.
+            "BILLING.SUBSCRIPTION.UPDATED" when string.Equals(webhookEvent.Resource?.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) =>
+                HandlePayPalSubscriptionLifecycle(webhookEvent, WebhookEventType.SubscriptionResumed, keepsStatus: true),
             "VAULT.PAYMENT-TOKEN.CREATED" => HandleVaultPaymentTokenCreated(webhookEvent),
             _ => WebhookProcessingResult.Successful(
                 WebhookEventType.Unknown,
@@ -2064,7 +2068,10 @@ public partial class PayPalPaymentProvider(
             reason: reason);
     }
 
-    private static WebhookProcessingResult HandlePayPalSubscriptionLifecycle(PayPalWebhookEvent webhookEvent, WebhookEventType eventType)
+    private static WebhookProcessingResult HandlePayPalSubscriptionLifecycle(
+        PayPalWebhookEvent webhookEvent,
+        WebhookEventType eventType,
+        bool keepsStatus = false)
     {
         var resource = webhookEvent.Resource;
         var subId = resource?.Id ?? resource?.BillingAgreementId;
@@ -2110,7 +2117,8 @@ public partial class PayPalPaymentProvider(
         {
             ProviderSubscriptionId = subId,
             ProviderPlanId = resource?.PlanId,
-            Status = mappedStatus,
+            Status = keepsStatus ? null : mappedStatus,
+            KeepsStatus = keepsStatus,
             Quantity = qty,
             CurrentPeriodEndUtc = nextBillingUtc,
             NextBillingDateUtc = nextBillingUtc,
@@ -2680,6 +2688,14 @@ public partial class PayPalPaymentProvider(
                 Description = "Fired when a PayPal subscription expires.",
                 Category = WebhookEventCategory.Other,
                 MerchelloEventType = WebhookEventType.SubscriptionEnded
+            },
+            new()
+            {
+                EventType = "BILLING.SUBSCRIPTION.UPDATED",
+                DisplayName = "Subscription Updated",
+                Description = "Fired when a PayPal subscription is updated, such as a new amount.",
+                Category = WebhookEventCategory.Other,
+                MerchelloEventType = WebhookEventType.SubscriptionResumed
             }
         ];
 
@@ -2726,7 +2742,7 @@ public partial class PayPalPaymentProvider(
             "CUSTOMER.DISPUTE.CREATED" => GenerateDisputePayload("CUSTOMER.DISPUTE.CREATED", transactionId, invoiceId, amount, currency, timestamp, resolved: false),
             "CUSTOMER.DISPUTE.RESOLVED" => GenerateDisputePayload("CUSTOMER.DISPUTE.RESOLVED", transactionId, invoiceId, amount, currency, timestamp, resolved: true, parameters.DisputeOutcome),
             "PAYMENT.SALE.COMPLETED" => GenerateSubscriptionSaleCompletedPayload(transactionId, amount, currency, timestamp),
-            "BILLING.SUBSCRIPTION.PAYMENT.FAILED" or "BILLING.SUBSCRIPTION.CANCELLED" or "BILLING.SUBSCRIPTION.SUSPENDED" or "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.EXPIRED" =>
+            "BILLING.SUBSCRIPTION.PAYMENT.FAILED" or "BILLING.SUBSCRIPTION.CANCELLED" or "BILLING.SUBSCRIPTION.SUSPENDED" or "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.EXPIRED" or "BILLING.SUBSCRIPTION.UPDATED" =>
                 GenerateSubscriptionLifecyclePayload(parameters.EventType.ToUpperInvariant(), transactionId, timestamp),
             _ => GenerateCaptureCompletedPayload(transactionId, invoiceId, amount, currency, timestamp)
         };
@@ -3164,6 +3180,7 @@ public partial class PayPalPaymentProvider(
                 "summary": "PayPal subscription lifecycle event",
                 "resource": {
                     "id": "{{subscriptionId}}",
+                    "status": "ACTIVE",
                     "plan_id": "P-TESTPLAN123",
                     "quantity": "1"
                 }
@@ -4595,7 +4612,10 @@ public partial class PayPalPaymentProvider(
         SupportsTrialPeriods = true,
         SupportsCancelAtPeriodEnd = false,
         SupportsSkipNextBilling = false,
-        SupportsPaymentMethodChange = false
+        SupportsPaymentMethodChange = false,
+        SupportsRenewalShipping = true,
+        // The buyer still has to approve it at PayPal. One that was made without our knowledge is never approved, so it charges nothing.
+        SupportsSafeCreateRetry = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -4605,9 +4625,17 @@ public partial class PayPalPaymentProvider(
         try
         {
             var effectivePlanId = request.ProviderPlanId;
+            var billsShipping = string.IsNullOrWhiteSpace(effectivePlanId) && request.ShippingAmount is > 0m;
             if (string.IsNullOrWhiteSpace(effectivePlanId))
             {
-                var (planId, planErr) = await EnsureDynamicPayPalPlanAsync(request, ct);
+                var (planId, planErr) = await EnsureDynamicPayPalPlanAsync(
+                    request.ProductId,
+                    request.PlanName,
+                    request.CurrencyCode,
+                    billsShipping ? request.RenewalTotal : request.UnitAmount,
+                    request.BillingInterval,
+                    request.BillingIntervalCount,
+                    ct);
                 if (planErr != null || string.IsNullOrWhiteSpace(planId))
                 {
                     return ProviderSubscriptionResult.Failed(
@@ -4620,7 +4648,7 @@ public partial class PayPalPaymentProvider(
             var payloadObj = new Dictionary<string, object?>
             {
                 ["plan_id"] = effectivePlanId,
-                ["quantity"] = Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
+                ["quantity"] = billsShipping ? "1" : Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
                 ["subscriber"] = new { email_address = request.CustomerEmail },
                 ["custom_id"] = request.CustomerId.ToString()
             };
@@ -4726,20 +4754,25 @@ public partial class PayPalPaymentProvider(
     /// an explicit <c>PayPal:PlanId</c> on the product root (mirroring Stripe's dynamic PriceData provisioning).
     /// </summary>
     private async Task<(string? PlanId, string? Error)> EnsureDynamicPayPalPlanAsync(
-        CreateProviderSubscriptionRequest request,
+        Guid productId,
+        string? planName,
+        string? currencyCode,
+        decimal price,
+        Merchello.Core.Subscriptions.Models.BillingInterval billingInterval,
+        int billingIntervalCount,
         CancellationToken ct)
     {
-        var currency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+        var currency = string.IsNullOrWhiteSpace(currencyCode)
             ? "USD"
-            : request.CurrencyCode.Trim().ToUpperInvariant();
-        if (request.UnitAmount <= 0m)
+            : currencyCode.Trim().ToUpperInvariant();
+        if (price <= 0m)
         {
             return (null, "PayPal billing plan creation requires a positive recurring unit amount.");
         }
 
-        var deterministicProductId = $"merchello_prod_{request.ProductId:N}";
-        var planName = string.IsNullOrWhiteSpace(request.PlanName) ? "Subscription Plan" : request.PlanName.Trim();
-        var truncatedName = planName.Length <= 127 ? planName : planName[..127];
+        var deterministicProductId = $"merchello_prod_{productId:N}";
+        var name = string.IsNullOrWhiteSpace(planName) ? "Subscription Plan" : planName.Trim();
+        var truncatedName = name.Length <= 127 ? name : name[..127];
 
         // Step 1: Ensure Catalog Product exists (idempotent via deterministic ID; 422 DUPLICATE_RESOURCE_IDENTIFIER means it already exists)
         var productPayload = JsonSerializer.Serialize(new
@@ -4777,15 +4810,15 @@ public partial class PayPalPaymentProvider(
         }
 
         // Step 2: Create Billing Plan for this product, price, currency, and cadence
-        var intervalUnit = request.BillingInterval switch
+        var intervalUnit = billingInterval switch
         {
             Merchello.Core.Subscriptions.Models.BillingInterval.Daily => "DAY",
             Merchello.Core.Subscriptions.Models.BillingInterval.Weekly => "WEEK",
             Merchello.Core.Subscriptions.Models.BillingInterval.Yearly => "YEAR",
             _ => "MONTH"
         };
-        var intervalCount = Math.Max(1, request.BillingIntervalCount);
-        var formattedAmount = FormatPayPalAmount(request.UnitAmount, currency);
+        var intervalCount = Math.Max(1, billingIntervalCount);
+        var formattedAmount = FormatPayPalAmount(price, currency);
 
         var planPayload = JsonSerializer.Serialize(new
         {
@@ -4823,7 +4856,7 @@ public partial class PayPalPaymentProvider(
         });
 
         var planRequestId = TruncateRequestId(
-            $"plan-{request.ProductId:N}-{currency}-{formattedAmount.Replace('.', '_')}-{intervalUnit}-{intervalCount}");
+            $"plan-{productId:N}-{currency}-{formattedAmount.Replace('.', '_')}-{intervalUnit}-{intervalCount}");
         var (planOk, planStatus, planBody, planAuthErr) = await SendPayPalRestRequestAsync(
             HttpMethod.Post,
             "/v1/billing/plans",
@@ -5001,10 +5034,54 @@ public partial class PayPalPaymentProvider(
         }
     }
 
-    public async Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
+    public Task<ProviderSubscriptionResult> UpdateSubscriptionQuantityAsync(
         string providerSubscriptionId,
         int quantity,
+        CancellationToken ct = default) =>
+        ReviseSubscriptionAsync(
+            providerSubscriptionId,
+            new Dictionary<string, string> { ["quantity"] = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) },
+            planId: null,
+            ct);
+
+    /// <summary>
+    /// A new plan at the new amount. PayPal keeps billing the old one until the buyer approves the change.
+    /// See https://developer.paypal.com/api/subscriptions/v1/subscriptions-revise
+    /// </summary>
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionRenewalAmountAsync(
+        UpdateProviderSubscriptionAmountRequest request,
         CancellationToken ct = default)
+    {
+        try
+        {
+            var (planId, planError) = await EnsureDynamicPayPalPlanAsync(
+                request.ProductId,
+                request.PlanName,
+                request.CurrencyCode,
+                request.RenewalTotal,
+                request.BillingInterval,
+                request.BillingIntervalCount,
+                ct);
+            return string.IsNullOrWhiteSpace(planId)
+                ? ProviderSubscriptionResult.Failed(planError ?? "Unable to provision a PayPal Billing Plan for the new amount.")
+                : await ReviseSubscriptionAsync(
+                    request.ProviderSubscriptionId,
+                    new Dictionary<string, string> { ["plan_id"] = planId, ["quantity"] = "1" },
+                    planId,
+                    ct);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "PayPal renewal amount update failed for {SubscriptionId}.", request.ProviderSubscriptionId);
+            return ProviderSubscriptionResult.Failed("Unable to update the PayPal renewal amount.");
+        }
+    }
+
+    private async Task<ProviderSubscriptionResult> ReviseSubscriptionAsync(
+        string providerSubscriptionId,
+        Dictionary<string, string> changes,
+        string? planId,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(providerSubscriptionId))
         {
@@ -5016,7 +5093,7 @@ public partial class PayPalPaymentProvider(
             var (ok, statusCode, body, authErr) = await SendPayPalRestRequestAsync(
                 HttpMethod.Post,
                 $"/v1/billing/subscriptions/{Uri.EscapeDataString(providerSubscriptionId)}/revise",
-                jsonBody: JsonSerializer.Serialize(new { quantity = Math.Max(1, quantity).ToString(CultureInfo.InvariantCulture) }),
+                jsonBody: JsonSerializer.Serialize(changes),
                 extraHeaders: new Dictionary<string, string>
                 {
                     ["PayPal-Request-Id"] = TruncateRequestId($"sub-revise-{providerSubscriptionId}-{Guid.NewGuid():N}")
@@ -5048,12 +5125,13 @@ public partial class PayPalPaymentProvider(
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId,
                 Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
+                providerPlanId: planId,
                 approvalRedirectUrl: approveUrl);
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "PayPal subscription revise failed for {SubscriptionId}.", providerSubscriptionId);
-            return ProviderSubscriptionResult.Failed("Unable to update PayPal subscription quantity.");
+            return ProviderSubscriptionResult.Failed("Unable to update the PayPal subscription.");
         }
     }
 

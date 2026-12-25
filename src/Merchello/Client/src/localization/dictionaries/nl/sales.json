@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Betaalde abonnementen die niet zijn ingesteld",
+    "subscriptionSetUpHint": "De klant heeft de eerste periode betaald, maar verlengingen worden pas afgeschreven als het abonnement is ingesteld. Instellen brengt die periode niet opnieuw in rekening.",
+    "subscriptionSetUpChecked": "Ik heb in het dashboard van de betaalprovider gekeken en dit abonnement staat daar niet",
+    "subscriptionSetUpAction": "Abonnement instellen",
+    "subscriptionSetUpDone": "Het abonnement is ingesteld",
+    "subscriptionSetUpFailed": "Het abonnement is niet ingesteld",
+    "subscriptionSetUpLastTry": "Laatst geprobeerd %0%",
+    "subscriptionSetUpLoadError": "De pagina kon niet controleren of de abonnementen van deze bestelling zijn ingesteld. Laad de pagina opnieuw.",
     "orderSingular": "Bestelling",
     "orderNumberTitle": "Bestelling %0%",
     "failedToLoadOrder": "Bestelling laden mislukt",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Kan conceptbestellingen niet laden."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Gratis verzending bij verlenging",
+    "freeRenewalShippingHint": "Als dit uit staat, brengt elke verlenging van een fysiek product ook verzendkosten in rekening en ziet de klant het volledige bedrag voordat hij zich abonneert. Een eigen Stripe-prijs of PayPal-plan wordt altijd ongewijzigd in rekening gebracht. Bestaande abonnementen veranderen niet.",
+    "renewalTotalLabel": "Elke verlenging",
+    "pendingRenewalTotal": "Een wijziging naar %0% wacht tot de klant deze bij de betaalprovider goedkeurt.",
+    "renewalPriceChangeHeadline": "Verlengingen gaan meer kosten",
+    "renewalPriceChangeConfirm": "Bezorging op dit adres verhoogt elke verlenging van %0% naar %1%. Controleer of de klant akkoord gaat. Er is nog niets gewijzigd.",
+    "renewalQuantityPriceChangeConfirm": "Dit aantal verhoogt elke verlenging van %0% naar %1%. Controleer of de klant akkoord gaat. Er is nog niets gewijzigd.",
+    "renewalPriceChangeSave": "Opslaan en %0% per verlenging in rekening brengen",
     "cadenceDaily": "Dagelijks",
     "cadenceWeekly": "Wekelijks",
     "cadenceMonthly": "Maandelijks",

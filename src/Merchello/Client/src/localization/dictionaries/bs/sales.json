@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Plaćene pretplate koje nisu postavljene",
+    "subscriptionSetUpHint": "Kupac je platio prvi period, ali mu se obnove neće naplaćivati dok se pretplata ne postavi. Postavljanje ne naplaćuje taj period ponovo.",
+    "subscriptionSetUpChecked": "Pogledao/la sam kontrolnu tablu pružaoca plaćanja i ova pretplata nije tamo",
+    "subscriptionSetUpAction": "Postavi pretplatu",
+    "subscriptionSetUpDone": "Pretplata je postavljena",
+    "subscriptionSetUpFailed": "Pretplata nije postavljena",
+    "subscriptionSetUpLastTry": "Zadnji pokušaj %0%",
+    "subscriptionSetUpLoadError": "Stranica nije mogla provjeriti da li su pretplate ove narudžbe postavljene. Učitajte je ponovo.",
     "orderSingular": "Narudžba",
     "orderNumberTitle": "Narudžba %0%",
     "failedToLoadOrder": "Učitavanje narudžbe nije uspjelo",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Učitavanje nacrta narudžbi nije uspjelo."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Besplatna dostava pri obnovi",
+    "freeRenewalShippingHint": "Kada je isključeno, svaka obnova fizičkog proizvoda naplaćuje i dostavu, a kupac vidi puni iznos prije pretplate. Vaša vlastita Stripe cijena ili PayPal plan uvijek se naplaćuje kakav jeste. Postojeće pretplate se ne mijenjaju.",
+    "renewalTotalLabel": "Svaka obnova",
+    "pendingRenewalTotal": "Promjena na %0% čeka da je kupac odobri kod pružaoca plaćanja.",
+    "renewalPriceChangeHeadline": "Obnove će koštati više",
+    "renewalPriceChangeConfirm": "Dostava na ovu adresu povećava svaku obnovu sa %0% na %1%. Provjerite da li se kupac slaže. Još ništa nije promijenjeno.",
+    "renewalQuantityPriceChangeConfirm": "Ova količina povećava svaku obnovu sa %0% na %1%. Provjerite da li se kupac slaže. Još ništa nije promijenjeno.",
+    "renewalPriceChangeSave": "Spremi i naplati %0% po obnovi",
     "cadenceDaily": "Dnevno",
     "cadenceWeekly": "Sedmično",
     "cadenceMonthly": "Mjesečno",

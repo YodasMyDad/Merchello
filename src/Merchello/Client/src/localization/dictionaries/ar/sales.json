@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "اشتراكات مدفوعة لم يتم إعدادها",
+    "subscriptionSetUpHint": "دفع العميل ثمن الفترة الأولى، ولكن لن يُخصم منه أي تجديد حتى يتم إعداد الاشتراك. إعداده لا يخصم ثمن تلك الفترة مرة أخرى.",
+    "subscriptionSetUpChecked": "بحثت في لوحة تحكم مزود الدفع وهذا الاشتراك غير موجود هناك",
+    "subscriptionSetUpAction": "إعداد الاشتراك",
+    "subscriptionSetUpDone": "تم إعداد الاشتراك",
+    "subscriptionSetUpFailed": "لم يتم إعداد الاشتراك",
+    "subscriptionSetUpLastTry": "آخر محاولة %0%",
+    "subscriptionSetUpLoadError": "تعذر على الصفحة التحقق مما إذا كانت اشتراكات هذا الطلب قد أُعدت. أعد تحميلها.",
     "orderSingular": "طلب",
     "orderNumberTitle": "الطلب %0%",
     "failedToLoadOrder": "فشل تحميل الطلب",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "فشل تحميل مسودات الطلبات."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "شحن مجاني عند التجديد",
+    "freeRenewalShippingHint": "عند الإيقاف، يُخصم الشحن أيضًا مع كل تجديد لمنتج مادي، ويرى العميل المبلغ الكامل قبل الاشتراك. يُخصم سعر Stripe أو خطة PayPal الخاصة بك كما هي دائمًا. لا تتغير الاشتراكات الحالية.",
+    "renewalTotalLabel": "كل تجديد",
+    "pendingRenewalTotal": "ينتظر التغيير إلى %0% موافقة العميل لدى مزود الدفع.",
+    "renewalPriceChangeHeadline": "ستزيد تكلفة التجديدات",
+    "renewalPriceChangeConfirm": "التوصيل إلى هذا العنوان يرفع كل تجديد من %0% إلى %1%. تأكد من موافقة العميل. لم يتغير شيء بعد.",
+    "renewalQuantityPriceChangeConfirm": "ترفع هذه الكمية كل تجديد من %0% إلى %1%. تأكد من موافقة العميل. لم يتغير شيء بعد.",
+    "renewalPriceChangeSave": "حفظ وخصم %0% لكل تجديد",
     "cadenceDaily": "يومياً",
     "cadenceWeekly": "أسبوعياً",
     "cadenceMonthly": "شهرياً",

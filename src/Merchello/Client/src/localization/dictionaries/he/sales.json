@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "מנויים ששולמו ולא הוגדרו",
+    "subscriptionSetUpHint": "הלקוח שילם על התקופה הראשונה, אך לא יחויב על חידושים עד שהמנוי יוגדר. ההגדרה אינה מחייבת שוב על תקופה זו.",
+    "subscriptionSetUpChecked": "בדקתי בלוח הבקרה של ספק התשלומים והמנוי הזה אינו שם",
+    "subscriptionSetUpAction": "הגדרת מנוי",
+    "subscriptionSetUpDone": "המנוי הוגדר",
+    "subscriptionSetUpFailed": "המנוי לא הוגדר",
+    "subscriptionSetUpLastTry": "ניסיון אחרון %0%",
+    "subscriptionSetUpLoadError": "הדף לא הצליח לבדוק אם המנויים של הזמנה זו הוגדרו. יש לטעון אותו מחדש.",
     "orderSingular": "הזמנה",
     "orderNumberTitle": "הזמנה %0%",
     "failedToLoadOrder": "טעינת ההזמנה נכשלה",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "טעינת טיוטות ההזמנה נכשלה."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "משלוח חינם בחידושים",
+    "freeRenewalShippingHint": "כשהאפשרות כבויה, כל חידוש של מוצר פיזי מחייב גם על משלוח, והלקוח רואה את הסכום המלא לפני ההרשמה. מחיר Stripe או תוכנית PayPal משלך מחויבים תמיד כפי שהם. מנויים קיימים אינם משתנים.",
+    "renewalTotalLabel": "כל חידוש",
+    "pendingRenewalTotal": "שינוי ל-%0% ממתין לאישור הלקוח אצל ספק התשלומים.",
+    "renewalPriceChangeHeadline": "החידושים יעלו יותר",
+    "renewalPriceChangeConfirm": "המשלוח לכתובת זו מעלה כל חידוש מ-%0% ל-%1%. יש לוודא שהלקוח מסכים. עדיין לא השתנה דבר.",
+    "renewalQuantityPriceChangeConfirm": "כמות זו מעלה כל חידוש מ-%0% ל-%1%. יש לוודא שהלקוח מסכים. עדיין לא השתנה דבר.",
+    "renewalPriceChangeSave": "שמירה וחיוב של %0% לכל חידוש",
     "cadenceDaily": "יומי",
     "cadenceWeekly": "שבועי",
     "cadenceMonthly": "חודשי",

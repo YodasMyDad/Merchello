@@ -515,6 +515,12 @@
                         <p class="small text-muted mt-2 mb-0" x-show="!activeSellingPlanPrice || !activeSellingPlanPrice.isZeroUpfrontTrial">
                             @T("widget.subscriptionAutoRenews", "Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.")
                         </p>
+                        <p class="small text-muted mt-1 mb-0" x-show="activeSellingPlan && activeSellingPlan.renewalShipping === 'Free'" x-cloak>
+                            @T("checkout.renewalFreeShipping", "Free shipping on renewals")
+                        </p>
+                        <p class="small text-muted mt-1 mb-0" x-show="activeSellingPlan && activeSellingPlan.renewalShipping === 'Charged'" x-cloak>
+                            @T("checkout.renewalPlusShipping", "Plus shipping on each renewal")
+                        </p>
                     </div>
                 </div>
             </fieldset>

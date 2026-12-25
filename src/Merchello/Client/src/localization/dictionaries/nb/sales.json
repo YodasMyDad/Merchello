@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Betalte abonnementer som ikke ble opprettet",
+    "subscriptionSetUpHint": "Kunden har betalt for den første perioden, men belastes ikke for fornyelser før abonnementet er opprettet. Opprettelsen belaster ikke den perioden på nytt.",
+    "subscriptionSetUpChecked": "Jeg har sett i betalingsleverandørens kontrollpanel, og dette abonnementet finnes ikke der",
+    "subscriptionSetUpAction": "Opprett abonnement",
+    "subscriptionSetUpDone": "Abonnementet ble opprettet",
+    "subscriptionSetUpFailed": "Abonnementet ble ikke opprettet",
+    "subscriptionSetUpLastTry": "Sist forsøkt %0%",
+    "subscriptionSetUpLoadError": "Siden kunne ikke sjekke om abonnementene i denne ordren ble opprettet. Last den inn på nytt.",
     "orderSingular": "Ordre",
     "orderNumberTitle": "Ordre %0%",
     "failedToLoadOrder": "Kunne ikke laste inn ordre",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Kunne ikke laste inn ordreutkast."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Gratis frakt ved fornyelse",
+    "freeRenewalShippingHint": "Når dette er av, belaster hver fornyelse av et fysisk produkt også frakt, og kunden ser hele beløpet før de abonnerer. Din egen Stripe-pris eller PayPal-plan belastes alltid som den er. Eksisterende abonnementer endres ikke.",
+    "renewalTotalLabel": "Hver fornyelse",
+    "pendingRenewalTotal": "En endring til %0% venter til kunden godkjenner den hos betalingsleverandøren.",
+    "renewalPriceChangeHeadline": "Fornyelser vil koste mer",
+    "renewalPriceChangeConfirm": "Levering til denne adressen øker hver fornyelse fra %0% til %1%. Sørg for at kunden er enig. Ingenting er endret ennå.",
+    "renewalQuantityPriceChangeConfirm": "Dette antallet øker hver fornyelse fra %0% til %1%. Sørg for at kunden er enig. Ingenting er endret ennå.",
+    "renewalPriceChangeSave": "Lagre og belast %0% per fornyelse",
     "cadenceDaily": "Daglig",
     "cadenceWeekly": "Ukentlig",
     "cadenceMonthly": "Månedlig",

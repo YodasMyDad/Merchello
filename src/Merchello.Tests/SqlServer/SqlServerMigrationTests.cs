@@ -1,4 +1,5 @@
 using Merchello.Tests.TestInfrastructure;
+using Merchello.Tests.TestInfrastructure.Databases;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Shouldly;
@@ -50,6 +51,14 @@ public class SqlServerMigrationTests(SqlServerFixture fixture)
         }
 
         problems.ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task PlansAndSubscriptions_StayAsTheyWere()
+    {
+        using var database = new SqlServerTestDatabase(migrate: false);
+
+        await SellingPlanUpgrade.ShouldKeepEverythingAsync(database.CreateDbContext);
     }
 
     /// <summary>SQL Server stores <c>[A] = 0</c> as <c>([A]=(0))</c>.</summary>

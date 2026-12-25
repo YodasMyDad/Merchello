@@ -7,6 +7,7 @@ import type { PaymentMethodDto, StorefrontSavedMethodDto, UpsellSuggestionDto } 
 import { formatCurrency, parseOrderTermsTokens } from "../utils/formatting.js";
 import { buildUpsellElementStyle, sanitizeIconHtml } from "../utils/security.js";
 import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
+import { describeCheckoutRenewal } from "../utils/subscription-renewal.js";
 import { noticeIcons, renderFieldError, selectChevronIcon, spinnerIcon } from "./form-fields.js";
 import { renderStopWaitingNotice } from "./stop-waiting-notice.js";
 import { LightDomElement } from "./light-dom-element.js";
@@ -446,17 +447,20 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                         li.subscriptionBillingIntervalCount,
                         (k, fb, ...args) => this.engine.t(k, fb, ...args),
                       );
-                      const recurringDisplay =
-                        li.formattedDisplayRecurringLineTotal ||
-                        li.formattedDisplayLineTotal ||
-                        li.formattedLineTotal;
+                      const renewal = describeCheckoutRenewal(
+                        li,
+                        (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                        this.engine.selectedProviderAlias,
+                      );
                       return html`
                         <li>
                           <strong>${li.productRootName || li.name}</strong>${li.sellingPlanName ? html` <span class="text-gray-500">(${li.sellingPlanName})</span>` : nothing} —
-                          ${recurringDisplay}
+                          ${renewal.amount}
                           (${cadence}${(li.subscriptionTrialDays ?? 0) > 0
                             ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", li.subscriptionTrialDays!)}`
-                            : ""})
+                            : ""})${renewal.shippingNote
+                            ? html`<span class="block text-gray-500">${renewal.shippingNote}</span>`
+                            : nothing}
                         </li>
                       `;
                     },

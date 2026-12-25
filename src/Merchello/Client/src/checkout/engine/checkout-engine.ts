@@ -601,6 +601,10 @@ export class CheckoutEngine extends EventTarget {
     return this._state.savedPaymentMethods.find((m) => m.id === this._state.selectedSavedMethodId) ?? null;
   }
 
+  public get selectedProviderAlias(): string | null {
+    return (this.selectedSavedMethod ?? this.selectedPaymentMethod)?.providerAlias ?? null;
+  }
+
   public get hasStockErrors(): boolean {
     return this._state.basket.errors.some((e) => e.isStockError);
   }

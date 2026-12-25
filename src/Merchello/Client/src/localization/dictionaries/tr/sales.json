@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Ödenmiş ancak kurulmamış abonelikler",
+    "subscriptionSetUpHint": "Müşteri ilk dönemi ödedi ancak abonelik kurulana kadar yenilemeler tahsil edilmez. Kurulum bu dönemi yeniden tahsil etmez.",
+    "subscriptionSetUpChecked": "Ödeme sağlayıcısının panelini kontrol ettim, bu abonelik orada yok",
+    "subscriptionSetUpAction": "Aboneliği kur",
+    "subscriptionSetUpDone": "Abonelik kuruldu",
+    "subscriptionSetUpFailed": "Abonelik kurulamadı",
+    "subscriptionSetUpLastTry": "Son deneme %0%",
+    "subscriptionSetUpLoadError": "Bu siparişin aboneliklerinin kurulup kurulmadığı kontrol edilemedi. Sayfayı yeniden yükleyin.",
     "orderSingular": "Sipariş",
     "orderNumberTitle": "Sipariş %0%",
     "failedToLoadOrder": "Sipariş yüklenemedi",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Taslak siparişler yüklenemedi."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Yenilemelerde ücretsiz kargo",
+    "freeRenewalShippingHint": "Kapalıyken fiziksel bir ürünün her yenilemesinde kargo da tahsil edilir ve müşteri abone olmadan önce toplam tutarı görür. Kendi Stripe fiyatınız veya PayPal planınız her zaman olduğu gibi tahsil edilir. Mevcut abonelikler değişmez.",
+    "renewalTotalLabel": "Her yenileme",
+    "pendingRenewalTotal": "%0% tutarına değişiklik, müşterinin ödeme sağlayıcısında onaylamasını bekliyor.",
+    "renewalPriceChangeHeadline": "Yenilemeler daha pahalı olacak",
+    "renewalPriceChangeConfirm": "Bu adrese teslimat her yenilemeyi %0% tutarından %1% tutarına çıkarıyor. Müşterinin kabul ettiğinden emin olun. Henüz hiçbir şey değişmedi.",
+    "renewalQuantityPriceChangeConfirm": "Bu miktar her yenilemeyi %0% tutarından %1% tutarına çıkarıyor. Müşterinin kabul ettiğinden emin olun. Henüz hiçbir şey değişmedi.",
+    "renewalPriceChangeSave": "Kaydet ve yenileme başına %0% tahsil et",
     "cadenceDaily": "Günlük",
     "cadenceWeekly": "Haftalık",
     "cadenceMonthly": "Aylık",

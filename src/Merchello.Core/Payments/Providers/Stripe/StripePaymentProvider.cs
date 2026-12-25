@@ -2489,7 +2489,19 @@ public partial class StripePaymentProvider(
         var currency = stripeInvoice.Currency?.ToUpperInvariant();
         var minorAmount = isFailed ? stripeInvoice.AmountDue : stripeInvoice.AmountPaid;
         var majorAmount = ConvertFromStripeAmount(minorAmount, currency ?? "usd");
-        var firstLine = stripeInvoice.Lines?.Data?.FirstOrDefault();
+        var lines = stripeInvoice.Lines?.Data ?? [];
+        var firstLine = lines.FirstOrDefault(IsPeriodLine) ?? lines.FirstOrDefault();
+        var isBetweenPeriods = false;
+        if (!isFailed && stripeInvoice.BillingReason is "subscription_update" or "manual" or "automatic_pending_invoice_item_invoice")
+        {
+            // Such an invoice is for a change, not for the next period: a new trial end, which is how a delivery is skipped,
+            // makes one of 0.00. Only a change of the interval or the billing date starts a period, which is billed in full.
+            isBetweenPeriods = !lines.Any(line => IsPeriodLine(line) && line.Amount > 0);
+            if (stripeInvoice.AmountPaid <= 0 && (isBetweenPeriods || stripeInvoice.Total <= 0))
+            {
+                return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: stripeInvoice.Id ?? stripeEvent.Id, eventId: stripeEvent.Id);
+            }
+        }
 
         var subData = new SubscriptionWebhookData
         {
@@ -2501,7 +2513,11 @@ public partial class StripePaymentProvider(
             Quantity = firstLine?.Quantity is > 0 ? (int)firstLine.Quantity.Value : null,
             CurrentPeriodStartUtc = firstLine?.Period?.Start ?? stripeInvoice.PeriodStart,
             CurrentPeriodEndUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd,
-            NextBillingDateUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd
+            NextBillingDateUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd,
+            IsRegularRenewal = stripeInvoice.BillingReason == "subscription_cycle",
+            IsBetweenPeriods = isBetweenPeriods,
+            HasNoPrice = minorAmount <= 0 && !lines.Any(line => IsPeriodLine(line) && Math.Max(line.Amount, line.Subtotal) > 0),
+            SkippedUntilUtc = ReadSkipDate(stripeInvoice.Parent?.SubscriptionDetails?.Metadata)
         };
 
         // Resolve the underlying refundable PaymentIntent (pi_*) or Charge (ch_*) ID so backoffice/RMA refunds
@@ -2539,6 +2555,12 @@ public partial class StripePaymentProvider(
             currencyCode: currency,
             reason: isFailed ? stripeInvoice.LastFinalizationError?.Message : null);
     }
+
+    /// <summary>
+    /// Whether an invoice line is for the subscription's period, and not a proration or an extra item.
+    /// </summary>
+    private static bool IsPeriodLine(InvoiceLineItem line) =>
+        line.Parent?.InvoiceItemDetails == null && line.Parent?.SubscriptionItemDetails?.Proration != true;
 
     private static string? ExtractPaymentTransactionIdFromInvoice(global::Stripe.Invoice stripeInvoice)
     {
@@ -4893,7 +4915,9 @@ public partial class StripePaymentProvider(
         SupportsTrialPeriods = true,
         SupportsCancelAtPeriodEnd = true,
         SupportsSkipNextBilling = true,
-        SupportsPaymentMethodChange = true
+        SupportsPaymentMethodChange = true,
+        SupportsRenewalShipping = true,
+        SupportsSafeCreateRetry = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -4913,13 +4937,12 @@ public partial class StripePaymentProvider(
                 ? request.ProviderCustomerId
                 : await GetOrCreateStripeCustomerAsync(client, request.CustomerId, request.CustomerEmail, request.CustomerName, ct);
 
-            var intervalStr = request.BillingInterval switch
-            {
-                BillingInterval.Daily => "day",
-                BillingInterval.Weekly => "week",
-                BillingInterval.Yearly => "year",
-                _ => "month"
-            };
+            var subIdempotencyKey = request.Metadata.TryGetValue("idempotencyKey", out var explicitKey) && !string.IsNullOrWhiteSpace(explicitKey)
+                ? explicitKey
+                : request.Metadata.TryGetValue("invoiceId", out var invoiceKey) && !string.IsNullOrWhiteSpace(invoiceKey)
+                    ? $"sub-create-{invoiceKey}-{request.ProductId:N}"
+                    : $"sub-create-{request.CustomerId:N}-{request.ProductId:N}-{Guid.NewGuid():N}";
+            var subService = new global::Stripe.SubscriptionService(client);
 
             SubscriptionItemOptions itemOption;
             if (!string.IsNullOrWhiteSpace(request.ProviderPlanId))
@@ -4955,20 +4978,16 @@ public partial class StripePaymentProvider(
                     }
                 }
 
+                var billsShipping = request.ShippingAmount is > 0m;
                 itemOption = new SubscriptionItemOptions
                 {
-                    Quantity = Math.Max(1, request.Quantity),
-                    PriceData = new SubscriptionItemPriceDataOptions
-                    {
-                        Currency = request.CurrencyCode.Trim().ToLowerInvariant(),
-                        UnitAmount = ConvertToStripeAmount(request.UnitAmount, request.CurrencyCode),
-                        Product = stripeProduct.Id,
-                        Recurring = new SubscriptionItemPriceDataRecurringOptions
-                        {
-                            Interval = intervalStr,
-                            IntervalCount = Math.Max(1, request.BillingIntervalCount)
-                        }
-                    }
+                    Quantity = billsShipping ? 1 : Math.Max(1, request.Quantity),
+                    PriceData = CreateRecurringPriceData(
+                        stripeProduct.Id,
+                        billsShipping ? request.RenewalTotal : request.UnitAmount,
+                        request.CurrencyCode,
+                        request.BillingInterval,
+                        request.BillingIntervalCount)
                 };
             }
 
@@ -4999,34 +5018,51 @@ public partial class StripePaymentProvider(
                 }
             };
 
-            var subIdempotencyKey = request.Metadata.TryGetValue("idempotencyKey", out var explicitKey) && !string.IsNullOrWhiteSpace(explicitKey)
-                ? explicitKey
-                : request.Metadata.TryGetValue("invoiceId", out var invoiceKey) && !string.IsNullOrWhiteSpace(invoiceKey)
-                    ? $"sub-create-{invoiceKey}-{request.ProductId:N}"
-                    : $"sub-create-{request.CustomerId:N}-{request.ProductId:N}-{Guid.NewGuid():N}";
-
-            var subService = new global::Stripe.SubscriptionService(client);
             var subscriptionSender = new global::Stripe.SubscriptionService(CreateMoneyClient(config));
-            global::Stripe.Subscription created;
-            try
-            {
-                created = await CreateWithKeyAsync(
-                    options.Metadata,
-                    subIdempotencyKey,
-                    requestOptions => subscriptionSender.CreateAsync(options, requestOptions, ct),
-                    ct);
-            }
-            catch (Exception ex) when (HasNoClearAnswer(ex, ct))
-            {
-                // This request, or a first one with other details such as another card, may have made the subscription
-                logger.LogWarning(ex, "Stripe gave no clear answer about subscription {Key}.", subIdempotencyKey);
-                if (await FindSubscriptionByKeyAsync(subService, customerId, subIdempotencyKey, ct) is not { } first)
-                {
-                    return ProviderSubscriptionResult.Failed(
-                        "Stripe may already have this subscription. Check the customer's subscriptions in Stripe before you try again.");
-                }
 
-                created = first;
+            // Stripe forgets a key after a day and repeats the first error until then, so look before sending again
+            global::Stripe.Subscription? created = null;
+            if (request.IsRetry)
+            {
+                try
+                {
+                    created = await ReadSubscriptionByKeyAsync(subService, customerId, subIdempotencyKey, ct);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Stripe could not tell whether subscription {Key} exists.", subIdempotencyKey);
+                    return ProviderSubscriptionResult.Unknown(
+                        "Stripe could not be asked whether it already has this subscription, so nothing was sent. Please try again later.");
+                }
+            }
+
+            if (created == null)
+            {
+                try
+                {
+                    created = await CreateWithKeyAsync(
+                        options.Metadata,
+                        subIdempotencyKey,
+                        requestOptions => subscriptionSender.CreateAsync(options, requestOptions, ct),
+                        ct);
+                }
+                catch (Exception ex) when (HasNoClearAnswer(ex, ct) || (ex is StripeException reused && IsKeyReused(reused)))
+                {
+                    // This request, or a first one with other details such as another card, may have made the subscription
+                    logger.LogWarning(ex, "Stripe gave no clear answer about subscription {Key}.", subIdempotencyKey);
+                    if (await FindSubscriptionByKeyAsync(subService, customerId, subIdempotencyKey, ct) is not { } first)
+                    {
+                        return ProviderSubscriptionResult.Unknown(
+                            "Stripe may already have this subscription. Check the customer's subscriptions in Stripe before you try again.");
+                    }
+
+                    created = first;
+                }
+            }
+
+            if (created.Status is "canceled" or "incomplete_expired")
+            {
+                return ProviderSubscriptionResult.Failed("Stripe already has this subscription, but it was cancelled there.");
             }
 
             var firstItem = created.Items?.Data?.FirstOrDefault();
@@ -5069,9 +5105,16 @@ public partial class StripePaymentProvider(
         string customerId,
         string idempotencyKey,
         CancellationToken cancellationToken) =>
-        await LookUpAsync(async () => await subscriptions
-            .ListAutoPagingAsync(new SubscriptionListOptions { Customer = customerId, Limit = 100 }, cancellationToken: cancellationToken)
-            .FirstOrDefaultAsync(s => HasIdempotencyKey(s.Metadata, idempotencyKey), cancellationToken));
+        await LookUpAsync(() => ReadSubscriptionByKeyAsync(subscriptions, customerId, idempotencyKey, cancellationToken));
+
+    private static async Task<global::Stripe.Subscription?> ReadSubscriptionByKeyAsync(
+        global::Stripe.SubscriptionService subscriptions,
+        string customerId,
+        string idempotencyKey,
+        CancellationToken cancellationToken) =>
+        await subscriptions
+            .ListAutoPagingAsync(new SubscriptionListOptions { Customer = customerId, Status = "all", Limit = 100 }, cancellationToken: cancellationToken)
+            .FirstOrDefaultAsync(s => HasIdempotencyKey(s.Metadata, idempotencyKey), cancellationToken);
 
     public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(
         string providerSubscriptionId,
@@ -5229,6 +5272,16 @@ public partial class StripePaymentProvider(
                 cancellationToken: ct);
             return ProviderSubscriptionResult.Succeeded(updated.Id, MapStripeSubscriptionStatus(updated.Status));
         }
+        catch (Exception ex) when (HasNoClearAnswer(ex, ct))
+        {
+            logger.LogWarning(ex, "Stripe gave no clear answer about the new quantity of subscription {SubscriptionId}.", providerSubscriptionId);
+            return await ReadNewItemAsync(
+                config,
+                providerSubscriptionId,
+                item => item.Quantity == Math.Max(1, quantity),
+                "Stripe did not confirm the new quantity. Please try again.",
+                ct);
+        }
         catch (StripeException ex)
         {
             return ProviderSubscriptionResult.Failed(SanitizeStripeError(ex, "Failed to update Stripe subscription quantity."));
@@ -5237,6 +5290,112 @@ public partial class StripePaymentProvider(
         {
             return ProviderSubscriptionResult.Failed(ex.Message);
         }
+    }
+
+    private SubscriptionItemPriceDataOptions CreateRecurringPriceData(
+        string stripeProductId,
+        decimal amount,
+        string currencyCode,
+        BillingInterval billingInterval,
+        int billingIntervalCount) => new()
+    {
+        Currency = currencyCode.Trim().ToLowerInvariant(),
+        UnitAmount = ConvertToStripeAmount(amount, currencyCode),
+        Product = stripeProductId,
+        Recurring = new SubscriptionItemPriceDataRecurringOptions
+        {
+            Interval = billingInterval switch
+            {
+                BillingInterval.Daily => "day",
+                BillingInterval.Weekly => "week",
+                BillingInterval.Yearly => "year",
+                _ => "month"
+            },
+            IntervalCount = Math.Max(1, billingIntervalCount)
+        }
+    };
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionRenewalAmountAsync(
+        UpdateProviderSubscriptionAmountRequest request,
+        CancellationToken ct = default)
+    {
+        var config = _config;
+        if (config is null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        var subService = new global::Stripe.SubscriptionService(CreateStripeClient(config));
+        try
+        {
+            var current = await subService.GetAsync(request.ProviderSubscriptionId, cancellationToken: ct);
+            var item = current.Items?.Data?.FirstOrDefault();
+            if (item == null) return ProviderSubscriptionResult.Failed("Stripe subscription has no items.");
+
+            var updated = await subService.UpdateAsync(
+                request.ProviderSubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    Items =
+                    [
+                        new SubscriptionItemOptions
+                        {
+                            Id = item.Id,
+                            Quantity = 1,
+                            PriceData = CreateRecurringPriceData(
+                                item.Price?.ProductId ?? $"merchello_prod_{request.ProductId:N}",
+                                request.RenewalTotal,
+                                request.CurrencyCode,
+                                request.BillingInterval,
+                                request.BillingIntervalCount)
+                        }
+                    ],
+                    ProrationBehavior = "none"
+                },
+                cancellationToken: ct);
+            return ProviderSubscriptionResult.Succeeded(updated.Id, MapStripeSubscriptionStatus(updated.Status));
+        }
+        catch (Exception ex) when (HasNoClearAnswer(ex, ct))
+        {
+            logger.LogWarning(ex, "Stripe gave no clear answer about the new amount of subscription {SubscriptionId}.", request.ProviderSubscriptionId);
+            return await ReadNewItemAsync(
+                config,
+                request.ProviderSubscriptionId,
+                item => item.Quantity == 1 && item.Price?.UnitAmount == ConvertToStripeAmount(request.RenewalTotal, request.CurrencyCode),
+                "Stripe did not confirm the new renewal amount. Please try again.",
+                ct);
+        }
+        catch (StripeException ex)
+        {
+            return ProviderSubscriptionResult.Failed(SanitizeStripeError(ex, "Failed to update the Stripe renewal amount."));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Looks up whether a change without a clear answer was made.
+    /// </summary>
+    private async Task<ProviderSubscriptionResult> ReadNewItemAsync(
+        StripeConfig config,
+        string providerSubscriptionId,
+        Func<SubscriptionItem, bool> isChanged,
+        string unknownMessage,
+        CancellationToken ct)
+    {
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(CreateStripeClient(config));
+            var current = await subService.GetAsync(providerSubscriptionId, cancellationToken: ct);
+            if (current.Items?.Data?.FirstOrDefault() is { } item && isChanged(item))
+            {
+                return ProviderSubscriptionResult.Succeeded(current.Id, MapStripeSubscriptionStatus(current.Status));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Stripe subscription {SubscriptionId} could not be looked up.", providerSubscriptionId);
+        }
+
+        return ProviderSubscriptionResult.Unknown(unknownMessage);
     }
 
     public async Task<ProviderSubscriptionResult> SkipNextBillingAsync(
@@ -5334,27 +5493,24 @@ public partial class StripePaymentProvider(
 
     private const string StripeSkipUntilMetadataKey = "merchello_skip_until_utc";
 
-    private static bool IsMerchelloSkipDeliveryShift(global::Stripe.Subscription sub)
-    {
-        if (sub.Metadata == null ||
-            !sub.Metadata.TryGetValue(StripeSkipUntilMetadataKey, out var rawSkipUntil) ||
-            string.IsNullOrWhiteSpace(rawSkipUntil) ||
-            !DateTime.TryParse(
-                rawSkipUntil,
-                System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
-                out var skipUntilUtc))
-        {
-            return false;
-        }
+    private static bool IsMerchelloSkipDeliveryShift(global::Stripe.Subscription sub) =>
+        sub.TrialEnd is { } trialEnd &&
+        ReadSkipDate(sub.Metadata) is { } skipUntilUtc &&
+        Math.Abs((trialEnd.ToUniversalTime() - skipUntilUtc).TotalMinutes) <= 5;
 
-        if (!sub.TrialEnd.HasValue)
-        {
-            return false;
-        }
-
-        return Math.Abs((sub.TrialEnd.Value.ToUniversalTime() - skipUntilUtc.ToUniversalTime()).TotalMinutes) <= 5;
-    }
+    /// <summary>
+    /// Until when Merchello skipped a delivery. Stripe copies the metadata of a subscription to its invoices.
+    /// </summary>
+    private static DateTime? ReadSkipDate(Dictionary<string, string>? metadata) =>
+        metadata != null &&
+        metadata.TryGetValue(StripeSkipUntilMetadataKey, out var rawSkipUntil) &&
+        DateTime.TryParse(
+            rawSkipUntil,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+            out var skipUntilUtc)
+            ? skipUntilUtc
+            : null;
 
     private async Task<WebhookProcessingResult> HandleSetupIntentSucceededAsync(
         StripeConfig config,

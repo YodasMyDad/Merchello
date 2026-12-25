@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Abonnements payés qui n'ont pas été créés",
+    "subscriptionSetUpHint": "Le client a payé la première période, mais les renouvellements ne seront débités qu'une fois l'abonnement créé. Le créer ne débite pas cette période une seconde fois.",
+    "subscriptionSetUpChecked": "J'ai vérifié dans le tableau de bord du prestataire de paiement : cet abonnement n'y figure pas",
+    "subscriptionSetUpAction": "Créer l'abonnement",
+    "subscriptionSetUpDone": "L'abonnement a été créé",
+    "subscriptionSetUpFailed": "L'abonnement n'a pas été créé",
+    "subscriptionSetUpLastTry": "Dernière tentative %0%",
+    "subscriptionSetUpLoadError": "La page n'a pas pu vérifier si les abonnements de cette commande ont été créés. Rechargez-la.",
     "orderSingular": "Commande",
     "orderNumberTitle": "Commande %0%",
     "failedToLoadOrder": "Échec du chargement de la commande",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Échec du chargement des brouillons de commande."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Livraison gratuite lors des renouvellements",
+    "freeRenewalShippingHint": "Si désactivé, chaque renouvellement d'un produit physique débite aussi la livraison, et le client voit le montant total avant de s'abonner. Un prix Stripe ou un plan PayPal à vous est toujours débité tel quel. Les abonnements existants ne changent pas.",
+    "renewalTotalLabel": "Chaque renouvellement",
+    "pendingRenewalTotal": "Un changement à %0% attend l'approbation du client auprès du prestataire de paiement.",
+    "renewalPriceChangeHeadline": "Les renouvellements coûteront plus cher",
+    "renewalPriceChangeConfirm": "La livraison à cette adresse fait passer chaque renouvellement de %0% à %1%. Assurez-vous que le client est d'accord. Rien n'a encore changé.",
+    "renewalQuantityPriceChangeConfirm": "Cette quantité fait passer chaque renouvellement de %0% à %1%. Assurez-vous que le client est d'accord. Rien n'a encore changé.",
+    "renewalPriceChangeSave": "Enregistrer et facturer %0% par renouvellement",
     "cadenceDaily": "Quotidien",
     "cadenceWeekly": "Hebdomadaire",
     "cadenceMonthly": "Mensuel",

@@ -1107,12 +1107,20 @@ public class AdversarialAuditCoreEngineTests : IClassFixture<ServiceTestFixture>
             .Setup(p => p.UpdateSubscriptionPaymentMethodAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ProviderSubscriptionResult.Succeeded("sub_ok"));
 
+        var storeContext = _fixture.GetService<IStoreContext>();
         var providerMgrMock = new Mock<IPaymentProviderManager>();
         providerMgrMock
             .Setup(m => m.GetProviderAsync("stripe", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new RegisteredPaymentProvider(
+            .ReturnsAsync(() => new RegisteredPaymentProvider(
                 providerMock.Object,
-                new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true }));
+                new PaymentProviderSetting
+                {
+                    ProviderAlias = "stripe",
+                    DisplayName = "Stripe",
+                    IsEnabled = true,
+                    // Store B has a Stripe account of its own
+                    StoreId = storeContext.CurrentStoreId == storeB.Id ? storeB.Id : null
+                }));
 
         var subService = CreateSubscriptionService(
             pricesIncludeTax: false,
@@ -1120,7 +1128,6 @@ public class AdversarialAuditCoreEngineTests : IClassFixture<ServiceTestFixture>
             defaultShippingCountry: "US",
             paymentProviderManager: providerMgrMock.Object);
 
-        var storeContext = _fixture.GetService<IStoreContext>();
         using (storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true))
         {
             // 1. UpdateQuantityAsync recalculates weight-tiered flat-rate SubscriptionShippingCost ($5 -> $17)
@@ -1202,6 +1209,10 @@ public class AdversarialAuditCoreEngineTests : IClassFixture<ServiceTestFixture>
                 StoreId = storeB.Id
             })).ResultObject!;
 
+            // The card is known to be saved with the shared account
+            var card = await _fixture.DbContext.SavedPaymentMethods.SingleAsync(m => m.Id == legacyDefaultCard.Id);
+            card.ExtendedData = new Dictionary<string, object> { [Constants.ExtendedDataKeys.SavedPaymentMethodStoreScopeStamped] = true };
+            await _fixture.DbContext.SaveChangesAsync();
             var crossStoreCardSwitch = await subService.UpdatePaymentMethodAsync(storeBSub.Id, legacyDefaultCard.Id);
             crossStoreCardSwitch.Success.ShouldBeFalse();
         }

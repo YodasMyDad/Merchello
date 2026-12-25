@@ -100,6 +100,12 @@ public class StorefrontLineItemDto
     /// <summary>Formatted recurring line total in display currency.</summary>
     public string? FormattedDisplayRecurringLineTotal { get; set; }
 
+    /// <summary>
+    /// How renewals of a physical product are delivered: <c>"Free"</c>, <c>"Charged"</c> on top of the recurring price, or
+    /// <c>"InPlanPrice"</c>. Null for a digital product.
+    /// </summary>
+    public string? RenewalShipping { get; set; }
+
     /// <summary>Optional resolved thumbnail image URL for the product line item.</summary>
     public string? ImageUrl { get; set; }
 

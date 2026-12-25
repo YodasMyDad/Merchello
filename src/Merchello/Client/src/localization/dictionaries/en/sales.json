@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Paid subscriptions that were not set up",
+    "subscriptionSetUpHint": "The customer paid for the first period but will not be charged for renewals until the subscription is set up. Setting it up does not charge that period again.",
+    "subscriptionSetUpChecked": "I looked in the payment provider's dashboard and this subscription is not there",
+    "subscriptionSetUpAction": "Set up subscription",
+    "subscriptionSetUpDone": "The subscription was set up",
+    "subscriptionSetUpFailed": "The subscription was not set up",
+    "subscriptionSetUpLastTry": "Last tried %0%",
+    "subscriptionSetUpLoadError": "The page could not check whether the subscriptions of this order were set up. Reload it.",
     "orderSingular": "Order",
     "orderNumberTitle": "Order %0%",
     "failedToLoadOrder": "Failed to load order",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Failed to load draft orders."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Free shipping on renewals",
+    "freeRenewalShippingHint": "When off, each renewal of a physical product also charges shipping, and the customer sees the full amount before they subscribe. A Stripe price or PayPal plan of your own is always charged as it is. Existing subscriptions do not change.",
+    "renewalTotalLabel": "Each renewal",
+    "pendingRenewalTotal": "A change to %0% waits until the customer approves it at the payment provider.",
+    "renewalPriceChangeHeadline": "Renewals will cost more",
+    "renewalPriceChangeConfirm": "Delivery to this address raises each renewal from %0% to %1%. Make sure that the customer agrees. Nothing has been changed yet.",
+    "renewalQuantityPriceChangeConfirm": "This quantity raises each renewal from %0% to %1%. Make sure that the customer agrees. Nothing has been changed yet.",
+    "renewalPriceChangeSave": "Save and charge %0% per renewal",
     "cadenceDaily": "Daily",
     "cadenceWeekly": "Weekly",
     "cadenceMonthly": "Monthly",

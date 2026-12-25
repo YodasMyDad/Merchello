@@ -219,6 +219,11 @@ public static class Constants
         public const string SubscriptionShippingServiceCode = "SubscriptionShippingServiceCode";
         public const string SubscriptionShippingServiceName = "SubscriptionShippingServiceName";
         public const string SubscriptionShippingCost = "SubscriptionShippingCost";
+        public const string SubscriptionRenewalShipping = "SubscriptionRenewalShipping";
+        public const string SubscriptionSetUp = "SubscriptionSetUp";
+        public const string SubscriptionPendingRenewalChange = "SubscriptionPendingRenewalChange";
+        public const string SubscriptionReplacedRenewalTerms = "SubscriptionReplacedRenewalTerms";
+        public const string SubscriptionWithdrawnRenewalChanges = "SubscriptionWithdrawnRenewalChanges";
         public const string SubscriptionSellingPlanId = "SubscriptionSellingPlanId";
         public const string SubscriptionSellingPlanName = "SubscriptionSellingPlanName";
         public const string SubscriptionSellingPlanDiscountType = "SubscriptionSellingPlanDiscountType";

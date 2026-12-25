@@ -353,7 +353,7 @@ public class BraintreePaymentProviderTests
 
         // Assert
         templates.ShouldNotBeNull();
-        templates.Count.ShouldBe(19);
+        templates.Count.ShouldBe(20);
 
         // Verify transaction events
         templates.ShouldContain(t => t.EventType == "transaction_settled" &&
@@ -382,6 +382,8 @@ public class BraintreePaymentProviderTests
                                      t.MerchelloEventType == WebhookEventType.PaymentFailed);
 
         // Verify subscription & refund events
+        templates.ShouldContain(t => t.EventType == "subscription_billing_skipped" &&
+                                     t.MerchelloEventType == WebhookEventType.SubscriptionRenewed);
         templates.ShouldContain(t => t.EventType == "refund_failed" &&
                                      t.MerchelloEventType == WebhookEventType.RefundFailed);
         templates.ShouldContain(t => t.EventType == "subscription_charged_successfully" &&

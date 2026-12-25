@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Abonamente plătite care nu au fost configurate",
+    "subscriptionSetUpHint": "Clientul a plătit prima perioadă, dar reînnoirile nu vor fi încasate până când abonamentul nu este configurat. Configurarea nu încasează din nou acea perioadă.",
+    "subscriptionSetUpChecked": "Am verificat în panoul furnizorului de plăți și acest abonament nu este acolo",
+    "subscriptionSetUpAction": "Configurează abonamentul",
+    "subscriptionSetUpDone": "Abonamentul a fost configurat",
+    "subscriptionSetUpFailed": "Abonamentul nu a fost configurat",
+    "subscriptionSetUpLastTry": "Ultima încercare %0%",
+    "subscriptionSetUpLoadError": "Pagina nu a putut verifica dacă abonamentele acestei comenzi au fost configurate. Reîncărcați-o.",
     "orderSingular": "Comandă",
     "orderNumberTitle": "Comanda %0%",
     "failedToLoadOrder": "Nu s-a putut încărca comanda",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Încărcarea schițelor de comenzi a eșuat."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Livrare gratuită la reînnoiri",
+    "freeRenewalShippingHint": "Când este dezactivat, fiecare reînnoire a unui produs fizic încasează și livrarea, iar clientul vede suma totală înainte de abonare. Un preț Stripe sau un plan PayPal propriu se încasează întotdeauna ca atare. Abonamentele existente nu se schimbă.",
+    "renewalTotalLabel": "Fiecare reînnoire",
+    "pendingRenewalTotal": "O modificare la %0% așteaptă aprobarea clientului la furnizorul de plăți.",
+    "renewalPriceChangeHeadline": "Reînnoirile vor costa mai mult",
+    "renewalPriceChangeConfirm": "Livrarea la această adresă crește fiecare reînnoire de la %0% la %1%. Asigurați-vă că clientul este de acord. Încă nu s-a schimbat nimic.",
+    "renewalQuantityPriceChangeConfirm": "Această cantitate crește fiecare reînnoire de la %0% la %1%. Asigurați-vă că clientul este de acord. Încă nu s-a schimbat nimic.",
+    "renewalPriceChangeSave": "Salvează și taxează %0% pe reînnoire",
     "cadenceDaily": "Zilnic",
     "cadenceWeekly": "Săptămânal",
     "cadenceMonthly": "Lunar",

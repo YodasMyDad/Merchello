@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Abbonamenti pagati che non sono stati attivati",
+    "subscriptionSetUpHint": "Il cliente ha pagato il primo periodo, ma i rinnovi non verranno addebitati finché l'abbonamento non è attivato. L'attivazione non addebita di nuovo quel periodo.",
+    "subscriptionSetUpChecked": "Ho controllato nel pannello del fornitore di pagamento e questo abbonamento non c'è",
+    "subscriptionSetUpAction": "Attiva abbonamento",
+    "subscriptionSetUpDone": "L'abbonamento è stato attivato",
+    "subscriptionSetUpFailed": "L'abbonamento non è stato attivato",
+    "subscriptionSetUpLastTry": "Ultimo tentativo %0%",
+    "subscriptionSetUpLoadError": "La pagina non ha potuto verificare se gli abbonamenti di questo ordine sono stati attivati. Ricaricala.",
     "orderSingular": "Ordine",
     "orderNumberTitle": "Ordine %0%",
     "failedToLoadOrder": "Impossibile caricare l'ordine",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Impossibile caricare gli ordini in bozza."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Spedizione gratuita sui rinnovi",
+    "freeRenewalShippingHint": "Se disattivato, ogni rinnovo di un prodotto fisico addebita anche la spedizione e il cliente vede l'importo totale prima di abbonarsi. Un prezzo Stripe o un piano PayPal tuo viene sempre addebitato così com'è. Gli abbonamenti esistenti non cambiano.",
+    "renewalTotalLabel": "Ogni rinnovo",
+    "pendingRenewalTotal": "Una modifica a %0% attende l'approvazione del cliente presso il fornitore di pagamento.",
+    "renewalPriceChangeHeadline": "I rinnovi costeranno di più",
+    "renewalPriceChangeConfirm": "La consegna a questo indirizzo aumenta ogni rinnovo da %0% a %1%. Assicurati che il cliente sia d'accordo. Non è ancora cambiato nulla.",
+    "renewalQuantityPriceChangeConfirm": "Questa quantità aumenta ogni rinnovo da %0% a %1%. Assicurati che il cliente sia d'accordo. Non è ancora cambiato nulla.",
+    "renewalPriceChangeSave": "Salva e addebita %0% per rinnovo",
     "cadenceDaily": "Giornaliera",
     "cadenceWeekly": "Settimanale",
     "cadenceMonthly": "Mensile",

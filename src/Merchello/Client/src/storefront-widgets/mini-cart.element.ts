@@ -47,6 +47,7 @@ export interface MiniCartItem {
   isZeroUpfrontTrial?: boolean;
   subscriptionTrialDays?: number | null;
   formattedDisplayRecurringLineTotal?: string | null;
+  renewalShipping?: string | null;
 }
 
 export interface MiniCartAppliedDiscount {
@@ -889,6 +890,11 @@ export class MerchelloMiniCartElement extends LitElement {
                                                 ${item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal
                                                   ? ` • ${this._t("cart.thenRecurring", "then {0}", item.formattedDisplayRecurringLineTotal)}`
                                                   : ""}
+                                                ${item.renewalShipping === "Free"
+                                                  ? ` • ${this._t("checkout.renewalFreeShipping", "Free shipping on renewals")}`
+                                                  : item.renewalShipping === "Charged"
+                                                    ? ` • ${this._t("checkout.renewalPlusShipping", "Plus shipping on each renewal")}`
+                                                    : ""}
                                               </div>
                                             `
                                           : nothing}

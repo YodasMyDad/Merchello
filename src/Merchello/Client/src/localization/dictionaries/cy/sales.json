@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Tanysgrifiadau y talwyd amdanynt na chawsant eu sefydlu",
+    "subscriptionSetUpHint": "Talodd y cwsmer am y cyfnod cyntaf ond ni chodir tâl am adnewyddiadau nes bod y tanysgrifiad wedi'i sefydlu. Nid yw ei sefydlu yn codi tâl am y cyfnod hwnnw eto.",
+    "subscriptionSetUpChecked": "Edrychais ar ddangosfwrdd y darparwr taliadau ac nid yw'r tanysgrifiad hwn yno",
+    "subscriptionSetUpAction": "Sefydlu tanysgrifiad",
+    "subscriptionSetUpDone": "Sefydlwyd y tanysgrifiad",
+    "subscriptionSetUpFailed": "Ni sefydlwyd y tanysgrifiad",
+    "subscriptionSetUpLastTry": "Ceisiwyd ddiwethaf %0%",
+    "subscriptionSetUpLoadError": "Ni allai'r dudalen wirio a sefydlwyd tanysgrifiadau'r archeb hon. Ail-lwythwch hi.",
     "orderSingular": "Archeb",
     "orderNumberTitle": "Archeb %0%",
     "failedToLoadOrder": "Methwyd â llwytho'r archeb",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Methwyd llwytho archebion drafft."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Cludo am ddim wrth adnewyddu",
+    "freeRenewalShippingHint": "Pan fydd i ffwrdd, mae pob adnewyddiad o gynnyrch ffisegol hefyd yn codi tâl cludo, ac mae'r cwsmer yn gweld y swm llawn cyn tanysgrifio. Codir eich pris Stripe neu gynllun PayPal eich hun fel y mae bob amser. Nid yw tanysgrifiadau presennol yn newid.",
+    "renewalTotalLabel": "Pob adnewyddiad",
+    "pendingRenewalTotal": "Mae newid i %0% yn aros nes bod y cwsmer yn ei gymeradwyo gyda'r darparwr taliadau.",
+    "renewalPriceChangeHeadline": "Bydd adnewyddiadau'n costio mwy",
+    "renewalPriceChangeConfirm": "Mae dosbarthu i'r cyfeiriad hwn yn codi pob adnewyddiad o %0% i %1%. Gwnewch yn siŵr bod y cwsmer yn cytuno. Does dim wedi newid eto.",
+    "renewalQuantityPriceChangeConfirm": "Mae'r nifer hwn yn codi pob adnewyddiad o %0% i %1%. Gwnewch yn siŵr bod y cwsmer yn cytuno. Does dim wedi newid eto.",
+    "renewalPriceChangeSave": "Cadw a chodi %0% fesul adnewyddiad",
     "cadenceDaily": "Yn ddyddiol",
     "cadenceWeekly": "Yn wythnosol",
     "cadenceMonthly": "Yn fisol",

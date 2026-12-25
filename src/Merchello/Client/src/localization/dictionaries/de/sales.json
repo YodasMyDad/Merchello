@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Bezahlte Abonnements, die nicht eingerichtet wurden",
+    "subscriptionSetUpHint": "Der Kunde hat den ersten Zeitraum bezahlt, aber Verlängerungen werden erst belastet, wenn das Abonnement eingerichtet ist. Beim Einrichten wird dieser Zeitraum nicht noch einmal belastet.",
+    "subscriptionSetUpChecked": "Ich habe im Dashboard des Zahlungsanbieters nachgesehen: Dieses Abonnement gibt es dort nicht",
+    "subscriptionSetUpAction": "Abonnement einrichten",
+    "subscriptionSetUpDone": "Das Abonnement wurde eingerichtet",
+    "subscriptionSetUpFailed": "Das Abonnement wurde nicht eingerichtet",
+    "subscriptionSetUpLastTry": "Zuletzt versucht %0%",
+    "subscriptionSetUpLoadError": "Die Seite konnte nicht prüfen, ob die Abonnements dieser Bestellung eingerichtet wurden. Laden Sie sie neu.",
     "orderSingular": "Bestellung",
     "orderNumberTitle": "Bestellung %0%",
     "failedToLoadOrder": "Bestellung konnte nicht geladen werden",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Bestellentwürfe konnten nicht geladen werden."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Kostenloser Versand bei Verlängerung",
+    "freeRenewalShippingHint": "Wenn ausgeschaltet, wird bei jeder Verlängerung eines physischen Produkts auch der Versand belastet, und der Kunde sieht den vollen Betrag vor dem Abschluss. Ein eigener Stripe-Preis oder PayPal-Plan wird immer unverändert belastet. Bestehende Abonnements ändern sich nicht.",
+    "renewalTotalLabel": "Jede Verlängerung",
+    "pendingRenewalTotal": "Eine Änderung auf %0% wartet, bis der Kunde sie beim Zahlungsanbieter bestätigt.",
+    "renewalPriceChangeHeadline": "Verlängerungen werden teurer",
+    "renewalPriceChangeConfirm": "Die Lieferung an diese Adresse erhöht jede Verlängerung von %0% auf %1%. Stellen Sie sicher, dass der Kunde zustimmt. Noch wurde nichts geändert.",
+    "renewalQuantityPriceChangeConfirm": "Diese Menge erhöht jede Verlängerung von %0% auf %1%. Stellen Sie sicher, dass der Kunde zustimmt. Noch wurde nichts geändert.",
+    "renewalPriceChangeSave": "Speichern und %0% pro Verlängerung berechnen",
     "cadenceDaily": "Täglich",
     "cadenceWeekly": "Wöchentlich",
     "cadenceMonthly": "Monatlich",

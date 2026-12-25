@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Gói đăng ký đã thanh toán nhưng chưa được thiết lập",
+    "subscriptionSetUpHint": "Khách hàng đã thanh toán kỳ đầu tiên nhưng sẽ không bị tính phí gia hạn cho đến khi gói đăng ký được thiết lập. Việc thiết lập không tính phí kỳ đó thêm lần nữa.",
+    "subscriptionSetUpChecked": "Tôi đã xem trong trang quản trị của nhà cung cấp thanh toán và không có gói đăng ký này",
+    "subscriptionSetUpAction": "Thiết lập gói đăng ký",
+    "subscriptionSetUpDone": "Đã thiết lập gói đăng ký",
+    "subscriptionSetUpFailed": "Chưa thiết lập được gói đăng ký",
+    "subscriptionSetUpLastTry": "Lần thử gần nhất %0%",
+    "subscriptionSetUpLoadError": "Không thể kiểm tra các gói đăng ký của đơn hàng này đã được thiết lập hay chưa. Hãy tải lại trang.",
     "orderSingular": "Đơn hàng",
     "orderNumberTitle": "Đơn hàng %0%",
     "failedToLoadOrder": "Không thể tải đơn hàng",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Không thể tải danh sách đơn hàng nháp."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Miễn phí giao hàng khi gia hạn",
+    "freeRenewalShippingHint": "Khi tắt, mỗi lần gia hạn sản phẩm vật lý cũng tính phí giao hàng và khách hàng thấy toàn bộ số tiền trước khi đăng ký. Giá Stripe hoặc gói PayPal của riêng bạn luôn được tính nguyên như vậy. Các gói đăng ký hiện có không thay đổi.",
+    "renewalTotalLabel": "Mỗi lần gia hạn",
+    "pendingRenewalTotal": "Thay đổi thành %0% đang chờ khách hàng phê duyệt với nhà cung cấp thanh toán.",
+    "renewalPriceChangeHeadline": "Các lần gia hạn sẽ đắt hơn",
+    "renewalPriceChangeConfirm": "Giao hàng đến địa chỉ này làm mỗi lần gia hạn tăng từ %0% lên %1%. Hãy chắc chắn rằng khách hàng đồng ý. Chưa có gì thay đổi.",
+    "renewalQuantityPriceChangeConfirm": "Số lượng này làm mỗi lần gia hạn tăng từ %0% lên %1%. Hãy chắc chắn rằng khách hàng đồng ý. Chưa có gì thay đổi.",
+    "renewalPriceChangeSave": "Lưu và tính %0% mỗi lần gia hạn",
     "cadenceDaily": "Hàng ngày",
     "cadenceWeekly": "Hàng tuần",
     "cadenceMonthly": "Hàng tháng",

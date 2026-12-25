@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "已付款但未设置的订阅",
+    "subscriptionSetUpHint": "客户已支付首个周期，但在订阅设置完成之前不会收取续订费用。设置订阅不会再次收取该周期的费用。",
+    "subscriptionSetUpChecked": "我已在支付服务商的后台查看，没有此订阅",
+    "subscriptionSetUpAction": "设置订阅",
+    "subscriptionSetUpDone": "订阅已设置",
+    "subscriptionSetUpFailed": "订阅未设置",
+    "subscriptionSetUpLastTry": "上次尝试 %0%",
+    "subscriptionSetUpLoadError": "页面无法检查此订单的订阅是否已设置。请重新加载。",
     "orderSingular": "订单",
     "orderNumberTitle": "订单 %0%",
     "failedToLoadOrder": "加载订单失败",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "加载草稿订单失败。"
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "续订免运费",
+    "freeRenewalShippingHint": "关闭时，实物商品的每次续订还会收取运费，客户在订阅前会看到全部金额。您自己的 Stripe 价格或 PayPal 方案始终按原样收取。现有订阅不会改变。",
+    "renewalTotalLabel": "每次续订",
+    "pendingRenewalTotal": "改为 %0% 的变更正在等待客户在支付服务商处批准。",
+    "renewalPriceChangeHeadline": "续订费用将增加",
+    "renewalPriceChangeConfirm": "配送到此地址会使每次续订从 %0% 涨到 %1%。请确认客户同意。目前尚未作任何更改。",
+    "renewalQuantityPriceChangeConfirm": "此数量会使每次续订从 %0% 涨到 %1%。请确认客户同意。目前尚未作任何更改。",
+    "renewalPriceChangeSave": "保存并按每次续订 %0% 收费",
     "cadenceDaily": "每日",
     "cadenceWeekly": "每周",
     "cadenceMonthly": "每月",

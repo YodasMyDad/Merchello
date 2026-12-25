@@ -93,6 +93,7 @@ public class BasketController(
                 displayContext,
                 currencySymbol,
                 availability);
+            await storefrontDtoMapper.PopulateRenewalShippingAsync(basketDto, basket, cancellationToken);
             basketDto.PendingDiscountCode = PeekPendingDiscountCode(
                 basketDto.AppliedDiscounts?.Select(d => d.Code));
             ViewBag.BasketData = basketDto;

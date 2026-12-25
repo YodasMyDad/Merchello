@@ -244,7 +244,7 @@ internal static class GdprDataManifest
     /// ExtendedData keys on invoices, orders, lines and shipments that an erasure removes, whatever they hold.
     /// </summary>
     public const string RemovedKeys =
-        "PaymentLink:Url PaymentLink:CreatedBy HeldSubscriptionPaymentMethod CheckoutPaymentState TaxExemptionNumber CustomPropertiesHash " +
+        "PaymentLink:Url PaymentLink:CreatedBy HeldSubscriptionPaymentMethod SubscriptionSetUp CheckoutPaymentState TaxExemptionNumber CustomPropertiesHash " +
         "Shopify:FinancialStatus Shopify:FulfillmentStatus Shopify:OrderId Shopify:OrderNumber Shopify:RawOutstandingBalance " +
         "Shopify:RawRefundedAmount Shopify:RiskLevel Shopify:Source";
 
@@ -300,13 +300,13 @@ internal static class GdprDataManifest
             "On the customer record, whose ExtendedData is emptied."),
         ("BillingAddressJson ShippingAddressJson LineItemsSnapshotJson", "On an abandoned checkout, whose ExtendedData is emptied."),
         ("ApprovalRedirectUrl SubscriptionInitialLineItemId SubscriptionLastPaymentFailedAtUtc SubscriptionLastPaymentFailureReason " +
-         "SubscriptionPaymentFailureCount SubscriptionPendingQuantity SubscriptionShippingCost SubscriptionShippingOptionId SubscriptionShippingProviderKey " +
+         "SubscriptionPaymentFailureCount SubscriptionPendingQuantity SubscriptionPendingRenewalChange SubscriptionReplacedRenewalTerms SubscriptionWithdrawnRenewalChanges SubscriptionShippingCost SubscriptionShippingOptionId SubscriptionShippingProviderKey " +
          "SubscriptionShippingServiceCode SubscriptionShippingServiceName SubscriptionTaxIncludedInRenewal SubscriptionWarehouseId",
             "On a subscription, whose ExtendedData is emptied."),
         ("SubscriptionBillingInterval SubscriptionBillingIntervalCount SubscriptionIsZeroUpfrontTrial SubscriptionRecurringPresentmentUnitAmount " +
          "SubscriptionRecurringUnitAmount SubscriptionSellingPlanDiscountType SubscriptionSellingPlanDiscountValue SubscriptionSellingPlanId " +
-         "SubscriptionSellingPlanName SubscriptionTrialDays SubscriptionStripePriceId SubscriptionPayPalPlanId SubscriptionBraintreePlanId",
-            "The plan that was sold, on the order line."),
+         "SubscriptionSellingPlanName SubscriptionTrialDays SubscriptionStripePriceId SubscriptionPayPalPlanId SubscriptionBraintreePlanId SubscriptionRenewalShipping",
+            "The plan that was sold, on the order line. The delivery terms hold amounts, tax rates, and a country and region."),
         ("DecidedRefunds ExpiryWarningSentUtc SuspendedByDisputes _TransientPin _TransientReturnId", "On a gift card, whose ExtendedData is emptied. The last two are never saved."),
         ("Merchello:AllowedWarehouseIds Merchello:FulfillmentMode Merchello:SelectedPickupWarehouseId", "Passed along while delivery options are worked out, never saved."),
         ("bin country email fingerprint funding payerId sourceDescription uniqueNumberIdentifier username venmoUserId " +
@@ -351,6 +351,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/DataSync/Services/Processors/CustomerDataSyncProcessor.cs: key", "Customer columns that an import file changed. On the customer record, whose ExtendedData is emptied."),
         ("Merchello.Core/DataSync/Services/Processors/ProductDataSyncProcessor.cs: key", "Product columns that an import file changed. The keys are listed under product settings."),
         ("Merchello.Core/DataSync/Services/Processors/ProductImportReader.cs: key", "Extra columns of a product import file."),
+        ("Merchello.Core/Subscriptions/Extensions/SubscriptionRenewalExtensions.cs: key", "Puts the delivery details a renewal was paid for, all listed under the subscription, on a copy that is not saved."),
         ("Merchello.Core/Subscriptions/Services/SubscriptionService.cs: key", "Copies between two forms of the same subscription, whose ExtendedData is emptied."),
         ("Merchello/Controllers/AuditTrailApiController.cs: key", "Hides secrets in what the backoffice shows. Not saved."),
         ("Merchello/Controllers/AuditTrailApiController.cs: k", "Hides secrets in what the backoffice shows. Not saved."),

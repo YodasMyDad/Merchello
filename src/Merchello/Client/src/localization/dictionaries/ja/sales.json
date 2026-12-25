@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "支払い済みで設定されていないサブスクリプション",
+    "subscriptionSetUpHint": "お客様は最初の期間分を支払い済みですが、サブスクリプションが設定されるまで更新は請求されません。設定しても、その期間が再度請求されることはありません。",
+    "subscriptionSetUpChecked": "決済プロバイダーの管理画面を確認し、このサブスクリプションがないことを確かめました",
+    "subscriptionSetUpAction": "サブスクリプションを設定",
+    "subscriptionSetUpDone": "サブスクリプションを設定しました",
+    "subscriptionSetUpFailed": "サブスクリプションは設定されませんでした",
+    "subscriptionSetUpLastTry": "最終試行 %0%",
+    "subscriptionSetUpLoadError": "この注文のサブスクリプションが設定されたかどうかを確認できませんでした。ページを再読み込みしてください。",
     "orderSingular": "注文",
     "orderNumberTitle": "注文 %0%",
     "failedToLoadOrder": "注文の読み込みに失敗しました",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "下書き注文の読み込みに失敗しました。"
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "更新時の送料無料",
+    "freeRenewalShippingHint": "オフの場合、配送が必要な商品の更新ごとに送料も請求され、お客様は登録前に合計金額を確認できます。ご自身の Stripe 価格または PayPal プランは常にそのまま請求されます。既存のサブスクリプションは変わりません。",
+    "renewalTotalLabel": "更新ごと",
+    "pendingRenewalTotal": "%0% への変更は、お客様が決済プロバイダーで承認するまで保留されます。",
+    "renewalPriceChangeHeadline": "更新の金額が上がります",
+    "renewalPriceChangeConfirm": "この住所への配送により、更新ごとの金額が %0% から %1% に上がります。お客様の同意を確認してください。まだ何も変更されていません。",
+    "renewalQuantityPriceChangeConfirm": "この数量にすると、更新ごとの金額が %0% から %1% に上がります。お客様の同意を確認してください。まだ何も変更されていません。",
+    "renewalPriceChangeSave": "保存して更新ごとに %0% を請求",
     "cadenceDaily": "毎日",
     "cadenceWeekly": "毎週",
     "cadenceMonthly": "毎月",

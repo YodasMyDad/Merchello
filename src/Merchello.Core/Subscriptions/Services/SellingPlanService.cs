@@ -88,6 +88,12 @@ public class SellingPlanService(
             return result;
         }
 
+        if (dto.SellingPlans.Any(p => !Enum.IsDefined(p.BillingInterval)))
+        {
+            result.AddErrorMessage(InvalidBillingIntervalMessage);
+            return result;
+        }
+
         var stampStoreId = storeContext?.GetStampStoreId();
         var normalizedCode = string.IsNullOrWhiteSpace(dto.MerchantCode) ? null : dto.MerchantCode.Trim();
 
@@ -136,7 +142,8 @@ public class SellingPlanService(
                             payPalPlanId: p.PayPalPlanId,
                             braintreePlanId: p.BraintreePlanId,
                             isActive: p.IsActive,
-                            sortOrder: p.SortOrder != 0 ? p.SortOrder : i);
+                            sortOrder: p.SortOrder != 0 ? p.SortOrder : i,
+                            freeRenewalShipping: p.FreeRenewalShipping);
                         group.SellingPlans.Add(plan);
                     }
 
@@ -225,6 +232,15 @@ public class SellingPlanService(
                     }
                 }
 
+                // A plan that was saved with an unknown interval renews every month. It can still be edited.
+                if (dto.SellingPlans.Any(p =>
+                        !Enum.IsDefined(p.BillingInterval) &&
+                        !group.SellingPlans.Any(existing => existing.Id == p.Id && existing.BillingInterval == p.BillingInterval)))
+                {
+                    result.AddErrorMessage(InvalidBillingIntervalMessage);
+                    return null;
+                }
+
                 var now = DateTime.UtcNow;
                 group.Name = dto.Name.Trim();
                 group.MerchantCode = normalizedCode;
@@ -257,6 +273,7 @@ public class SellingPlanService(
                         existingPlan.StripePriceId = NormalizeOptional(p.StripePriceId, 200);
                         existingPlan.PayPalPlanId = NormalizeOptional(p.PayPalPlanId, 200);
                         existingPlan.BraintreePlanId = NormalizeOptional(p.BraintreePlanId, 200);
+                        existingPlan.FreeRenewalShipping = p.FreeRenewalShipping;
                         existingPlan.IsActive = p.IsActive;
                         existingPlan.SortOrder = effectiveSort;
                         existingPlan.DateUpdated = now;
@@ -277,7 +294,8 @@ public class SellingPlanService(
                             payPalPlanId: p.PayPalPlanId,
                             braintreePlanId: p.BraintreePlanId,
                             isActive: p.IsActive,
-                            sortOrder: effectiveSort);
+                            sortOrder: effectiveSort,
+                            freeRenewalShipping: p.FreeRenewalShipping);
                         db.SellingPlans.Add(newPlan);
                         retainedIds.Add(newPlan.Id);
                     }
@@ -801,6 +819,8 @@ public class SellingPlanService(
         return ResolvedProductSellingPlan.OneTime();
     }
 
+    private const string InvalidBillingIntervalMessage = "Billing interval must be daily, weekly, monthly or yearly.";
+
     private static string? ValidateGroupInput(
         string? name,
         string? merchantCode,
@@ -900,6 +920,7 @@ public class SellingPlanService(
             StripePriceId = plan.StripePriceId,
             PayPalPlanId = plan.PayPalPlanId,
             BraintreePlanId = plan.BraintreePlanId,
+            FreeRenewalShipping = plan.FreeRenewalShipping,
             IsActive = plan.IsActive,
             SortOrder = plan.SortOrder,
             DateCreated = plan.DateCreated,

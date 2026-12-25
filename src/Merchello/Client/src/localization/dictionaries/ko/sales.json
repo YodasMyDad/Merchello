@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "결제되었지만 설정되지 않은 구독",
+    "subscriptionSetUpHint": "고객이 첫 기간을 결제했지만 구독이 설정될 때까지 갱신 요금이 청구되지 않습니다. 설정해도 해당 기간이 다시 청구되지 않습니다.",
+    "subscriptionSetUpChecked": "결제 제공업체 대시보드를 확인했으며 이 구독이 없습니다",
+    "subscriptionSetUpAction": "구독 설정",
+    "subscriptionSetUpDone": "구독이 설정되었습니다",
+    "subscriptionSetUpFailed": "구독이 설정되지 않았습니다",
+    "subscriptionSetUpLastTry": "마지막 시도 %0%",
+    "subscriptionSetUpLoadError": "이 주문의 구독이 설정되었는지 확인할 수 없습니다. 페이지를 새로 고치세요.",
     "orderSingular": "주문",
     "orderNumberTitle": "주문 %0%",
     "failedToLoadOrder": "주문을 불러오지 못했습니다",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "임시 주문을 불러오지 못했습니다."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "갱신 시 무료 배송",
+    "freeRenewalShippingHint": "끄면 실물 상품을 갱신할 때마다 배송비도 청구되며, 고객은 구독 전에 전체 금액을 확인합니다. 직접 만든 Stripe 가격 또는 PayPal 플랜은 항상 그대로 청구됩니다. 기존 구독은 바뀌지 않습니다.",
+    "renewalTotalLabel": "갱신당 금액",
+    "pendingRenewalTotal": "%0%(으)로의 변경은 고객이 결제 제공업체에서 승인할 때까지 대기합니다.",
+    "renewalPriceChangeHeadline": "갱신 금액이 올라갑니다",
+    "renewalPriceChangeConfirm": "이 주소로 배송하면 갱신당 금액이 %0%에서 %1%(으)로 오릅니다. 고객이 동의하는지 확인하세요. 아직 아무것도 바뀌지 않았습니다.",
+    "renewalQuantityPriceChangeConfirm": "이 수량으로 변경하면 갱신당 금액이 %0%에서 %1%(으)로 오릅니다. 고객이 동의하는지 확인하세요. 아직 아무것도 바뀌지 않았습니다.",
+    "renewalPriceChangeSave": "저장하고 갱신당 %0% 청구",
     "cadenceDaily": "매일",
     "cadenceWeekly": "매주",
     "cadenceMonthly": "매월",

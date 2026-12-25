@@ -476,6 +476,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<Core.Subscriptions.Factories.SellingPlanFactory>();
         builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
         builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISellingPlanService, Core.Subscriptions.Services.SellingPlanService>();
+        builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionRenewalQuoteService, Core.Subscriptions.Services.SubscriptionRenewalQuoteService>();
+        builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionSetUpService, Core.Subscriptions.Services.SubscriptionSetUpService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
         builder.Services.AddSingleton<Core.Products.Factories.ProductBundleFactory>();
         builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductBundleService, Core.Products.Services.ProductBundleService>();

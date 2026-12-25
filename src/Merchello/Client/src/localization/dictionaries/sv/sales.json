@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Betalda prenumerationer som inte skapades",
+    "subscriptionSetUpHint": "Kunden har betalat för den första perioden men debiteras inte för förnyelser förrän prenumerationen har skapats. Den perioden debiteras inte igen.",
+    "subscriptionSetUpChecked": "Jag har tittat i betalningsleverantörens kontrollpanel och prenumerationen finns inte där",
+    "subscriptionSetUpAction": "Skapa prenumeration",
+    "subscriptionSetUpDone": "Prenumerationen skapades",
+    "subscriptionSetUpFailed": "Prenumerationen skapades inte",
+    "subscriptionSetUpLastTry": "Senaste försök %0%",
+    "subscriptionSetUpLoadError": "Sidan kunde inte kontrollera om orderns prenumerationer skapades. Ladda om den.",
     "orderSingular": "Beställning",
     "orderNumberTitle": "Beställning %0%",
     "failedToLoadOrder": "Kunde inte läsa in beställning",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Kunde inte läsa in orderutkast."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Fri frakt vid förnyelse",
+    "freeRenewalShippingHint": "När detta är av debiterar varje förnyelse av en fysisk produkt även frakt, och kunden ser hela beloppet innan de prenumererar. Ditt eget Stripe-pris eller din egen PayPal-plan debiteras alltid som den är. Befintliga prenumerationer ändras inte.",
+    "renewalTotalLabel": "Varje förnyelse",
+    "pendingRenewalTotal": "En ändring till %0% väntar tills kunden godkänner den hos betalningsleverantören.",
+    "renewalPriceChangeHeadline": "Förnyelser kommer att kosta mer",
+    "renewalPriceChangeConfirm": "Leverans till den här adressen höjer varje förnyelse från %0% till %1%. Se till att kunden godkänner det. Inget har ändrats än.",
+    "renewalQuantityPriceChangeConfirm": "Det här antalet höjer varje förnyelse från %0% till %1%. Se till att kunden godkänner det. Inget har ändrats än.",
+    "renewalPriceChangeSave": "Spara och debitera %0% per förnyelse",
     "cadenceDaily": "Dagligen",
     "cadenceWeekly": "Veckovis",
     "cadenceMonthly": "Månadsvis",

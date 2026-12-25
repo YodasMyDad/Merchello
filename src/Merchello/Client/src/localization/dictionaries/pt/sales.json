@@ -1,5 +1,13 @@
 {
   "merchelloOrders": {
+    "subscriptionSetUpTitle": "Subscrições pagas que não foram configuradas",
+    "subscriptionSetUpHint": "O cliente pagou o primeiro período, mas as renovações só serão cobradas quando a subscrição estiver configurada. Configurá-la não volta a cobrar esse período.",
+    "subscriptionSetUpChecked": "Verifiquei no painel do fornecedor de pagamentos e esta subscrição não está lá",
+    "subscriptionSetUpAction": "Configurar subscrição",
+    "subscriptionSetUpDone": "A subscrição foi configurada",
+    "subscriptionSetUpFailed": "A subscrição não foi configurada",
+    "subscriptionSetUpLastTry": "Última tentativa %0%",
+    "subscriptionSetUpLoadError": "A página não conseguiu verificar se as subscrições desta encomenda foram configuradas. Recarregue-a.",
     "orderSingular": "Encomenda",
     "orderNumberTitle": "Encomenda %0%",
     "failedToLoadOrder": "Falha ao carregar a encomenda",
@@ -1132,6 +1140,14 @@
     "failedToLoad": "Falha ao carregar os rascunhos de encomendas."
   },
   "merchelloSubscriptions": {
+    "freeRenewalShippingToggle": "Envio gratuito nas renovações",
+    "freeRenewalShippingHint": "Quando desligado, cada renovação de um produto físico também cobra o envio, e o cliente vê o valor total antes de subscrever. Um preço Stripe ou plano PayPal seu é sempre cobrado tal como está. As subscrições existentes não mudam.",
+    "renewalTotalLabel": "Cada renovação",
+    "pendingRenewalTotal": "Uma alteração para %0% aguarda que o cliente a aprove junto do fornecedor de pagamentos.",
+    "renewalPriceChangeHeadline": "As renovações vão custar mais",
+    "renewalPriceChangeConfirm": "A entrega nesta morada aumenta cada renovação de %0% para %1%. Confirme que o cliente concorda. Ainda nada mudou.",
+    "renewalQuantityPriceChangeConfirm": "Esta quantidade aumenta cada renovação de %0% para %1%. Confirme que o cliente concorda. Ainda nada mudou.",
+    "renewalPriceChangeSave": "Guardar e cobrar %0% por renovação",
     "cadenceDaily": "Diária",
     "cadenceWeekly": "Semanal",
     "cadenceMonthly": "Mensal",

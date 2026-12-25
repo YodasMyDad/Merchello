@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -28,6 +29,7 @@ using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -47,6 +49,7 @@ using Merchello.Core.Subscriptions.Providers.Interfaces;
 using Merchello.Core.Subscriptions.Providers.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Parameters;
+using Merchello.Core.Tax.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -76,8 +79,19 @@ public class SubscriptionService(
     IShippingCostResolver? shippingCostResolver = null,
     ITaxProviderManager? taxProviderManager = null,
     ITaxCalculationService? taxCalculationService = null,
-    IAuditTrailService? auditTrailService = null) : ISubscriptionService
+    IAuditTrailService? auditTrailService = null,
+    ISubscriptionRenewalQuoteService? renewalQuoteService = null) : ISubscriptionService
 {
+    private readonly ISubscriptionRenewalQuoteService _renewalQuotes = renewalQuoteService ?? new SubscriptionRenewalQuoteService(
+        efCoreScopeProvider,
+        currencyService,
+        shippingCostResolver,
+        taxService,
+        taxProviderManager,
+        taxCalculationService,
+        storeSettingsService,
+        exchangeRateCache);
+
     private const int MaxInvoiceNumberRetryAttempts = 5;
     private const int MaxShippingAddressJsonLength = 2000;
 
@@ -383,7 +397,7 @@ public class SubscriptionService(
 
     public async Task<CrudResult<Subscription>> CreateSubscriptionAsync(CreateSubscriptionParameters parameters, CancellationToken ct = default)
     {
-        var result = new CrudResult<Subscription>();
+        var result = new CreateSubscriptionResult();
         if (parameters.CustomerId == Guid.Empty || parameters.ProductId == Guid.Empty)
         {
             result.AddErrorMessage("CustomerId and ProductId are required.");
@@ -564,6 +578,12 @@ public class SubscriptionService(
             preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = parameters.InitialShippingCost.Value;
         }
 
+        preFlightSubscription.SetRenewalShipping(parameters.RenewalShipping);
+        if (parameters.PricesIncludeTax.HasValue)
+        {
+            preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.LinePricesIncludeTax] = parameters.PricesIncludeTax.Value;
+        }
+
         if (taxIncludedInRenewal)
         {
             preFlightSubscription.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
@@ -681,7 +701,8 @@ public class SubscriptionService(
                 var lineKey = parameters.InitialLineItemId.HasValue && parameters.InitialLineItemId.Value != Guid.Empty
                     ? parameters.InitialLineItemId.Value.ToString("N")
                     : parameters.ProductId.ToString("N");
-                providerMetadata["idempotencyKey"] = $"sub-create-{parameters.InitialInvoiceId.Value:N}-{lineKey}";
+                var attemptKey = parameters.Attempt > 1 ? $"-{parameters.Attempt}" : string.Empty;
+                providerMetadata["idempotencyKey"] = $"sub-create-{parameters.InitialInvoiceId.Value:N}-{lineKey}{attemptKey}";
             }
 
             if (parameters.InitialLineItemId.HasValue && parameters.InitialLineItemId.Value != Guid.Empty)
@@ -689,7 +710,25 @@ public class SubscriptionService(
                 providerMetadata["initialLineItemId"] = parameters.InitialLineItemId.Value.ToString("N");
             }
 
-            providerResult = await subProvider.CreateSubscriptionAsync(new CreateProviderSubscriptionRequest
+            // A price that is managed at the provider may contain delivery already, so it is never added there
+            var terms = preFlightSubscription.GetRenewalShipping();
+            var shippingAmount = terms is { Mode: RenewalShippingMode.Charged, Amount: > 0m }
+                ? currencyService.Round(terms.Amount, effectiveCurrency)
+                : 0m;
+            if (shippingAmount > 0m && HasProviderManagedPrice(providerAlias, effectiveProviderPlanId))
+            {
+                shippingAmount = 0m;
+                preFlightSubscription.SetRenewalShipping(terms! with { Mode = RenewalShippingMode.InPlanPrice, Amount = 0m });
+            }
+
+            var isOneAmount = shippingAmount > 0m && subProvider.SubscriptionCapabilities?.SupportsRenewalShipping != true;
+            if (shippingAmount > 0m)
+            {
+                preFlightSubscription.SetRenewalShipping(terms! with { Amount = shippingAmount, IsBilledAsOneAmount = true });
+            }
+
+            result.IsRetrySafe = subProvider.SubscriptionCapabilities?.SupportsSafeCreateRetry == true;
+            var providerRequest = new CreateProviderSubscriptionRequest
             {
                 CustomerId = parameters.CustomerId,
                 CustomerEmail = customerEmail,
@@ -699,9 +738,14 @@ public class SubscriptionService(
                 ProductId = parameters.ProductId,
                 PlanName = effectivePlanName,
                 ProviderPlanId = effectiveProviderPlanId,
-                UnitAmount = effectiveAmount,
+                UnitAmount = isOneAmount
+                    ? currencyService.Round((effectiveAmount * effectiveQty) + shippingAmount, effectiveCurrency)
+                    : effectiveAmount,
                 CurrencyCode = effectiveCurrency,
-                Quantity = effectiveQty,
+                Quantity = isOneAmount ? 1 : effectiveQty,
+                ShippingAmount = shippingAmount > 0m && !isOneAmount ? shippingAmount : null,
+                IsRetry = parameters.IsRetry,
+                Attempt = parameters.Attempt,
                 BillingInterval = finalInterval,
                 BillingIntervalCount = finalIntervalCount,
                 TrialDays = effectiveTrialDays,
@@ -709,10 +753,23 @@ public class SubscriptionService(
                 ReturnUrl = parameters.ReturnUrl,
                 CancelUrl = parameters.CancelUrl,
                 Metadata = providerMetadata
-            }, ct);
+            };
+
+            try
+            {
+                providerResult = await subProvider.CreateSubscriptionAsync(providerRequest, ct);
+            }
+            catch (Exception ex)
+            {
+                // The provider may have carried out the request before the error
+                logger.LogError(ex, "Payment provider {Provider} threw while creating a subscription.", providerAlias);
+                providerResult = ProviderSubscriptionResult.Unknown(
+                    $"Payment provider '{providerAlias}' did not confirm whether the subscription was created.");
+            }
 
             if (!providerResult.Success)
             {
+                result.IsOutcomeUnknown = providerResult.IsOutcomeUnknown;
                 result.AddErrorMessage(providerResult.ErrorMessage ?? $"Provider '{providerAlias}' failed to create subscription.");
                 return result;
             }
@@ -780,10 +837,18 @@ public class SubscriptionService(
         // to abort local persistence and orphan the gateway subscription.
         var persistCt = providerResult != null ? CancellationToken.None : ct;
 
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        try
         {
-            await writeScope.ExecuteWriteWithContextAsync(async db =>
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            var alreadyKnown = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
+                // A retry, or another server at the same time, gets the first subscription back from the provider. That one
+                // may have been saved already.
+                if (providerResult != null && await LoadKnownAsync(db) is { } known)
+                {
+                    return known;
+                }
+
                 db.Subscriptions.Add(subscription);
                 if (parameters.InitialInvoiceId.HasValue && parameters.InitialInvoiceId.Value != Guid.Empty)
                 {
@@ -795,9 +860,38 @@ public class SubscriptionService(
                 }
 
                 await db.SaveChangesAsync(persistCt);
-                return true;
+                return null;
             });
             writeScope.Complete();
+            if (alreadyKnown != null)
+            {
+                result.ResultObject = alreadyKnown;
+                return result;
+            }
+        }
+        catch (Exception ex) when (providerResult != null)
+        {
+            if (ex is DbUpdateException dbException && IsUniqueConstraintViolation(dbException))
+            {
+                using var knownScope = efCoreScopeProvider.CreateScope();
+                var known = await knownScope.ExecuteWithContextAsync(LoadKnownAsync);
+                knownScope.Complete();
+                if (known != null)
+                {
+                    result.ResultObject = known; // Another server saved it between the check and the insert
+                    return result;
+                }
+            }
+
+            logger.LogCritical(
+                ex,
+                "Subscription {ProviderSubscriptionId} exists at {Provider}, but could not be saved.",
+                subscription.ProviderSubscriptionId,
+                providerAlias);
+            result.IsOutcomeUnknown = true;
+            result.AddErrorMessage(
+                $"Subscription {subscription.ProviderSubscriptionId} exists at '{providerAlias}', but could not be saved here.");
+            return result;
         }
 
         // Hydrate detached navigations so email, webhook, and Automate handlers always have Customer/Product context.
@@ -807,6 +901,24 @@ public class SubscriptionService(
         await PublishNotificationSafeAsync(new SubscriptionCreatedNotification(subscription), nameof(SubscriptionCreatedNotification));
         result.ResultObject = subscription;
         return result;
+
+        async Task<Subscription?> LoadKnownAsync(MerchelloDbContext db)
+        {
+            var known = await db.Subscriptions
+                .AsNoTracking()
+                .Include(s => s.Customer)
+                .Include(s => s.Product)
+                .FirstOrDefaultAsync(
+                    s => s.PaymentProviderAlias == providerAlias &&
+                         s.ProviderSubscriptionId == subscription.ProviderSubscriptionId &&
+                         s.CustomerId == parameters.CustomerId &&
+                         s.ProductId == parameters.ProductId,
+                    persistCt);
+            return known != null &&
+                   GetExtendedGuid(known, Constants.ExtendedDataKeys.SubscriptionInitialLineItemId) == (parameters.InitialLineItemId ?? Guid.Empty)
+                ? known
+                : null;
+        }
     }
 
     public async Task<CrudResult<Subscription>> CancelAsync(
@@ -892,8 +1004,7 @@ public class SubscriptionService(
                     sub.IsPaused = false;
                     sub.EndedAt = now;
                     sub.NextBillingDate = null;
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    ClearWaitingChange(sub);
                 }
                 sub.DateUpdated = now;
                 await db.SaveChangesAsync(persistCt);
@@ -1087,9 +1198,16 @@ public class SubscriptionService(
         return result;
     }
 
-    public async Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default)
+    public async Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default) =>
+        await UpdateQuantityAsync(new UpdateSubscriptionQuantityParameters { SubscriptionId = subscriptionId, Quantity = quantity }, ct);
+
+    public async Task<SubscriptionRenewalChangeResult> UpdateQuantityAsync(
+        UpdateSubscriptionQuantityParameters parameters,
+        CancellationToken ct = default)
     {
-        var result = new CrudResult<Subscription>();
+        var subscriptionId = parameters.SubscriptionId;
+        var quantity = parameters.Quantity;
+        var result = new SubscriptionRenewalChangeResult();
         if (quantity < 1 || quantity > Constants.Basket.MaxLineItemQuantity)
         {
             result.AddErrorMessage($"Quantity must be between 1 and {Constants.Basket.MaxLineItemQuantity}.");
@@ -1124,6 +1242,7 @@ public class SubscriptionService(
 
             var gatewayMutated = false;
             string? pendingApprovalUrl = null;
+            string? unclearAnswer = null;
             var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
             if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
             {
@@ -1133,24 +1252,53 @@ public class SubscriptionService(
                     return result;
                 }
 
-                var providerRes = await subProvider.UpdateSubscriptionQuantityAsync(
-                    existing.ProviderSubscriptionId,
-                    quantity,
-                    existing.Amount,
-                    ct);
-                if (!providerRes.Success)
+                if (await HasDoubtfulPriceAsync(existing, subProvider, ct))
                 {
-                    result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update quantity.");
+                    result.AddErrorMessage(
+                        "The price of this subscription has to be checked first, so the quantity was not changed. Please contact the store.");
                     return result;
                 }
 
-                pendingApprovalUrl = providerRes.ApprovalRedirectUrl;
+                if (existing.GetRenewalShipping() is { Mode: RenewalShippingMode.Charged })
+                {
+                    return await UpdateQuantityWithShippingAsync(existing, subProvider, quantity, parameters.ConfirmedRenewalTotal, ct);
+                }
+
+                if (IsOtherTotal(result, existing, quantity, newShippingAmount: 0m, parameters.ConfirmedRenewalTotal))
+                {
+                    return result;
+                }
+
+                // The provider still bills the old quantity while a new one waits for approval, so there is nothing to change back
+                if (quantity != existing.Quantity || !IsWaitingForApproval(existing))
+                {
+                    var providerRes = await subProvider.UpdateSubscriptionQuantityAsync(
+                        existing.ProviderSubscriptionId,
+                        quantity,
+                        existing.Amount,
+                        CancellationToken.None); // The provider may have changed it by the time the customer closes the page
+                    if (providerRes is { Success: false, IsOutcomeUnknown: false })
+                    {
+                        result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to update quantity.");
+                        return result;
+                    }
+
+                    pendingApprovalUrl = providerRes.ApprovalRedirectUrl;
+                    unclearAnswer = providerRes.Success
+                        ? null
+                        : providerRes.ErrorMessage ?? "The payment provider did not confirm the new quantity. Please try again.";
+                }
+
                 gatewayMutated = true;
             }
             else if (!IsManualProvider(existing.PaymentProviderAlias))
             {
                 result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support subscription updates.");
                 return result;
+            }
+            else if (existing.GetRenewalShipping() is { Mode: RenewalShippingMode.Charged })
+            {
+                return await UpdateQuantityWithShippingAsync(existing, provider: null, quantity, parameters.ConfirmedRenewalTotal, ct);
             }
 
             var persistCt = gatewayMutated ? CancellationToken.None : ct;
@@ -1159,6 +1307,7 @@ public class SubscriptionService(
             // Recalculate weight-tiered flat-rate shipping cost when quantity changes immediately on physical subscriptions
             decimal? recalculatedShippingCost = null;
             if (string.IsNullOrWhiteSpace(pendingApprovalUrl) &&
+                unclearAnswer == null &&
                 existing.Product?.ProductRoot?.IsDigitalProduct != true &&
                 shippingCostResolver != null)
             {
@@ -1222,6 +1371,17 @@ public class SubscriptionService(
                 }
             }
 
+            if (!gatewayMutated &&
+                IsOtherTotal(
+                    result,
+                    existing,
+                    quantity,
+                    recalculatedShippingCost ?? existing.GetRenewalShippingAmount() ?? 0m,
+                    parameters.ConfirmedRenewalTotal))
+            {
+                return result;
+            }
+
             Subscription? updated = null;
             using (var scope = efCoreScopeProvider.CreateScope())
             {
@@ -1234,19 +1394,29 @@ public class SubscriptionService(
 
                     // When the gateway requires buyer re-approval (e.g. PayPal /revise), record pending quantity and
                     // approval URL instead of prematurely overwriting the active billed quantity.
-                    if (!string.IsNullOrWhiteSpace(pendingApprovalUrl))
+                    if (unclearAnswer != null || !string.IsNullOrWhiteSpace(pendingApprovalUrl))
                     {
-                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionPendingQuantity] = quantity;
-                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl] = pendingApprovalUrl;
+                        SetWaitingChange(
+                            sub,
+                            new PendingSubscriptionRenewalChange
+                            {
+                                Quantity = quantity,
+                                Shipping = sub.GetRenewalShipping(),
+                                RenewalTotal = currencyService.Round(sub.Amount * quantity, sub.CurrencyCode)
+                            },
+                            unclearAnswer == null ? pendingApprovalUrl : null);
                     }
                     else
                     {
+                        var replacedTerms = sub.GetRenewalTerms();
+                        SetAsideWaitingChange(sub);
                         sub.Quantity = quantity;
-                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
                         if (recalculatedShippingCost.HasValue)
                         {
                             sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
                         }
+
+                        sub.KeepReplacedRenewalTerms(replacedTerms, DateTime.UtcNow);
                     }
 
                     sub.DateUpdated = DateTime.UtcNow;
@@ -1259,6 +1429,12 @@ public class SubscriptionService(
             if (updated == null)
             {
                 result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            if (unclearAnswer != null)
+            {
+                result.AddErrorMessage(unclearAnswer);
                 return result;
             }
 
@@ -1276,6 +1452,555 @@ public class SubscriptionService(
             opLock.Release();
         }
     }
+
+    /// <summary>
+    /// The quantity of a subscription that charges delivery. The new amount is known before the provider is asked.
+    /// </summary>
+    private async Task<SubscriptionRenewalChangeResult> UpdateQuantityWithShippingAsync(
+        Subscription existing,
+        ISubscriptionPaymentProvider? provider,
+        int quantity,
+        decimal? confirmedRenewalTotal,
+        CancellationToken ct)
+    {
+        var result = new SubscriptionRenewalChangeResult();
+        var terms = existing.GetRenewalShipping()!;
+        var address = existing.ShippingAddress;
+        var newTerms = terms with { Quantity = quantity };
+        if (!string.IsNullOrWhiteSpace(address?.CountryCode))
+        {
+            var option = await LoadFlatRateAsync(GetExtendedGuid(existing, Constants.ExtendedDataKeys.SubscriptionShippingOptionId), ct);
+            var requote = await RequoteShippingAsync(new RequoteRenewalShippingParameters
+            {
+                Subscription = existing,
+                Current = terms,
+                CurrentOption = option,
+                CurrentAddress = address,
+                NewOption = option,
+                NewAddress = address,
+                NewQuantity = quantity
+            }, ct);
+            if (requote.Terms == null)
+            {
+                result.AddErrorMessage(requote.Error ?? "We cannot deliver this quantity to the subscription's address.");
+                return result;
+            }
+
+            newTerms = requote.Terms;
+        }
+
+        // A provider that cannot change one amount refuses it below, so there is nothing to agree to
+        var isRefused = provider?.SubscriptionCapabilities.SupportsRenewalShipping == false &&
+                        (terms.IsBilledAsOneAmount || newTerms.Amount > 0m);
+        if (!isRefused && IsOtherTotal(result, existing, quantity, newTerms.Amount, confirmedRenewalTotal))
+        {
+            return result;
+        }
+
+        var change = await ChangeRenewalAsync(
+            existing,
+            provider,
+            new RenewalChange(quantity, existing.Amount, newTerms, ShippingAddress: null, ShippingDetails: []),
+            sub => { },
+            "Subscription quantity updated",
+            $"Subscription quantity changed from {existing.Quantity} to {quantity}.",
+            new Dictionary<string, object> { ["previousQuantity"] = existing.Quantity, ["newQuantity"] = quantity },
+            ct);
+        result.ResultObject = change.ResultObject;
+        result.Messages = change.Messages;
+        return result;
+    }
+
+    private async Task<(SubscriptionRenewalShipping? Terms, string? Error)> RequoteShippingAsync(
+        RequoteRenewalShippingParameters parameters,
+        CancellationToken ct)
+    {
+        try
+        {
+            return (await _renewalQuotes.RequoteShippingAsync(parameters, ct), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "Renewal delivery of subscription {SubscriptionId} could not be worked out.", parameters.Subscription.Id);
+            return (null, "Unable to recalculate shipping cost in the subscription currency right now. Please try again shortly.");
+        }
+    }
+
+    /// <summary>
+    /// Has the provider bill the new amount, and only then saves the change. When the buyer has to approve it first, the
+    /// subscription keeps its old terms until they do.
+    /// </summary>
+    private async Task<CrudResult<Subscription>> ChangeRenewalAsync(
+        Subscription existing,
+        ISubscriptionPaymentProvider? provider,
+        RenewalChange change,
+        Action<Subscription> applyOtherChanges,
+        string auditDescription,
+        string auditDetail,
+        Dictionary<string, object>? auditData,
+        CancellationToken ct)
+    {
+        var result = new CrudResult<Subscription>();
+        var oldTerms = existing.GetRenewalShipping()!;
+        var oldTotal = currencyService.Round((existing.Amount * existing.Quantity) + oldTerms.Amount, existing.CurrencyCode);
+        var newTotal = currencyService.Round((change.UnitAmount * change.Quantity) + change.Shipping.Amount, existing.CurrencyCode);
+        var isOneAmount = provider != null && (oldTerms.IsBilledAsOneAmount || change.Shipping.Amount > 0m);
+        var newTerms = change.Shipping with { IsBilledAsOneAmount = isOneAmount };
+
+        // After an unclear answer the provider may already bill another amount, so it has to be told the old one as well
+        var hasUnclearAmount = existing.GetPendingRenewalChange() != null && !IsWaitingForApproval(existing);
+
+        ProviderSubscriptionResult? providerResult = null;
+        if (provider != null && isOneAmount && (newTotal != oldTotal || !oldTerms.IsBilledAsOneAmount || hasUnclearAmount))
+        {
+            if (!provider.SubscriptionCapabilities.SupportsRenewalShipping)
+            {
+                result.AddErrorMessage(
+                    $"Payment provider '{existing.PaymentProviderAlias}' cannot change the renewal amount ({oldTotal} to {newTotal} {existing.CurrencyCode}), so this change is not possible. Please cancel and subscribe again.");
+                return result;
+            }
+
+            providerResult = await provider.UpdateSubscriptionRenewalAmountAsync(
+                new UpdateProviderSubscriptionAmountRequest
+                {
+                    ProviderSubscriptionId = existing.ProviderSubscriptionId,
+                    ProductId = existing.ProductId,
+                    PlanName = existing.PlanName,
+                    UnitAmount = change.UnitAmount,
+                    Quantity = change.Quantity,
+                    ShippingAmount = change.Shipping.Amount,
+                    CurrencyCode = existing.CurrencyCode,
+                    BillingInterval = existing.BillingInterval,
+                    BillingIntervalCount = existing.BillingIntervalCount
+                },
+                CancellationToken.None); // The provider may have changed it by the time the customer closes the page
+        }
+        else if (provider != null && !isOneAmount && (change.Quantity != existing.Quantity || hasUnclearAmount))
+        {
+            providerResult = await provider.UpdateSubscriptionQuantityAsync(
+                existing.ProviderSubscriptionId,
+                change.Quantity,
+                change.UnitAmount,
+                CancellationToken.None);
+        }
+
+        var isUnknown = providerResult is { Success: false, IsOutcomeUnknown: true };
+        if (providerResult is { Success: false } && !isUnknown)
+        {
+            result.AddErrorMessage(providerResult.ErrorMessage ?? "Payment provider failed to update the renewal amount.");
+            return result;
+        }
+
+        var approvalUrl = providerResult?.ApprovalRedirectUrl;
+        var persistCt = providerResult != null ? CancellationToken.None : ct;
+        Subscription? updated;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            updated = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions
+                    .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .Include(s => s.Customer)
+                    .Include(s => s.SellingPlan)
+                    .Include(s => s.Product)
+                        .ThenInclude(p => p!.ProductRoot)
+                    .FirstOrDefaultAsync(s => s.Id == existing.Id, persistCt);
+                if (sub == null) return null;
+
+                // The old terms stay until the new amount is charged, or the provider reports it
+                if (isUnknown || !string.IsNullOrWhiteSpace(approvalUrl))
+                {
+                    SetWaitingChange(
+                        sub,
+                        new PendingSubscriptionRenewalChange
+                        {
+                            ProviderPlanId = isOneAmount ? providerResult!.ProviderPlanId : null,
+                            Quantity = change.Quantity,
+                            Shipping = newTerms,
+                            RenewalTotal = newTotal,
+                            ShippingAddress = change.ShippingAddress,
+                            ShippingDetails = change.ShippingDetails
+                        },
+                        isUnknown ? null : approvalUrl);
+                }
+                else
+                {
+                    var replacedTerms = sub.GetRenewalTerms();
+                    // Only the address changes, at the same price, so a new quantity that waits for approval stays wanted
+                    var keepsWaiting = providerResult == null &&
+                                       change.ShippingAddress != null &&
+                                       IsWaitingForApproval(sub) &&
+                                       sub.GetPendingRenewalChange()?.ShippingAddress == null;
+                    if (!keepsWaiting)
+                    {
+                        SetAsideWaitingChange(sub);
+                    }
+
+                    ApplyRenewalChange(sub, change.Quantity, newTerms, change.ShippingAddress, change.ShippingDetails);
+                    applyOtherChanges(sub);
+                    sub.KeepReplacedRenewalTerms(replacedTerms, DateTime.UtcNow);
+                    if (!string.IsNullOrWhiteSpace(providerResult?.ProviderPlanId))
+                    {
+                        sub.ProviderPlanId = providerResult.ProviderPlanId;
+                    }
+                }
+
+                sub.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(persistCt);
+                return sub;
+            });
+            scope.Complete();
+        }
+
+        if (updated == null)
+        {
+            result.AddErrorMessage("Subscription not found.");
+            return result;
+        }
+
+        if (isUnknown)
+        {
+            result.AddErrorMessage(providerResult!.ErrorMessage ?? "The payment provider did not confirm the new renewal amount. Please try again.");
+            return result;
+        }
+
+        await LogSubscriptionAuditAsync(
+            updated,
+            auditDescription,
+            string.IsNullOrWhiteSpace(approvalUrl) ? auditDetail : $"{auditDetail} The customer still has to approve the new amount.",
+            auditData);
+        result.ResultObject = updated;
+        return result;
+    }
+
+    private static void ApplyRenewalChange(
+        Subscription sub,
+        int quantity,
+        SubscriptionRenewalShipping? terms,
+        Address? shippingAddress,
+        Dictionary<string, string?> shippingDetails)
+    {
+        sub.Quantity = quantity;
+        sub.SetRenewalShipping(terms);
+        if (shippingAddress != null)
+        {
+            sub.ShippingAddress = shippingAddress;
+        }
+
+        ApplyShippingDetails(sub, shippingDetails);
+    }
+
+    private static void ClearWaitingChange(Subscription sub)
+    {
+        sub.SetPendingRenewalChange(null);
+        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+    }
+
+    /// <summary>
+    /// Whether the customer still has to approve a change at the provider. Any other change that is kept waits for an
+    /// unclear answer of the provider.
+    /// </summary>
+    private static bool IsWaitingForApproval(Subscription sub) =>
+        GetExtendedInt(sub, Constants.ExtendedDataKeys.SubscriptionPendingQuantity) > 0;
+
+    /// <summary>
+    /// The change that waits. Older versions only kept the quantity of a subscription that is not billed as one amount.
+    /// </summary>
+    private PendingSubscriptionRenewalChange? GetWaitingChange(Subscription sub)
+    {
+        if (sub.GetPendingRenewalChange() is { } pending)
+        {
+            return pending;
+        }
+
+        var quantity = GetExtendedInt(sub, Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+        return quantity > 0 && quantity != sub.Quantity
+            ? new PendingSubscriptionRenewalChange
+            {
+                Quantity = quantity,
+                Shipping = sub.GetRenewalShipping(),
+                RenewalTotal = currencyService.Round((sub.Amount * quantity) + (sub.GetRenewalShippingAmount() ?? 0m), sub.CurrencyCode)
+            }
+            : null;
+    }
+
+    /// <summary>
+    /// Keeps a change until the customer approves it, or until the provider reports it when its answer was unclear.
+    /// </summary>
+    private void SetWaitingChange(Subscription sub, PendingSubscriptionRenewalChange change, string? approvalUrl)
+    {
+        SetAsideWaitingChange(sub, isUnclearAgain: string.IsNullOrWhiteSpace(approvalUrl));
+        sub.SetPendingRenewalChange(change);
+        if (string.IsNullOrWhiteSpace(approvalUrl))
+        {
+            return;
+        }
+
+        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionPendingQuantity] = change.Quantity;
+        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl] = approvalUrl;
+    }
+
+    /// <summary>
+    /// The change that waits is no longer wanted, but it can still turn out to be what is charged: the provider may have made
+    /// it, or the customer still uses the approval link.
+    /// </summary>
+    /// <param name="sub">The subscription.</param>
+    /// <param name="isUnclearAgain">Whether the provider gave no clear answer to the next change either.</param>
+    private void SetAsideWaitingChange(Subscription sub, bool isUnclearAgain = false)
+    {
+        var now = DateTime.UtcNow;
+        var withdrawn = sub.GetWithdrawnRenewalChanges();
+        if (GetWaitingChange(sub) is { } change)
+        {
+            withdrawn.RemoveAll(other =>
+                other.ProviderPlanId == change.ProviderPlanId &&
+                other.Quantity == change.Quantity &&
+                other.RenewalTotal == change.RenewalTotal &&
+                other.ShippingAddress?.CountryCode == change.ShippingAddress?.CountryCode);
+            withdrawn.Insert(0, change with { WithdrawnAtUtc = now, IsUnclear = !IsWaitingForApproval(sub) });
+            ClearWaitingChange(sub);
+        }
+
+        // The clear answer to the next change ends the doubt, except for a renewal that was billed before it
+        if (!isUnclearAgain)
+        {
+            foreach (var unclear in withdrawn.Where(other => other is { IsUnclear: true, ConfirmedAtUtc: null }).Reverse())
+            {
+                sub.KeepUnclearRenewalTerms(sub.GetTermsAfter(unclear), now);
+            }
+
+            withdrawn.RemoveAll(other => other.IsUnclear);
+        }
+
+        sub.SetWithdrawnRenewalChanges(withdrawn);
+    }
+
+    private static void ApplyShippingDetails(Subscription sub, Dictionary<string, string?> shippingDetails)
+    {
+        foreach (var (key, value) in shippingDetails)
+        {
+            if (value == null)
+            {
+                sub.ExtendedData.Remove(key);
+            }
+            else
+            {
+                sub.ExtendedData[key] = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies a change that waited for the buyer, once the provider reports the new plan or charges the new amount. That can
+    /// also be one that the customer took back: what is paid for is what they get. Returns whether nothing waits any more.
+    /// </summary>
+    private bool TryApplyPendingChange(
+        Subscription sub,
+        SubscriptionWebhookData data,
+        decimal? renewalAmount,
+        out PendingSubscriptionRenewalChange? confirmedWithdrawn)
+    {
+        confirmedWithdrawn = null;
+        var now = DateTime.UtcNow;
+        var replacedTerms = sub.GetRenewalTerms();
+        var currentTotal = currencyService.Round(sub.GetRenewalTotal(), sub.CurrencyCode);
+        var pending = GetWaitingChange(sub);
+        if (pending != null && IsReported(pending))
+        {
+            Apply(pending);
+            ClearWaitingChange(sub);
+            return true;
+        }
+
+        // The price of earlier terms is more likely a renewal from then
+        var withdrawn = sub.GetWithdrawnRenewalChanges();
+        var index = withdrawn.FindIndex(change =>
+            change.ConfirmedAtUtc == null &&
+            (IsSamePlan(change)
+                ? change.ProviderPlanId != sub.ProviderPlanId
+                : change.RenewalTotal != currentTotal &&
+                  IsReported(change) &&
+                  !sub.GetReplacedRenewalTerms(now).Any(terms => GetTotal(terms) == change.RenewalTotal)));
+        if (index >= 0)
+        {
+            var change = withdrawn[index];
+            Apply(change);
+            confirmedWithdrawn = withdrawn[index] = change with { ConfirmedAtUtc = now };
+            sub.SetWithdrawnRenewalChanges(withdrawn);
+            logger.LogWarning(
+                "Subscription {SubscriptionId} now renews with quantity {Quantity} for {Total} {Currency}: this change was no longer wanted, but the payment provider charges for it.",
+                sub.Id,
+                change.Quantity,
+                change.RenewalTotal,
+                sub.CurrencyCode);
+        }
+
+        return pending == null;
+
+        bool IsSamePlan(PendingSubscriptionRenewalChange change) =>
+            !string.IsNullOrWhiteSpace(change.ProviderPlanId) &&
+            string.Equals(change.ProviderPlanId, data.ProviderPlanId, StringComparison.Ordinal);
+
+        bool IsReported(PendingSubscriptionRenewalChange change) =>
+            IsSamePlan(change) ||
+            (string.IsNullOrWhiteSpace(change.ProviderPlanId) &&
+             change.Shipping?.IsBilledAsOneAmount != true &&
+             data.Quantity == change.Quantity) ||
+            (renewalAmount.HasValue && renewalAmount == change.RenewalTotal && renewalAmount != currentTotal &&
+             !IsBilledBefore(change) && !IsPriceOfAnotherChange(change));
+
+        // Then the amount does not tell which of the two was made
+        bool IsPriceOfAnotherChange(PendingSubscriptionRenewalChange change) =>
+            sub.GetWithdrawnRenewalChanges()
+                .Where(other => other.ConfirmedAtUtc == null)
+                .Concat(pending != null ? [pending] : [])
+                .Any(other => other.RenewalTotal == change.RenewalTotal &&
+                              (other.Quantity != change.Quantity || GetCountry(other) != GetCountry(change)));
+
+        string? GetCountry(PendingSubscriptionRenewalChange change) => (change.ShippingAddress ?? sub.ShippingAddress)?.CountryCode;
+
+        // With a billing date, it is clear that the amount is for the same terms at an earlier time
+        bool IsBilledBefore(PendingSubscriptionRenewalChange change) =>
+            data.CurrentPeriodStartUtc != null &&
+            sub.GetReplacedRenewalTerms(now).Any(terms =>
+                GetTotal(terms) == change.RenewalTotal && SubscriptionPaidTerms.IsReplacedSinceBilling(terms, sub, data, now));
+
+        decimal GetTotal(SubscriptionRenewalTerms terms) =>
+            currencyService.Round((terms.UnitAmount * terms.Quantity) + terms.ShippingAmount, sub.CurrencyCode);
+
+        void Apply(PendingSubscriptionRenewalChange change)
+        {
+            var shipping = change.ShippingAddress == null ? change.Shipping.SendTo(sub.GetRenewalShipping()) : change.Shipping;
+            ApplyRenewalChange(sub, change.Quantity, shipping, change.ShippingAddress, change.ShippingDetails);
+            sub.ProviderPlanId = change.ProviderPlanId ?? sub.ProviderPlanId;
+            sub.KeepReplacedRenewalTerms(replacedTerms, now);
+        }
+    }
+
+    private Task LogConfirmedWithdrawnAsync(Subscription subscription, PendingSubscriptionRenewalChange change) =>
+        LogSubscriptionAuditAsync(
+            subscription,
+            "Subscription change applied after it was taken back",
+            $"Renewals now charge {currencyService.FormatAmount(change.RenewalTotal, subscription.CurrencyCode)} for a quantity of {change.Quantity}.");
+
+    /// <summary>
+    /// Whether the price of one item may be wrong. Earlier versions saved the full price for all items as the price of one when
+    /// Braintree reported a subscription as active, and a new quantity would then be charged with it.
+    /// </summary>
+    private async Task<bool> HasDoubtfulPriceAsync(Subscription existing, ISubscriptionPaymentProvider provider, CancellationToken ct)
+    {
+        if (!provider.SubscriptionCapabilities.ReportsRenewalTotal || existing.IsBilledAsOneAmount())
+        {
+            return false;
+        }
+
+        var total = currencyService.Round(existing.GetRenewalTotal(), existing.CurrencyCode);
+        var known = await provider.GetProviderSubscriptionAsync(existing.ProviderSubscriptionId, ct);
+        var isKnown = known is { Success: true, RenewalTotal: { } billed } &&
+                      (billed == total || billed == GetWaitingChange(existing)?.RenewalTotal);
+        var soldFor = isKnown ? await GetSoldUnitAmountAsync(existing, ct) : null;
+        if (isKnown && !(soldFor > 0m && existing.Amount >= soldFor * 2m && existing.Amount % soldFor.Value == 0m))
+        {
+            return false;
+        }
+
+        logger.LogWarning(
+            "The quantity of subscription {SubscriptionId} was not changed because its price is in doubt: {UnitAmount} x {Quantity} here, {ProviderTotal} per renewal at {Provider}, sold for {SoldFor} each. Synchronize it in the Backoffice and compare it with the payment provider.",
+            existing.Id,
+            existing.Amount,
+            existing.Quantity,
+            known.RenewalTotal,
+            existing.PaymentProviderAlias,
+            soldFor);
+        return true;
+    }
+
+    private async Task<decimal?> GetSoldUnitAmountAsync(Subscription existing, CancellationToken ct)
+    {
+        Invoice? invoice;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            invoice = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var invoiceId = await db.SubscriptionInvoices
+                    .AsNoTracking()
+                    .Where(si => si.SubscriptionId == existing.Id)
+                    .OrderBy(si => si.DateCreated)
+                    .Select(si => si.InvoiceId)
+                    .FirstOrDefaultAsync(ct);
+                return await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId, ct);
+            });
+            scope.Complete();
+        }
+
+        var sold = invoice == null
+            ? []
+            : SubscriptionRenewalQuoteService.GetSubscriptionLines(invoice).Where(item => item.Line.ProductId == existing.ProductId).ToList();
+        try
+        {
+            return sold.Count > 0 ? (await _renewalQuotes.QuoteLineAsync(invoice!, sold[0].Order, sold[0].Line, ct)).UnitAmount : null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "The price that subscription {SubscriptionId} was sold for could not be worked out.", existing.Id);
+            return null;
+        }
+    }
+
+    private async Task<ShippingOption?> LoadFlatRateAsync(Guid shippingOptionId, CancellationToken ct)
+    {
+        if (shippingOptionId == Guid.Empty)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var option = await scope.ExecuteWithContextAsync(db => LoadSoldFlatRateAsync(db, shippingOptionId, ct));
+        scope.Complete();
+        return option;
+    }
+
+    /// <summary>
+    /// The flat rate the subscription was sold with, also when it is no longer offered: its price is the one that was accepted.
+    /// </summary>
+    private static async Task<ShippingOption?> LoadSoldFlatRateAsync(MerchelloDbContext db, Guid shippingOptionId, CancellationToken ct)
+    {
+        var option = shippingOptionId == Guid.Empty
+            ? null
+            : await db.ShippingOptions
+                .AsNoTracking()
+                .Include(so => so.Warehouse)
+                .FirstOrDefaultAsync(so => so.Id == shippingOptionId, ct);
+        return option != null && IsFlatRate(option.ProviderKey) ? option : null;
+    }
+
+    private static bool IsSameText(string? first, string? second) =>
+        string.Equals(first?.Trim() ?? string.Empty, second?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFlatRate(string? shippingProviderKey) =>
+        string.IsNullOrWhiteSpace(shippingProviderKey) ||
+        string.Equals(shippingProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the provider bills a price that the merchant set there. Braintree always needs a plan, but the price that is
+    /// sent replaces the plan's.
+    /// </summary>
+    private static bool HasProviderManagedPrice(string providerAlias, string? providerPlanId) =>
+        !string.IsNullOrWhiteSpace(providerPlanId) &&
+        !string.Equals(providerAlias, "braintree", StringComparison.OrdinalIgnoreCase);
+
+    private sealed record RenewalChange(
+        int Quantity,
+        decimal UnitAmount,
+        SubscriptionRenewalShipping Shipping,
+        Address? ShippingAddress,
+        Dictionary<string, string?> ShippingDetails);
 
     public async Task<CrudResult<string>> CreateCustomerPortalUrlAsync(Guid subscriptionId, string returnUrl, CancellationToken ct = default)
     {
@@ -1317,9 +2042,32 @@ public class SubscriptionService(
     public async Task<CrudResult<Subscription>> UpdateShippingAddressAsync(
         Guid subscriptionId,
         Address shippingAddress,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        await UpdateShippingAddressAsync(
+            subscriptionId, shippingAddress, confirmedRenewalTotal: null, canAskForOldTerms: false, ct);
+
+    public Task<SubscriptionRenewalChangeResult> UpdateShippingAddressAsync(
+        UpdateSubscriptionShippingAddressParameters parameters,
+        CancellationToken ct = default) =>
+        UpdateShippingAddressAsync(
+            parameters.SubscriptionId, parameters.ShippingAddress, parameters.ConfirmedRenewalTotal, canAskForOldTerms: true, ct);
+
+    /// <param name="subscriptionId">The subscription.</param>
+    /// <param name="shippingAddress">The new address.</param>
+    /// <param name="confirmedRenewalTotal">The higher total that was agreed to.</param>
+    /// <param name="canAskForOldTerms">
+    /// Whether to ask as well when Merchello itself works out the renewals of a subscription without delivery terms. Code
+    /// that was written before there was a question to answer relies on that change going through.
+    /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    private async Task<SubscriptionRenewalChangeResult> UpdateShippingAddressAsync(
+        Guid subscriptionId,
+        Address shippingAddress,
+        decimal? confirmedRenewalTotal,
+        bool canAskForOldTerms,
+        CancellationToken ct)
     {
-        var result = new CrudResult<Subscription>();
+        var result = new SubscriptionRenewalChangeResult();
         if (subscriptionId == Guid.Empty)
         {
             result.AddErrorMessage("Subscription ID is required.");
@@ -1384,6 +2132,8 @@ public class SubscriptionService(
             Guid savedWarehouseId;
             Guid savedShippingOptionId;
             Address? priorShippingAddress;
+            bool? initialPricesIncludeTax;
+            ShippingOption? soldOption;
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
                 var data = await readScope.ExecuteWithContextAsync(async db =>
@@ -1398,7 +2148,7 @@ public class SubscriptionService(
                         .FirstOrDefaultAsync(s => s.Id == subscriptionId, ct);
                     if (sub == null)
                     {
-                        return (Sub: (Subscription?)null, Options: new List<ShippingOption>(), WhId: Guid.Empty, OptId: Guid.Empty, PriorAddr: (Address?)null);
+                        return (Sub: (Subscription?)null, Options: new List<ShippingOption>(), WhId: Guid.Empty, OptId: Guid.Empty, PriorAddr: (Address?)null, PricesIncludeTax: (bool?)null, SoldOption: (ShippingOption?)null);
                     }
 
                     Address? fallbackAddr = sub.ShippingAddress;
@@ -1462,7 +2212,9 @@ public class SubscriptionService(
                             .ToListAsync(ct)
                         : [];
 
-                    return (Sub: (Subscription?)sub, Options: options, WhId: whId, OptId: optId, PriorAddr: fallbackAddr);
+                    return (Sub: (Subscription?)sub, Options: options, WhId: whId, OptId: optId, PriorAddr: fallbackAddr,
+                        PricesIncludeTax: await LoadPricesIncludeTaxAsync(db, sub, ct),
+                        SoldOption: await LoadSoldFlatRateAsync(db, optId, ct));
                 });
                 readScope.Complete();
 
@@ -1471,6 +2223,8 @@ public class SubscriptionService(
                 savedWarehouseId = data.WhId;
                 savedShippingOptionId = data.OptId;
                 priorShippingAddress = data.PriorAddr;
+                initialPricesIncludeTax = data.PricesIncludeTax;
+                soldOption = data.SoldOption;
             }
 
             if (existing == null)
@@ -1495,14 +2249,24 @@ public class SubscriptionService(
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
             var runtime = storeSettingsService != null ? await storeSettingsService.GetRuntimeSettingsAsync(ct) : null;
             var storeCurrency = runtime?.Merchello.StoreCurrencyCode ?? "USD";
-            var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
+            // The price keeps the basis it was sold with, also when the store or its price list changed since then
+            var pricesIncludeTax = initialPricesIncludeTax ?? runtime?.Merchello.PricesIncludeTax ?? false;
             var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
+            var terms = existing.GetRenewalShipping() is { Mode: RenewalShippingMode.Charged } charged ? charged : null;
+
+            // The correction of a name or a street. Whatever the merchant did to the delivery options since the sale, the
+            // accepted price stays and the address is not refused.
+            var isSameDestination = terms != null &&
+                IsSameText(priorShippingAddress?.CountryCode, normalizedAddress.CountryCode) &&
+                IsSameText(priorShippingAddress?.CountyState?.RegionCode, normalizedAddress.CountyState.RegionCode) &&
+                priorShippingAddress!.IsSamePostalCode(normalizedAddress);
 
             // Guard cross-tax-jurisdiction moves whenever destination tax affects renewal pricing
             // (including 0%-tax / VAT-stripped initial subscriptions moving to a taxable jurisdiction).
             decimal? repricedManualAmount = null;
             bool? updatedTaxIncludedFlag = null;
-            if ((!pricesIncludeTax || enableCrossBorderDynamicVat) &&
+            decimal? newProductTaxRate = null;
+            if ((!pricesIncludeTax || enableCrossBorderDynamicVat || terms != null) &&
                 existing.Customer?.TaxExempt != true &&
                 existing.Product?.ProductRoot?.TaxGroupId is { } taxGroupId &&
                 taxGroupId != Guid.Empty &&
@@ -1522,6 +2286,11 @@ public class SubscriptionService(
 
                 if (previousTaxRate != newTaxRate)
                 {
+                    newProductTaxRate = newTaxRate;
+                }
+
+                if (previousTaxRate != newTaxRate && (!pricesIncludeTax || enableCrossBorderDynamicVat))
+                {
                     if (!IsManualProvider(existing.PaymentProviderAlias))
                     {
                         result.AddErrorMessage(
@@ -1529,7 +2298,7 @@ public class SubscriptionService(
                         return result;
                     }
 
-                    var wasTaxIncluded = HasSubscriptionTaxIncludedInRenewal(existing);
+                    var wasTaxIncluded = existing.IsTaxIncludedInRenewal();
                     var baseNet = wasTaxIncluded && previousTaxRate > 0m
                         ? existing.Amount / (1m + (previousTaxRate / 100m))
                         : existing.Amount;
@@ -1546,6 +2315,13 @@ public class SubscriptionService(
             string? resolvedProviderKey = null;
             decimal? recalculatedShippingCost = null;
             var clearStaleFlatRateMetadata = false;
+            ShippingOption? newFlatRate = null;
+
+            // A carrier's rate was accepted at checkout and cannot be asked for again here, so that delivery and its price stay
+            var savedProviderKey = GetExtendedString(existing, Constants.ExtendedDataKeys.SubscriptionShippingProviderKey);
+            var keepsCarrier = terms != null &&
+                !IsFlatRate(savedProviderKey) &&
+                !string.Equals(savedProviderKey, "local-pickup", StringComparison.OrdinalIgnoreCase);
 
             var effectivePackages = existing.Product?.PackageConfigurations is { Count: > 0 } variantPackages
                 ? variantPackages
@@ -1560,7 +2336,7 @@ public class SubscriptionService(
                     .Where(o => o.Warehouse == null || o.Warehouse.CanServeRegion(normalizedAddress.CountryCode!, regionCode))
                     .ToList();
 
-                if (servableOptions.Count == 0)
+                if (servableOptions.Count == 0 && !isSameDestination)
                 {
                     result.AddErrorMessage("We cannot ship this subscription to the selected country or region.");
                     return result;
@@ -1571,10 +2347,16 @@ public class SubscriptionService(
                                 string.Equals(o.ProviderKey, "flat-rate", StringComparison.OrdinalIgnoreCase))
                     .ToList();
 
-                if (flatRateOptions.Count > 0)
+                if (keepsCarrier)
                 {
+                    resolvedOptionId = null;
+                }
+                else if (flatRateOptions.Count > 0)
+                {
+                    // Where delivery is charged, a correction of the address must not pick another option and price
                     var orderedFlat = flatRateOptions
-                        .OrderByDescending(o => shippingCostResolver.ResolveBaseCost(
+                        .OrderByDescending(o => terms != null && o.Id == savedShippingOptionId)
+                        .ThenByDescending(o => shippingCostResolver.ResolveBaseCost(
                             o.ShippingCosts,
                             normalizedAddress.CountryCode!,
                             regionCode,
@@ -1601,17 +2383,21 @@ public class SubscriptionService(
                         }
                     }
 
-                    if (matchedOption == null)
+                    if (matchedOption == null && !isSameDestination)
                     {
                         result.AddErrorMessage("We cannot ship this subscription to the selected country or region.");
                         return result;
                     }
 
-                    resolvedWarehouseId = matchedOption.WarehouseId;
-                    resolvedOptionId = matchedOption.Id;
-                    resolvedServiceName = matchedOption.Name;
+                    if (matchedOption != null)
+                    {
+                        resolvedWarehouseId = matchedOption.WarehouseId;
+                        resolvedOptionId = matchedOption.Id;
+                        resolvedServiceName = matchedOption.Name;
+                        newFlatRate = matchedOption;
+                    }
 
-                    if (matchedStoreCost.HasValue)
+                    if (terms == null && matchedStoreCost.HasValue)
                     {
                         if (string.Equals(existing.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
                         {
@@ -1630,7 +2416,7 @@ public class SubscriptionService(
                         }
                     }
                 }
-                else
+                else if (servableOptions.Count > 0)
                 {
                     // Dynamic-only servable options: select a servable warehouse and clear stale flat-rate metadata
                     var matchedDynamic = servableOptions
@@ -1643,6 +2429,75 @@ public class SubscriptionService(
                     recalculatedShippingCost = null;
                     clearStaleFlatRateMetadata = true;
                 }
+            }
+
+            var shippingDetails = CreateShippingDetails(
+                savedProviderKey, resolvedWarehouseId, resolvedOptionId, resolvedProviderKey, resolvedServiceName, clearStaleFlatRateMetadata);
+            if (terms != null)
+            {
+                var requote = await RequoteShippingAsync(new RequoteRenewalShippingParameters
+                {
+                    Subscription = existing,
+                    Current = terms,
+                    CurrentOption = keepsCarrier ? null : soldOption,
+                    CurrentAddress = priorShippingAddress,
+                    NewOption = isSameDestination ? null : newFlatRate,
+                    NewAddress = normalizedAddress,
+                    NewQuantity = existing.Quantity,
+                    NewProductTaxRate = newProductTaxRate,
+                    NewUnitAmount = repricedManualAmount
+                }, ct);
+                if (requote.Terms == null)
+                {
+                    result.AddErrorMessage(requote.Error ?? "We cannot ship this subscription to the selected country or region.");
+                    return result;
+                }
+
+                var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+                var provider = registered?.Provider as ISubscriptionPaymentProvider;
+                if (provider == null && !IsManualProvider(existing.PaymentProviderAlias) && requote.Terms.Amount != terms.Amount)
+                {
+                    result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support subscription updates.");
+                    return result;
+                }
+
+                // A provider that cannot change the amount refuses it below, so there is nothing to agree to
+                if (provider?.SubscriptionCapabilities.SupportsRenewalShipping != false &&
+                    AsksForConfirmation(
+                        result, existing, repricedManualAmount ?? existing.Amount, requote.Terms.Amount, confirmedRenewalTotal))
+                {
+                    return result;
+                }
+
+                var change = await ChangeRenewalAsync(
+                    existing,
+                    provider,
+                    new RenewalChange(
+                        existing.Quantity,
+                        repricedManualAmount ?? existing.Amount,
+                        provider == null ? requote.Terms with { IsBilledAsOneAmount = terms.IsBilledAsOneAmount } : requote.Terms,
+                        normalizedAddress,
+                        shippingDetails),
+                    sub => ApplyNewTax(sub, repricedManualAmount, updatedTaxIncludedFlag, storeCurrency),
+                    "Subscription shipping address updated",
+                    $"Subscription shipping address updated ({normalizedAddress.TownCity}, {normalizedAddress.CountryCode}).",
+                    auditData: null,
+                    ct);
+                result.ResultObject = change.ResultObject;
+                result.Messages = change.Messages;
+                return result;
+            }
+
+            if (canAskForOldTerms &&
+                IsManualProvider(existing.PaymentProviderAlias) &&
+                AsksForConfirmation(
+                    result,
+                    existing,
+                    repricedManualAmount ?? existing.Amount,
+                    recalculatedShippingCost ?? existing.GetRenewalShippingAmount() ?? 0m,
+                    confirmedRenewalTotal))
+            {
+                return result;
             }
 
             Subscription? updated = null;
@@ -1660,63 +2515,11 @@ public class SubscriptionService(
                     if (sub == null) return null;
 
                     sub.ShippingAddress = normalizedAddress;
-                    if (repricedManualAmount.HasValue)
+                    ApplyNewTax(sub, repricedManualAmount, updatedTaxIncludedFlag, storeCurrency);
+                    ApplyShippingDetails(sub, shippingDetails);
+                    if (recalculatedShippingCost.HasValue)
                     {
-                        sub.Amount = repricedManualAmount.Value;
-                    }
-
-                    if (updatedTaxIncludedFlag.HasValue)
-                    {
-                        if (updatedTaxIncludedFlag.Value)
-                        {
-                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
-                        }
-                        else
-                        {
-                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal);
-                        }
-                    }
-
-                    if (resolvedWarehouseId.HasValue && resolvedWarehouseId.Value != Guid.Empty)
-                    {
-                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionWarehouseId] = resolvedWarehouseId.Value.ToString();
-                    }
-
-                    if (clearStaleFlatRateMetadata)
-                    {
-                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
-                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingCost);
-                        if (!string.IsNullOrWhiteSpace(resolvedProviderKey))
-                        {
-                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] = resolvedProviderKey;
-                        }
-                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingServiceCode);
-                    }
-                    else
-                    {
-                        if (resolvedOptionId.HasValue && resolvedOptionId.Value != Guid.Empty)
-                        {
-                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingOptionId] = resolvedOptionId.Value.ToString();
-                        }
-
-                        if (recalculatedShippingCost.HasValue)
-                        {
-                            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
-                        }
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(resolvedServiceName))
-                    {
-                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingServiceName] = resolvedServiceName;
-                    }
-
-                    // Clear local-pickup provider metadata if migrating to a parcel shipping address
-                    if (sub.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionShippingProviderKey, out var rawProviderKey) &&
-                        string.Equals(rawProviderKey.UnwrapJsonElement()?.ToString(), "local-pickup", StringComparison.OrdinalIgnoreCase))
-                    {
-                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] =
-                            !string.IsNullOrWhiteSpace(resolvedProviderKey) ? resolvedProviderKey : "flat-rate";
-                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingServiceCode);
+                        sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
                     }
 
                     sub.DateUpdated = DateTime.UtcNow;
@@ -1744,6 +2547,170 @@ public class SubscriptionService(
         {
             opLock.Release();
         }
+    }
+
+    /// <summary>
+    /// Whether renewals would cost more than now and the customer has not agreed to exactly that total yet. The result then
+    /// says so.
+    /// </summary>
+    private bool AsksForConfirmation(
+        SubscriptionRenewalChangeResult result,
+        Subscription existing,
+        decimal newUnitAmount,
+        decimal newShippingAmount,
+        decimal? confirmedRenewalTotal)
+    {
+        var oldTotal = currencyService.Round(existing.GetRenewalTotal(), existing.CurrencyCode);
+        var newTotal = currencyService.Round((newUnitAmount * Math.Max(1, existing.Quantity)) + newShippingAmount, existing.CurrencyCode);
+        if (newTotal <= oldTotal || confirmedRenewalTotal == newTotal)
+        {
+            return false;
+        }
+
+        RequireConfirmation(result, oldTotal, newTotal, existing.CurrencyCode);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the caller agreed to another total than the new quantity costs. The result then says what it costs. A caller
+    /// that names no total asked for the quantity and gets it.
+    /// </summary>
+    private bool IsOtherTotal(
+        SubscriptionRenewalChangeResult result,
+        Subscription existing,
+        int newQuantity,
+        decimal newShippingAmount,
+        decimal? confirmedRenewalTotal)
+    {
+        var newTotal = currencyService.Round((existing.Amount * newQuantity) + newShippingAmount, existing.CurrencyCode);
+        if (confirmedRenewalTotal == null || confirmedRenewalTotal == newTotal)
+        {
+            return false;
+        }
+
+        RequireConfirmation(
+            result, currencyService.Round(existing.GetRenewalTotal(), existing.CurrencyCode), newTotal, existing.CurrencyCode);
+        return true;
+    }
+
+    private void RequireConfirmation(SubscriptionRenewalChangeResult result, decimal oldTotal, decimal newTotal, string currencyCode)
+    {
+        var confirmation = new SubscriptionRenewalPriceChangeDto
+        {
+            CurrentRenewalTotal = oldTotal,
+            FormattedCurrentRenewalTotal = currencyService.FormatAmount(oldTotal, currencyCode),
+            NewRenewalTotal = newTotal,
+            FormattedNewRenewalTotal = currencyService.FormatAmount(newTotal, currencyCode),
+            CurrencyCode = currencyCode
+        };
+        confirmation.Error =
+            $"With this change each renewal costs {confirmation.FormattedNewRenewalTotal} instead of {confirmation.FormattedCurrentRenewalTotal}. Nothing has been changed. Please agree to the new total first.";
+        result.RequiredConfirmation = confirmation;
+        result.AddErrorMessage(confirmation.Error);
+    }
+
+    /// <summary>
+    /// Whether the subscription was sold at a tax inclusive price. One from before this was recorded has it on the order
+    /// line it started from.
+    /// </summary>
+    private static async Task<bool?> LoadPricesIncludeTaxAsync(MerchelloDbContext db, Subscription subscription, CancellationToken ct)
+    {
+        if (subscription.GetOwnPricesIncludeTax() is { } own)
+        {
+            return own;
+        }
+
+        var lineId = GetExtendedGuid(subscription, Constants.ExtendedDataKeys.SubscriptionInitialLineItemId);
+        if (lineId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var initial = await (
+            from li in db.LineItems.AsNoTracking()
+            join o in db.Orders.AsNoTracking() on li.OrderId equals o.Id
+            join i in db.Invoices.AsNoTracking() on o.InvoiceId equals i.Id
+            where li.Id == lineId
+            select new { Line = li, i.PricesIncludeTax })
+            .FirstOrDefaultAsync(ct);
+        return initial?.Line.GetPricesIncludeTax(initial.PricesIncludeTax);
+    }
+
+    private void ApplyNewTax(Subscription sub, decimal? newAmount, bool? isTaxIncluded, string storeCurrency)
+    {
+        if (newAmount.HasValue)
+        {
+            if (string.Equals(sub.CurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                sub.AmountInStoreCurrency = newAmount.Value;
+            }
+            else if (sub.AmountInStoreCurrency.HasValue && sub.Amount > 0m)
+            {
+                sub.AmountInStoreCurrency = currencyService.Round(sub.AmountInStoreCurrency.Value * newAmount.Value / sub.Amount, storeCurrency);
+            }
+
+            sub.Amount = newAmount.Value;
+        }
+
+        if (isTaxIncluded == true)
+        {
+            sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal] = true;
+        }
+        else if (isTaxIncluded == false)
+        {
+            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal);
+        }
+    }
+
+    /// <summary>
+    /// The delivery details to save with a new address. A null value removes the detail.
+    /// </summary>
+    private static Dictionary<string, string?> CreateShippingDetails(
+        string? savedProviderKey,
+        Guid? warehouseId,
+        Guid? shippingOptionId,
+        string? providerKey,
+        string? serviceName,
+        bool clearFlatRate)
+    {
+        var details = new Dictionary<string, string?>();
+        if (warehouseId.HasValue && warehouseId.Value != Guid.Empty)
+        {
+            details[Constants.ExtendedDataKeys.SubscriptionWarehouseId] = warehouseId.Value.ToString();
+        }
+
+        if (clearFlatRate)
+        {
+            details[Constants.ExtendedDataKeys.SubscriptionShippingOptionId] = null;
+            details[Constants.ExtendedDataKeys.SubscriptionShippingCost] = null;
+            details[Constants.ExtendedDataKeys.SubscriptionShippingServiceCode] = null;
+            if (!string.IsNullOrWhiteSpace(providerKey))
+            {
+                details[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] = providerKey;
+            }
+        }
+        else if (shippingOptionId.HasValue && shippingOptionId.Value != Guid.Empty)
+        {
+            details[Constants.ExtendedDataKeys.SubscriptionShippingOptionId] = shippingOptionId.Value.ToString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(serviceName))
+        {
+            details[Constants.ExtendedDataKeys.SubscriptionShippingServiceName] = serviceName;
+        }
+
+        // Clear local-pickup provider metadata if migrating to a parcel shipping address
+        if (string.Equals(
+                details.GetValueOrDefault(Constants.ExtendedDataKeys.SubscriptionShippingProviderKey) ?? savedProviderKey,
+                "local-pickup",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            details[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] =
+                !string.IsNullOrWhiteSpace(providerKey) ? providerKey : "flat-rate";
+            details[Constants.ExtendedDataKeys.SubscriptionShippingServiceCode] = null;
+        }
+
+        return details;
     }
 
     public async Task<CrudResult<Subscription>> SkipNextDeliveryAsync(
@@ -1933,14 +2900,6 @@ public class SubscriptionService(
                 return result;
             }
 
-            var normalizedSubStoreId = existing.StoreId ?? defaultStoreId;
-            var normalizedMethodStoreId = savedMethod.StoreId ?? defaultStoreId;
-            if (normalizedSubStoreId != normalizedMethodStoreId)
-            {
-                result.AddErrorMessage("Saved payment method belongs to a different store.");
-                return result;
-            }
-
             if (!string.Equals(savedMethod.ProviderAlias, existing.PaymentProviderAlias, StringComparison.OrdinalIgnoreCase))
             {
                 result.AddErrorMessage($"The selected payment method must belong to payment provider '{existing.PaymentProviderAlias}'.");
@@ -1972,6 +2931,18 @@ public class SubscriptionService(
 
             var gatewayMutated = false;
             var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+
+            // A card belongs to the account whose credentials saved it. A store without credentials of its own uses the
+            // global account, so its cards have no store.
+            var isUsable = registered?.Setting != null
+                ? SavedPaymentMethodService.BelongsToAccount(savedMethod, registered.Setting.CredentialsStoreId)
+                : (savedMethod.StoreId ?? defaultStoreId) == (existing.StoreId ?? defaultStoreId);
+            if (!isUsable)
+            {
+                result.AddErrorMessage("Saved payment method belongs to a different store.");
+                return result;
+            }
+
             if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
             {
                 if (!subProvider.SubscriptionCapabilities.SupportsPaymentMethodChange)
@@ -2082,6 +3053,8 @@ public class SubscriptionService(
         string? preloadedShippingServiceName = null;
         decimal? preloadedSavedShippingCostInSubCurrency = null;
         decimal? preloadedTotalWeightKg = null;
+        SubscriptionPaidTerms paid;
+        Subscription? skipped = null;
 
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -2098,6 +3071,22 @@ public class SubscriptionService(
                         s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                         ct);
                 if (subRow == null) return null;
+
+                if (SubscriptionPaidTerms.IsForSkippedDelivery(subRow, data))
+                {
+                    skipped = subRow;
+                    return null;
+                }
+
+                // The renewal is made from what was paid for, which can be a change the buyer just approved or the terms
+                // from before a change. The address and the delivery option below follow from it.
+                if (!data.IsBetweenPeriods)
+                {
+                    TryApplyPendingChange(subRow, data, data.Amount, out _);
+                }
+
+                var paidTerms = SubscriptionPaidTerms.Find(subRow, data, currencyService, DateTime.UtcNow);
+                subRow.UseRenewalTerms(paidTerms.Terms);
 
                 Guid? resolvedStoreId = subRow.StoreId;
                 string? storeKey = null;
@@ -2219,8 +3208,7 @@ public class SubscriptionService(
                     ? variantPackages
                     : subRow.Product?.ProductRoot?.DefaultPackageConfigurations;
                 var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
-                var effectiveWeightQty = Math.Max(1, data.Quantity ?? subRow.Quantity);
-                decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * effectiveWeightQty : null;
+                decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * paidTerms.Terms.Quantity : null;
 
                 var custName = string.Join(" ", new[] { subRow.Customer?.FirstName, subRow.Customer?.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 return new
@@ -2244,10 +3232,21 @@ public class SubscriptionService(
                     ShippingAddress = subRow.ShippingAddress ?? priorInvoice?.ShippingAddress,
                     SavedShippingCost = GetExtendedDecimal(subRow, Constants.ExtendedDataKeys.SubscriptionShippingCost),
                     TotalWeightKg = totalWeightKg,
-                    CustomerName = string.IsNullOrWhiteSpace(custName) ? null : custName
+                    CustomerName = string.IsNullOrWhiteSpace(custName) ? null : custName,
+                    PaidTerms = paidTerms
                 };
             });
             readScope.Complete();
+
+            if (skipped != null)
+            {
+                logger.LogInformation(
+                    "Bill {ProviderInvoiceId} of nothing for subscription {SubscriptionId} is for a skipped delivery, so no order is made.",
+                    data.ProviderInvoiceId,
+                    skipped.Id);
+                result.ResultObject = skipped;
+                return result;
+            }
 
             if (meta == null)
             {
@@ -2276,6 +3275,7 @@ public class SubscriptionService(
             preloadedSavedShippingCostInSubCurrency = meta.SavedShippingCost;
             preloadedTotalWeightKg = meta.TotalWeightKg;
             preloadedCustomerName = meta.CustomerName;
+            paid = meta.PaidTerms;
         }
 
         // Enter the subscription's owning store scope so runtime settings, currency, tax, and invoice numbering match the right store
@@ -2351,6 +3351,7 @@ public class SubscriptionService(
 
         decimal? preloadedShippingTaxRate = null;
         var preloadedIsShippingTaxable = false;
+        var isShippingTaxFromProvider = false;
         if (!preloadedIsDigital && !preloadedTaxExempt && taxProviderManager != null)
         {
             var shipTaxCfg = await taxProviderManager.GetShippingTaxConfigurationAsync(taxCountry, taxRegion, ct);
@@ -2364,7 +3365,18 @@ public class SubscriptionService(
                 preloadedIsShippingTaxable = true;
                 preloadedShippingTaxRate = null;
             }
+            else if (shipTaxCfg.Mode == Tax.Providers.Models.ShippingTaxMode.ProviderCalculated)
+            {
+                isShippingTaxFromProvider = true;
+            }
         }
+
+        // With cross-border VAT, a price abroad holds the tax of the destination and not the store's own
+        var homeCountry = !string.IsNullOrWhiteSpace(runtime?.Merchello.HomeTaxCountryCode)
+            ? runtime.Merchello.HomeTaxCountryCode
+            : defaultCountry;
+        var hasForeignTax = runtime?.Merchello.EnableCrossBorderDynamicVat == true &&
+            !string.Equals(taxCountry, homeCountry, StringComparison.OrdinalIgnoreCase);
 
         Subscription? renewedSub = null;
         Invoice? renewalInvoice = null;
@@ -2372,6 +3384,7 @@ public class SubscriptionService(
         Guid renewalWarehouseId = Guid.Empty;
         int renewalQuantity = 1;
         var duplicate = false;
+        PendingSubscriptionRenewalChange? confirmedWithdrawn = null;
 
         var invoiceNumberLock = GetInvoiceNumberLock(prefix);
         await invoiceNumberLock.WaitAsync(ct);
@@ -2431,8 +3444,11 @@ public class SubscriptionService(
                                     : now);
                             var periodEnd = data.CurrentPeriodEndUtc ?? SubscriptionFactory.ComputeNextPeriodDate(periodStart, sub.BillingInterval, sub.BillingIntervalCount);
                             var currency = string.IsNullOrWhiteSpace(data.CurrencyCode) ? sub.CurrencyCode : data.CurrencyCode.Trim().ToUpperInvariant();
-                            var effectiveQty = Math.Max(1, data.Quantity ?? sub.Quantity);
-                            var baseProductTotal = currencyService.Round(sub.Amount * effectiveQty, currency);
+                            confirmedWithdrawn = null;
+                            var keepsPendingChange = !paid.StartsPeriod ||
+                                !TryApplyPendingChange(sub, data, data.Amount, out confirmedWithdrawn);
+                            var effectiveQty = paid.Terms.Quantity;
+                            var baseProductTotal = currencyService.Round(paid.Terms.UnitAmount * effectiveQty, currency);
                             var estimatedShippingInCurrency = 0m;
                             if (!preloadedIsDigital)
                             {
@@ -2457,15 +3473,39 @@ public class SubscriptionService(
                                 }
                             }
 
-                            var taxIncludedInRenewal = pricesIncludeTax || HasSubscriptionTaxIncludedInRenewal(sub);
+                            var taxIncludedInRenewal = pricesIncludeTax || paid.Terms.IsTaxIncluded;
                             var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(currency));
                             var renewalShippingCost = 0m;
                             decimal renewalTotal;
                             decimal renewalTax = 0m;
                             decimal renewalSubTotal;
                             bool applyTaxOnRenewal;
+                            var productTaxRate = preloadedTaxRate;
+                            var invoicePricesIncludeTax = pricesIncludeTax;
+                            var acceptedAmounts = CalculateAcceptedRenewal(
+                                paid.Terms,
+                                sub.GetOwnPricesIncludeTax(),
+                                data.Amount,
+                                currency,
+                                preloadedIsDigital,
+                                preloadedTaxExempt,
+                                hasForeignTax,
+                                preloadedTaxRate,
+                                preloadedIsShippingTaxable,
+                                preloadedShippingTaxRate,
+                                isShippingTaxFromProvider);
 
-                            if (data.Amount.HasValue)
+                            if (acceptedAmounts != null)
+                            {
+                                renewalTotal = acceptedAmounts.Total;
+                                renewalSubTotal = acceptedAmounts.SubTotal;
+                                renewalTax = acceptedAmounts.Tax;
+                                renewalShippingCost = acceptedAmounts.ShippingCost;
+                                productTaxRate = acceptedAmounts.ProductTaxRate;
+                                applyTaxOnRenewal = productTaxRate > 0m;
+                                invoicePricesIncludeTax = acceptedAmounts.PricesIncludeTax;
+                            }
+                            else if (data.Amount.HasValue)
                             {
                                 renewalTotal = currencyService.Round(data.Amount.Value, currency);
 
@@ -2719,7 +3759,13 @@ public class SubscriptionService(
                                 authorName: $"Subscription Renewal ({alias})");
                             inv.StoreId = sub.StoreId;
                             inv.StoreCurrencyCode = storeCurrency;
-                            inv.PricesIncludeTax = pricesIncludeTax;
+                            inv.PricesIncludeTax = invoicePricesIncludeTax;
+                            if (acceptedAmounts != null)
+                            {
+                                // The store's setting for delivery prices says nothing about this amount
+                                inv.ExtendedData[TaxLifecycleExtendedDataKeys.ShippingPricesIncludeTax] = invoicePricesIncludeTax;
+                            }
+
                             if (preloadedTaxExempt)
                             {
                                 inv.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
@@ -2792,14 +3838,40 @@ public class SubscriptionService(
                                     cost: preloadedCost,
                                     quantity: effectiveQty,
                                     isTaxable: applyTaxOnRenewal,
-                                    taxRate: applyTaxOnRenewal ? preloadedTaxRate : 0m,
+                                    taxRate: applyTaxOnRenewal ? productTaxRate : 0m,
                                     taxGroupId: preloadedTaxGroupId,
                                     isDigitalProduct: preloadedIsDigital,
                                     amountInStoreCurrency: unitAmtInStoreCurrency);
 
                                 renewalOrder.LineItems = [renewalLine];
+                                if (paid.HoldReason != null && !preloadedIsDigital)
+                                {
+                                    HoldUnreserved(renewalOrder, paid.HoldReason);
+                                }
+
                                 inv.Orders = [renewalOrder];
                                 createdOrderId = renewalOrder.Id;
+                            }
+
+                            // The reason of a hold says it already. A digital order is never held.
+                            if (paid.Note != null && (paid.HoldReason == null || preloadedIsDigital))
+                            {
+                                AddStaffNote(inv, paid.Note, now);
+                            }
+
+                            var withdrawn = sub.GetWithdrawnRenewalChanges();
+                            if (paid.StartsPeriod &&
+                                withdrawn.Find(change => change.ConfirmedAtUtc != null && change.Quantity == effectiveQty) is { } approved)
+                            {
+                                var reason = approved.IsUnclear
+                                    ? "The payment provider gave no clear answer to a change of the quantity or the address, but it was made there."
+                                    : "The customer changed the quantity or the address and took that back, but then approved it at the payment provider.";
+                                AddStaffNote(
+                                    inv,
+                                    $"{reason} Renewals are now for that change: {currencyService.FormatAmount(approved.RenewalTotal, sub.CurrencyCode)} for a quantity of {approved.Quantity}. Ask the customer whether that is right.",
+                                    now);
+                                withdrawn.Remove(approved);
+                                sub.SetWithdrawnRenewalChanges(withdrawn);
                             }
 
                             var payment = paymentFactory.CreatePayment(
@@ -2831,25 +3903,55 @@ public class SubscriptionService(
                                 data.ProviderInvoiceId);
                             db.SubscriptionInvoices.Add(subInv);
 
+                            sub.DateUpdated = now;
+                            if (!paid.StartsPeriod)
+                            {
+                                await db.SaveChangesAsync(ct);
+                                return (Sub: sub, Inv: inv, OrderId: createdOrderId, WarehouseId: fallbackWarehouseId, Qty: effectiveQty, IsDuplicate: false);
+                            }
+
+                            // A delivery was skipped after this renewal was billed, so that one is still to be skipped
+                            var isFromBeforeSkip = data is { IsRegularRenewal: true, CurrentPeriodStartUtc: { } billedPeriodStart } &&
+                                billedPeriodStart < sub.NextDeliverySkippedUntilUtc - TimeSpan.FromDays(1);
                             if (sub.Status is not (SubscriptionStatus.Cancelled or SubscriptionStatus.Ended))
                             {
-                                sub.Status = SubscriptionStatus.Active;
-                                sub.IsPaused = false;
-                                sub.PausedAt = null;
-                                sub.ResumeAt = null;
-                                sub.NextBillingDate = data.NextBillingDateUtc ?? periodEnd;
+                                // The provider is still paused after a payment for a bill from before the pause
+                                var isStillPaused = sub.Status == SubscriptionStatus.Paused &&
+                                    !(sub.ResumeAt <= now) &&
+                                    !(data.CurrentPeriodStartUtc > sub.PausedAt);
+                                if (!isStillPaused)
+                                {
+                                    sub.Status = SubscriptionStatus.Active;
+                                    sub.IsPaused = false;
+                                    sub.PausedAt = null;
+                                    sub.ResumeAt = null;
+                                }
+
+                                if (!isFromBeforeSkip)
+                                {
+                                    sub.NextBillingDate = data.NextBillingDateUtc ?? periodEnd;
+                                }
                             }
-                            sub.CurrentPeriodStart = periodStart;
-                            sub.CurrentPeriodEnd = periodEnd;
-                            sub.NextDeliverySkippedUntilUtc = null;
-                            if (data.Quantity.HasValue && data.Quantity.Value > 0)
+                            var isLateRenewal = sub.GetReplacedRenewalTerms(now).Any(terms =>
+                                terms.Quantity == effectiveQty && SubscriptionPaidTerms.IsReplacedSinceBilling(terms, sub, data, now));
+                            if (!isFromBeforeSkip)
+                            {
+                                sub.CurrentPeriodStart = periodStart;
+                                sub.CurrentPeriodEnd = periodEnd;
+                                sub.NextDeliverySkippedUntilUtc = null;
+                            }
+                            // A renewal from before a change says nothing about the quantity of the next one
+                            if (data.Quantity is > 0 && !sub.IsBilledAsOneAmount() && !isLateRenewal)
                             {
                                 sub.Quantity = data.Quantity.Value;
                             }
+
                             ClearDunningState(sub);
-                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
-                            sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
-                            sub.DateUpdated = now;
+                            if (!keepsPendingChange)
+                            {
+                                sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                                sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                            }
 
                             await db.SaveChangesAsync(ct);
                             return (Sub: sub, Inv: inv, OrderId: createdOrderId, WarehouseId: fallbackWarehouseId, Qty: effectiveQty, IsDuplicate: false);
@@ -2924,7 +4026,7 @@ public class SubscriptionService(
             // Post-commit fulfilment & digital delivery run in separate short scopes so they never roll back the paid renewal invoice
             if (preloadedIsDigital)
             {
-                if (digitalProductService != null)
+                if (digitalProductService != null && paid.StartsPeriod)
                 {
                     try
                     {
@@ -2950,8 +4052,9 @@ public class SubscriptionService(
             }
             else if (renewalOrderId != Guid.Empty && renewalWarehouseId != Guid.Empty)
             {
-                var shouldSubmitToFulfilment = true;
-                if (inventoryService != null)
+                // An order that staff have to check first is on hold already. Its release reserves the stock.
+                var shouldSubmitToFulfilment = paid.HoldReason == null;
+                if (shouldSubmitToFulfilment && inventoryService != null)
                 {
                     try
                     {
@@ -2974,7 +4077,9 @@ public class SubscriptionService(
                                 renewedSub.ProductId,
                                 renewalWarehouseId,
                                 renewalQuantity);
-                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.OnHold, markBackorderedLine: false);
+                            await HoldRenewalOrderAsync(
+                                renewalOrderId,
+                                "Not enough stock for this subscription renewal. Nothing is reserved for it.");
                         }
                         else if (reserveRes.ResultObject.IsBackordered)
                         {
@@ -2986,7 +4091,7 @@ public class SubscriptionService(
                                 renewedSub.ProductId,
                                 renewalWarehouseId,
                                 renewalQuantity);
-                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.AwaitingStock, markBackorderedLine: true);
+                            await MarkRenewalOrderBackorderedAsync(renewalOrderId);
                         }
                     }
                     catch (Exception ex)
@@ -2999,7 +4104,9 @@ public class SubscriptionService(
                             renewedSub.Id);
                         try
                         {
-                            await TransitionRenewalOrderStatusAsync(renewalOrderId, OrderStatus.OnHold, markBackorderedLine: false);
+                            await HoldRenewalOrderAsync(
+                                renewalOrderId,
+                                "The stock for this subscription renewal could not be checked. Nothing is reserved for it.");
                         }
                         catch (Exception holdEx)
                         {
@@ -3035,13 +4142,106 @@ public class SubscriptionService(
                 }
             }
 
-            await PublishNotificationSafeAsync(
-                new SubscriptionRenewedNotification(renewedSub, renewalInvoice),
-                nameof(SubscriptionRenewedNotification));
+            if (confirmedWithdrawn != null)
+            {
+                await LogConfirmedWithdrawnAsync(renewedSub, confirmedWithdrawn);
+            }
+
+            if (paid.StartsPeriod)
+            {
+                await PublishNotificationSafeAsync(
+                    new SubscriptionRenewedNotification(renewedSub, renewalInvoice),
+                    nameof(SubscriptionRenewedNotification));
+            }
         }
 
         result.ResultObject = renewedSub;
         return result;
+    }
+
+    private static void AddStaffNote(Invoice invoice, string text, DateTime now) =>
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = now,
+            Description = text,
+            Author = "System",
+            VisibleToCustomer = false
+        });
+
+    /// <summary>
+    /// Splits a renewal into product, delivery and tax with the terms the shopper accepted. Null for a subscription from
+    /// before those terms were kept: its split has to be estimated.
+    /// </summary>
+    private SubscriptionRenewalAmounts? CalculateAcceptedRenewal(
+        SubscriptionRenewalTerms paidTerms,
+        bool? pricesIncludeTax,
+        decimal? chargedAmount,
+        string currencyCode,
+        bool isDigital,
+        bool isTaxExempt,
+        bool hasForeignTax,
+        decimal productTaxRate,
+        bool isShippingTaxable,
+        decimal? shippingTaxRate,
+        bool isShippingTaxFromProvider)
+    {
+        var terms = paidTerms.Shipping;
+        if (pricesIncludeTax is not { } soldWithTax || (terms == null && !isDigital))
+        {
+            return null;
+        }
+
+        var expectedProduct = Round(paidTerms.UnitAmount * paidTerms.Quantity);
+        var expectedShipping = paidTerms.ShippingAmount;
+        var total = Round(chargedAmount ?? expectedProduct + expectedShipping);
+        var shipping = Math.Min(expectedShipping, Math.Max(0m, total));
+        var product = total - shipping;
+
+        var isTaxIncluded = paidTerms.IsTaxIncluded;
+        if (isTaxExempt)
+        {
+            productTaxRate = 0m;
+        }
+        else if (productTaxRate <= 0m && isTaxIncluded)
+        {
+            productTaxRate = terms?.ProductTaxRate ?? 0m;
+        }
+
+        decimal productTax;
+        if (isTaxIncluded || soldWithTax)
+        {
+            productTax = product - Round(product / (1m + (productTaxRate / 100m)));
+        }
+        else
+        {
+            // Sold without tax. The provider may add it by itself, such as with Stripe Tax.
+            var addedTax = Round(expectedProduct * (productTaxRate / 100m));
+            productTax = product - expectedProduct == addedTax ? addedTax : 0m;
+        }
+
+        productTaxRate = productTax > 0m ? productTaxRate : 0m;
+        var effectiveShippingTaxRate = isTaxExempt
+            ? 0m
+            : isShippingTaxFromProvider
+                ? terms?.TaxRate ?? 0m
+                : isShippingTaxable ? shippingTaxRate ?? productTaxRate : 0m;
+        var netShipping = terms is { RawCostIncludesTax: false } &&
+                          shipping == terms.Amount &&
+                          effectiveShippingTaxRate == terms.TaxRate
+            ? Math.Min(terms.RawCost, shipping)
+            : Round(shipping / (1m + (effectiveShippingTaxRate / 100m)));
+        var shippingTax = shipping - netShipping;
+
+        var showsTaxInclusivePrices = soldWithTax && !isTaxExempt && !hasForeignTax;
+        return new SubscriptionRenewalAmounts(
+            total,
+            showsTaxInclusivePrices ? product : product - productTax,
+            productTax + shippingTax,
+            showsTaxInclusivePrices ? shipping : netShipping,
+            productTaxRate,
+            showsTaxInclusivePrices);
+
+        decimal Round(decimal amount) => currencyService.Round(amount, currencyCode);
     }
 
     public async Task<CrudResult<Subscription>> ProcessPaymentFailedWebhookAsync(
@@ -3134,6 +4334,8 @@ public class SubscriptionService(
         var previousCancelAtPeriodEnd = false;
         var ignoredTerminal = false;
         var effectiveTargetStatus = data.Status ?? targetStatus;
+        var keepsPendingChange = false;
+        PendingSubscriptionRenewalChange? confirmedWithdrawn = null;
 
         // Pre-fetch FX quote outside DB scope only when webhook changes Amount or CurrencyCode
         string? storeCurrency = null;
@@ -3166,6 +4368,10 @@ public class SubscriptionService(
 
                 previousStatus = sub.Status;
                 previousCancelAtPeriodEnd = sub.CancelAtPeriodEnd;
+                if (data.KeepsStatus)
+                {
+                    effectiveTargetStatus = sub.Status;
+                }
 
                 // Block out-of-order webhook regressions from terminal Cancelled/Ended states
                 // (only allow Cancelled -> Ended as the natural period-end completion).
@@ -3201,6 +4407,9 @@ public class SubscriptionService(
 
                 sub.Status = effectiveTargetStatus;
                 sub.IsPaused = effectiveTargetStatus == SubscriptionStatus.Paused;
+                keepsPendingChange = !TryApplyPendingChange(sub, data, renewalAmount: null, out confirmedWithdrawn);
+                var replacedTerms = sub.GetRenewalTerms();
+                var isBilledAsOneAmount = sub.IsBilledAsOneAmount();
 
                 if (effectiveTargetStatus == SubscriptionStatus.Paused)
                 {
@@ -3214,8 +4423,12 @@ public class SubscriptionService(
                 {
                     sub.PausedAt = null;
                     sub.ResumeAt = null;
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    if (!keepsPendingChange)
+                    {
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
+                        sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    }
+
                     if (previousStatus is SubscriptionStatus.PastDue or SubscriptionStatus.Unpaid)
                     {
                         ClearDunningState(sub);
@@ -3243,7 +4456,7 @@ public class SubscriptionService(
                 if (data.CurrentPeriodEndUtc.HasValue) sub.CurrentPeriodEnd = data.CurrentPeriodEndUtc;
                 if (data.NextBillingDateUtc.HasValue) sub.NextBillingDate = data.NextBillingDateUtc;
                 if (data.TrialEndsAtUtc.HasValue && !isSkipShiftWebhook) sub.TrialEndsAt = data.TrialEndsAtUtc;
-                if (data.Quantity.HasValue && data.Quantity.Value > 0) sub.Quantity = data.Quantity.Value;
+                if (data.Quantity.HasValue && data.Quantity.Value > 0 && !isBilledAsOneAmount) sub.Quantity = data.Quantity.Value;
                 if (!string.IsNullOrWhiteSpace(data.ProviderPlanId)) sub.ProviderPlanId = data.ProviderPlanId;
 
                 if (!string.IsNullOrWhiteSpace(data.CurrencyCode))
@@ -3251,7 +4464,9 @@ public class SubscriptionService(
                     sub.CurrencyCode = data.CurrencyCode.Trim().ToUpperInvariant();
                 }
 
-                if (data.Amount.HasValue && data.Amount.Value > 0m)
+                // Without a quantity, the amount can just as well be the price of all items together
+                var isUnitAmount = data.Quantity is > 0 || sub.Quantity <= 1;
+                if (data.Amount.HasValue && data.Amount.Value > 0m && !isBilledAsOneAmount && isUnitAmount)
                 {
                     sub.Amount = currencyService.Round(data.Amount.Value, sub.CurrencyCode);
                     var effectiveStoreCurrency = storeCurrency ?? sub.CurrencyCode;
@@ -3265,20 +4480,19 @@ public class SubscriptionService(
                     }
                 }
 
+                sub.KeepReplacedRenewalTerms(replacedTerms, now);
                 if (effectiveTargetStatus == SubscriptionStatus.Cancelled)
                 {
                     sub.CancelledAt ??= now;
                     sub.NextBillingDate = null;
                     if (!string.IsNullOrWhiteSpace(data.CancellationReason)) sub.CancellationReason = data.CancellationReason;
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    ClearWaitingChange(sub);
                 }
                 else if (effectiveTargetStatus == SubscriptionStatus.Ended)
                 {
                     sub.EndedAt ??= now;
                     sub.NextBillingDate = null;
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionApprovalRedirectUrl);
-                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+                    ClearWaitingChange(sub);
                 }
 
                 sub.DateUpdated = now;
@@ -3292,6 +4506,11 @@ public class SubscriptionService(
         {
             result.AddErrorMessage("Subscription not found.");
             return result;
+        }
+
+        if (confirmedWithdrawn != null)
+        {
+            await LogConfirmedWithdrawnAsync(updated, confirmedWithdrawn);
         }
 
         if (!ignoredTerminal)
@@ -3422,6 +4641,21 @@ public class SubscriptionService(
 
     public async Task<CrudResult<SubscriptionDetailDto>> SyncFromProviderAsync(Guid subscriptionId, CancellationToken ct = default)
     {
+        // A quantity that is changed at the same time would make the price of one item wrong
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
+        {
+            return await SyncLockedAsync(subscriptionId, ct);
+        }
+        finally
+        {
+            opLock.Release();
+        }
+    }
+
+    private async Task<CrudResult<SubscriptionDetailDto>> SyncLockedAsync(Guid subscriptionId, CancellationToken ct)
+    {
         var result = new CrudResult<SubscriptionDetailDto>();
         var existing = await GetByIdAsync(subscriptionId, ct);
         if (existing == null)
@@ -3447,8 +4681,20 @@ public class SubscriptionService(
             return result;
         }
 
+        // What the provider charges is what counts, as long as it is the price of a whole number of items
+        decimal? unitAmount = null;
+        if (providerRes.RenewalTotal is > 0m && !existing.IsBilledAsOneAmount() && GetWaitingChange(existing) == null)
+        {
+            var quantity = Math.Max(1, existing.Quantity);
+            var share = currencyService.Round(providerRes.RenewalTotal.Value / quantity, existing.CurrencyCode);
+            unitAmount = share * quantity == providerRes.RenewalTotal && share != existing.Amount ? share : null;
+        }
+
         var webhookData = new SubscriptionWebhookData
         {
+            Amount = unitAmount,
+            Quantity = unitAmount.HasValue ? Math.Max(1, existing.Quantity) : null,
+            CurrencyCode = unitAmount.HasValue ? existing.CurrencyCode : null,
             ProviderSubscriptionId = existing.ProviderSubscriptionId,
             ProviderCustomerId = providerRes.ProviderCustomerId,
             ProviderPlanId = providerRes.ProviderPlanId,
@@ -3567,10 +4813,34 @@ public class SubscriptionService(
         return updatedCount;
     }
 
-    private async Task TransitionRenewalOrderStatusAsync(
-        Guid orderId,
-        OrderStatus targetStatus,
-        bool markBackorderedLine)
+    /// <summary>
+    /// Holds a paid renewal order that has no stock. The record of what is not reserved keeps a later cancellation from
+    /// returning stock that was never taken, and lets a release reserve it.
+    /// </summary>
+    private Task HoldRenewalOrderAsync(Guid orderId, string reason) =>
+        UpdateRenewalOrderAsync(orderId, order => HoldUnreserved(order, reason));
+
+    private static void HoldUnreserved(Order order, string reason)
+    {
+        OrderHoldState.SetStatus(order, OrderStatus.OnHold, OrderHoldOwner.Staff, new OrderHoldDetails(reason, StaffName: null));
+        UnreservedStock.Set(
+            order,
+            (order.LineItems ?? [])
+                .Where(li => li.LineItemType == LineItemType.Product)
+                .Select(li => KeyValuePair.Create(li.Id, li.Quantity)));
+    }
+
+    private Task MarkRenewalOrderBackorderedAsync(Guid orderId) =>
+        UpdateRenewalOrderAsync(orderId, order =>
+        {
+            order.Status = OrderStatus.AwaitingStock;
+            foreach (var li in (order.LineItems ?? []).Where(li => li.LineItemType == LineItemType.Product))
+            {
+                li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+            }
+        });
+
+    private async Task UpdateRenewalOrderAsync(Guid orderId, Action<Order> update)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync(async db =>
@@ -3580,15 +4850,8 @@ public class SubscriptionService(
                 .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
             if (order != null && order.Status == OrderStatus.ReadyToFulfill)
             {
-                order.Status = targetStatus;
+                update(order);
                 order.DateUpdated = DateTime.UtcNow;
-                if (markBackorderedLine && order.LineItems != null)
-                {
-                    foreach (var li in order.LineItems.Where(li => li.LineItemType == LineItemType.Product))
-                    {
-                        li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
-                    }
-                }
                 await db.SaveChangesAsync(CancellationToken.None);
             }
             return true;
@@ -3736,23 +4999,6 @@ public class SubscriptionService(
         });
         verifyScope.Complete();
         return confirmedSub;
-    }
-
-    private static bool HasSubscriptionTaxIncludedInRenewal(Subscription subscription)
-    {
-        if (subscription.ExtendedData == null ||
-            !subscription.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionTaxIncludedInRenewal, out var raw))
-        {
-            return false;
-        }
-
-        var unwrapped = raw.UnwrapJsonElement();
-        return unwrapped switch
-        {
-            bool b => b,
-            string s when bool.TryParse(s, out var parsed) => parsed,
-            _ => false
-        };
     }
 
     private static void ClearDunningState(Subscription sub)
@@ -3992,6 +5238,21 @@ public class SubscriptionService(
         return map;
     }
 
+    private static bool HasFreeRenewalShipping(Subscription s) =>
+        s.GetRenewalShipping() is { Mode: RenewalShippingMode.Free } or { Mode: RenewalShippingMode.Charged, Amount: <= 0m };
+
+    private static decimal? GetPendingRenewalTotal(Subscription s)
+    {
+        // Without a pending quantity, the change waits for an unclear answer of the provider and not for the customer
+        var pendingQuantity = GetExtendedInt(s, Constants.ExtendedDataKeys.SubscriptionPendingQuantity);
+        if (s.GetPendingRenewalChange() is { } pending)
+        {
+            return pendingQuantity > 0 ? pending.RenewalTotal : null;
+        }
+
+        return pendingQuantity > 0 && pendingQuantity != s.Quantity ? s.Amount * pendingQuantity : null;
+    }
+
     private static SubscriptionListItemDto MapListItem(
         Subscription s,
         IReadOnlyDictionary<string, SubscriptionProviderCapabilitiesDto>? capabilitiesMap = null,
@@ -4046,7 +5307,10 @@ public class SubscriptionService(
             IsPaused = s.IsPaused,
             IsDigitalProduct = s.Product?.ProductRoot?.IsDigitalProduct ?? false,
             ShippingAddress = MapAddressDto(s.ShippingAddress),
-            EstimatedShippingCost = GetExtendedDecimal(s, Constants.ExtendedDataKeys.SubscriptionShippingCost),
+            EstimatedShippingCost = s.GetRenewalShippingAmount(),
+            RenewalTotal = s.GetRenewalTotal(),
+            HasFreeRenewalShipping = HasFreeRenewalShipping(s),
+            PendingRenewalTotal = GetPendingRenewalTotal(s),
             ShippingServiceName = GetExtendedString(s, Constants.ExtendedDataKeys.SubscriptionShippingServiceName),
             PaymentFailureCount = GetExtendedInt(s, Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount),
             ApprovalRedirectUrl = GetSafeApprovalRedirectUrl(s),
@@ -4118,7 +5382,10 @@ public class SubscriptionService(
             ResumeAt = s.ResumeAt,
             IsDigitalProduct = s.Product?.ProductRoot?.IsDigitalProduct ?? false,
             ShippingAddress = MapAddressDto(s.ShippingAddress),
-            EstimatedShippingCost = GetExtendedDecimal(s, Constants.ExtendedDataKeys.SubscriptionShippingCost),
+            EstimatedShippingCost = s.GetRenewalShippingAmount(),
+            RenewalTotal = s.GetRenewalTotal(),
+            HasFreeRenewalShipping = HasFreeRenewalShipping(s),
+            PendingRenewalTotal = GetPendingRenewalTotal(s),
             ShippingServiceName = GetExtendedString(s, Constants.ExtendedDataKeys.SubscriptionShippingServiceName),
             PaymentFailureCount = GetExtendedInt(s, Constants.ExtendedDataKeys.SubscriptionPaymentFailureCount),
             LastPaymentFailedAtUtc = GetExtendedDateTime(s, Constants.ExtendedDataKeys.SubscriptionLastPaymentFailedAtUtc),
