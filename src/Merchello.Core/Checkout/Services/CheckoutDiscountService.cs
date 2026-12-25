@@ -445,11 +445,7 @@ public class CheckoutDiscountService(
         // Publish "After" notification
         await notificationPublisher.PublishAsync(new DiscountCodeAppliedNotification(basket, discount), cancellationToken);
 
-        // Track checkout activity for abandoned cart recovery
-        if (abandonedCheckoutService != null)
-        {
-            await abandonedCheckoutService.TrackCheckoutActivityAsync(basket.Id, cancellationToken);
-        }
+        await TrackChangedBasketAsync(basket, cancellationToken);
 
         result.ResultObject = basket;
         return result;
@@ -841,9 +837,17 @@ public class CheckoutDiscountService(
                 cancellationToken);
         }
 
+        await TrackChangedBasketAsync(basket, cancellationToken);
+
         result.ResultObject = basket;
         return result;
     }
+
+    /// <summary>
+    /// Keeps the total of the abandoned cart. The caller saves the basket after this, so the one in the database still has the old total.
+    /// </summary>
+    private Task TrackChangedBasketAsync(Basket basket, CancellationToken cancellationToken) =>
+        abandonedCheckoutService?.TrackCheckoutActivityAsync(basket, email: null, cancellationToken) ?? Task.CompletedTask;
 
     /// <summary>
     /// Builds a discount context from the basket for discount engine calculations.

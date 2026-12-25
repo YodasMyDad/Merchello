@@ -77,8 +77,11 @@ public class ShopperPagesHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task OnePaymentAndAnItemAddedLater_TheRowsAddUpToWhatIsDue()
+    /// <param name="goodwill">Given back while nothing was due, so it is not asked for again later.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(60)]
+    public async Task OnePaymentAndAnItemAddedLater_TheRowsAddUpToWhatIsDue(int goodwill)
     {
         using var shopper = site.CreateStorefrontClient();
         await _shop.OpenLinkAsync(shopper, await _shop.CreateQuoteAsync());
@@ -93,18 +96,26 @@ public class ShopperPagesHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
             Amount = invoice.Total,
             Description = "Card"
         })).ResultObject);
+        if (goodwill > 0)
+        {
+            await RefundAsync(goodwill);
+        }
+
         await ShouldShowAsync(isShown: false, "Remaining due");
 
         await _shop.QueryAsync(db => db.Invoices.Where(i => i.Id == invoice.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.Total, invoice.Total + 20m)));
         await ShouldShowAsync(isShown: true, $"-{Money(invoice.Total, invoice)} Remaining due {Money(20m, invoice)}");
 
-        await _shop.UseAsync<IPaymentService, bool>(async payments => (await payments.RecordManualRefundAsync(new RecordManualRefundParameters
-        {
-            PaymentId = payment.ShouldNotBeNull().Id,
-            Amount = 5m,
-            Reason = "Refund"
-        })).Success);
+        await RefundAsync(5m);
         await ShouldShowAsync(isShown: true, $"-{Money(invoice.Total, invoice)} Refunded {Money(5m, invoice)} Remaining due {Money(25m, invoice)}");
+
+        async Task RefundAsync(decimal amount) =>
+            (await _shop.UseAsync<IPaymentService, bool>(async payments => (await payments.RecordManualRefundAsync(new RecordManualRefundParameters
+            {
+                PaymentId = payment.ShouldNotBeNull().Id,
+                Amount = amount,
+                Reason = "Refund"
+            })).Success)).ShouldBeTrue();
 
         async Task ShouldShowAsync(bool isShown, string rows)
         {

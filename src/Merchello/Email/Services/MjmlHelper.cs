@@ -8,12 +8,13 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Helpers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
-using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -41,6 +42,7 @@ public class MjmlHelper : IMjmlHelper
     private readonly IHtmlHelper _html;
     private readonly EmailThemeSettings _theme;
     private readonly ICurrencyService? _currencyService;
+    private readonly IPaymentService? _paymentService;
     private readonly IMediaService? _mediaService;
     private readonly MediaUrlGeneratorCollection? _mediaUrlGenerators;
     private readonly string _defaultCurrencyCode;
@@ -55,6 +57,7 @@ public class MjmlHelper : IMjmlHelper
 
         var services = html.ViewContext.HttpContext.RequestServices;
         _currencyService = services.GetService<ICurrencyService>();
+        _paymentService = services.GetService<IPaymentService>();
         _mediaService = services.GetService<IMediaService>();
         _mediaUrlGenerators = services.GetService<MediaUrlGeneratorCollection>();
 
@@ -466,32 +469,33 @@ public class MjmlHelper : IMjmlHelper
         sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right; font-weight: bold; font-size: 18px;\">{HtmlEncode(FormatCurrency(invoice.Total, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
         sb.AppendLine("      </tr>");
 
-        var appliedCredits = (invoice.Payments ?? [])
-            .Where(p => p.PaymentType == PaymentType.Payment &&
-                        p.PaymentSuccess &&
-                        p.CaptureStatus != PaymentCaptureStatus.Voided &&
-                        string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
-                        p.Amount > 0m)
-            .ToList();
-
-        if (appliedCredits.Count > 0)
+        var shownPayments = ShownPayments.For(
+            invoice, _paymentService, currencyCode, amount => FormatCurrency(amount, currencyCode, currencySymbol));
+        if (shownPayments.HasRows)
         {
-            foreach (var credit in appliedCredits)
+            foreach (var payment in shownPayments.Payments)
             {
-                var creditLabel = !string.IsNullOrWhiteSpace(credit.PaymentMethod)
-                    ? credit.PaymentMethod
-                    : "Gift Card / Store Credit";
                 sb.AppendLine("      <tr>");
-                sb.AppendLine($"        <td style=\"padding: 4px 0; color: #065f46;\">{HtmlEncode(creditLabel)}</td>");
-                sb.AppendLine($"        <td style=\"padding: 4px 0; text-align: right; color: #065f46;\">-{HtmlEncode(FormatCurrency(credit.Amount, currencyCode, currencySymbol))}</td>");
+                sb.AppendLine($"        <td style=\"padding: 4px 0; color: #065f46;\">{HtmlEncode(payment.Label)}</td>");
+                sb.AppendLine($"        <td style=\"padding: 4px 0; text-align: right; color: #065f46;\">-{HtmlEncode(payment.FormattedAmount)}</td>");
                 sb.AppendLine("      </tr>");
             }
 
-            var remainingBalance = Math.Max(0m, invoice.Total - appliedCredits.Sum(c => c.Amount));
-            sb.AppendLine("      <tr style=\"border-top: 1px solid #ecedee;\">");
-            sb.AppendLine("        <td style=\"padding: 8px 0; font-weight: bold;\">Balance After Credit</td>");
-            sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: right; font-weight: bold;\">{HtmlEncode(FormatCurrency(remainingBalance, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
-            sb.AppendLine("      </tr>");
+            if (shownPayments.Refunded > 0m)
+            {
+                sb.AppendLine("      <tr>");
+                sb.AppendLine("        <td style=\"padding: 4px 0;\">Refunded</td>");
+                sb.AppendLine($"        <td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatCurrency(shownPayments.Refunded, currencyCode, currencySymbol))}</td>");
+                sb.AppendLine("      </tr>");
+            }
+
+            if (shownPayments.AmountDue > 0m)
+            {
+                sb.AppendLine("      <tr style=\"border-top: 1px solid #ecedee;\">");
+                sb.AppendLine("        <td style=\"padding: 8px 0; font-weight: bold;\">Remaining due</td>");
+                sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: right; font-weight: bold;\">{HtmlEncode(FormatCurrency(shownPayments.AmountDue, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
+                sb.AppendLine("      </tr>");
+            }
         }
 
         sb.AppendLine("    </mj-table>");
@@ -501,7 +505,9 @@ public class MjmlHelper : IMjmlHelper
         return new HtmlString(sb.ToString());
     }
 
-    public IHtmlContent AddressBlock(Address? address, string? title = null)
+    public IHtmlContent AddressBlock(Address? address, string? title = null) => AddressBlock(address, title, showName: true);
+
+    public IHtmlContent AddressBlock(Address? address, string? title, bool showName)
     {
         if (address == null)
         {
@@ -517,7 +523,7 @@ public class MjmlHelper : IMjmlHelper
 
         sb.AppendLine("<mj-text padding-top=\"0\">");
 
-        if (!string.IsNullOrEmpty(address.Name))
+        if (showName && !string.IsNullOrEmpty(address.Name))
             sb.AppendLine($"  {HtmlEncode(address.Name)}<br/>");
         if (!string.IsNullOrEmpty(address.Company))
             sb.AppendLine($"  {HtmlEncode(address.Company)}<br/>");

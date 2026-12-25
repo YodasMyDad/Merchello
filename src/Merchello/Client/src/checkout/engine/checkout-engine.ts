@@ -8,6 +8,7 @@ import {
   resolveCheckoutBaseUrl,
   resolveCheckoutRedirectUrl,
 } from "../api/checkout-api.js";
+import { ConnectionLostError } from "../api/connection-lost-error.js";
 import { checkPaymentSession, getPaymentHold, releasePaymentHold, startCheckoutPayment } from "../api/payment-session-check.js";
 import type {
   CheckoutPaymentOptionsDto,
@@ -3594,10 +3595,10 @@ export class CheckoutEngine extends EventTarget {
       if (requestId !== this._paymentInitRequestId || this._isSubmittingOrRedirecting()) {
         return null;
       }
-      const message =
-        error instanceof Error
-          ? error.message
-          : this.t("checkout.initializePaymentError", "Unable to initialize payment form.");
+      const message = this._describeError(
+        error,
+        this.t("checkout.initializePaymentError", "Unable to initialize payment form."),
+      );
       this._isFormReloadDue = true;
       this._patch({
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
@@ -4597,10 +4598,10 @@ export class CheckoutEngine extends EventTarget {
         emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
         return;
       }
-      const message =
-        error instanceof Error
-          ? error.message
-          : this.t("checkout.processOrderError", "An error occurred processing your order.");
+      const message = this._describeError(
+        error,
+        this.t("checkout.processOrderError", "An error occurred processing your order."),
+      );
       this._paymentFailure = inPaymentStage ? { message, explainsReload: false } : null;
       this._patch({
         phase: "idle",
@@ -4617,13 +4618,26 @@ export class CheckoutEngine extends EventTarget {
 
   private _throwIfUnconfirmed(result: ChargeResult): void {
     if (getChargeOutcome(result) === "unconfirmed") {
-      throw new UnconfirmedPaymentError(
-        this.t(
-          "checkout.paymentUnconfirmed",
-          "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.",
-        ),
+      throw new UnconfirmedPaymentError(this._getUnconfirmedMessage());
+    }
+  }
+
+  private _getUnconfirmedMessage(): string {
+    return this.t(
+      "checkout.paymentUnconfirmed",
+      "Your earlier payment is still being processed and hasn't been confirmed yet. We'll email you as soon as it is. If you're sure it didn't go through, you can pay another way.",
+    );
+  }
+
+  /** What the page says about an error of a step before the charge. A charge without an answer is never an exception (`runCharge`). */
+  private _describeError(error: unknown, fallback: string): string {
+    if (error instanceof ConnectionLostError) {
+      return this.t(
+        "checkout.postPurchaseConnectionLost",
+        "We couldn't reach the shop. Please check your connection and try again. You won't be charged twice.",
       );
     }
+    return error instanceof Error ? error.message : fallback;
   }
 
   /**
@@ -5525,10 +5539,14 @@ export class CheckoutEngine extends EventTarget {
       if (requestId !== this._expressRequestId) {
         return leaveGivenUpWalletWaiting();
       }
+      // Without an answer the wallet may have been charged
       const errorMessage =
-        error instanceof Error
-          ? error.message
-          : this.t("checkout.expressPaymentError", "An error occurred processing your express payment.");
+        error instanceof ConnectionLostError
+          ? this._getUnconfirmedMessage()
+          : this._describeError(
+              error,
+              this.t("checkout.expressPaymentError", "An error occurred processing your express payment."),
+            );
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };

@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments;
 using Merchello.Core.Payments.Dtos;
@@ -612,7 +613,7 @@ public class CheckoutSavedPaymentService(
                 if (!createResult.Success || createResult.ResultObject == null)
                 {
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
-                    logger.LogError("Saved payment invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
+                    logger.Log(QuoteAvailability.IsProblem(errorMsg) ? LogLevel.Information : LogLevel.Error, "Saved payment invoice creation failed for basket {BasketId}: {Error}", currentBasket.Id, errorMsg);
                     return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
                     {
                         Success = false,

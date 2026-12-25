@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
@@ -118,13 +119,16 @@ internal sealed class CheckoutPaymentTestDriver
             guard,
             Express.Object,
             Saved.Object,
-            NullLogger<CheckoutPaymentsOrchestrationService>.Instance,
+            new RecordingWarningLogger<CheckoutPaymentsOrchestrationService>(Warnings),
             storeSettingsService: storeSettings,
             giftCardService: fixture.GetService<IGiftCardService>(),
             currencyService: fixture.GetService<ICurrencyService>());
     }
 
     internal Mock<IPaymentProvider> Gateway { get; } = new();
+
+    /// <summary>The warnings and errors in the log.</summary>
+    internal ConcurrentQueue<string> Warnings { get; } = new();
 
     internal Mock<ICheckoutExpressPaymentService> Express { get; } = new();
 

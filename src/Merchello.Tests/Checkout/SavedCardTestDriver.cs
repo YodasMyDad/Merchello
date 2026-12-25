@@ -164,7 +164,7 @@ internal sealed class SavedCardTestDriver
                 members.Object,
                 _fixture.MockHttpContext,
                 NullLogger<CheckoutPaymentGuardService>.Instance),
-            NullLogger<CheckoutSavedPaymentService>.Instance,
+            new RecordingWarningLogger<CheckoutSavedPaymentService>(_shopper.Warnings),
             _shopper.Sessions,
             giftCardService: _giftCards);
     }

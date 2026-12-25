@@ -9,6 +9,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
@@ -924,8 +925,7 @@ public partial class PdfOrderDocumentRenderer(
                     return (page, graphics, currentY);
                 }
 
-                var creditCount = GetAppliedGiftCardOrStoreCreditPayments(invoice).Count;
-                var totalsHeight = 125.0 + (creditCount > 0 ? (creditCount + 1) * 16.0 + 10.0 : 0.0);
+                var totalsHeight = 125.0 + EstimatePaymentRowsHeight(invoice, currencyCode, symbol);
                 (page, graphics, currentY) = EnsureBlockSpace(totalsHeight);
                 var nextY = DrawInvoiceTotalsBlock(graphics, page, invoice, currencyCode, symbol, currentY);
                 return (page, graphics, nextY + 10);
@@ -1046,9 +1046,8 @@ public partial class PdfOrderDocumentRenderer(
                 contPage => renderedPages.Add((contPage, footerNotes)));
             y += 16;
 
-            var appliedCreditCount = GetAppliedGiftCardOrStoreCreditPayments(invoice).Count;
             var totalsEstimatedHeight = pdfSettings.ShowTotals
-                ? 120.0 + (appliedCreditCount > 0 ? (appliedCreditCount + 1) * 16.0 + 10.0 : 0.0)
+                ? 120.0 + EstimatePaymentRowsHeight(invoice, currencyCode, symbol)
                 : 0.0;
             var bankLinesCount = string.IsNullOrWhiteSpace(pdfSettings.BankDetails)
                 ? 0
@@ -1144,25 +1143,31 @@ public partial class PdfOrderDocumentRenderer(
         pdfService.DrawText(graphics, $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
         y += 16;
 
-        var appliedCredits = GetAppliedGiftCardOrStoreCreditPayments(invoice);
-        if (appliedCredits.Count > 0)
+        var shownPayments = GetShownPayments(invoice, currencyCode, symbol);
+        if (shownPayments.HasRows)
         {
-            foreach (var credit in appliedCredits)
+            foreach (var payment in shownPayments.Payments)
             {
-                var creditLabel = !string.IsNullOrWhiteSpace(credit.PaymentMethod)
-                    ? Truncate(credit.PaymentMethod, 22)
-                    : "Gift Card";
-                pdfService.DrawText(graphics, $"{creditLabel}:", totalsX, y);
-                pdfService.DrawText(graphics, $"-{FormatMoney(credit.Amount, symbol, currencyCode)}", valuesX, y);
+                pdfService.DrawText(graphics, $"{Truncate(payment.Label, 22)}:", totalsX, y);
+                pdfService.DrawText(graphics, $"-{payment.FormattedAmount}", valuesX, y);
                 y += 16;
             }
 
-            var remainingBalance = Math.Max(0m, invoice.Total - appliedCredits.Sum(c => c.Amount));
-            pdfService.DrawLine(graphics, y - 4, totalsX, pdfService.Margins.Right, page);
-            y += 6;
-            pdfService.DrawText(graphics, "Balance After Credit:", totalsX, y, pdfService.Fonts.BodyBold);
-            pdfService.DrawText(graphics, $"{FormatMoney(remainingBalance, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
-            y += 16;
+            if (shownPayments.Refunded > 0m)
+            {
+                pdfService.DrawText(graphics, "Refunded:", totalsX, y);
+                pdfService.DrawText(graphics, FormatMoney(shownPayments.Refunded, symbol, currencyCode), valuesX, y);
+                y += 16;
+            }
+
+            if (shownPayments.AmountDue > 0m)
+            {
+                pdfService.DrawLine(graphics, y - 4, totalsX, pdfService.Margins.Right, page);
+                y += 6;
+                pdfService.DrawText(graphics, "Remaining due:", totalsX, y, pdfService.Fonts.BodyBold);
+                pdfService.DrawText(graphics, $"{FormatMoney(shownPayments.AmountDue, symbol, currencyCode)} {currencyCode}", valuesX, y, pdfService.Fonts.BodyBold);
+                y += 16;
+            }
         }
 
         return y;
@@ -2040,19 +2045,23 @@ public partial class PdfOrderDocumentRenderer(
         if (charges.AdjustmentsAfterTax != 0m) sb.Append($"<tr><td>Adjustments</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(charges.AdjustmentsAfterTax, symbol, currencyCode))}</td></tr>");
         sb.Append($"<tr><td><strong>Total</strong></td><td class=\"num\"><strong>{WebUtility.HtmlEncode(FormatMoney(invoice.Total, symbol, currencyCode))} {WebUtility.HtmlEncode(currencyCode)}</strong></td></tr>");
 
-        var appliedCredits = GetAppliedGiftCardOrStoreCreditPayments(invoice);
-        if (appliedCredits.Count > 0)
+        var shownPayments = GetShownPayments(invoice, currencyCode, symbol);
+        if (shownPayments.HasRows)
         {
-            foreach (var credit in appliedCredits)
+            foreach (var payment in shownPayments.Payments)
             {
-                var creditLabel = !string.IsNullOrWhiteSpace(credit.PaymentMethod)
-                    ? credit.PaymentMethod
-                    : "Gift Card / Store Credit";
-                sb.Append($"<tr><td>{WebUtility.HtmlEncode(creditLabel)}</td><td class=\"num\">-{WebUtility.HtmlEncode(FormatMoney(credit.Amount, symbol, currencyCode))}</td></tr>");
+                sb.Append($"<tr><td>{WebUtility.HtmlEncode(payment.Label)}</td><td class=\"num\">-{WebUtility.HtmlEncode(payment.FormattedAmount)}</td></tr>");
             }
 
-            var remainingBalance = Math.Max(0m, invoice.Total - appliedCredits.Sum(c => c.Amount));
-            sb.Append($"<tr><td><strong>Balance After Credit</strong></td><td class=\"num\"><strong>{WebUtility.HtmlEncode(FormatMoney(remainingBalance, symbol, currencyCode))} {WebUtility.HtmlEncode(currencyCode)}</strong></td></tr>");
+            if (shownPayments.Refunded > 0m)
+            {
+                sb.Append($"<tr><td>Refunded</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(shownPayments.Refunded, symbol, currencyCode))}</td></tr>");
+            }
+
+            if (shownPayments.AmountDue > 0m)
+            {
+                sb.Append($"<tr><td><strong>Remaining due</strong></td><td class=\"num\"><strong>{WebUtility.HtmlEncode(FormatMoney(shownPayments.AmountDue, symbol, currencyCode))} {WebUtility.HtmlEncode(currencyCode)}</strong></td></tr>");
+            }
         }
         sb.Append("</tbody></table>");
         return sb.ToString();
@@ -2180,14 +2189,15 @@ public partial class PdfOrderDocumentRenderer(
         return orders is { Count: > 0 } && orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
     }
 
-    private static List<Payment> GetAppliedGiftCardOrStoreCreditPayments(Invoice invoice) =>
-        (invoice.Payments ?? [])
-            .Where(p => p.PaymentType == PaymentType.Payment &&
-                        p.PaymentSuccess &&
-                        p.CaptureStatus != PaymentCaptureStatus.Voided &&
-                        string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
-                        p.Amount > 0m)
-            .ToList();
+    private ShownPayments GetShownPayments(Invoice invoice, string currencyCode, string symbol) =>
+        ShownPayments.For(invoice, paymentService, currencyCode, amount => FormatMoney(amount, symbol, currencyCode));
+
+    /// <summary>The room for the payments, "Refunded" and "Remaining due" below the total.</summary>
+    private double EstimatePaymentRowsHeight(Invoice invoice, string currencyCode, string symbol)
+    {
+        var shownPayments = GetShownPayments(invoice, currencyCode, symbol);
+        return shownPayments.HasRows ? (shownPayments.Payments.Count + 2) * 16.0 + 10.0 : 0.0;
+    }
 
     private static string FormatLineItemDisplayPlain(LineItem item, CultureInfo culture, int maxTitleLength)
     {

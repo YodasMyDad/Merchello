@@ -1,4 +1,6 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -68,6 +70,40 @@ public class CapturedTotalTests : IClassFixture<ServiceTestFixture>
         // What the handlers were told adds up to what was taken
         (_harness.Published.Published.OfType<PaymentCapturedNotification>().Sum(n => n.CapturedAmount) +
             (wasAuthorized ? 0m : totals[0])).ShouldBe(100m);
+    }
+
+    /// <summary>The receipt shows the payments of the invoice that it gets, or none, and what is still due according to them.</summary>
+    [Theory]
+    [InlineData("capture by staff")]
+    [InlineData("capture in the portal")]
+    [InlineData("bank transfer")]
+    [InlineData("several orders at once")]
+    public async Task PaymentOfTheRestAfterAGiftCard_TheReceiptAsksForNothing(string way)
+    {
+        var invoice = await _harness.CreateInvoiceAsync();
+        await _harness.RecordAsync(invoice, Merchello.Core.Constants.PaymentProviders.Aliases.GiftCard, "gift-1", amount: 60m);
+        var payment = way.StartsWith("capture") ? await _harness.RecordAsync(invoice, Alias, TransactionId, PaymentCaptureStatus.Authorized, amount: 40m) : null;
+        _gateway
+            .Setup(p => p.CapturePaymentAsync(TransactionId, It.IsAny<decimal?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PaymentCaptureResult.Successful(TransactionId, 40m));
+        _harness.Published.Published.Clear();
+
+        var isDone = way switch
+        {
+            "capture by staff" => (await _harness.Payments.CapturePaymentAsync(new CapturePaymentParameters { PaymentId = payment!.Id, Amount = 40m })).Success,
+            "capture in the portal" => await SendAsync(invoice, 40m) == 200,
+            "bank transfer" => (await _harness.Payments.RecordManualPaymentAsync(
+                new RecordManualPaymentParameters { InvoiceId = invoice.Id, Amount = 40m, PaymentMethod = "Bank Transfer" })).Success,
+            _ => (await _harness.Payments.BatchMarkAsPaidAsync(
+                new BatchMarkAsPaidParameters { InvoiceIds = [invoice.Id], PaymentMethod = "Bank Transfer" })).Success
+        };
+
+        isDone.ShouldBeTrue();
+        var told = _harness.Published.Published
+            .Select(n => n is PaymentCapturedNotification captured ? captured.Payment : (n as PaymentCreatedNotification)?.Payment)
+            .OfType<Payment>().ShouldHaveSingleItem().Invoice.ShouldNotBeNull();
+        var shown = ShownPayments.For(told, _harness.Payments, "GBP", amount => amount.ToString(CultureInfo.InvariantCulture));
+        (shown.HasRows ? shown.AmountDue : 0m).ShouldBe(0m);
     }
 
     [Fact]
