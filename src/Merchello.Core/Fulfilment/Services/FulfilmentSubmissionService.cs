@@ -133,7 +133,10 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
-        var submitResult = await fulfilmentService.SubmitOrderAsync(order.Id, cancellationToken);
+        var submitResult = parameters.IsConfirmedNotReceived
+            ? await fulfilmentService.SubmitOrderAsync(
+                new SendOrderToProviderParameters { OrderId = order.Id, IsConfirmedNotReceived = true }, cancellationToken)
+            : await fulfilmentService.SubmitOrderAsync(order.Id, cancellationToken);
         result.ResultObject = submitResult.ResultObject ?? order;
         result.Messages.AddRange(submitResult.Messages);
 
@@ -146,10 +149,16 @@ public class FulfilmentSubmissionService(
         return result;
     }
 
-    public async Task<CrudResult<Order>> RetryOrderAsync(
+    public Task<CrudResult<Order>> RetryOrderAsync(
         Guid orderId,
+        CancellationToken cancellationToken = default) =>
+        RetryOrderAsync(new RetryFulfilmentOrderParameters { OrderId = orderId }, cancellationToken);
+
+    public async Task<CrudResult<Order>> RetryOrderAsync(
+        RetryFulfilmentOrderParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var orderId = parameters.OrderId;
         var result = new CrudResult<Order>();
         var order = await GetOrderAsync(orderId, cancellationToken);
 
@@ -203,7 +212,10 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
-        var retryResult = await fulfilmentService.RetrySubmissionAsync(orderId, cancellationToken);
+        var retryResult = parameters.IsConfirmedNotReceived
+            ? await fulfilmentService.SubmitOrderAsync(
+                new SendOrderToProviderParameters { OrderId = orderId, IsConfirmedNotReceived = true }, cancellationToken)
+            : await fulfilmentService.RetrySubmissionAsync(orderId, cancellationToken);
         result.ResultObject = retryResult.ResultObject ?? order;
         result.Messages.AddRange(retryResult.Messages);
 

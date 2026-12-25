@@ -336,6 +336,13 @@ public class UpsellEngineTests : IClassFixture<ServiceTestFixture>
         matchProduct.Filters.Add(king);
         nonMatchProduct.Filters.Add(queen);
 
+        var warehouse = builder.CreateWarehouse("Main", "GB");
+        foreach (var product in new[] { matchProduct, nonMatchProduct })
+        {
+            builder.AddWarehouseToProductRoot(product.ProductRoot, warehouse);
+            builder.CreateProductWarehouse(product, warehouse, stock: 5);
+        }
+
         await builder.SaveChangesAsync();
 
         var ruleResult = await _upsellService.CreateAsync(new CreateUpsellParameters

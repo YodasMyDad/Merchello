@@ -90,6 +90,26 @@ public class SubscriptionRenewalStockTests : IClassFixture<ServiceTestFixture>
         UnreservedStock.Has(order).ShouldBeTrue();
     }
 
+    /// <summary>
+    /// The customer has paid and nothing is made to deliver, so staff must read it on the invoice.
+    /// </summary>
+    [Fact]
+    public async Task ARenewalWithoutAnyWarehouse_TellsStaffThatThereIsNoOrder()
+    {
+        var site = new SubscriptionRenewalTestHost(_fixture, inventoryService: _fixture.GetService<IInventoryService>());
+        var subscription = await site.SubscribeAsync(await site.CreateOrderAsync());
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Warehouses.RemoveRange(await db.Warehouses.Include(w => w.ShippingOptions).ToListAsync());
+            await db.SaveChangesAsync();
+        }
+
+        var renewal = await site.RenewAsync(subscription, amount: null);
+
+        (renewal.Orders ?? []).ShouldBeEmpty();
+        renewal.Notes.ShouldContain(note => !note.VisibleToCustomer && note.Description!.Contains("no order was made"));
+    }
+
     private async Task SetStockAsync(int stock, int reserved)
     {
         await using var db = _fixture.CreateDbContext();

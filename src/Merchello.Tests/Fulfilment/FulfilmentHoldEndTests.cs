@@ -186,6 +186,7 @@ public class FulfilmentHoldEndTests : IClassFixture<ServiceTestFixture>
     {
         await _fixture.DbContext.Orders.ExecuteUpdateAsync(s => s
             .SetProperty(o => o.Status, OrderStatus.ReadyToFulfill)
+            .SetProperty(o => o.FulfilmentProviderConfigurationId, (Guid?)null)
             .SetProperty(o => o.FulfilmentProviderReference, (string?)null));
         var config = await _fixture.DbContext.ProviderConfigurations.OfType<FulfilmentProviderConfiguration>().SingleAsync();
         (await _fixture.DbContext.Warehouses.SingleAsync()).FulfilmentProviderConfigurationId = config.Id;

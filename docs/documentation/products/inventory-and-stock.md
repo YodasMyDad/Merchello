@@ -74,10 +74,12 @@ A refused request names each figure by ID. To confirm your figure, send it again
 |-------|------------------------------|----------|-------|
 | Order placed | `ReserveStockAsync(productId, warehouseId, qty, ct)` / `ReserveStockDetailedAsync(...)` | `ReservedStock += qty` | Requires `Stock - ReservedStock >= qty` unless `AllowBackorder == true` (in which case `(ReservedStock + qty) - Stock <= BackorderLimit`, or unlimited when `BackorderLimit == null`) |
 | Order shipped | `AllocateStockAsync(productId, warehouseId, qty, ct)` | `Stock -= qty`, `ReservedStock -= qty` (clamped at 0) | Fires `LowStockNotification` if `Stock <= (ReorderPoint ?? Store.LowStockThreshold)`; if default variant hits 0, calls `IProductService.EnsureDefaultVariantIsAvailableAsync()` (reassigns to cheapest available variant) |
+| Order set to `Shipped` or `Completed` without a shipment | Same as above, for everything no shipment has taken | As above, once | The change is refused when the warehouse does not have enough stock. A shipment made later does not take the items again |
 | Order cancelled | `ReleaseReservationAsync(productId, warehouseId, qty, ct)` | `ReservedStock -= qty` (clamped at 0) | Undoes reservation before shipment |
+| Several items leave together | `AllocateStockAsync(AllocateStockParameters, ct)` | As above, all items or none | `UnreservedQuantity` is the part this order never reserved: it only uses stock that nobody else has reserved |
 | Shipment returned | `ReverseAllocationAsync(productId, warehouseId, qty, ct)` | `Stock += qty` | Restores physical stock; leaves `ReservedStock` untouched |
 
-All four mutations return `CrudResult<bool>`. Always verify `result.Success`.
+All these mutations return `CrudResult<bool>`. Always verify `result.Success`.
 
 ## Checking Availability
 
@@ -138,6 +140,8 @@ public class HoldStockHandler : INotificationAsyncHandler<StockReservingNotifica
 
 ## Multi-Warehouse Selection
 
+Checkout sells a physical product only from the warehouses that are linked to it. A stock record in another warehouse does not count: product page, category pages, search, upsells and feeds show the product as out of stock. The health check "Products Missing Warehouses" lists products without a linked warehouse.
+
 When a product is assigned to multiple warehouses, warehouse selection follows a strict priority order (preserved by custom grouping strategies; see [Order Grouping Strategies](../shipping/shipping-overview.md#order-grouping-strategies)):
 
 1. **`ProductRootWarehouse.PriorityOrder`:** lowest value first.
@@ -151,8 +155,8 @@ Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMy
 Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder = true`, optional `BackorderLimit`) and optionally mark variants as pre-orders on `Product` (`IsPreOrder = true`, `ExpectedReleaseDateUtc`):
 
 1. **Checkout & Reservation:** When on-hand stock cannot cover the requested quantity, `IWarehouseService.SelectWarehouseForProduct` and `IStorefrontContextService.GetBasketAvailabilityAsync` evaluate backorder-enabled warehouses (including exploded bundle components via `IProductBundleService.CalculateBundleStockCapacityAsync`) and `IInventoryService.ReserveStockDetailedAsync()` reserves beyond zero up to `BackorderLimit`. Backorder/pre-order status and expected release dates are disclosed to shoppers prior to payment across PDP, Basket, Mini-Cart, Checkout, and Order Confirmation.
-2. **Awaiting Stock Routing & 3PL Guard:** `InvoiceService` routes any order containing a backordered item to `OrderStatus.AwaitingStock` and stamps `IsBackorder`, `IsPreOrder`, and `ExpectedReleaseDateUtc` onto `LineItem.ExtendedData` (localized in confirmation emails and storefront/headless availability APIs). Both `FulfilmentSubmissionService` and `IShipmentService` block premature 3PL submission or shipment creation while an order is `AwaitingStock`, and `FulfilmentSyncService` excludes `AwaitingStock` demand from `ReservedStock` so 3PL inventory syncs never fabricate phantom stock.
-3. **Strict FIFO Replenishment Promotion:** Whenever physical stock is increased (`StockAdjustedNotification` from manual adjustments, exact counts, transfers, return restocks, disabling `TrackStock`, or 3PL `FulfilmentSyncService`), a reservation is released (`StockReleasedNotification`), or payment settles (`PaymentCreatedNotification`/`PaymentCapturedNotification`), `BackorderPromotionHandler` invokes `IBackorderPromotionService.PromoteAwaitingStockOrdersAsync()`. Under sorted stock locks, it ignores unpaid abandoned checkouts, protects reservations held by non-awaiting orders/draft holds and blocked multi-line older orders, and strictly promotes the oldest settled/approved-terms `AwaitingStock` orders (FIFO) atomically to `OrderStatus.ReadyToFulfill`. For paid 3PL orders, `FulfilmentHoldReleaseHandler` automatically submits promoted orders to the configured fulfilment provider.
+2. **Awaiting Stock Routing & 3PL Guard:** `InvoiceService` routes any order containing a backordered item to `OrderStatus.AwaitingStock` and stamps `IsBackorder`, `IsPreOrder`, and `ExpectedReleaseDateUtc` onto `LineItem.ExtendedData` (localized in confirmation emails and storefront/headless availability APIs). Both `FulfilmentSubmissionService` and `IShipmentService` block premature 3PL submission or shipment creation while an order is `AwaitingStock`, and `FulfilmentSyncService` adds only the reservations of orders that the 3PL already has to the number it reports, so inventory syncs never fabricate phantom stock.
+3. **Strict FIFO Replenishment Promotion:** Whenever physical stock is increased (`StockAdjustedNotification` from manual adjustments, exact counts, transfers, return restocks, disabling `TrackStock`, or 3PL `FulfilmentSyncService`), a reservation is released (`StockReleasedNotification`), or payment settles (`PaymentCreatedNotification`/`PaymentCapturedNotification`), `BackorderPromotionHandler` invokes `IBackorderPromotionService.PromoteAwaitingStockOrdersAsync()`. Under sorted stock locks, it ignores unpaid abandoned checkouts (a paid order that staff partly refunded still counts as paid), protects reservations held by non-awaiting orders/draft holds and blocked multi-line older orders, and strictly promotes the oldest settled/approved-terms `AwaitingStock` orders (FIFO) atomically to `OrderStatus.ReadyToFulfill`. For paid 3PL orders, `FulfilmentHoldReleaseHandler` automatically submits promoted orders to the configured fulfilment provider.
 
 ## Dedicated Inventory Screen (Simple & Enterprise Modes)
 

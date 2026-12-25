@@ -21,4 +21,10 @@ public class SubmitFulfilmentOrderParameters
     /// Whether to enforce invoice paid status before submission.
     /// </summary>
     public bool RequirePaidInvoice { get; set; }
+
+    /// <summary>
+    /// Set only after a person checked with the provider that it does not have the order. Without it, an order that may
+    /// already be there is refused.
+    /// </summary>
+    public bool IsConfirmedNotReceived { get; init; }
 }

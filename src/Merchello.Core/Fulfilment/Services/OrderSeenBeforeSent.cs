@@ -13,11 +13,11 @@ internal static class OrderSeenBeforeSent
     public static bool IsMarked(Order order) => order.ExtendedData.ContainsKey(Key);
 
     /// <summary>
-    /// Whether an order with this status has been sent. One on hold with a shipped date was sent before the hold.
+    /// Whether an order with this status has been sent. One that waits again with a shipped date was sent before a hold.
     /// </summary>
     public static bool IsSent(OrderStatus status, DateTime? shippedDate) =>
         status is OrderStatus.Shipped or OrderStatus.Completed ||
-        (status == OrderStatus.OnHold && shippedDate.HasValue);
+        (status is OrderStatus.OnHold or OrderStatus.ReadyToFulfill or OrderStatus.Processing && shippedDate.HasValue);
 
     /// <summary>
     /// Marks the order unless it had already been sent. Give the status and date it had before the current change.

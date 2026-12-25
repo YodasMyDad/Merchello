@@ -82,7 +82,7 @@ public class AcmeFulfilmentProvider(IHttpClientFactory httpClientFactory) : Fulf
             var created = await res.Content.ReadFromJsonAsync<ApiOrderResponse>(ct);
             return FulfilmentOrderResult.Succeeded(created!.ExternalOrderId);
         }
-        catch (Exception ex) { return FulfilmentOrderResult.Failed($"Submit failed: {ex.Message}"); }
+        catch (Exception ex) { return FulfilmentOrderResult.Unclear($"Submit failed: {ex.Message}"); } // it may have arrived
     }
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string url)
@@ -116,8 +116,11 @@ public class AcmeFulfilmentProvider(IHttpClientFactory httpClientFactory) : Fulf
 | **Cancellation** | `CancelOrderAsync(string providerReference, ct)` → `FulfilmentCancelResult.Succeeded()` / `.Failed(msg)` |
 | **Status Polling** | `PollOrderStatusAsync(IEnumerable<string> providerReferences, ct)` → `IReadOnlyList<FulfilmentStatusUpdate>` (`ProviderReference`, `ProviderStatus`, `MappedStatus`, `StatusDate`) |
 | **Product Sync** | `SyncProductsAsync(IEnumerable<FulfilmentProduct> products, ct)` → `FulfilmentSyncResult` (`Success`, `ItemsProcessed`, `ItemsSucceeded`, `ItemsFailed`, `Errors`) |
-| **Inventory Sync** | `GetInventoryLevelsAsync(ct)` → `IReadOnlyList<FulfilmentInventoryLevel>` (`Sku`, `WarehouseCode`, `AvailableQuantity`, `ReservedQuantity`, `IncomingQuantity`, `LastUpdated`) |
+| **Inventory Sync** | `GetInventoryLevelsAsync(ct)` → `IReadOnlyList<FulfilmentInventoryLevel>` (`Sku`, `WarehouseCode`, `AvailableQuantity`, `ReservedQuantity`, `IncomingQuantity`, `LastUpdated`). Throw when the inventory cannot be read: the sync log then shows your message. An empty list counts as a successful sync |
 | **Webhook Simulation** | `GetWebhookEventTemplatesAsync(ct)` & `GenerateTestWebhookPayloadAsync(parameters, ct)` (enables Backoffice Simulate Webhook) |
+
+!!! tip "Protect orders at the current account"
+    Set `FulfilmentProviderMetadata.AccountSettingKeys` to the keys of the settings that name the merchant's account (for ShipBob `ChannelId`), without secrets. Merchello then refuses to change them while open orders are at that account. A new token for the same account stays possible.
 
 ### Inbound Webhooks
 
@@ -162,8 +165,9 @@ public override async Task<FulfilmentWebhookResult> ProcessWebhookAsync(HttpRequ
 - **`CreatesShipmentOnSubmission = true` + webhook `ShipmentUpdates`:** Creates duplicate shipments — set `false` if webhooks emit shipments.
 - **Forgetting to override `ValidateWebhookAsync()` when `SupportsWebhooks = true`:** The base default returns `false`, rejecting all webhooks with `401`/`400`.
 - **Not resetting `request.Body.Position = 0` (or omitting `leaveOpen: true`)** in `ValidateWebhookAsync()`: leaves an empty stream for `ProcessWebhookAsync()`.
-- **Throwing from `SubmitOrderAsync()`:** Catch errors and return `FulfilmentOrderResult.Failed(msg)` so `FulfilmentRetryJob` schedules retries.
-- **Using `Failed` for everything:** Return `FulfilmentOrderResult.Refused(msg)` when the 3PL certainly does not have the order (wrong credentials, invalid request). Use `Failed(msg)` after a timeout, a lost connection or a 5xx, and when a later call was refused (for example for the label), because the order may have arrived. Merchello does not read the error text. A store cannot change its 3PL account while an order may still be at the old one.
+- **Throwing from `SubmitOrderAsync()`:** Catch errors and return a result that says what is known (next point). When a provider throws after it connected, Merchello cannot know whether the order arrived and does not send it again by itself.
+- **Using `Failed` for everything:** Return `FulfilmentOrderResult.Refused(msg)` when the 3PL certainly does not have the order (wrong credentials, invalid request). Use `Unclear(msg)` when the order may have arrived and you cannot find out, for example after a timeout or a lost connection: Merchello stops and asks staff to confirm that the 3PL does not have it. `Failed(msg)` is retried by `FulfilmentRetryJob`, so use it only when sending the order again does no harm. Merchello does not read the error text. A store cannot change its 3PL account while an order may still be at the old one.
+- **Sending an order twice:** Set `RecognisesRepeatedOrders = true` in the metadata only when the 3PL itself refuses or recognises a second order with the same `OrderId` or `OrderNumber`, or when you look for the first one yourself. Merchello then sends an order again after an interrupted attempt. `request.MayHaveArrivedBefore` tells you that an earlier attempt may have arrived. Without this setting the order waits as `FulfilmentFailed` until staff confirm in the backoffice, or with `?isConfirmedNotReceived=true` on `fulfillment/release` or `fulfillment/retry`.
 - **Caching `HttpClient` in a field:** Call `httpClientFactory.CreateClient(...)` per request.
 - **Forgetting Advanced Mode or Warehouse assignment:** Provider won't receive orders until both are configured.
 

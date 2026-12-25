@@ -55,8 +55,8 @@ public class BackorderPromotionService(
             {
                 // Phase 1: Discover candidate product IDs demanded by awaiting-stock orders at this warehouse
                 // so we can acquire matching InventoryService stock locks in canonical sorted order.
-                var candidateProductIds = await DiscoverCandidateProductIdsAsync(warehouseId, cancellationToken);
-                if (candidateProductIds.Count == 0)
+                var (hasWaitingOrders, candidateProductIds) = await DiscoverCandidateProductIdsAsync(warehouseId, cancellationToken);
+                if (!hasWaitingOrders)
                 {
                     break;
                 }
@@ -162,12 +162,15 @@ public class BackorderPromotionService(
         }
     }
 
-    private async Task<HashSet<Guid>> DiscoverCandidateProductIdsAsync(
+    /// <summary>
+    /// The products that waiting orders need. An order can wait without needing any, after staff replaced its product.
+    /// </summary>
+    private async Task<(bool HasWaitingOrders, HashSet<Guid> ProductIds)> DiscoverCandidateProductIdsAsync(
         Guid warehouseId,
         CancellationToken cancellationToken)
     {
         using var discoverScope = efCoreScopeProvider.CreateScope();
-        var candidateProductIds = await discoverScope.ExecuteWithContextAsync(async db =>
+        var candidates = await discoverScope.ExecuteWithContextAsync(async db =>
         {
             var lineProductIds = await db.LineItems
                 .AsNoTracking()
@@ -202,10 +205,16 @@ public class BackorderPromotionService(
                 }
             }
 
-            return resolved;
+            var hasWaitingOrders = resolved.Count > 0 || await db.Orders.AnyAsync(
+                o => o.WarehouseId == warehouseId &&
+                     o.Status == OrderStatus.AwaitingStock &&
+                     !o.Invoice!.IsCancelled &&
+                     !o.Invoice!.IsDeleted,
+                cancellationToken);
+            return (hasWaitingOrders, resolved);
         });
         discoverScope.Complete();
-        return candidateProductIds;
+        return candidates;
     }
 
     private async Task<(Guid? NextOrderId, HashSet<Guid>? MissingProductIds)> EvaluateNextPromotableOrderLockedAsync(
@@ -542,11 +551,16 @@ public class BackorderPromotionService(
                 CurrencyCode = invoice.CurrencyCode
             });
 
-            // Staff often remove a missing item from an order a late payment reopened, and pay it back.
-            return statusDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Authorized ||
-                   (statusDetails.Status == InvoicePaymentStatus.PartiallyRefunded &&
-                    statusDetails.BalanceDue <= 0m &&
-                    LatePaymentHandler.WasHeldForLatePayment(order));
+            if (statusDetails.Status != InvoicePaymentStatus.PartiallyRefunded)
+            {
+                return statusDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Authorized;
+            }
+
+            // Money that staff pay back from a paid order does not stop its delivery, also when it waits for stock. After a
+            // late payment staff often pay back a missing item, so that order must be settled without it first.
+            return LatePaymentHandler.WasHeldForLatePayment(order)
+                ? statusDetails.BalanceDue <= 0m
+                : statusDetails.TotalPaid >= invoice.Total;
         }
 
         // Fallback when IPaymentService is unavailable in isolated unit tests:
@@ -573,6 +587,6 @@ public class BackorderPromotionService(
             .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Authorized)
             .Sum(p => p.Amount);
 
-        return (totalPaid - totalRefunded) >= invoice.Total || totalAuthorized > 0m;
+        return (totalPaid >= invoice.Total && totalRefunded < totalPaid) || totalAuthorized > 0m;
     }
 }

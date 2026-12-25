@@ -98,7 +98,6 @@ internal static class SearchBundleAvailabilityHelper
         }
 
         var stockLookup = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Stock, int Reserved, bool TrackStock)>();
-        var leafWarehousesByProduct = new Dictionary<Guid, HashSet<Guid>>();
         if (allPhysicalLeafIds.Count > 0)
         {
             foreach (var chunk in allPhysicalLeafIds.Chunk(500))
@@ -113,13 +112,6 @@ internal static class SearchBundleAvailabilityHelper
                 foreach (var row in rows)
                 {
                     stockLookup[(row.ProductId, row.WarehouseId)] = (row.Stock, row.ReservedStock, row.TrackStock);
-                    if (!leafWarehousesByProduct.TryGetValue(row.ProductId, out var whSet))
-                    {
-                        whSet = [];
-                        leafWarehousesByProduct[row.ProductId] = whSet;
-                    }
-
-                    whSet.Add(row.WarehouseId);
                 }
             }
         }
@@ -147,12 +139,8 @@ internal static class SearchBundleAvailabilityHelper
                 continue;
             }
 
-            var candidateWarehouses = warehousesByRoot.TryGetValue(bundle.ProductRootId, out var rootWhIds) && rootWhIds.Count > 0
-                ? rootWhIds
-                : physicalLeaves
-                    .SelectMany(kvp => leafWarehousesByProduct.TryGetValue(kvp.Key, out var set) ? set : Enumerable.Empty<Guid>())
-                    .Distinct()
-                    .ToList();
+            // Checkout sells the bundle only from the warehouses that are linked to it.
+            var candidateWarehouses = warehousesByRoot.GetValueOrDefault(bundle.ProductRootId) ?? [];
 
             foreach (var warehouseId in candidateWarehouses)
             {

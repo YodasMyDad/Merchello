@@ -20,7 +20,10 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
     private const McpActionKind Kind = McpActionKind.ReleaseSupplierFulfilment;
     private readonly McpProposalReviewHost _host = new(site);
 
-    /// <summary>The Backoffice lets a person release the order, at once (answer) and after 15 minutes.</summary>
+    /// <summary>
+    /// A person can release the order again in the Backoffice. After 15 minutes, that finds the email of the first release
+    /// and saves it with the order. The supplier does not get a second one.
+    /// </summary>
     [Theory]
     [InlineData(0)]
     [InlineData(16)]
@@ -40,7 +43,27 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
         output.WriteLine($"after {minutes} min: {(int)response.StatusCode} {body} emails {await CountAsync(orderId)}");
         response.IsSuccessStatusCode.ShouldBeTrue(body);
         JsonDocument.Parse(body).RootElement.GetProperty("released").GetBoolean().ShouldBe(minutes > 0);
-        (await CountAsync(orderId)).ShouldBe(minutes > 0 ? 2 : 1);
+        (await CountAsync(orderId)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AnUncertainRelease_IsNotSentAgainByTheRetryJob()
+    {
+        // The interruption is a trigger of SQLite
+        if (ServiceTestFixture.UsesSqlServer)
+        {
+            return;
+        }
+
+        var (orderId, _) = await UncertainAsync(16);
+        await using var scope = site.Services.CreateAsyncScope();
+        var ready = await scope.ServiceProvider.GetRequiredService<IFulfilmentService>().GetOrdersReadyForRetryAsync();
+        ready.ShouldContain(o => o.Id == orderId);
+        await scope.ServiceProvider.GetRequiredService<IFulfilmentSubmissionService>().RetryOrderAsync(orderId);
+
+        (await CountAsync(orderId)).ShouldBe(1);
+        (await _host.QueryAsync(db => db.Orders.Where(o => o.Id == orderId).Select(o => o.FulfilmentProviderReference).SingleAsync()))!
+            .ShouldStartWith("email:");
     }
 
     /// <summary>An order that nobody released yet, in any open status, is not refused as "released before".</summary>

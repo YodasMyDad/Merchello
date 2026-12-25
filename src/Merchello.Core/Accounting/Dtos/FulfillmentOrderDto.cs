@@ -89,6 +89,12 @@ public class FulfillmentOrderDto
     public bool CanRetryFulfilment { get; set; }
 
     /// <summary>
+    /// Whether the provider may already have this order although no reference was saved. Sending it again needs a person's
+    /// confirmation that the provider does not have it.
+    /// </summary>
+    public bool FulfilmentNeedsConfirmation { get; set; }
+
+    /// <summary>
     /// Latest provider-reported fulfilment status from webhooks/polling.
     /// </summary>
     public string? FulfilmentProviderStatus { get; set; }

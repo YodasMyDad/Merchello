@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
@@ -7,6 +8,8 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Products.Models;
+using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.Fulfilment.Providers;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -282,6 +285,7 @@ public class FulfilmentSyncServiceTests
         var product = _dataBuilder.CreateProduct("Reserved Product", price: 29.99m);
         product.Sku = "RESERVED-FULL-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 30, trackStock: true, reservedStock: 4);
+        AddOrderAtProvider(product, warehouse, config, quantity: 4);
         await _dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
@@ -303,6 +307,35 @@ public class FulfilmentSyncServiceTests
         productWarehouse.Stock.ShouldBe(24);
     }
 
+    /// <summary>
+    /// The provider reports 10. It has already left out the 2 of an order it has, but it does not know about the 3 of an
+    /// order that is still to be submitted: 7 are left to sell.
+    /// </summary>
+    [Theory]
+    [InlineData(InventorySyncMode.Full)]
+    [InlineData(InventorySyncMode.Delta)]
+    public async Task SyncInventoryAsync_OrderTheProviderDoesNotHave_IsNotAddedToItsNumber(InventorySyncMode mode)
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration(inventorySyncMode: mode);
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var product = _dataBuilder.CreateProduct("Shared Product", price: 19.99m);
+        product.Sku = "UNSUBMITTED-SKU";
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true, reservedStock: 5);
+        AddOrderAtProvider(product, warehouse, config, quantity: 2);
+        AddOrderAtProvider(product, warehouse, config, quantity: 3).FulfilmentProviderReference = null;
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var service = CreateSyncServiceWithProvider(config);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "UNSUBMITTED-SKU", AvailableQuantity = 10 }];
+
+        (await service.SyncInventoryAsync(config.Id)).Status.ShouldBe(FulfilmentSyncStatus.Completed);
+
+        var stock = await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id);
+        stock.Stock.ShouldBe(12);
+        (stock.Stock - stock.ReservedStock).ShouldBe(7);
+    }
+
     [Fact]
     public async Task SyncInventoryAsync_DeltaMode_MaintainsReservedStockInvariant()
     {
@@ -314,6 +347,7 @@ public class FulfilmentSyncServiceTests
         var product = _dataBuilder.CreateProduct("Delta Product", price: 19.99m);
         product.Sku = "RESERVED-DELTA-SKU";
         _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true, reservedStock: 6);
+        AddOrderAtProvider(product, warehouse, config, quantity: 6);
         await _dataBuilder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
@@ -527,6 +561,15 @@ public class FulfilmentSyncServiceTests
     #endregion
 
     #region Helper Methods
+
+    private Order AddOrderAtProvider(Product product, Warehouse warehouse, FulfilmentProviderConfiguration config, int quantity)
+    {
+        var order = _dataBuilder.CreateOrder(_dataBuilder.CreateInvoice(), warehouse, status: OrderStatus.Processing);
+        order.FulfilmentProviderConfigurationId = config.Id;
+        order.FulfilmentProviderReference = $"REF-{order.Id:N}";
+        _dataBuilder.CreateLineItem(order, product, quantity: quantity);
+        return order;
+    }
 
     private IFulfilmentSyncService CreateSyncServiceWithoutProvider()
     {

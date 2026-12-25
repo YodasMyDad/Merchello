@@ -73,6 +73,7 @@ using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Shipping.Services;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Tax.Models;
 using Merchello.Core.Shipping.Services.Parameters;
@@ -3496,6 +3497,8 @@ public class InvoiceService(
             List<StockReleaseItem> pendingStockReleases = [];
             List<StockReversalItem> pendingStockReversals = [];
 
+            IReadOnlyList<OrderGood> leaving = [];
+
             // Phase 2: Short write scope with atomic conditional SQL claim for cancellation transitions.
             using (var scope = efCoreScopeProvider.CreateScope())
             {
@@ -3574,6 +3577,21 @@ public class InvoiceService(
                         return false;
                     }
 
+                    if (StatusStock.LetsGoodsLeave(oldStatus, parameters.NewStatus))
+                    {
+                        (leaving, var shortOf) = await StatusStock.CheckAsync(
+                            db, order, await StatusStock.RecordAsync(db, order, cancellationToken), cancellationToken);
+                        if (shortOf != null)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = $"The warehouse does not have enough stock of {shortOf} to send this order. Correct the stock first.",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return false;
+                        }
+                    }
+
                     if (parameters.NewStatus == OrderStatus.Cancelled && oldStatus != OrderStatus.Cancelled)
                     {
                         var nowUtc = DateTime.UtcNow;
@@ -3648,6 +3666,15 @@ public class InvoiceService(
             {
                 await ReleaseStockItemsOutsideScopeAsync(pendingStockReleases, "order status cancellation", CancellationToken.None);
                 await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "order status cancellation", CancellationToken.None);
+                if (leaving.Count > 0 &&
+                    !await new StatusStock(efCoreScopeProvider, inventoryService, logger).TakeAsync(updatedOrder!, leaving, parameters.NewStatus))
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "The status was changed, but not all items could be taken from stock. Check the stock of this order.",
+                        ResultMessageType = ResultMessageType.Warning
+                    });
+                }
             }
         }, cancellationToken);
 
@@ -5383,96 +5410,17 @@ public class InvoiceService(
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// What is reserved for the order, to give back when it is cancelled. Needs its line items and shipments loaded.
+    /// </summary>
     internal static async Task<List<StockReleaseItem>> CollectOrderStockReleasesAsync(
         MerchelloDbContext db,
         Order order,
-        CancellationToken cancellationToken)
-    {
-        var items = new List<StockReleaseItem>();
-        var explodedAllocatedByLineItemId = ExtractActiveShipmentExplodedBundleAllocations(order);
-        var unreserved = UnreservedStock.Get(order);
-
-        foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
-        {
-            var unreservedQuantity = unreserved.GetValueOrDefault(lineItem.Id);
-            if (unallocatedQuantity <= unreservedQuantity)
-            {
-                continue;
-            }
-
-            if (explodedAllocatedByLineItemId.TryGetValue(lineItem.Id, out var allocatedByCompId) &&
-                allocatedByCompId.Count > 0 &&
-                lineItem.ProductId.HasValue)
-            {
-                var components = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(
-                    db,
-                    lineItem.ProductId.Value,
-                    cancellationToken);
-
-                if (components.Count > 0)
-                {
-                    foreach (var comp in components)
-                    {
-                        var totalRequired = lineItem.Quantity * Math.Max(1, comp.Quantity);
-                        var alreadyAllocated = allocatedByCompId.GetValueOrDefault(comp.ComponentProductId, 0);
-                        var remaining = Math.Max(0, totalRequired - alreadyAllocated - unreservedQuantity * Math.Max(1, comp.Quantity));
-                        if (remaining > 0)
-                        {
-                            items.Add(new StockReleaseItem(
-                                comp.ComponentProductId,
-                                order.WarehouseId,
-                                remaining,
-                                order.Id,
-                                lineItem.Id));
-                        }
-                    }
-
-                    continue;
-                }
-            }
-
-            items.Add(new StockReleaseItem(
-                lineItem.ProductId!.Value,
-                order.WarehouseId,
-                unallocatedQuantity - unreservedQuantity,
-                order.Id,
-                lineItem.Id));
-        }
-
-        return items;
-    }
-
-    private static Dictionary<Guid, Dictionary<Guid, int>> ExtractActiveShipmentExplodedBundleAllocations(Order order)
-    {
-        var aggregated = new Dictionary<Guid, Dictionary<Guid, int>>();
-        foreach (var shipment in (order.Shipments ?? []).Where(s => s.Status != ShipmentStatus.Cancelled))
-        {
-            var parsed = TryParseShipmentExplodedBundleComponents(shipment.ExtendedData);
-            if (parsed == null)
-            {
-                continue;
-            }
-
-            foreach (var (lineItemId, compMap) in parsed)
-            {
-                if (!aggregated.TryGetValue(lineItemId, out var aggMap))
-                {
-                    aggMap = new Dictionary<Guid, int>();
-                    aggregated[lineItemId] = aggMap;
-                }
-
-                foreach (var (compId, qty) in compMap)
-                {
-                    if (compId != Guid.Empty && qty > 0)
-                    {
-                        aggMap[compId] = aggMap.GetValueOrDefault(compId) + qty;
-                    }
-                }
-            }
-        }
-
-        return aggregated;
-    }
+        CancellationToken cancellationToken) =>
+        (await OrderGoods.LoadAsync(db, order, cancellationToken))
+            .GetReservations(onlyParts: true)
+            .Select(item => new StockReleaseItem(item.ProductId, order.WarehouseId, item.Quantity, order.Id, item.LineId))
+            .ToList();
 
     private static Dictionary<Guid, Dictionary<Guid, int>>? TryParseShipmentExplodedBundleComponents(
         Dictionary<string, object>? extendedData)
@@ -5743,7 +5691,7 @@ public class InvoiceService(
     private static List<(LineItem LineItem, int UnallocatedQuantity)> GetUnallocatedPhysicalLineItems(Order order)
     {
         var physicalLineItems = (order.LineItems ?? [])
-            .Where(li => li.ProductId.HasValue && li.Quantity > 0 && !IsDigitalLineItem(li))
+            .Where(li => li.Quantity > 0 && OrderGoods.HoldsStock(li))
             .ToList();
 
         if (physicalLineItems.Count == 0)
@@ -9117,6 +9065,7 @@ public class InvoiceService(
             return cancelledShipmentIds;
         }
 
+        var goods = OrderGoods.HasStockRecords(order) ? await OrderGoods.LoadAsync(db, order, cancellationToken) : null;
         var orderLineItemsById = (order.LineItems ?? []).ToDictionary(li => li.Id);
         foreach (var shipment in preparingShipments)
         {
@@ -9151,6 +9100,15 @@ public class InvoiceService(
             var warehouseId = shipment.WarehouseId != Guid.Empty ? shipment.WarehouseId : order.WarehouseId;
             if (warehouseId == Guid.Empty)
             {
+                continue;
+            }
+
+            if (goods != null)
+            {
+                var (reserved, free) = ShipmentStock.TakeBack(goods, order, shipment);
+                pendingStockReversals.AddRange(reserved.Concat(free).Select(item =>
+                    new StockReversalItem(item.ProductId, warehouseId, item.Quantity, shipment.Id, item.LineId)));
+                goods = goods.Refresh();
                 continue;
             }
 

@@ -3852,6 +3852,14 @@ public class SubscriptionService(
                                 createdOrderId = renewalOrder.Id;
                             }
 
+                            if (createdOrderId == Guid.Empty)
+                            {
+                                AddStaffNote(
+                                    inv,
+                                    "This subscription renewal was paid, but no order was made because there is no warehouse. Add a warehouse, then deliver this renewal by hand.",
+                                    now);
+                            }
+
                             // The reason of a hold says it already. A digital order is never held.
                             if (paid.Note != null && (paid.HoldReason == null || preloadedIsDigital))
                             {

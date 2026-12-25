@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Localization.Services;
@@ -27,7 +28,9 @@ using Merchello.Core.Tax.Services;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Storefront.Services;
 
@@ -49,7 +52,8 @@ public class StorefrontContextService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null,
     IMarketService? marketService = null,
-    ICheckoutLocalizationService? checkoutLocalizationService = null) : IStorefrontContextService
+    ICheckoutLocalizationService? checkoutLocalizationService = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null) : IStorefrontContextService
 {
     private const int CookieExpiryDays = 30;
     private const string ShippingLocationCacheKeyPrefix = "merchello:ShippingLocation";
@@ -642,6 +646,12 @@ public class StorefrontContextService(
         IReadOnlySet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
+        if (product.ProductRoot?.IsDigitalProduct == true)
+        {
+            return int.MaxValue;
+        }
+
+        allowedWarehouseIds = await LimitToLinkedWarehousesAsync(product, allowedWarehouseIds, ct);
         if (product.IsBundle &&
             product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
             productBundleService != null)
@@ -685,6 +695,33 @@ public class StorefrontContextService(
         }
 
         return GetAvailableStockForLocation(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
+    }
+
+    /// <summary>
+    /// Checkout sells only from the warehouses that are linked to the product. An empty list on the product means that
+    /// none is linked or that the list was not loaded, so the database decides. Products with a loaded list cost no query.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>?> LimitToLinkedWarehousesAsync(
+        Product product,
+        IReadOnlySet<Guid>? allowedWarehouseIds,
+        CancellationToken ct)
+    {
+        if (efCoreScopeProvider == null ||
+            product.ProductRoot?.ProductRootWarehouses is { Count: > 0 } ||
+            product.ProductWarehouses is not { Count: > 0 })
+        {
+            return allowedWarehouseIds;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var linkedWarehouseIds = await scope.ExecuteWithContextAsync(async db =>
+            await db.ProductRootWarehouses
+                .AsNoTracking()
+                .Where(prw => prw.ProductRootId == product.ProductRootId)
+                .Select(prw => prw.WarehouseId)
+                .ToListAsync(ct));
+        scope.Complete();
+        return linkedWarehouseIds.Where(id => allowedWarehouseIds == null || allowedWarehouseIds.Contains(id)).ToHashSet();
     }
 
     private int GetAvailableStockForLocation(
@@ -756,6 +793,7 @@ public class StorefrontContextService(
         IReadOnlySet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
+        allowedWarehouseIds = await LimitToLinkedWarehousesAsync(product, allowedWarehouseIds, ct);
         if (product.IsBundle &&
             product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
             productBundleService != null)
@@ -1019,8 +1057,12 @@ public class StorefrontContextService(
             ? rootWarehouses.Select(w => w.Id).ToHashSet()
             : null;
 
+        // An exploded bundle ships from the records of its components, so a record of its own says nothing.
+        var usesOwnRecords = rootWarehouses.Count == 0 ||
+            !product.IsBundle ||
+            product.BundleFulfilmentMode != BundleFulfilmentMode.ExplodeComponents;
         List<Warehouses.Models.Warehouse> associatedWarehouses;
-        if (product.ProductWarehouses != null && product.ProductWarehouses.Count > 0)
+        if (usesOwnRecords && product.ProductWarehouses != null && product.ProductWarehouses.Count > 0)
         {
             associatedWarehouses = product.ProductWarehouses
                 .Where(pw => pw.Warehouse != null &&

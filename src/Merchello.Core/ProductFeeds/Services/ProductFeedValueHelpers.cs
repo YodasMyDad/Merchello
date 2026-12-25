@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.ProductFeeds.Services;
@@ -83,9 +84,12 @@ public static partial class ProductFeedValueHelpers
         bool scopeToTargetCountry,
         HashSet<Guid>? allowedWarehouseIds)
     {
-        var all = allowedWarehouseIds != null
-            ? product.ProductWarehouses.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId)).ToList()
-            : product.ProductWarehouses.ToList();
+        // Checkout sells a physical product only from the warehouses that are linked to it.
+        var linkedWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet();
+        var all = product.ProductWarehouses
+            .Where(pw => (allowedWarehouseIds == null || allowedWarehouseIds.Contains(pw.WarehouseId)) &&
+                         (root.IsDigitalProduct || SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, linkedWarehouseIds)))
+            .ToList();
 
         var rootWarehouses = allowedWarehouseIds != null
             ? root.ProductRootWarehouses.Where(prw => allowedWarehouseIds.Contains(prw.WarehouseId)).ToList()
@@ -140,11 +144,11 @@ public static partial class ProductFeedValueHelpers
             return product.IsPreOrder ? "preorder" : "in_stock";
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _, out var bundleCanBackorder))
         {
             return bundleHasUntracked || bundleTotalStock > 0
                 ? (product.IsPreOrder ? "preorder" : "in_stock")
-                : "out_of_stock";
+                : bundleCanBackorder ? (product.IsPreOrder ? "preorder" : "backorder") : "out_of_stock";
         }
 
         var allowedWarehouseIds = runContext?.GetState<HashSet<Guid>>(AllowedWarehouseIdsStateKey);
@@ -202,7 +206,7 @@ public static partial class ProductFeedValueHelpers
             return null;
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out var bundleTotalStock, out _, out _))
         {
             return bundleHasUntracked ? null : bundleTotalStock;
         }
@@ -259,7 +263,7 @@ public static partial class ProductFeedValueHelpers
             return "in_stock";
         }
 
-        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out _, out var maxWarehouseBundleStock))
+        if (TryResolveExplodedBundleStock(product, root, countryCode, scopeToTargetCountry, runContext, out var bundleHasUntracked, out _, out var maxWarehouseBundleStock, out _))
         {
             if (bundleHasUntracked)
             {
@@ -296,8 +300,10 @@ public static partial class ProductFeedValueHelpers
         ProductFeedRunContext? runContext,
         out bool hasUntrackedWarehouse,
         out int totalTrackedStock,
-        out int maxTrackedWarehouseStock)
+        out int maxTrackedWarehouseStock,
+        out bool canBackorder)
     {
+        canBackorder = false;
         hasUntrackedWarehouse = false;
         totalTrackedStock = 0;
         maxTrackedWarehouseStock = 0;
@@ -307,7 +313,7 @@ public static partial class ProductFeedValueHelpers
             return false;
         }
 
-        var bundleStockMap = runContext?.GetState<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>>(
+        var bundleStockMap = runContext?.GetState<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>>>(
             ExplodedBundleStockStateKey);
         if (bundleStockMap == null || !bundleStockMap.TryGetValue(product.Id, out var perWarehouse))
         {
@@ -340,7 +346,7 @@ public static partial class ProductFeedValueHelpers
             }
         }
 
-        IEnumerable<KeyValuePair<Guid, (int AvailableStock, bool IsTracked)>> filtered = perWarehouse;
+        IEnumerable<KeyValuePair<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>> filtered = perWarehouse;
         if (allowedWarehouseIds != null)
         {
             filtered = filtered.Where(kvp => allowedWarehouseIds.Contains(kvp.Key));
@@ -358,7 +364,8 @@ public static partial class ProductFeedValueHelpers
             return true;
         }
 
-        foreach (var (availableStock, isTracked) in entries)
+        canBackorder = entries.Any(entry => entry.CanBackorder);
+        foreach (var (availableStock, isTracked, _) in entries)
         {
             if (!isTracked)
             {

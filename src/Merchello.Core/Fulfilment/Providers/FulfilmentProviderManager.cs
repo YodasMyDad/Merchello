@@ -276,6 +276,7 @@ public class FulfilmentProviderManager(
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? configuration.StoreId;
         var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        var metadata = (await GetProviderAsync(normalizedKey, requireEnabled: false, cancellationToken))?.Metadata;
 
         void ApplySettings(FulfilmentProviderConfiguration row, bool isNewRow)
         {
@@ -319,8 +320,15 @@ public class FulfilmentProviderManager(
                     existing.SortOrder = configuration.SortOrder;
                     existing.UpdateDate = DateTime.UtcNow;
                     var hadOwnAccount = rowWriter.HasOwnAccount(existing);
+                    var settingsBefore = existing.SettingsJson;
                     ApplySettings(existing, isNewRow: false);
-                    if (existing.StoreId.HasValue && hadOwnAccount != rowWriter.HasOwnAccount(existing))
+                    var isOtherAccount = IsOtherAccount(settingsBefore, existing.SettingsJson, metadata);
+                    if (!existing.StoreId.HasValue && isOtherAccount)
+                    {
+                        await EnsureGlobalAccountHoldsNoOpenOrdersAsync(db, existing, rowWriter, cancellationToken);
+                    }
+                    else if (existing.StoreId.HasValue &&
+                             (hadOwnAccount != rowWriter.HasOwnAccount(existing) || (hadOwnAccount && isOtherAccount)))
                     {
                         await EnsureAccountHoldsNoOpenOrdersAsync(db, existing, hadOwnAccount, cancellationToken);
                     }
@@ -536,6 +544,7 @@ public class FulfilmentProviderManager(
     {
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
+        var metadata = (await GetConfiguredProviderAsync(configurationId, cancellationToken))?.Metadata;
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -557,6 +566,15 @@ public class FulfilmentProviderManager(
                 else if (config.StoreId.HasValue)
                 {
                     await PointOrdersAtGlobalRowAsync(db, config, cancellationToken);
+                }
+                else if (metadata is { SupportsOrderCancellation: true } or { SupportsWebhooks: true } or { SupportsPolling: true })
+                {
+                    // At a provider without any of these, Merchello can neither cancel nor track an order anyway.
+                    await EnsureGlobalAccountHoldsNoOpenOrdersAsync(db, config, rowWriter, cancellationToken);
+                }
+                else
+                {
+                    await StopUnfinishedOrdersAsync(db, config, cancellationToken);
                 }
 
                 db.ProviderConfigurations.Remove(config);
@@ -591,11 +609,49 @@ public class FulfilmentProviderManager(
             .OfType<FulfilmentProviderConfiguration>()
             .Where(c => c.StoreId == null && c.ProviderKey.ToLower() == providerKey)
             .Select(c => (Guid?)c.Id);
-        var openOrders = db.Orders
+        await EnsureNoOpenOrdersAsync(
+            db,
+            db.Orders.Where(o => o.FulfilmentProviderConfigurationId == storeRow.Id ||
+                                 (!isOwnAccount && o.StoreId == storeRow.StoreId && globalIds.Contains(o.FulfilmentProviderConfigurationId))),
+            isGlobalAccount: false,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// The same for the global account, which also holds the orders of every store that uses the global settings.
+    /// </summary>
+    private static async Task EnsureGlobalAccountHoldsNoOpenOrdersAsync(
+        MerchelloDbContext db,
+        FulfilmentProviderConfiguration globalRow,
+        ProviderRowWriter rowWriter,
+        CancellationToken cancellationToken)
+    {
+        var providerKey = globalRow.ProviderKey.ToLowerInvariant();
+        var rowIds = (await db.ProviderConfigurations
+                .OfType<FulfilmentProviderConfiguration>()
+                .AsNoTracking()
+                .Where(c => c.StoreId != null && c.ProviderKey.ToLower() == providerKey)
+                .ToListAsync(cancellationToken))
+            .Where(row => !rowWriter.HasOwnAccount(row))
+            .Select(row => (Guid?)row.Id)
+            .Append(globalRow.Id)
+            .ToList();
+        await EnsureNoOpenOrdersAsync(
+            db,
+            db.Orders.Where(o => rowIds.Contains(o.FulfilmentProviderConfigurationId)),
+            isGlobalAccount: true,
+            cancellationToken);
+    }
+
+    private static async Task EnsureNoOpenOrdersAsync(
+        MerchelloDbContext db,
+        IQueryable<Order> ordersAtAccount,
+        bool isGlobalAccount,
+        CancellationToken cancellationToken)
+    {
+        var openOrders = ordersAtAccount
             .AsNoTracking()
-            .Where(o => (o.FulfilmentProviderConfigurationId == storeRow.Id ||
-                         (!isOwnAccount && o.StoreId == storeRow.StoreId && globalIds.Contains(o.FulfilmentProviderConfigurationId))) &&
-                        o.Status != OrderStatus.Shipped &&
+            .Where(o => o.Status != OrderStatus.Shipped &&
                         o.Status != OrderStatus.Completed &&
                         o.Status != OrderStatus.Cancelled);
         var visibleOrders = openOrders.Where(o => !db.Invoices.Any(i => i.Id == o.InvoiceId && i.IsDeleted));
@@ -607,7 +663,7 @@ public class FulfilmentProviderManager(
                      o.FulfilmentErrorMessage == "",
                 cancellationToken))
         {
-            throw new FulfilmentAccountInUseException();
+            throw new FulfilmentAccountInUseException(isGlobalAccount);
         }
 
         var failedOrders = await visibleOrders
@@ -615,7 +671,7 @@ public class FulfilmentProviderManager(
             .ToListAsync(cancellationToken);
         if (failedOrders.Any(o => !FulfilmentRefusal.IsCertain(o.FulfilmentErrorMessage, o.FulfilmentRetryCount, o.ExtendedData)))
         {
-            throw new FulfilmentAccountInUseException();
+            throw new FulfilmentAccountInUseException(isGlobalAccount);
         }
 
         // Only these statuses still follow the provider's updates, so only these can be finished there.
@@ -661,6 +717,63 @@ public class FulfilmentProviderManager(
     }
 
     /// <summary>
+    /// Whether a setting that names the account got another value. A new token for the same account does not count.
+    /// </summary>
+    private bool IsOtherAccount(string? settingsBefore, string? settingsAfter, FulfilmentProviderMetadata? metadata)
+    {
+        if (metadata is not { AccountSettingKeys.Count: > 0 } || settingsBefore == settingsAfter)
+        {
+            return false;
+        }
+
+        var before = ReadSettings(settingsBefore);
+        var after = ReadSettings(settingsAfter);
+        return metadata.AccountSettingKeys.Any(key =>
+            before.GetValueOrDefault(key)?.ToString()?.Trim() is { Length: > 0 } value &&
+            value != after.GetValueOrDefault(key)?.ToString()?.Trim());
+    }
+
+    /// <summary>
+    /// Settings that cannot be read are empty: whoever enters them again must not be stopped.
+    /// </summary>
+    private Dictionary<string, object?> ReadSettings(string? settingsJson)
+    {
+        try
+        {
+            return UnprotectSettingsJson(settingsJson) is { Length: > 0 } json
+                ? JsonSerializer.Deserialize<Dictionary<string, object?>>(json) ?? []
+                : [];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// An order whose submission is running or was interrupted is only known by the configuration that it names, and it
+    /// loses that now. It must not be sent somewhere else before somebody has asked this provider.
+    /// </summary>
+    private static async Task StopUnfinishedOrdersAsync(
+        MerchelloDbContext db,
+        FulfilmentProviderConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        var orders = await db.Orders
+            .Where(o => o.FulfilmentProviderConfigurationId == config.Id &&
+                        o.Status != OrderStatus.Shipped &&
+                        o.Status != OrderStatus.Completed &&
+                        o.Status != OrderStatus.Cancelled &&
+                        (o.FulfilmentProviderReference == null || o.FulfilmentProviderReference == "") &&
+                        (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == ""))
+            .ToListAsync(cancellationToken);
+        foreach (var order in orders)
+        {
+            await FulfilmentService.StopUntilConfirmedAsync(db, order, config.DisplayName ?? config.ProviderKey, error: null, canFail: false);
+        }
+    }
+
+    /// <summary>
     /// Orders sent through a store row without its own credentials went to the global 3PL account. Keep them linked to
     /// it, so that they can still be cancelled and updated once the store row is gone.
     /// </summary>
@@ -679,6 +792,10 @@ public class FulfilmentProviderManager(
             await db.Orders
                 .Where(o => o.FulfilmentProviderConfigurationId == storeRow.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(o => o.FulfilmentProviderConfigurationId, globalId), cancellationToken);
+        }
+        else
+        {
+            await StopUnfinishedOrdersAsync(db, storeRow, cancellationToken);
         }
     }
 
@@ -764,7 +881,7 @@ public class FulfilmentProviderManager(
 
     private Task<ProviderRowWriter> CreateRowWriterAsync(Guid? targetStoreId, CancellationToken cancellationToken) =>
         ProviderRowWriter.CreateAsync(
-            targetStoreId,
+            targetStoreId ?? Guid.Empty, // A change of the global account looks at the rows of the stores as well.
             async () => (await GetProvidersAsync(cancellationToken)).Select(p =>
                 (p.Metadata.Key, ProviderCredentialResolver.IsBuiltIn(p.Provider), (Func<CancellationToken, ValueTask<IEnumerable<ProviderConfigurationField>>>)p.Provider.GetConfigurationFieldsAsync)),
             ProtectSettingsJson,

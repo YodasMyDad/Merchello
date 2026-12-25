@@ -140,6 +140,42 @@ internal static class OrderParcels
     }
 
     /// <summary>
+    /// What the active parcels hold without having taken it from stock.
+    /// </summary>
+    public static Dictionary<string, int> GetNotTaken(Order order, IReadOnlyList<LineItem> orderLines, Dictionary<Guid, List<BundlePart>> bundles) =>
+        GetActive(order)
+            .SelectMany(parcel =>
+            {
+                var notTaken = ReadJson<HashSet<Guid>>(parcel, ShipmentService.UnallocatedLineItemIdsExtendedDataKey) ?? [];
+                return GetGoods(parcel, orderLines, bundles).Where(goods => goods.ProductId != Guid.Empty && notTaken.Contains(goods.LineId));
+            })
+            .GroupBy(goods => BuildKey(goods.LineId, goods.ProductId), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(goods => goods.Quantity), StringComparer.Ordinal);
+
+    /// <summary>
+    /// How many of each part of a bundle the parcels hold, by line. Cancelled parcels do not add up, because another parcel
+    /// may have replaced them.
+    /// </summary>
+    public static Dictionary<Guid, Dictionary<Guid, int>> GetSentParts(Order order)
+    {
+        Dictionary<Guid, Dictionary<Guid, int>> sent = [];
+        foreach (var parcel in (order.Shipments ?? []).OrderBy(parcel => parcel.Status == ShipmentStatus.Cancelled))
+        {
+            foreach (var (lineId, parts) in ReadComponents(parcel) ?? [])
+            {
+                var forLine = sent.TryGetValue(lineId, out var known) ? known : sent[lineId] = [];
+                foreach (var (productId, quantity) in parts.Where(part => part.Value > 0))
+                {
+                    var before = forLine.GetValueOrDefault(productId);
+                    forLine[productId] = parcel.Status == ShipmentStatus.Cancelled ? Math.Max(before, quantity) : before + quantity;
+                }
+            }
+        }
+
+        return sent;
+    }
+
+    /// <summary>
     /// Records that the parcel took nothing from stock for these lines, so cancelling it gives nothing back for them.
     /// </summary>
     public static void MarkNotTaken(Shipment parcel, IEnumerable<Guid> lineIds)

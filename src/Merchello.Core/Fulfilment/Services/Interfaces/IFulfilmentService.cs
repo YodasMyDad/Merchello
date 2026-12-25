@@ -1,3 +1,4 @@
+using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Shared.Models;
@@ -14,6 +15,13 @@ public interface IFulfilmentService
     /// Submits an order to its configured fulfilment provider.
     /// </summary>
     Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Submits an order to its configured fulfilment provider. An order that may already be at the provider is refused
+    /// unless <see cref="SendOrderToProviderParameters.IsConfirmedNotReceived"/> is set.
+    /// </summary>
+    Task<CrudResult<Order>> SubmitOrderAsync(SendOrderToProviderParameters parameters, CancellationToken cancellationToken = default) =>
+        SubmitOrderAsync(parameters.OrderId, cancellationToken);
 
     /// <summary>
     /// Retries submission for a failed order.
@@ -58,9 +66,17 @@ public interface IFulfilmentService
 
     /// <summary>
     /// Attempts to atomically log a webhook for idempotency tracking.
-    /// Returns false when the webhook has already been logged.
+    /// Returns false when the webhook has already been logged. Without an event type it counts as unfinished until
+    /// <see cref="CompleteWebhookLogAsync"/>, and after ten minutes as cut off: then it can be logged again.
     /// </summary>
     Task<bool> TryLogWebhookAsync(Guid providerConfigId, string messageId, string? eventType, string? payload, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether a webhook that <see cref="TryLogWebhookAsync"/> did not log again is not finished, so that its repeat must
+    /// not be answered as done. Also true when the record is gone, because the first delivery just failed.
+    /// </summary>
+    Task<bool> IsWebhookInProgressAsync(Guid providerConfigId, string messageId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
 
     /// <summary>
     /// Finalizes a previously logged webhook after successful processing.

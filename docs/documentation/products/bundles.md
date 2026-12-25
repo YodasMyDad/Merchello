@@ -58,6 +58,10 @@ flowchart LR
 - Direct self-inclusion (`ComponentProductId == productId`) and indirect cycles (`A -> B -> A`, checked via BFS) are rejected with clear validation messages.
 - Bundles can be nested up to `16` levels deep, with at most `2048` different **Explode Components** bundles in one bundle. Ordinary components do not count. A larger bundle is refused with an error, never cut short.
 
+### Digital Parts
+
+A digital product inside an **Explode Components** bundle needs no stock and no warehouse: only the physical parts decide how many you can sell, and only they are reserved, sent to a fulfilment provider and taken from stock. A bundle with only digital parts goes by its own stock record, like any other product.
+
 ## Developer Usage (C# & Admin API)
 
 ### Backoffice API (`ProductsApiController`)

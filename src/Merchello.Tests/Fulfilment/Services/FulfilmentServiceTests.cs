@@ -240,6 +240,8 @@ public class FulfilmentServiceTests
         var service = CreateFulfilmentServiceWithProvider(config);
         _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RECLAIMED-REF-001");
 
+        _testProvider.RecognisesRepeatedOrders = true;
+
         // Act
         var result = await service.SubmitOrderAsync(order.Id);
 
@@ -385,6 +387,8 @@ public class FulfilmentServiceTests
 
         var service = CreateFulfilmentServiceWithProvider(config);
         _testProvider.NextSubmitOrderResult = FulfilmentOrderResult.Succeeded("RETRY-STALE-REF");
+
+        _testProvider.RecognisesRepeatedOrders = true;
 
         // Act
         var result = await service.RetrySubmissionAsync(order.Id);

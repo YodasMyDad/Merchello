@@ -102,6 +102,29 @@ public class OrderHoldStockTests : IClassFixture<ServiceTestFixture>
         await AssertStockAsync(stock: 1, reserved: 1);
     }
 
+    /// <summary>Staff pay back a part, for example for the delay. The customer still gets the item when it arrives.</summary>
+    [Theory]
+    [InlineData(30, OrderStatus.ReadyToFulfill)]
+    [InlineData(100, OrderStatus.AwaitingStock)]
+    public async Task PaidBackorder_IsPromotedAfterAPartialRefund(int refund, OrderStatus expected)
+    {
+        await SeedProductAsync(stock: 0, allowBackorder: true);
+        var backorder = await CreateReservedOrderAsync(OrderStatus.AwaitingStock);
+        var paymentId = await _fixture.DbContext.Payments.Where(p => p.InvoiceId == backorder.InvoiceId).Select(p => p.Id).SingleAsync();
+        (await _fixture.GetService<IPaymentService>().RecordManualRefundAsync(new RecordManualRefundParameters
+        {
+            PaymentId = paymentId,
+            Amount = refund,
+            Reason = "Sorry for the delay"
+        })).Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        await SetStockAsync(1);
+        await PromoteAsync();
+
+        (await GetStatusAsync(backorder)).ShouldBe(expected);
+    }
+
     [Fact]
     public async Task TwoReleasesAtOnce_OneFreeItem_OnlyOneOrderGetsIt()
     {

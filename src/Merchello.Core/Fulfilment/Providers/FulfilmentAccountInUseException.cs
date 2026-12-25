@@ -16,6 +16,17 @@ public sealed class FulfilmentAccountInUseException : InvalidOperationException
     {
     }
 
+    internal FulfilmentAccountInUseException(bool isGlobalAccount)
+        : base(isGlobalAccount
+            ? "There are still open orders at this fulfilment account. " +
+              "Ship, complete or cancel them, in every store that uses the global settings, before you change the account or delete the provider. " +
+              "If new orders keep coming in, switch the provider off first. " +
+              "While it is off, new orders are not sent and Merchello gets no status updates from it. " +
+              "Afterwards, put orders that were paid in the meantime on hold and release them to send them."
+            : new FulfilmentAccountInUseException().Message)
+    {
+    }
+
     /// <param name="deletedOrders">Orders that staff can no longer open, because their invoice was deleted.</param>
     internal FulfilmentAccountInUseException(IReadOnlyCollection<string> deletedOrders)
         : base(

@@ -2134,12 +2134,16 @@ export const MerchelloApi = {
     apiGet<FulfillmentSummaryDto>(`orders/${invoiceId}/fulfillment-summary`),
 
   /** Explicitly release an order to Supplier Direct fulfilment. */
-  releaseOrderFulfillment: (orderId: string) =>
-    apiPost<ReleaseFulfillmentResultDto>(`orders/${orderId}/fulfillment/release`),
+  releaseOrderFulfillment: (orderId: string, isConfirmedNotReceived = false) =>
+    apiPost<ReleaseFulfillmentResultDto>(
+      `orders/${orderId}/fulfillment/release${isConfirmedNotReceived ? "?isConfirmedNotReceived=true" : ""}`,
+    ),
 
   /** Retry a failed fulfilment submission for an order. */
-  retryOrderFulfillment: (orderId: string) =>
-    apiPost<RetryFulfillmentResultDto>(`orders/${orderId}/fulfillment/retry`),
+  retryOrderFulfillment: (orderId: string, isConfirmedNotReceived = false) =>
+    apiPost<RetryFulfillmentResultDto>(
+      `orders/${orderId}/fulfillment/retry${isConfirmedNotReceived ? "?isConfirmedNotReceived=true" : ""}`,
+    ),
 
   /** Create a shipment for an order */
   createShipment: (orderId: string, request: CreateShipmentDto) =>

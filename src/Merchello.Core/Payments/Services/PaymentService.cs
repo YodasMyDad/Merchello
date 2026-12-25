@@ -5378,11 +5378,27 @@ public class PaymentService(
         try
         {
             var shortages = new Dictionary<Guid, string>();
-            foreach (var item in neededStock)
+            foreach (var line in neededStock.GroupBy(item => item.LineItemId))
             {
-                if (await TryReserveReopenedStockAsync(item) is { } shortage)
+                // A bundle that was partly sent asks for its parts. It is recorded as one line, so it gets all or nothing.
+                List<InvoiceService.StockReleaseItem> reserved = [];
+                foreach (var item in line)
                 {
-                    shortages[item.LineItemId] = shortage;
+                    if (await TryReserveReopenedStockAsync(item) is { } shortage)
+                    {
+                        shortages[line.Key] = shortage;
+                        break;
+                    }
+
+                    reserved.Add(item);
+                }
+
+                if (shortages.ContainsKey(line.Key))
+                {
+                    foreach (var item in reserved)
+                    {
+                        await inventoryService!.ReleaseReservationAsync(item.ProductId, item.WarehouseId, item.Quantity, CancellationToken.None);
+                    }
                 }
             }
 

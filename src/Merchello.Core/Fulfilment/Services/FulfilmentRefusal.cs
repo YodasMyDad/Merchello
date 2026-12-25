@@ -19,17 +19,20 @@ internal static partial class FulfilmentRefusal
     /// What the provider said about this attempt. Its error text proves nothing: the order can have arrived before a later
     /// call was refused.
     /// </param>
-    public static void Record(Order order, Order before, bool wasInterrupted, bool isRefused)
+    /// <param name="isConfirmed">A person confirmed that no earlier attempt arrived.</param>
+    public static void Record(Order order, Order before, bool wasInterrupted, bool isRefused, bool isConfirmed = false)
     {
-        var hadEarlierAttempt =
-            before.FulfilmentRetryCount > 0 ||
-            !string.IsNullOrWhiteSpace(before.FulfilmentErrorMessage) ||
-            before.ExtendedData.ContainsKey(ExtendedDataKey);
         order.ExtendedData[ExtendedDataKey] =
-            !wasInterrupted &&
             isRefused &&
-            (!hadEarlierAttempt || IsCertain(before.FulfilmentErrorMessage, before.FulfilmentRetryCount, before.ExtendedData));
+            (isConfirmed || (!wasInterrupted && !HasUncertainAttempt(before)));
     }
+
+    /// <summary>Whether an earlier attempt failed without it being certain that the provider does not have the order.</summary>
+    public static bool HasUncertainAttempt(Order order) =>
+        (order.FulfilmentRetryCount > 0 ||
+         !string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage) ||
+         order.ExtendedData.ContainsKey(ExtendedDataKey)) &&
+        !IsCertain(order.FulfilmentErrorMessage, order.FulfilmentRetryCount, order.ExtendedData);
 
     /// <summary>
     /// True when an order without a provider reference is certainly not at the provider. An order without an error is still

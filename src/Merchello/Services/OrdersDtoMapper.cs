@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -754,6 +755,7 @@ public class OrdersDtoMapper(
             CanFulfill = canFulfillOrder,
             CanReleaseSupplierDirect = canReleaseSupplierDirect,
             CanRetryFulfilment = canRetryFulfilment,
+            FulfilmentNeedsConfirmation = !isLocalPickup && !isOrderClosed && UnclearSubmission.NeedsConfirmation(order),
             FulfilmentProviderStatus = providerStatus,
             FulfilmentStatusUpdatedAt = statusUpdatedAt,
             CustomOrderStatusId = order.CustomOrderStatusId,

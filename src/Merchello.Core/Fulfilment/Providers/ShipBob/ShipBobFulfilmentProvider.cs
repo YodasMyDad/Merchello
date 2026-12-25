@@ -108,7 +108,9 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             [ShipBob API Documentation](https://developer.shipbob.com)
             """,
         SupportsOrderSubmission = true,
+        RecognisesRepeatedOrders = true, // It refuses a second order with the same reference.
         SupportsOrderCancellation = true,
+        AccountSettingKeys = ["ChannelId"],
         SupportsWebhooks = true,
         SupportsPolling = true,
         SupportsProductSync = true,
@@ -1202,62 +1204,51 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
     {
         if (_apiClient == null || _settings == null || !_settings.IsValid)
         {
-            _logger.LogWarning("Cannot get ShipBob inventory: provider not configured");
-            return [];
+            throw new InvalidOperationException("The ShipBob inventory was not read, because ShipBob is not set up.");
         }
 
-        try
+        var result = await _apiClient.GetInventoryLevelsAsync(cancellationToken: cancellationToken);
+        if (!result.Success || result.Data == null)
         {
-            var result = await _apiClient.GetInventoryLevelsAsync(cancellationToken: cancellationToken);
+            throw new InvalidOperationException($"The ShipBob inventory could not be read. {result.ErrorMessage}".TrimEnd());
+        }
 
-            if (!result.Success || result.Data == null)
+        var levels = new List<FulfilmentInventoryLevel>();
+
+        foreach (var item in result.Data)
+        {
+            // If there are fulfillment center quantities, create one level per center
+            if (item.FulfillmentCenterQuantities?.Count > 0)
             {
-                _logger.LogWarning("Failed to get ShipBob inventory: {Error}", result.ErrorMessage);
-                return [];
-            }
-
-            var levels = new List<FulfilmentInventoryLevel>();
-
-            foreach (var item in result.Data)
-            {
-                // If there are fulfillment center quantities, create one level per center
-                if (item.FulfillmentCenterQuantities?.Count > 0)
+                foreach (var fcQuantity in item.FulfillmentCenterQuantities)
                 {
-                    foreach (var fcQuantity in item.FulfillmentCenterQuantities)
-                    {
-                        levels.Add(new FulfilmentInventoryLevel
-                        {
-                            Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
-                            WarehouseCode = fcQuantity.Name ?? fcQuantity.Id.ToString(),
-                            AvailableQuantity = fcQuantity.FulfillableQuantity,
-                            ReservedQuantity = fcQuantity.CommittedQuantity,
-                            IncomingQuantity = fcQuantity.AwaitingQuantity,
-                            LastUpdated = DateTime.UtcNow
-                        });
-                    }
-                }
-                else
-                {
-                    // Total quantities only
                     levels.Add(new FulfilmentInventoryLevel
                     {
                         Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
-                        AvailableQuantity = item.TotalFulfillableQuantity,
-                        ReservedQuantity = item.TotalCommittedQuantity,
-                        IncomingQuantity = item.TotalAwaitingQuantity,
+                        WarehouseCode = fcQuantity.Name ?? fcQuantity.Id.ToString(),
+                        AvailableQuantity = fcQuantity.FulfillableQuantity,
+                        ReservedQuantity = fcQuantity.CommittedQuantity,
+                        IncomingQuantity = fcQuantity.AwaitingQuantity,
                         LastUpdated = DateTime.UtcNow
                     });
                 }
             }
+            else
+            {
+                // Total quantities only
+                levels.Add(new FulfilmentInventoryLevel
+                {
+                    Sku = item.Sku ?? item.Name ?? item.Id.ToString(),
+                    AvailableQuantity = item.TotalFulfillableQuantity,
+                    ReservedQuantity = item.TotalCommittedQuantity,
+                    IncomingQuantity = item.TotalAwaitingQuantity,
+                    LastUpdated = DateTime.UtcNow
+                });
+            }
+        }
 
-            _logger.LogDebug("Retrieved {Count} inventory levels from ShipBob", levels.Count);
-            return levels;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error getting ShipBob inventory levels");
-            return [];
-        }
+        _logger.LogDebug("Retrieved {Count} inventory levels from ShipBob", levels.Count);
+        return levels;
     }
 
     #endregion

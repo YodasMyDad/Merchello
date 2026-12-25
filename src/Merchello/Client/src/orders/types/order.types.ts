@@ -535,6 +535,8 @@ export interface FulfillmentOrderDto {
   canReleaseSupplierDirect: boolean;
   /** Whether a failed fulfilment submission can be retried. */
   canRetryFulfilment?: boolean;
+  /** Whether the provider may already have the order: staff must confirm that it does not before it is sent again. */
+  fulfilmentNeedsConfirmation?: boolean;
   /** Optional merchant-defined custom order sub-status ID */
   customOrderStatusId?: string | null;
   /** Optional merchant-defined custom order sub-status alias */

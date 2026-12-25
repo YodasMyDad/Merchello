@@ -1047,6 +1047,20 @@ describe("merchello api client", () => {
     expect(htmlResult.error?.message).toContain("PDF");
   });
 
+  it("tells the server when staff confirm that the provider does not have the order", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(createMockResponse({ jsonData: { orderId: "ord-1" } })));
+
+    await MerchelloApi.releaseOrderFulfillment("ord-1");
+    await MerchelloApi.releaseOrderFulfillment("ord-1", true);
+    await MerchelloApi.retryOrderFulfillment("ord-1", true);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/umbraco/api/v1/orders/ord-1/fulfillment/release",
+      "/umbraco/api/v1/orders/ord-1/fulfillment/release?isConfirmedNotReceived=true",
+      "/umbraco/api/v1/orders/ord-1/fulfillment/retry?isConfirmedNotReceived=true",
+    ]);
+  });
+
   it("calls retryOrderFulfillment endpoint and forwards customerId on getOutstandingInvoices", async () => {
     fetchMock
       .mockResolvedValueOnce(

@@ -1203,6 +1203,29 @@ public class EmailService(
         return detail;
     }
 
+    public async Task<IReadOnlyDictionary<Guid, Guid>> GetActiveDeliveriesAsync(
+        string topic,
+        Guid entityId,
+        CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var deliveries = await scope.ExecuteWithContextAsync(async db =>
+            await db.OutboundDeliveries
+                .AsNoTracking()
+                .Where(d => d.EntityId == entityId &&
+                            d.Topic == topic &&
+                            d.DeliveryType == OutboundDeliveryType.Email &&
+                            d.Status != OutboundDeliveryStatus.Failed &&
+                            d.Status != OutboundDeliveryStatus.Abandoned)
+                .Select(d => new { d.ConfigurationId, d.Id, d.DateCreated })
+                .ToListAsync(ct));
+        scope.Complete();
+
+        return deliveries
+            .GroupBy(d => d.ConfigurationId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.DateCreated).First().Id);
+    }
+
     public async Task<CrudResult<EmailDeliveryDto>> RetryDeliveryAsync(Guid deliveryId, CancellationToken ct = default)
     {
         var result = new CrudResult<EmailDeliveryDto>();

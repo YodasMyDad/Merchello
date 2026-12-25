@@ -8,7 +8,7 @@ namespace Merchello.Core.Accounting.Services;
 /// The record of how many units of each line have no reservation, because a late payment reopened the order and the stock
 /// was gone. Every other unit of an order is reserved until it is shipped, so an order without this record holds
 /// everything it needs. Whoever changes what is reserved for an order, or how many units it has, keeps this record right
-/// in the same save.
+/// in the same save. Lines that never reserve are not in it (see <see cref="OrderGoods.HoldsStock"/>).
 /// </summary>
 internal static class UnreservedStock
 {

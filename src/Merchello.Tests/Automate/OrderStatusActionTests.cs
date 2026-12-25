@@ -87,6 +87,18 @@ public class OrderStatusActionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdateStatus_Shipped_TakesTheGoodsFromStock()
+    {
+        await _fixture.DbContext.ProductWarehouses.ExecuteUpdateAsync(s => s.SetProperty(w => w.ReservedStock, 1));
+
+        (await UpdateStatusAsync(OrderStatus.Processing, reason: null)).Status.ShouldBe(ActionResultStatus.Success);
+        (await UpdateStatusAsync(OrderStatus.Shipped, reason: null)).Status.ShouldBe(ActionResultStatus.Success);
+
+        var stock = await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync();
+        (stock.Stock, stock.ReservedStock).ShouldBe((9, 0));
+    }
+
+    [Fact]
     public async Task UpdateStatus_WithAReason_SendsTheWordsOfTheMerchant()
     {
         await UpdateStatusAsync(OrderStatus.Processing, reason: " We are packing it now ");

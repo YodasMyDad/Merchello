@@ -89,11 +89,7 @@ public class InventoryService(
 
         // Delegate to ProductBundleService's memoized cycle-safe DAG resolution (checked math, explicit cycle rejection,
         // and zero silent 256-node truncation on diamond sub-bundle DAGs).
-        var leafTotals = await ProductBundleService.ResolveLeafComponentQuantitiesAsync(
-            db,
-            productId,
-            multiplier: 1,
-            ct);
+        var leafTotals = await BundlePhysicalParts.LoadAsync(db, productId, ct);
 
         return leafTotals
             .OrderBy(kvp => kvp.Key)
@@ -150,7 +146,16 @@ public class InventoryService(
         return reserved;
     }
 
-    private static long GetReservableQuantity(ProductWarehouse pw)
+    /// <summary>
+    /// Takes items from stock. Only those that were reserved also end a reservation.
+    /// </summary>
+    internal static void Take(ProductWarehouse stock, int quantity, int unreserved)
+    {
+        stock.Stock -= quantity;
+        stock.ReservedStock = Math.Max(0, stock.ReservedStock - (quantity - unreserved));
+    }
+
+    internal static long GetReservableQuantity(ProductWarehouse pw)
     {
         if (!pw.TrackStock)
         {
@@ -476,70 +481,92 @@ public class InventoryService(
         }
 
         // Publish "After" notifications and ensure default variant availability outside stock locks & scope
-        if (result.ResultObject && mutatedComponents.Count > 0)
+        if (result.ResultObject)
         {
-            int? storeLowStockThreshold = null;
-            if (action == BundleStockAction.Allocate && storeSettingsService != null)
-            {
-                var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(ct))
-                    .Merchello.LowStockThreshold;
-                if (storeThreshold > 0)
-                {
-                    storeLowStockThreshold = storeThreshold;
-                }
-            }
-
             foreach (var comp in mutatedComponents)
             {
-                switch (action)
+                await AfterCommitAsync(() => action switch
                 {
-                    case BundleStockAction.Reserve:
-                        await notificationPublisher.PublishAsync(
-                            new StockReservedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.RemainingAvailable),
-                            ct);
-                        break;
-                    case BundleStockAction.Release:
-                        await notificationPublisher.PublishAsync(
-                            new StockReleasedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty),
-                            ct);
-                        break;
-                    case BundleStockAction.Allocate:
-                        await notificationPublisher.PublishAsync(
-                            new StockAllocatedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.StockAfter),
-                            ct);
-
-                        var effectiveReorderPoint = comp.ReorderPoint ?? storeLowStockThreshold;
-                        if (effectiveReorderPoint.HasValue && comp.StockAfter <= effectiveReorderPoint.Value)
-                        {
-                            await notificationPublisher.PublishAsync(
-                                new LowStockNotification(comp.ComponentProductId, warehouseId, comp.ProductName, comp.StockAfter, effectiveReorderPoint.Value),
-                                ct);
-                        }
-
-                        if (comp.StockAfter == 0)
-                        {
-                            var product = await GetProductByIdAsync(comp.ComponentProductId, ct);
-                            if (product?.Default == true)
-                            {
-                                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, ct);
-                            }
-                        }
-                        break;
-                    case BundleStockAction.Reverse:
-                        await notificationPublisher.PublishAsync(
-                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment reversal/return"),
-                            ct);
-                        break;
-                    case BundleStockAction.RestoreToReservation:
-                        await notificationPublisher.PublishAsync(
-                            new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment cancelled/deleted - returned to reserved stock"),
-                            ct);
-                        break;
-                }
+                    BundleStockAction.Reserve => notificationPublisher.PublishAsync(
+                        new StockReservedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.RemainingAvailable),
+                        CancellationToken.None),
+                    BundleStockAction.Release => notificationPublisher.PublishAsync(
+                        new StockReleasedNotification(comp.ComponentProductId, warehouseId, comp.RequestedQty),
+                        CancellationToken.None),
+                    BundleStockAction.Allocate => FollowUpAllocationAsync(
+                        comp.ComponentProductId, warehouseId, comp.RequestedQty, comp.StockAfter, comp.ReorderPoint, comp.ProductName),
+                    BundleStockAction.Reverse => notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment reversal/return"),
+                        CancellationToken.None),
+                    BundleStockAction.RestoreToReservation => notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(comp.ComponentProductId, warehouseId, comp.StockBefore, comp.StockAfter, "Bundle shipment cancelled/deleted - returned to reserved stock"),
+                        CancellationToken.None),
+                    _ => Task.CompletedTask
+                });
             }
         }
 
         return (result, anyBackordered);
+    }
+
+    /// <summary>
+    /// Runs what follows a stock change that is already saved. A failure here must not reach the caller: it would
+    /// take the change for not made and make it again.
+    /// </summary>
+    private async Task AfterCommitAsync(Func<Task> followUp)
+    {
+        try
+        {
+            await followUp();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock change was saved, but the work that follows it failed.");
+        }
+    }
+
+    /// <summary>
+    /// Announces taken stock, warns when little is left, and moves the default variant when nothing is left.
+    /// </summary>
+    private async Task FollowUpAllocationAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        int remainingStock,
+        int? reorderPoint,
+        string? productName)
+    {
+        await notificationPublisher.PublishAsync(
+            new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
+            CancellationToken.None);
+
+        // Without a reorder point of its own the product follows the store's low stock threshold.
+        var effectiveReorderPoint = reorderPoint;
+        if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
+        {
+            var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(CancellationToken.None))
+                .Merchello.LowStockThreshold;
+            if (storeThreshold > 0)
+            {
+                effectiveReorderPoint = storeThreshold;
+            }
+        }
+
+        if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
+        {
+            await notificationPublisher.PublishAsync(
+                new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
+                CancellationToken.None);
+        }
+
+        if (remainingStock == 0)
+        {
+            var product = await GetProductByIdAsync(productId, CancellationToken.None);
+            if (product?.Default == true)
+            {
+                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, CancellationToken.None);
+            }
+        }
     }
 
     public async Task<CrudResult<bool>> ReserveStockWithReferenceAsync(
@@ -729,9 +756,9 @@ public class InventoryService(
         // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
         if (stockMutated && reservedOk)
         {
-            await notificationPublisher.PublishAsync(
+            await AfterCommitAsync(() => notificationPublisher.PublishAsync(
                 new StockReservedNotification(productId, warehouseId, quantity, remainingAvailable),
-                cancellationToken);
+                CancellationToken.None));
         }
 
         return result;
@@ -866,9 +893,9 @@ public class InventoryService(
         // Publish "After" notification outside stock lock & scope, only when tracked stock was actually mutated
         if (stockMutated && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
+            await AfterCommitAsync(() => notificationPublisher.PublishAsync(
                 new StockReleasedNotification(productId, warehouseId, quantity),
-                cancellationToken);
+                CancellationToken.None));
         }
 
         return result;
@@ -1026,41 +1053,23 @@ public class InventoryService(
         // Publish "After" notifications and check default reassignment outside stock lock & scope
         if (stockMutated && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
-                cancellationToken);
+            await AfterCommitAsync(() => FollowUpAllocationAsync(
+                productId, warehouseId, quantity, remainingStock, reorderPoint, productName));
+        }
 
-            // Publish low stock notification if stock fell to or below the variant reorder point
-            // (falling back to the store's LowStockThreshold when no per-warehouse reorder point is set).
-            var effectiveReorderPoint = reorderPoint;
-            if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
-            {
-                var storeThreshold = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken))
-                    .Merchello.LowStockThreshold;
-                if (storeThreshold > 0)
-                {
-                    effectiveReorderPoint = storeThreshold;
-                }
-            }
+        return result;
+    }
 
-            if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
-            {
-                await notificationPublisher.PublishAsync(
-                    new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
-                    cancellationToken);
-            }
-
-            // Check if this was the default variant and stock is now 0
-            // If so, reassign the default to another available variant
-            if (remainingStock == 0)
-            {
-                var product = await GetProductByIdAsync(productId, cancellationToken);
-                if (product?.Default == true)
-                {
-                    await productService.EnsureDefaultVariantIsAvailableAsync(
-                        product.ProductRootId, cancellationToken);
-                }
-            }
+    public async Task<CrudResult<bool>> AllocateStockAsync(
+        AllocateStockParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var (result, changes) = await new StockAllocator(efCoreScopeProvider, notificationPublisher, _movementFactory)
+            .AllocateAsync(parameters, cancellationToken);
+        foreach (var (stock, quantity) in changes)
+        {
+            await AfterCommitAsync(() => FollowUpAllocationAsync(
+                stock.ProductId, stock.WarehouseId, quantity, stock.Stock, stock.ReorderPoint, stock.Product?.Name));
         }
 
         return result;
@@ -1389,9 +1398,9 @@ public class InventoryService(
         // Publish adjustment notification outside stock lock & scope, only when tracked stock was actually mutated
         if (stockMutated && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
+            await AfterCommitAsync(() => notificationPublisher.PublishAsync(
                 new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment reversal/return"),
-                cancellationToken);
+                CancellationToken.None));
         }
 
         return result;
@@ -1522,9 +1531,9 @@ public class InventoryService(
 
         if (stockMutated && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
+            await AfterCommitAsync(() => notificationPublisher.PublishAsync(
                 new StockAdjustedNotification(productId, warehouseId, previousStock, newStock, "Shipment cancelled/deleted - returned to reserved stock"),
-                cancellationToken);
+                CancellationToken.None));
         }
 
         return result;

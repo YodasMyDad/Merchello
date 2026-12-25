@@ -5,7 +5,7 @@ import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_WORKSPACE_CONTEXT } from "@umbraco-cms/backoffice/workspace";
 import type { UmbRoute, UmbRouterSlotChangeEvent, UmbRouterSlotInitEvent } from "@umbraco-cms/backoffice/router";
-import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL, type UmbConfirmModalData } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -639,31 +639,50 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _confirm(data: UmbConfirmModalData): Promise<boolean> {
+    if (!this.#modalManager) return false;
+    try {
+      await this.#modalManager.open(this, UMB_CONFIRM_MODAL, { data }).onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Staff say that the provider does not have the order, so that sending it again cannot ship it twice. */
+  private _confirmNotReceived(): Promise<boolean> {
+    return this._confirm({
+      headline: localizeTerm(this, "merchelloOrders_mayAlreadyBeSent", "The provider may already have this order"),
+      content: localizeTerm(
+        this,
+        "merchelloOrders_mayAlreadyBeSentConfirm",
+        "The last attempt was interrupted, so it is not certain whether the order arrived. Ask the provider or check their system first. Send it again only when they do not have it, or it may be shipped twice.",
+      ),
+      confirmLabel: localizeTerm(this, "merchelloOrders_sendAgainNotReceived", "They do not have it, send again"),
+      color: "warning",
+    });
+  }
+
   private async _releaseSupplierDirectOrder(fulfillmentOrder: FulfillmentOrderDto): Promise<void> {
     if (!this._order || !this.#modalManager || this._releasingOrderId) return;
 
-    const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
-      data: {
-        headline: localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier"),
-        content: localizeTerm(
-          this,
-          "merchelloOrders_releaseToSupplierConfirm",
-          "Submit this order to Supplier Direct immediately? If no shipment exists yet, a Preparing shipment will be created automatically.",
-        ),
-        confirmLabel: localizeTerm(this, "merchelloOrders_release", "Release"),
-        color: "positive",
-      },
-    });
-
-    try {
-      await confirmModal.onSubmit();
-    } catch {
-      return;
-    }
-    if (!this.#isConnected || !this._order) return;
+    const mayHaveArrived = fulfillmentOrder.fulfilmentNeedsConfirmation === true;
+    const isConfirmed = mayHaveArrived
+      ? await this._confirmNotReceived()
+      : await this._confirm({
+          headline: localizeTerm(this, "merchelloOrders_releaseToSupplier", "Release to Supplier"),
+          content: localizeTerm(
+            this,
+            "merchelloOrders_releaseToSupplierConfirm",
+            "Submit this order to Supplier Direct immediately? If no shipment exists yet, a Preparing shipment will be created automatically.",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloOrders_release", "Release"),
+          color: "positive",
+        });
+    if (!isConfirmed || !this.#isConnected || !this._order) return;
 
     this._releasingOrderId = fulfillmentOrder.id;
-    const { data, error } = await MerchelloApi.releaseOrderFulfillment(fulfillmentOrder.id);
+    const { data, error } = await MerchelloApi.releaseOrderFulfillment(fulfillmentOrder.id, mayHaveArrived);
 
     if (!this.#isConnected) return;
     this._releasingOrderId = null;
@@ -675,6 +694,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           message: error.message,
         },
       });
+      await this._reloadOrderAndPanels(this._order.id);
       return;
     }
 
@@ -696,8 +716,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private async _retryFulfilmentOrder(fulfillmentOrder: FulfillmentOrderDto): Promise<void> {
     if (!this._order || this._retryingOrderId) return;
 
+    const mayHaveArrived = fulfillmentOrder.fulfilmentNeedsConfirmation === true;
+    if (mayHaveArrived && !(await this._confirmNotReceived())) return;
+    if (!this.#isConnected || !this._order) return;
+
     this._retryingOrderId = fulfillmentOrder.id;
-    const { data, error } = await MerchelloApi.retryOrderFulfillment(fulfillmentOrder.id);
+    const { data, error } = await MerchelloApi.retryOrderFulfillment(fulfillmentOrder.id, mayHaveArrived);
 
     if (!this.#isConnected) return;
     this._retryingOrderId = null;
@@ -709,6 +733,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           message: error.message,
         },
       });
+      await this._reloadOrderAndPanels(this._order.id);
       return;
     }
 

@@ -21,8 +21,7 @@ internal static class SellableStockRule
         var allowed = allowedWarehouseIds?.ToList() ?? [];
         return pw =>
             (!isRestricted || allowed.Contains(pw.WarehouseId)) &&
-            (!pw.Product.ProductRoot.ProductRootWarehouses.Any() ||
-             pw.Product.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)) &&
+            pw.Product.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId) &&
             (!pw.TrackStock ||
              pw.Stock > pw.ReservedStock ||
              (countsBackorders &&
@@ -31,8 +30,9 @@ internal static class SellableStockRule
     }
 
     /// <summary>
-    /// Whether checkout looks at this warehouse for the product. A product without linked warehouses uses every record.
+    /// Whether checkout looks at this warehouse for the product. It sells nothing from a product without linked
+    /// warehouses, so <paramref name="productWarehouseIds"/> must have been loaded.
     /// </summary>
     public static bool IsWarehouseOfProduct(Guid warehouseId, IReadOnlySet<Guid> productWarehouseIds) =>
-        productWarehouseIds.Count == 0 || productWarehouseIds.Contains(warehouseId);
+        productWarehouseIds.Contains(warehouseId);
 }

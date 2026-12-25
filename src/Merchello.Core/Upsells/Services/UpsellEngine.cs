@@ -6,6 +6,7 @@ using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -243,9 +244,8 @@ public class UpsellEngine(
                 r.MatchTriggerFilters));
         // Always include product warehouses so tracked stock availability can be verified accurately
         var includeWarehouses = true;
-        var includeRootWarehouses = effectiveCountryCode != null ||
-            matchedRules.Any(m => m.Rule.RecommendationRules.Any(r =>
-                r.RecommendationType == UpsellRecommendationType.Suppliers));
+        // Also the linked warehouses, because checkout sells only from those
+        var includeRootWarehouses = true;
         var includeVariants = context.Location != UpsellDisplayLocation.Email;
 
         var productsByCriteriaKey = allRecommendationCriteria.Count == 0
@@ -663,9 +663,17 @@ public class UpsellEngine(
 
     private static bool HasAvailableStock(Product product, string? countryCode, string? regionCode)
     {
-        var productWarehouses = product.ProductWarehouses;
-        if (productWarehouses == null || productWarehouses.Count == 0)
+        if (product.ProductRoot?.IsDigitalProduct == true)
             return true;
+
+        // An exploded bundle sells from the records of its components, which are not loaded here
+        var isExplodedBundle = product.IsBundle && product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents;
+        var linkedWarehouseIds = (product.ProductRoot?.ProductRootWarehouses ?? []).Select(prw => prw.WarehouseId).ToHashSet();
+        var productWarehouses = (product.ProductWarehouses ?? [])
+            .Where(pw => SellableStockRule.IsWarehouseOfProduct(pw.WarehouseId, linkedWarehouseIds))
+            .ToList();
+        if (productWarehouses.Count == 0)
+            return isExplodedBundle && linkedWarehouseIds.Count > 0;
 
         var relevantWarehouses = !string.IsNullOrWhiteSpace(countryCode)
             ? productWarehouses.Where(pw => pw.Warehouse == null || pw.Warehouse.CanServeRegion(countryCode, regionCode)).ToList()

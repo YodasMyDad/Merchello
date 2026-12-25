@@ -284,7 +284,7 @@ internal static class GdprDataManifest
         ("PostPurchaseEarlyChargeFailures PostPurchaseEligible PostPurchaseNeedsReview PostPurchaseOriginalOrderStatus PostPurchasePendingCharge " +
          "PostPurchasePendingVaultProvider PostPurchaseProviderAlias PostPurchaseSavedMethodId PostPurchaseWindowEndsUtc PostPurchaseWindowStartUtc",
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),
-        ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode Fulfilment:EveryAttemptRefused " +
+        ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode Fulfilment:EveryAttemptRefused Fulfilment:SubmissionUnclear " +
          "Fulfilment:ExplodedBundleComponents Fulfilment:ProviderShipmentId Fulfilment:ProviderStatus Fulfilment:StatusAllocatedQuantities " +
          "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Merchello:UnallocatedLineItemIds",
             "Delivery progress and the warehouse's references."),
@@ -372,7 +372,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/ProductFeeds/Services/ProductFeedService.cs", "Product feeds. They hold no customers."),
         ("Merchello/Controllers/ProductFeedsPublicController.cs", "Compressed product feeds. They hold no customers."),
         ("Merchello.Core/ProductSync/Services/ProductSyncArtifactService.cs", "Product import and export files. They hold no customers."),
-        ("Merchello.Core/Fulfilment/Providers/SupplierDirect/Transport/SftpClientWrapper.cs", "Orders sent to a supplier's own server. The erasure result lists the supplier's reference to follow up."),
+        ("Merchello.Core/Fulfilment/Providers/SupplierDirect/Transport/SftpRemoteFiles.cs", "Orders sent to a supplier's own server. The erasure result lists the supplier's reference to follow up."),
         ("Merchello/Email/Services/MerchelloHeaderAwareEmailSender.cs", "Emails for a mail server or a developer to pick up. The host chooses the folder and owns the files, so an erasure does not reach them."),
         ("Merchello.uSync/Services/MerchelloUSyncService.cs", "Shop settings for source control. They hold no customers.")
     ];

@@ -179,7 +179,7 @@ public class SupplierDirectFulfilmentProviderTests
     }
 
     [Fact]
-    public async Task SubmitOrderAsync_Ftp_WhenFileAlreadyExists_TreatsAsIdempotentSuccess()
+    public async Task SubmitOrderAsync_Ftp_WhenTheSameFileIsAlreadyThere_Succeeds()
     {
         var emailConfigurationService = new Mock<IEmailConfigurationService>();
         var emailService = new Mock<IEmailService>();
@@ -195,8 +195,8 @@ public class SupplierDirectFulfilmentProviderTests
             .ReturnsAsync(false);
 
         ftpClient
-            .Setup(x => x.FileExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .Setup(x => x.CompareFileAsync(It.IsAny<string>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RemoteFileState.Same);
 
         var provider = CreateProvider(emailConfigurationService.Object, emailService.Object, ftpClientFactory.Object);
         await ConfigureProviderAsync(provider);
@@ -208,7 +208,6 @@ public class SupplierDirectFulfilmentProviderTests
 
         result.Success.ShouldBeTrue();
         result.ProviderReference.ShouldStartWith("ftp:/orders/");
-        ftpClient.Verify(x => x.FileExistsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

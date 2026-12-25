@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
@@ -421,9 +422,14 @@ internal static class LatePaymentHandler
         {
             // Ask for exactly what cancelling the order gave back. Nothing counts as reserved until it is.
             UnreservedStock.Set(order, []);
-            var orderStock = await InvoiceService.CollectOrderStockReleasesAsync(db, order, cancellationToken);
-            UnreservedStock.Set(order, orderStock.GroupBy(item => item.LineItemId, (id, items) => KeyValuePair.Create(id, items.Max(i => i.Quantity))));
-            neededStock.AddRange(orderStock);
+
+            // A parcel that left after the cancellation took nothing from stock. Its goods are gone, so they need none now.
+            var goods = await OrderGoods.LoadAsync(db, order, cancellationToken);
+            FulfilmentService.SaveQuantities(order, FulfilmentService.ReleasedQuantitiesExtendedDataKey, goods.GetNotTaken());
+            goods = goods.Refresh();
+            neededStock.AddRange(goods.GetReservations().Select(item =>
+                new InvoiceService.StockReleaseItem(item.ProductId, order.WarehouseId, item.Quantity, order.Id, item.LineId)));
+            UnreservedStock.Set(order, goods.GetReservedUnits());
         }
 
         invoice.IsCancelled = false;

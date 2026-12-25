@@ -701,12 +701,21 @@ public class OrdersApiController(
     /// <summary>
     /// Explicitly release an order to Supplier Direct fulfilment.
     /// </summary>
+    /// <param name="orderId">The order to release.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="isConfirmedNotReceived">
+    /// Set to true only after somebody checked that the supplier does not have the order. Needed when an earlier release
+    /// was interrupted.
+    /// </param>
     [HttpPost("orders/{orderId:guid}/fulfillment/release")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<ReleaseFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> ReleaseOrderFulfillment(Guid orderId, CancellationToken ct)
+    public async Task<IActionResult> ReleaseOrderFulfillment(
+        Guid orderId,
+        CancellationToken ct,
+        [FromQuery] bool isConfirmedNotReceived = false)
     {
         if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
         {
@@ -718,7 +727,8 @@ public class OrdersApiController(
             {
                 OrderId = orderId,
                 Source = FulfilmentSubmissionSource.ExplicitRelease,
-                RequirePaidInvoice = true
+                RequirePaidInvoice = true,
+                IsConfirmedNotReceived = isConfirmedNotReceived
             },
             ct);
 
@@ -758,19 +768,31 @@ public class OrdersApiController(
     /// <summary>
     /// Retry a failed fulfilment submission for an order.
     /// </summary>
+    /// <param name="orderId">The order to send again.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="isConfirmedNotReceived">
+    /// Set to true only after somebody checked that the provider does not have the order. Needed when an earlier attempt
+    /// was interrupted.
+    /// </param>
     [HttpPost("orders/{orderId:guid}/fulfillment/retry")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
     [ProducesResponseType<RetryFulfillmentResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> RetryOrderFulfillment(Guid orderId, CancellationToken ct)
+    public async Task<IActionResult> RetryOrderFulfillment(
+        Guid orderId,
+        CancellationToken ct,
+        [FromQuery] bool isConfirmedNotReceived = false)
     {
         if (await EnsureOrderInStoreScopeAsync(orderId, ct) is { } scopeError)
         {
             return scopeError;
         }
 
-        var result = await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
+        var result = isConfirmedNotReceived
+            ? await fulfilmentSubmissionService.RetryOrderAsync(
+                new RetryFulfilmentOrderParameters { OrderId = orderId, IsConfirmedNotReceived = true }, ct)
+            : await fulfilmentSubmissionService.RetryOrderAsync(orderId, ct);
 
         if (CrudError(result) is { } error)
         {

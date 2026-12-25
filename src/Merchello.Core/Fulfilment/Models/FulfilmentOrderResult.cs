@@ -17,6 +17,12 @@ public record FulfilmentOrderResult
     /// </summary>
     public bool IsRefused { get; init; }
 
+    /// <summary>
+    /// Set this on a failure when the provider may have the order and you cannot find out, for example after a timeout.
+    /// Merchello then does not send the order again until a person confirms that the provider does not have it.
+    /// </summary>
+    public bool IsOutcomeUnknown { get; init; }
+
     public Dictionary<string, object> ExtendedData { get; init; } = [];
 
     public static FulfilmentOrderResult Succeeded(string providerReference)
@@ -28,4 +34,8 @@ public record FulfilmentOrderResult
     /// <summary>A failure after which it is certain that the provider does not have the order.</summary>
     public static FulfilmentOrderResult Refused(string errorMessage, string? errorCode = null)
         => new() { Success = false, ErrorMessage = errorMessage, ErrorCode = errorCode, IsRefused = true };
+
+    /// <summary>A failure after which the provider may have the order.</summary>
+    public static FulfilmentOrderResult Unclear(string errorMessage, string? errorCode = null)
+        => new() { Success = false, ErrorMessage = errorMessage, ErrorCode = errorCode, IsOutcomeUnknown = true };
 }

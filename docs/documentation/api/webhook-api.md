@@ -47,7 +47,8 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 - Enforces **120 req/min** per provider per IP (`429`) and a **2 MB** payload limit, requires the provider to be enabled (`requireEnabled: true`; unknown or disabled providers return **`404 Not Found`**), enables request buffering, and verifies provider signatures (`FulfilmentProviderBase.ValidateWebhookAsync` fails closed by returning `false` unless overridden).
 - Enforces atomic idempotency via `IFulfilmentService.TryLogWebhookAsync()` keyed by `webhook-id`, `X-Webhook-Id`, `X-Shiphero-Message-ID`, `X-Request-Id`, or SHA-256 payload hash fallback.
 - Applies **shipment updates before status updates** so shipment-level stock allocations and `PartiallyShipped` vs `Shipped` transitions commit first (preventing double allocation on partial shipments).
-- Transient failures or failed status/shipment updates release the webhook log and return **`500 Internal Server Error`** so the 3PL retries.
+- Every failure after the signature check releases the webhook log and returns **`500 Internal Server Error`** so the 3PL retries. `400` only means an invalid signature, or a provider without webhooks.
+- A repeat that arrives while the first delivery is still being processed gets **`503 Service Unavailable`** with `Retry-After`, because the first one can still fail. A delivery that was cut off, for example by a restart, can be processed again after 10 minutes.
 
 !!! tip "Pre-production webhook simulation"
     Both payment and fulfilment provider screens in the backoffice include a **Simulate Webhook** tool to test webhook handling locally without exposing `localhost`.

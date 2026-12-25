@@ -84,6 +84,40 @@ public class LatePaidOrderStockTests : IClassFixture<ServiceTestFixture>
         (await StockAsync(a)).ShouldBe((1, 1));
     }
 
+    /// <summary>
+    /// One part of the bundle was sent before the order was cancelled, so the late payment asks for the other two on their
+    /// own. One of them is gone. The line is recorded as not reserved, so nothing may stay reserved for the other.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    public async Task LateOrder_RestOfAHalfSentBundle_IsReservedCompletelyOrNotAtAll(int stockB, int stockC)
+    {
+        var a = await SeedProductAsync("A", stock: 5);
+        var b = await SeedProductAsync("B", stock: stockB);
+        var c = await SeedProductAsync("C", stock: stockC);
+        var bundle = await SeedBundleAsync("Set", (a, 1), (b, 1), (c, 1));
+        var cancelled = await CreateOrderAsync(OrderStatus.Cancelled, [(bundle, 1)]);
+        var order = await _fixture.DbContext.Orders.Include(o => o.LineItems).SingleAsync(o => o.Id == cancelled.Id);
+        FulfilmentService.SaveQuantities(
+            order,
+            FulfilmentService.StatusAllocatedQuantitiesExtendedDataKey,
+            new Dictionary<string, int> { [OrderParcels.BuildKey(order.LineItems!.Single().Id, a)] = 1 });
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        (await Payments.RecordPaymentAsync(new RecordPaymentParameters
+        { InvoiceId = order.InvoiceId, ProviderAlias = "stripe", TransactionId = $"pi_{order.Id:N}", Amount = 100m })).Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var reserved = stockB + stockC == 2 ? 1 : 0;
+        (await StockAsync(b), await StockAsync(c)).ShouldBe(((stockB, reserved), (stockC, reserved)));
+        (await StockAsync(a)).ShouldBe((5, 0));
+        await Invoices.CancelOrderAsync(order.Id, "test");
+        ((await StockAsync(b)).Reserved, (await StockAsync(c)).Reserved).ShouldBe((0, 0));
+    }
+
     /// <summary>Two are needed after the edit, so two are reserved. More than that would never be given back.</summary>
     [Fact]
     public async Task LateOrder_QuantityRaised_IsNotReservedTwice()
@@ -348,12 +382,39 @@ public class LatePaidOrderStockTests : IClassFixture<ServiceTestFixture>
         (await StockAsync(b)).ShouldBe((5, 0));
     }
 
-    /// <summary>The provider reports what is free. What another order has reserved is on top of that.</summary>
+    /// <summary>
+    /// Staff swap the missing product for a custom item, before or after they release the order. Nothing on it needs stock
+    /// any more, so it goes on.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitingLateOrder_MissingLineReplacedByCustomItem_GoesOn(bool isHeldAndReleasedAgain)
+    {
+        var a = await SeedProductAsync("A", stock: 0);
+        var late = await CreateLatePaidOrderAsync((a, 1));
+        await Holds.ReleaseAsync(Release(await GetHoldAsync(late)));
+        (await StatusAsync(late)).ShouldBe(OrderStatus.AwaitingStock);
+        await EditAsync(late, new EditInvoiceDto
+        {
+            RemovedLineItems = [new RemoveLineItemDto { Id = await LineIdAsync(late, a) }],
+            CustomItems = [new AddCustomItemDto { Name = "Replacement", Sku = "R", Price = 100m, Quantity = 1, IsPhysicalProduct = false }]
+        });
+        if (isHeldAndReleasedAgain)
+        {
+            await Holds.PlaceAsync(new PlaceOrderHoldParameters { OrderId = late.Id, Reason = "Check" });
+            await Holds.ReleaseAsync(Release(await GetHoldAsync(late)));
+        }
+
+        (await StatusAsync(late)).ShouldBe(OrderStatus.ReadyToFulfill);
+    }
+
+    /// <summary>The provider reports what is free. What its other orders have reserved is on top of that.</summary>
     [Fact]
     public async Task InventorySync_WaitingLateOrderHasNothingReserved_KeepsTheOtherOrdersItems()
     {
         var product = await SeedProductAsync("A", stock: 2);
-        await CreateReservedOrderAsync(product, 2);
+        var other = await CreateReservedOrderAsync(product, 2);
         var late = await CreateLatePaidOrderAsync((product, 2));
         await Holds.ReleaseAsync(Release(await GetHoldAsync(late)));
         (await StatusAsync(late)).ShouldBe(OrderStatus.AwaitingStock);
@@ -361,6 +422,11 @@ public class LatePaidOrderStockTests : IClassFixture<ServiceTestFixture>
         configuration.InventorySyncMode = InventorySyncMode.Full;
         (await _fixture.DbContext.Warehouses.SingleAsync()).FulfilmentProviderConfigurationId = configuration.Id;
         (await _fixture.DbContext.Products.SingleAsync(p => p.Id == product)).Sku = "SKU-A";
+        foreach (var order in await _fixture.DbContext.Orders.Where(o => o.Id == other.Id || o.Id == late.Id).ToListAsync())
+        {
+            (order.FulfilmentProviderConfigurationId, order.FulfilmentProviderReference) = (configuration.Id, $"SB-{order.Id:N}");
+        }
+
         await _fixture.DbContext.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
         var provider = new Mock<IFulfilmentProvider>();

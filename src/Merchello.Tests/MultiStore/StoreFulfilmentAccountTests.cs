@@ -339,6 +339,123 @@ public class StoreFulfilmentAccountTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    /// <summary>
+    /// The global account also holds the orders of stores that use the global settings, with or without a row of their own.
+    /// </summary>
+    [Theory]
+    [InlineData("delete", "global", OrderStatus.Processing, false)]
+    [InlineData("delete", "global", OrderStatus.Completed, true)]
+    [InlineData("delete", "store on global", OrderStatus.OnHold, false)]
+    [InlineData("delete", "store on own", OrderStatus.Processing, true)]
+    [InlineData("other channel", "global", OrderStatus.Processing, false)]
+    [InlineData("other channel", "store on global", OrderStatus.Processing, false)]
+    [InlineData("other channel", "store on own", OrderStatus.Processing, true)]
+    [InlineData("other channel", "global", OrderStatus.Shipped, true)]
+    [InlineData("new token", "global", OrderStatus.Processing, true)]
+    public async Task ChangingTheGlobalAccount_IsRefusedWhileItHoldsOpenOrders(
+        string change, string holder, OrderStatus status, bool isAllowed)
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Fulfilment);
+        var store = await harness.CreateStoreAsync("uk");
+        var values = await harness.CreateValuesAsync("GLOBAL");
+        var globalId = await harness.SeedRowAsync(null, values);
+        var rowId = holder == "global"
+            ? globalId
+            : await harness.SeedRowAsync(store.Id, holder == "store on own" ? await harness.CreateValuesAsync("UK") : null);
+        var orderId = await CreateOrderAsync(store.Id, rowId, status);
+
+        string? message = null;
+        if (change == "delete")
+        {
+            message = await DeleteAsync(harness, globalId);
+        }
+        else
+        {
+            values[change == "new token" ? await harness.GetSecretKeyAsync() : "ChannelId"] = "43";
+            message = await harness.UseFulfilmentManagerAsync(async m =>
+            {
+                var row = (await m.GetConfiguredProviderAsync(globalId))!.Configuration!;
+                try
+                {
+                    await m.SaveConfigurationAsync(new FulfilmentProviderConfiguration
+                    {
+                        Id = globalId,
+                        ProviderKey = row.ProviderKey,
+                        DisplayName = row.DisplayName,
+                        IsEnabled = row.IsEnabled,
+                        SettingsJson = JsonSerializer.Serialize(values)
+                    });
+                    return null;
+                }
+                catch (FulfilmentAccountInUseException ex)
+                {
+                    return ex.Message;
+                }
+            });
+        }
+
+        await using var db = _fixture.CreateDbContext();
+        (await db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId)).FulfilmentProviderConfigurationId
+            .ShouldBe(isAllowed && change == "delete" && holder == "global" ? null : rowId);
+        if (isAllowed)
+        {
+            message.ShouldBeNull();
+        }
+        else
+        {
+            message.ShouldNotBeNull().ShouldContain("every store that uses the global settings");
+        }
+    }
+
+    /// <summary>
+    /// Such a provider can be deleted while it has orders. The order then no longer says that it was being sent there, so
+    /// it must wait for a person before it goes to the next provider. A certain refusal needs no check.
+    /// </summary>
+    [Theory]
+    [InlineData("interrupted", false)]
+    [InlineData("refused", true)]
+    public async Task ProviderThatCannotTrackOrders_IsDeleted_InterruptedOrderIsNotSentAgainUnchecked(string outcome, bool isSentAgain)
+    {
+        using var package = new OtherPackage(typeof(OtherPackageFulfilmentProvider));
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Fulfilment, OtherPackageFulfilmentProvider.Alias);
+        var store = await harness.CreateStoreAsync("uk");
+        var globalId = await harness.SeedRowAsync(null, await harness.CreateValuesAsync("GLOBAL"));
+        var orderId = await CreateOrderToSendAsync(store.Id, globalId);
+        await AttemptAsync(harness, orderId, globalId, outcome);
+
+        (await DeleteAsync(harness, globalId)).ShouldBeNull();
+        List<string> sentTo = [];
+        OtherPackageFulfilmentProvider.Answer = account =>
+        {
+            sentTo.Add(account);
+            return FulfilmentOrderResult.Succeeded(account);
+        };
+        var newId = await harness.SeedRowAsync(null, await harness.CreateValuesAsync("NEW"));
+        await using var db = _fixture.CreateDbContext();
+        await db.Warehouses.ExecuteUpdateAsync(s => s.SetProperty(w => w.FulfilmentProviderConfigurationId, newId));
+        await UseFulfilmentServiceAsync(harness, s => s.SubmitOrderAsync(orderId));
+
+        sentTo.Count.ShouldBe(isSentAgain ? 1 : 0);
+        var order = await db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId);
+        UnclearSubmission.NeedsConfirmation(order).ShouldBe(!isSentAgain);
+    }
+
+    [Theory]
+    [InlineData(OrderStatus.Processing, false)]
+    [InlineData(OrderStatus.Completed, true)]
+    public async Task AStoresOwnChannel_CannotChangeWhileItHoldsOpenOrders(OrderStatus status, bool isAllowed)
+    {
+        var harness = new StoreProviderHarness(_fixture, StoreProviderHarness.Fulfilment);
+        var store = await harness.CreateStoreAsync("uk");
+        await harness.SeedRowAsync(null, await harness.CreateValuesAsync("GLOBAL"));
+        var values = await harness.CreateValuesAsync("UK");
+        await CreateOrderAsync(store.Id, await harness.SeedRowAsync(store.Id, values), status);
+        values["ChannelId"] = "43";
+
+        using var scope = harness.Enter(store);
+        ((await harness.PutAsync(values)) is OkObjectResult).ShouldBe(isAllowed);
+    }
+
     [Fact]
     public async Task OverrideOfAProviderWithoutAnAccount_CanBeRemovedWithOpenOrders()
     {

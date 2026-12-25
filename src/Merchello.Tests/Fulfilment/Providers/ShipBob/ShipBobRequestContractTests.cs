@@ -189,6 +189,16 @@ public class ShipBobRequestContractTests
     }
 
     [Fact]
+    public async Task Inventory_ThatCannotBeRead_IsNotAnEmptyList()
+    {
+        _api.Outage = HttpStatusCode.ServiceUnavailable;
+        using var provider = await _api.CreateProviderAsync();
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => provider.GetInventoryLevelsAsync()))
+            .Message.ShouldStartWith("The ShipBob inventory could not be read.");
+    }
+
+    [Fact]
     public async Task RateLimited_TellsHowLongToWait()
     {
         var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("") };

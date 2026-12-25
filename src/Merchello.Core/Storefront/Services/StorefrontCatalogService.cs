@@ -298,7 +298,6 @@ public class StorefrontCatalogService(
         List<LightweightVariantRow> variantRows;
         Dictionary<Guid, string> localizedNamesByRoot = [];
         Dictionary<Guid, List<Guid>> bundleWarehousesByRoot = [];
-        Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
         Dictionary<Guid, int> featuredOrderByRoot = [];
         Dictionary<Guid, int> salesQtyByRoot = [];
         Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratingsByRoot = [];
@@ -308,7 +307,7 @@ public class StorefrontCatalogService(
 
         using (var candidateScope = efCoreScopeProvider.CreateScope())
         {
-            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant, featuredOrderByRoot, salesQtyByRoot, ratingsByRoot) =
+            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, featuredOrderByRoot, salesQtyByRoot, ratingsByRoot) =
                 await candidateScope.ExecuteWithContextAsync(async db =>
                 {
                     var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
@@ -353,7 +352,7 @@ public class StorefrontCatalogService(
                     if (rows.Count == 0)
                     {
                         return (rows, new Dictionary<Guid, string>(), false,
-                            new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>(),
+                            new Dictionary<Guid, List<Guid>>(),
                             new Dictionary<Guid, int>(), new Dictionary<Guid, int>(),
                             new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>());
                     }
@@ -403,14 +402,8 @@ public class StorefrontCatalogService(
                         : new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>();
 
                     var rootWhMap = new Dictionary<Guid, List<Guid>>();
-                    var varWhMap = new Dictionary<Guid, List<Guid>>();
                     if (hasExplodeBundles)
                     {
-                        var explodeVariantIds = rows
-                            .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                            .Select(r => r.VariantId)
-                            .Distinct()
-                            .ToList();
                         var explodeRootIds = rows
                             .Where(r => r.IsBundle && r.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                             .Select(r => r.RootId)
@@ -428,20 +421,10 @@ public class StorefrontCatalogService(
                             {
                                 rootWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
                             }
-
-                            var varWhRows = await db.ProductWarehouses
-                                .AsNoTracking()
-                                .Where(pw => explodeVariantIds.Contains(pw.ProductId))
-                                .Select(pw => new { pw.ProductId, pw.WarehouseId })
-                                .ToListAsync(ct);
-                            foreach (var grp in varWhRows.GroupBy(x => x.ProductId))
-                            {
-                                varWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
-                            }
                         }
                     }
 
-                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap, featuredMap, salesMap, ratingsMap);
+                    return (rows, locNames, hasExplodeBundles, rootWhMap, featuredMap, salesMap, ratingsMap);
                 });
             candidateScope.Complete();
         }
@@ -483,13 +466,13 @@ public class StorefrontCatalogService(
                             v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
                             productBundleService != null)
                         {
-                            var bundleWarehouseIds = bundleWarehousesByRoot.GetValueOrDefault(rootId)
-                                ?? bundleWarehousesByVariant.GetValueOrDefault(v.VariantId)
-                                ?? [];
+                            var bundleWarehouseIds = bundleWarehousesByRoot.GetValueOrDefault(rootId) ?? [];
                             foreach (var whId in bundleWarehouseIds.Where(id => allowedWarehouseIds == null || allowedWarehouseIds.Contains(id)))
                             {
-                                var avail = await productBundleService.CalculateBundleAvailableStockAsync(v.VariantId, whId, ct);
-                                if (avail > 0)
+                                // Backorders count here, as they do for other products.
+                                var capacity = await productBundleService.CalculateBundleStockCapacityAsync(v.VariantId, whId, ct: ct);
+                                if (capacity.ImmediateAvailable > 0 ||
+                                    (capacity.AllowsBackorder && capacity.MaxOrderableQuantity is null or > 0))
                                 {
                                     inStock = true;
                                     break;
@@ -2225,9 +2208,7 @@ public class StorefrontCatalogService(
             variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
             productBundleService != null)
         {
-            var bundleWarehouseIds = root.ProductRootWarehouses.Count > 0
-                ? root.ProductRootWarehouses.Select(prw => prw.WarehouseId)
-                : variant.ProductWarehouses.Select(pw => pw.WarehouseId);
+            var bundleWarehouseIds = root.ProductRootWarehouses.Select(prw => prw.WarehouseId);
             var warehouseIds = bundleWarehouseIds
                 .Where(whId => allowedWarehouseIds == null || allowedWarehouseIds.Contains(whId))
                 .Distinct()

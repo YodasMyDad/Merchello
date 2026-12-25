@@ -403,6 +403,8 @@ public partial class CustomOrderStatusService(
 
                         return result;
                     }
+
+                    result.Messages.AddRange(updateResult.Messages);
                 }
 
                 coreStatusHandledByInvoiceService = true;

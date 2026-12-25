@@ -85,7 +85,7 @@ public class ShipBobGenuineWebhookTests : IClassFixture<ServiceTestFixture>
     {
         var scenario = await CreateShippedAsync();
         scenario.Api.Outage = HttpStatusCode.ServiceUnavailable;
-        (await scenario.SendEventAsync("order.shipped", 1, messageId: "msg_retry")).ShouldBe(400);
+        (await scenario.SendEventAsync("order.shipped", 1, messageId: "msg_retry")).ShouldBe(500);
         (await scenario.GetOrderAsync()).Status.ShouldBe(OrderStatus.Processing);
 
         scenario.Api.Outage = null;

@@ -22,5 +22,14 @@ public record FulfilmentOrderRequest
     public string? DeliveryInstructions { get; init; }
     public bool IsGift { get; init; }
     public string? GiftMessage { get; init; }
+
+    /// <summary>
+    /// True when an earlier attempt for this order may have arrived although no reference was saved. Only providers with
+    /// <see cref="Providers.FulfilmentProviderMetadata.RecognisesRepeatedOrders"/> get such a request. Look the order up
+    /// first and return its reference when it is there. Return <see cref="FulfilmentOrderResult.Unclear"/> when you cannot
+    /// tell.
+    /// </summary>
+    public bool MayHaveArrivedBefore { get; init; }
+
     public Dictionary<string, object> ExtendedData { get; init; } = [];
 }

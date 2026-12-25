@@ -19,7 +19,7 @@ flowchart LR
 ## Custom Order Sub-Statuses (`CustomOrderStatus`)
 
 1. Open **Merchello → Configuration → Store Settings → Orders & Documents → Order Statuses** and click **+ Add Custom Status**.
-2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (all 10 `OrderStatus` values: `Pending`, `AwaitingStock`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`, `FulfilmentFailed`).
+2. Configure **Name**, **Alias**, badge **Color**, and **Mapped Core Status** (all 10 `OrderStatus` values: `Pending`, `AwaitingStock`, `ReadyToFulfill`, `Processing`, `PartiallyShipped`, `Shipped`, `Completed`, `Cancelled`, `OnHold`, `FulfilmentFailed`). A status that moves the order to `Shipped` or `Completed` takes the items from stock when no shipment did; one that is only named "Shipped" changes no stock.
 3. Optionally bind a **Trigger Email Topic** or **Trigger Webhook Topic** (`order.custom_status_changed` / `OrderCustomStatusChangedNotification`).
 4. Assign sub-statuses inline on Order Detail or automate them via the `Set Order Custom Status` action in **Umbraco Automate** ([Automation Triggers](../automation/triggers.md)).
 

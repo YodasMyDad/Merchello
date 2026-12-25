@@ -12,12 +12,14 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -52,8 +54,15 @@ public class FulfilmentService(
     private const int MaxOutcomePersistAttempts = 3;
 
     /// <inheritdoc />
-    public async Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default)
+    public Task<CrudResult<Order>> SubmitOrderAsync(Guid orderId, CancellationToken cancellationToken = default) =>
+        SubmitOrderAsync(new SendOrderToProviderParameters { OrderId = orderId }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Order>> SubmitOrderAsync(
+        SendOrderToProviderParameters parameters,
+        CancellationToken cancellationToken = default)
     {
+        var orderId = parameters.OrderId;
         var result = new CrudResult<Order>();
         var staleCutoffUtc = DateTime.UtcNow - StaleSubmissionLease;
 
@@ -106,22 +115,11 @@ public class FulfilmentService(
         }
 
         // Guard: Already processing (fresh submission in progress).
-        // Allow retries when a previous attempt recorded an error or the in-flight claim lease has expired.
         if (IsSubmissionInProgress(order, staleCutoffUtc))
         {
             result.AddWarningMessage("Order submission is already in progress.");
             result.ResultObject = order;
             return result;
-        }
-
-        var wasInterrupted = IsStaleSubmissionClaim(order, staleCutoffUtc);
-        if (wasInterrupted)
-        {
-            logger.LogWarning(
-                "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
-                orderId,
-                order.DateUpdated,
-                StaleSubmissionLease.TotalMinutes);
         }
 
         // If no provider configured, this is manual fulfilment - not an error
@@ -177,7 +175,11 @@ public class FulfilmentService(
         Order? claimedOrder = null;
         OrderStatus statusBeforeClaim = default;
         Order? unclaimableOrder = null;
+        Order? unclearOrder = null;
+        Order? orderBeforeClaim = null;
+        var isStoppedNow = false;
         var claimMissingOrder = false;
+        var attemptId = Guid.NewGuid();
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             var claimTimestamp = DateTime.UtcNow;
@@ -186,10 +188,40 @@ public class FulfilmentService(
             {
                 await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
 
-                statusBeforeClaim = await db.Orders
-                    .Where(o => o.Id == orderId)
-                    .Select(o => o.Status)
-                    .FirstOrDefaultAsync(cancellationToken);
+                orderBeforeClaim = await db.Orders
+                    .Include(o => o.Invoice)
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                if (orderBeforeClaim == null)
+                {
+                    claimMissingOrder = true;
+                    return false;
+                }
+
+                statusBeforeClaim = orderBeforeClaim.Status;
+
+                // An earlier attempt may have arrived. Sending again without a check could ship the order twice. A provider
+                // can only recognise what was sent to the same account.
+                var isRecognised = registeredProvider.Metadata.RecognisesRepeatedOrders &&
+                                   orderBeforeClaim.FulfilmentProviderConfigurationId == effectiveProviderConfig.Id;
+                if (!parameters.IsConfirmedNotReceived &&
+                    !isRecognised &&
+                    IsSendable(orderBeforeClaim) &&
+                    (UnclearSubmission.NeedsConfirmation(orderBeforeClaim) ||
+                     IsStaleAttempt(orderBeforeClaim, claimStaleCutoff)))
+                {
+                    unclearOrder = await db.Orders
+                        .Include(o => o.Invoice)
+                        .FirstAsync(o => o.Id == orderId, cancellationToken);
+                    isStoppedNow = IsStaleAttempt(orderBeforeClaim, claimStaleCutoff);
+                    if (isStoppedNow)
+                    {
+                        await StopUntilConfirmedAsync(db, unclearOrder, registeredProvider.Metadata.DisplayName, error: null, canFail: true);
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+
+                    return true;
+                }
 
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
@@ -200,8 +232,7 @@ public class FulfilmentService(
                         && o.Status != OrderStatus.Completed
                         && !db.Invoices.Any(i => i.Id == o.InvoiceId && (i.IsCancelled || i.IsDeleted))
                         && (o.FulfilmentProviderReference == null || o.FulfilmentProviderReference == "")
-                        && !(o.Status == OrderStatus.Processing
-                             && o.FulfilmentProviderConfigurationId != null
+                        && !(o.FulfilmentProviderConfigurationId != null
                              && (o.FulfilmentErrorMessage == null || o.FulfilmentErrorMessage == "")
                              && o.DateUpdated > claimStaleCutoff))
                     .ExecuteUpdateAsync(setters => setters
@@ -224,6 +255,9 @@ public class FulfilmentService(
                     return false;
                 }
 
+                SubmissionAttempt.Start(await db.Orders.FirstAsync(o => o.Id == orderId, cancellationToken), attemptId);
+                await db.SaveChangesAsync(cancellationToken);
+
                 claimedOrder = await db.Orders
                     .Include(o => o.Invoice)
                     .Include(o => o.LineItems)
@@ -237,6 +271,10 @@ public class FulfilmentService(
                 }
 
                 request = await BuildFulfilmentRequestInternalAsync(db, claimedOrder, effectiveProviderConfig, cancellationToken);
+                request = request with
+                {
+                    MayHaveArrivedBefore = !parameters.IsConfirmedNotReceived && UnclearSubmission.MayHaveArrived(orderBeforeClaim)
+                };
                 return true;
             });
             claimScope.Complete();
@@ -245,6 +283,23 @@ public class FulfilmentService(
         if (claimMissingOrder)
         {
             result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        if (unclearOrder != null)
+        {
+            result.AddErrorMessage(unclearOrder.FulfilmentErrorMessage ??
+                                   UnclearSubmission.Describe(registeredProvider.Metadata.DisplayName, error: null));
+            if (isStoppedNow)
+            {
+                logger.LogWarning(
+                    "An earlier submission of order {OrderId} to {ProviderKey} was interrupted at {DateUpdated:O}. It is not sent again until somebody confirms that the provider does not have it.",
+                    orderId, registeredProvider.Metadata.Key, orderBeforeClaim!.DateUpdated);
+                result.ResultObject = unclearOrder;
+                await AnnounceStatusChangeAsync(
+                    unclearOrder, statusBeforeClaim, unclearOrder.Status, OrderStatusChangeSource.FulfilmentSubmission);
+            }
+
             return result;
         }
 
@@ -275,6 +330,16 @@ public class FulfilmentService(
             return result;
         }
 
+        var wasInterrupted = UnclearSubmission.IsUnfinished(orderBeforeClaim!);
+        if (wasInterrupted)
+        {
+            logger.LogWarning(
+                "Recovering stale fulfilment submission claim for order {OrderId} (last updated {DateUpdated:O}, lease {LeaseMinutes}m).",
+                orderId,
+                orderBeforeClaim!.DateUpdated,
+                StaleSubmissionLease.TotalMinutes);
+        }
+
         // A retry of a failed submission is announced by its outcome: when it fails again, nothing has changed.
         var isRetryOfFailure = statusBeforeClaim == OrderStatus.FulfilmentFailed;
         if (!isRetryOfFailure)
@@ -303,6 +368,7 @@ public class FulfilmentService(
         Order? persistedOrder = null;
         Exception? persistException = null;
         var cancelledInFlight = false;
+        var isOvertaken = false;
         OrderStatus statusBeforeOutcome = default;
         for (var attempt = 1; attempt <= MaxOutcomePersistAttempts; attempt++)
         {
@@ -334,10 +400,71 @@ public class FulfilmentService(
                              await OrderHoldState.CanReleaseAsync(
                                  db, trackedOrder, OrderHoldOwner.FulfilmentProvider, CancellationToken.None));
 
-                        if (providerException != null)
+                        // Another attempt was started when this one took too long, and it was the first to finish.
+                        if (!string.IsNullOrEmpty(trackedOrder.FulfilmentProviderReference))
+                        {
+                            if (providerResult?.Success == true &&
+                                providerResult.ProviderReference != trackedOrder.FulfilmentProviderReference)
+                            {
+                                trackedOrder.FulfilmentErrorMessage =
+                                    $"{registeredProvider.Metadata.DisplayName} has this order twice, also as {providerResult.ProviderReference}. Ask them to cancel one.";
+                                await db.SaveChangesAsync(CancellationToken.None);
+                                logger.LogCritical(
+                                    "Order {OrderId} is at {ProviderKey} twice: {Reference} and {OtherReference}.",
+                                    orderId, registeredProvider.Metadata.Key, trackedOrder.FulfilmentProviderReference, providerResult.ProviderReference);
+                            }
+
+                            return trackedOrder;
+                        }
+
+                        var isUnclear = providerException != null
+                            ? !registeredProvider.Metadata.RecognisesRepeatedOrders && !UnclearSubmission.NeverConnected(providerException)
+                            : providerResult is { Success: false, IsOutcomeUnknown: true };
+
+                        // This one was given up and another was started. The order now follows the newer attempt.
+                        isOvertaken = false;
+                        if (providerResult?.Success != true && !SubmissionAttempt.IsCurrent(trackedOrder, attemptId))
+                        {
+                            isOvertaken = SubmissionAttempt.IsAnyRunning(trackedOrder) || !isUnclear;
+                            if (isOvertaken)
+                            {
+                                if (isUnclear)
+                                {
+                                    // The newer attempt must not be followed by another one without a check.
+                                    trackedOrder.ExtendedData[UnclearSubmission.ExtendedDataKey] = true;
+                                    await db.SaveChangesAsync(CancellationToken.None);
+                                }
+
+                                return trackedOrder;
+                            }
+                        }
+
+                        // An older attempt ended without a clear answer while this one was running.
+                        isUnclear |= providerResult?.Success != true &&
+                                     UnclearSubmission.NeedsConfirmation(trackedOrder) &&
+                                     UnclearSubmission.IsUnfinished(trackedOrder);
+                        SubmissionAttempt.Finish(trackedOrder);
+                        trackedOrder.ExtendedData.Remove(UnclearSubmission.ExtendedDataKey);
+                        if (isUnclear)
+                        {
+                            trackedOrder.FulfilmentRetryCount++;
+                            FulfilmentRefusal.Record(trackedOrder, orderBeforeClaim!, wasInterrupted, isRefused: false);
+                            await StopUntilConfirmedAsync(
+                                db,
+                                trackedOrder,
+                                registeredProvider.Metadata.DisplayName,
+                                providerException?.Message ?? providerResult?.ErrorMessage,
+                                canFail);
+                        }
+                        else if (providerException != null)
                         {
                             trackedOrder.FulfilmentErrorMessage = providerException.Message;
-                            FulfilmentRefusal.Record(trackedOrder, order, wasInterrupted, isRefused: false);
+                            FulfilmentRefusal.Record(
+                                trackedOrder,
+                                orderBeforeClaim!,
+                                wasInterrupted,
+                                isRefused: UnclearSubmission.NeverConnected(providerException),
+                                parameters.IsConfirmedNotReceived);
                             trackedOrder.FulfilmentRetryCount++;
                             trackedOrder.DateUpdated = DateTime.UtcNow;
 
@@ -351,6 +478,11 @@ public class FulfilmentService(
                             trackedOrder.FulfilmentProviderReference = providerResult.ProviderReference;
                             trackedOrder.FulfilmentSubmittedAt = DateTime.UtcNow;
                             trackedOrder.ExtendedData.Remove(FulfilmentRefusal.ExtendedDataKey);
+                            if (trackedOrder.Status == OrderStatus.FulfilmentFailed && !isCancelled)
+                            {
+                                await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.Processing);
+                            }
+
                             await RememberOrderAsync(db, trackedOrder, CancellationToken.None);
                             trackedOrder.FulfilmentErrorMessage = isCancelled
                                 ? "Order was cancelled while fulfilment submission was in flight; compensating 3PL cancellation triggered."
@@ -368,7 +500,8 @@ public class FulfilmentService(
                         else
                         {
                             trackedOrder.FulfilmentErrorMessage = providerResult.ErrorMessage ?? "Failed to submit order to fulfilment provider.";
-                            FulfilmentRefusal.Record(trackedOrder, order, wasInterrupted, providerResult.IsRefused);
+                            FulfilmentRefusal.Record(
+                                trackedOrder, orderBeforeClaim!, wasInterrupted, providerResult.IsRefused, parameters.IsConfirmedNotReceived);
                             if (!string.IsNullOrWhiteSpace(providerResult.ErrorCode))
                             {
                                 trackedOrder.ExtendedData["Fulfilment:ErrorCode"] = providerResult.ErrorCode;
@@ -459,6 +592,16 @@ public class FulfilmentService(
             return result;
         }
 
+        if (isOvertaken)
+        {
+            logger.LogWarning(
+                "A submission of order {OrderId} to {ProviderKey} failed after a newer one was started, so its result was ignored. Error: {Error}",
+                orderId, registeredProvider.Metadata.Key, providerException?.Message ?? providerResult?.ErrorMessage);
+            result.AddErrorMessage("This attempt took too long and failed. A newer attempt was already started.");
+            result.ResultObject = persistedOrder;
+            return result;
+        }
+
         if (isRetryOfFailure && statusBeforeOutcome == OrderStatus.Processing)
         {
             statusBeforeOutcome = statusBeforeClaim;
@@ -536,19 +679,35 @@ public class FulfilmentService(
         return result;
     }
 
-    private static bool HasUnresolvedInFlightClaim(Order order) =>
-        order.Status == OrderStatus.Processing &&
-        order.FulfilmentProviderConfigurationId.HasValue &&
-        string.IsNullOrEmpty(order.FulfilmentProviderReference) &&
-        string.IsNullOrWhiteSpace(order.FulfilmentErrorMessage);
-
     private static bool IsSubmissionInProgress(Order order, DateTime staleCutoffUtc) =>
-        HasUnresolvedInFlightClaim(order) &&
+        UnclearSubmission.IsUnfinished(order) &&
         order.DateUpdated > staleCutoffUtc;
 
-    private static bool IsStaleSubmissionClaim(Order order, DateTime staleCutoffUtc) =>
-        HasUnresolvedInFlightClaim(order) &&
+    private static bool IsStaleAttempt(Order order, DateTime staleCutoffUtc) =>
+        UnclearSubmission.IsUnfinished(order) &&
         order.DateUpdated <= staleCutoffUtc;
+
+    private static bool IsStaleSubmissionClaim(Order order, DateTime staleCutoffUtc) =>
+        order.Status == OrderStatus.Processing &&
+        IsStaleAttempt(order, staleCutoffUtc);
+
+    // The statuses that the claim refuses.
+    private static bool IsSendable(Order order) =>
+        order.FulfillmentType != ShipmentType.LocalPickup &&
+        order.Status is not (OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed) &&
+        order.Invoice is not ({ IsCancelled: true } or { IsDeleted: true });
+
+    /// <summary>Stops the automatic retries and tells staff to ask the provider first.</summary>
+    internal static async Task StopUntilConfirmedAsync(MerchelloDbContext db, Order order, string providerName, string? error, bool canFail)
+    {
+        order.ExtendedData[UnclearSubmission.ExtendedDataKey] = true;
+        order.FulfilmentErrorMessage = UnclearSubmission.Describe(providerName, error);
+        order.DateUpdated = DateTime.UtcNow;
+        if (canFail)
+        {
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.FulfilmentFailed);
+        }
+    }
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> RetrySubmissionAsync(Guid orderId, CancellationToken cancellationToken = default)
@@ -692,7 +851,7 @@ public class FulfilmentService(
         _ => false
     };
 
-    private const string StatusAllocatedQuantitiesExtendedDataKey = "Fulfilment:StatusAllocatedQuantities";
+    internal const string StatusAllocatedQuantitiesExtendedDataKey = "Fulfilment:StatusAllocatedQuantities";
 
     /// <inheritdoc />
     public async Task<CrudResult<Order>> ProcessStatusUpdateAsync(FulfilmentStatusUpdate update, CancellationToken cancellationToken = default)
@@ -737,7 +896,7 @@ public class FulfilmentService(
         var isNewProviderStatus = false;
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStockReleases = [];
         List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingAllocationReversals = [];
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> pendingStatusAllocations = [];
+        IReadOnlyList<OrderGood> leftWithStatus = [];
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -848,7 +1007,7 @@ public class FulfilmentService(
                         {
                             // Status-only polling transition to Shipped without shipment webhooks must allocate
                             // remaining unallocated physical reservations so ReservedStock is not permanently stranded.
-                            await CollectStatusAllocationsAsync(db, tracked, pendingStatusAllocations, cancellationToken);
+                            leftWithStatus = await StatusStock.RecordAsync(db, tracked, cancellationToken);
                         }
                         break;
                     case OrderStatus.Completed:
@@ -863,7 +1022,7 @@ public class FulfilmentService(
 
                         if (oldStatus is not (OrderStatus.Shipped or OrderStatus.Completed))
                         {
-                            await CollectStatusAllocationsAsync(db, tracked, pendingStatusAllocations, cancellationToken);
+                            leftWithStatus = await StatusStock.RecordAsync(db, tracked, cancellationToken);
                         }
                         break;
                     case OrderStatus.Cancelled:
@@ -871,13 +1030,15 @@ public class FulfilmentService(
                         if (oldStatus != OrderStatus.Cancelled)
                         {
                             // Collect unshipped reservations FIRST while Preparing shipments are still counted as allocated
-                            await CollectUnshippedStockAsync(db, tracked, pendingStockReleases, cancellationToken);
+                            var goods = await LoadGoodsAsync(db, tracked, cancellationToken);
+                            pendingStockReleases.AddRange(goods.All.Values
+                                .Where(good => good.Reserved > 0 && tracked.WarehouseId != Guid.Empty)
+                                .Select(good => (good.ProductId, tracked.WarehouseId, good.Reserved, good.LineId)));
 
                             // Cancel any Preparing shipments atomically and collect their allocated stock for reversal
                             var preparingShipments = (tracked.Shipments ?? [])
                                 .Where(s => s.Status == ShipmentStatus.Preparing)
                                 .ToList();
-                            var (lines, bundles) = await LoadShippableLinesAsync(db, tracked, cancellationToken);
                             foreach (var prep in preparingShipments)
                             {
                                 var newPrepVersion = Guid.NewGuid().ToByteArray();
@@ -900,10 +1061,11 @@ public class FulfilmentService(
                                     }
 
                                     var warehouseId = prep.WarehouseId != Guid.Empty ? prep.WarehouseId : tracked.WarehouseId;
-                                    pendingAllocationReversals.AddRange(OrderParcels.GetTaken(prep, lines, bundles)
+                                    var (reserved, free) = ShipmentStock.TakeBack(goods, tracked, prep);
+                                    pendingAllocationReversals.AddRange(reserved.Concat(free)
                                         .Where(_ => warehouseId != Guid.Empty)
-                                        .Select(taken => (OrderParcels.ParseKey(taken.Key), taken.Value))
-                                        .Select(x => (x.Item1.ProductId, warehouseId, x.Value, x.Item1.LineId)));
+                                        .Select(item => (item.ProductId, warehouseId, item.Quantity, item.LineId)));
+                                    goods = goods.Refresh();
                                 }
                             }
                         }
@@ -1003,46 +1165,9 @@ public class FulfilmentService(
         }
 
         // Allocate remaining unshipped stock outside write scope on status-only Shipped/Completed transitions
-        if (pendingStatusAllocations.Count > 0 && inventoryService != null)
+        if (leftWithStatus.Count > 0 && inventoryService != null)
         {
-            List<(Guid ProductId, int Quantity, Guid LineItemId)> failedStatusAllocations = [];
-            foreach (var (productId, warehouseId, quantity, lineItemId) in pendingStatusAllocations)
-            {
-                try
-                {
-                    var allocResult = await inventoryService.AllocateStockAsync(
-                        productId,
-                        warehouseId,
-                        quantity,
-                        CancellationToken.None);
-
-                    if (!allocResult.ResultObject)
-                    {
-                        failedStatusAllocations.Add((productId, quantity, lineItemId));
-                        logger.LogWarning(
-                            "Failed to allocate remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}: {Error}",
-                            update.MappedStatus,
-                            order.Id,
-                            lineItemId,
-                            allocResult.Messages.FirstOrDefault()?.Message);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    failedStatusAllocations.Add((productId, quantity, lineItemId));
-                    logger.LogError(
-                        ex,
-                        "Error allocating remaining stock for status-only {Status} fulfilment order {OrderId} line item {LineItemId}",
-                        update.MappedStatus,
-                        order.Id,
-                        lineItemId);
-                }
-            }
-
-            if (failedStatusAllocations.Count > 0)
-            {
-                await RevertFailedStatusAllocationsAsync(order.Id, failedStatusAllocations, CancellationToken.None);
-            }
+            await new StatusStock(efCoreScopeProvider, inventoryService, logger).TakeAsync(order, leftWithStatus, update.MappedStatus);
         }
 
         if (oldStatus != effectiveTargetStatus && statusHandler != null)
@@ -1154,6 +1279,7 @@ public class FulfilmentService(
         List<ParcelChange> changes = [];
         Dictionary<string, int> stockChanges = [];
         Dictionary<string, int> alreadyReleased = [];
+        Dictionary<string, int> reservationChanges = [];
         Dictionary<string, List<Shipment>> gainedBy = [];
 
         for (var attempt = 0; attempt < 2; attempt++)
@@ -1194,6 +1320,7 @@ public class FulfilmentService(
                         // Cancelling gave the reservation back, so what is reserved now belongs to other orders.
                         var isOrderCancelled = foundOrder.Status == OrderStatus.Cancelled || foundOrder.Invoice?.IsCancelled == true;
                         var (lines, bundles) = await LoadShippableLinesAsync(db, foundOrder, cancellationToken);
+                        var goodsBefore = OrderGoods.Create(foundOrder, bundles);
                         var takenBefore = GetTakenQuantities(foundOrder, lines, bundles);
                         var takenByParcel = (foundOrder.Shipments ?? [])
                             .ToDictionary(parcel => parcel.Id, parcel => OrderParcels.GetTaken(parcel, lines, bundles));
@@ -1270,6 +1397,11 @@ public class FulfilmentService(
                         else
                         {
                             alreadyReleased = UpdateReleasedQuantities(foundOrder, stockChanges);
+                            var goodsAfter = goodsBefore.Refresh();
+                            reservationChanges = stockChanges.Keys.Where(goodsBefore.All.ContainsKey).ToDictionary(
+                                key => key,
+                                key => goodsAfter.All[key].Reserved - goodsBefore.All[key].Reserved,
+                                StringComparer.Ordinal);
                         }
 
                         foreach (var change in changes.Where(change => change.LeftAfterCancellation))
@@ -1345,7 +1477,7 @@ public class FulfilmentService(
             return result;
         }
 
-        await ApplyParcelStockAsync(order, gainedBy, stockChanges, alreadyReleased, result);
+        await ApplyParcelStockAsync(order, gainedBy, stockChanges, reservationChanges, alreadyReleased, result);
         await TellStaffAboutParcelsAsync(order, changes, previousOrderStatus, movedBackFrom, stockChanges, result);
         await PublishParcelChangesAsync(
             order,
@@ -1490,7 +1622,8 @@ public class FulfilmentService(
         Order order,
         Dictionary<string, List<Shipment>> gainedBy,
         Dictionary<string, int> stockChanges,
-        Dictionary<string, int> alreadyReleased,
+        Dictionary<string, int> reservationChanges,
+        Dictionary<string, int> takenAgain,
         CrudResult<Shipment> result)
     {
         if (inventoryService == null)
@@ -1500,61 +1633,71 @@ public class FulfilmentService(
 
         // A finished or cancelled order waits for nothing, so its goods are free again. Any other order keeps them reserved.
         var isReservationOver = order.Status is OrderStatus.Completed or OrderStatus.Cancelled || order.Invoice?.IsCancelled == true;
-        foreach (var (key, change) in stockChanges.OrderBy(x => x.Value))
+        foreach (var (key, change) in stockChanges.Where(x => x.Value < 0))
         {
             var (lineId, productId) = OrderParcels.ParseKey(key);
-            string? error = null;
-            try
-            {
-                CrudResult<bool> stockResult;
-                if (change < 0)
-                {
-                    stockResult = isReservationOver
-                        ? await inventoryService.ReverseAllocationAsync(productId, order.WarehouseId, -change, CancellationToken.None)
-                        : await inventoryService.RestoreAllocationToReservationAsync(productId, order.WarehouseId, -change, CancellationToken.None);
-                }
-                else
-                {
-                    // Goods this order gave up must be reserved again first: what is reserved now belongs to other orders.
-                    var toReserve = alreadyReleased.GetValueOrDefault(key);
-                    stockResult = toReserve == 0
-                        ? new CrudResult<bool> { ResultObject = true }
-                        : await inventoryService.ReserveStockAsync(productId, order.WarehouseId, toReserve, CancellationToken.None);
-                    if (stockResult.ResultObject)
-                    {
-                        stockResult = await inventoryService.AllocateStockAsync(productId, order.WarehouseId, change, CancellationToken.None);
-                    }
-                }
+            var toReserve = isReservationOver ? 0 : Math.Clamp(reservationChanges.GetValueOrDefault(key), 0, -change);
+            await TryChangeStockAsync(lineId, () => toReserve == 0
+                ? Task.FromResult(new CrudResult<bool> { ResultObject = true })
+                : inventoryService.RestoreAllocationToReservationAsync(productId, order.WarehouseId, toReserve, CancellationToken.None));
+            await TryChangeStockAsync(lineId, () => -change == toReserve
+                ? Task.FromResult(new CrudResult<bool> { ResultObject = true })
+                : inventoryService.ReverseAllocationAsync(productId, order.WarehouseId, -change - toReserve, CancellationToken.None));
+        }
 
-                error = stockResult.ResultObject
-                    ? null
-                    : stockResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
-                if (error != null)
+        // The parts of one line leave together: what is written down when it fails is the whole line.
+        foreach (var line in stockChanges.Where(x => x.Value > 0).GroupBy(x => OrderParcels.ParseKey(x.Key).LineId))
+        {
+            var items = line
+                .Select(x => new AllocateStockItem
                 {
-                    logger.LogWarning(
-                        "Failed to change stock by {Quantity} for order {OrderId} line item {LineItemId}: {Error}",
-                        -change, order.Id, lineId, error);
-                }
-            }
-            catch (Exception ex)
-            {
-                error = "Stock allocation failed.";
-                logger.LogError(ex, "Error changing stock by {Quantity} for order {OrderId} line item {LineItemId}", -change, order.Id, lineId);
-            }
-
-            if (error == null || change < 0)
+                    ProductId = OrderParcels.ParseKey(x.Key).ProductId,
+                    Quantity = x.Value,
+                    UnreservedQuantity = x.Value - Math.Clamp(-reservationChanges.GetValueOrDefault(x.Key), 0, x.Value)
+                })
+                .ToList();
+            var error = await TryChangeStockAsync(line.Key, () => AllocateAsync(inventoryService, order.WarehouseId, items));
+            if (error == null)
             {
                 continue;
             }
 
-            foreach (var parcel in gainedBy.GetValueOrDefault(key) ?? [])
+            await GiveUpAgainAsync(order.Id, line.Select(x => x.Key).Where(key => takenAgain.GetValueOrDefault(key) > 0).ToDictionary(key => key, key => takenAgain[key]));
+            foreach (var parcel in line.SelectMany(x => gainedBy.GetValueOrDefault(x.Key) ?? []).DistinctBy(parcel => parcel.Id))
             {
-                await MarkUnallocatedLineItemsOnShipmentAsync(parcel.Id, [lineId], CancellationToken.None);
+                await MarkUnallocatedLineItemsOnShipmentAsync(parcel.Id, [line.Key], CancellationToken.None);
                 result.AddWarningMessage(
-                    $"Shipment {parcel.Id} saved, but stock allocation failed for line item {lineId}: {error}");
+                    $"Shipment {parcel.Id} saved, but stock allocation failed for line item {line.Key}: {error}");
+            }
+        }
+
+        async Task<string?> TryChangeStockAsync(Guid lineId, Func<Task<CrudResult<bool>>> change)
+        {
+            try
+            {
+                var stockResult = await change();
+                if (stockResult.ResultObject)
+                {
+                    return null;
+                }
+
+                var error = stockResult.Messages.FirstOrDefault()?.Message ?? "Stock allocation failed.";
+                logger.LogWarning("Failed to change stock for order {OrderId} line item {LineItemId}: {Error}", order.Id, lineId, error);
+                return error;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error changing stock for order {OrderId} line item {LineItemId}", order.Id, lineId);
+                return "Stock allocation failed.";
             }
         }
     }
+
+    internal static Task<CrudResult<bool>> AllocateAsync(IInventoryService inventory, Guid warehouseId, IReadOnlyList<AllocateStockItem> items) =>
+        items is [{ UnreservedQuantity: 0 } item]
+            ? inventory.AllocateStockAsync(item.ProductId, warehouseId, item.Quantity, CancellationToken.None)
+            : inventory.AllocateStockAsync(
+                new AllocateStockParameters { WarehouseId = warehouseId, Items = items }, CancellationToken.None);
 
     private async Task TellStaffAboutParcelsAsync(
         Order order,
@@ -1761,7 +1904,8 @@ public class FulfilmentService(
 
         // Filter by delay (done in memory as delay calculation depends on retry count).
         // Stale in-flight claims have already exceeded StaleSubmissionLease and are immediately eligible.
-        return orders.Where(o =>
+        // An order that may be at the provider already waits for a person.
+        return orders.Where(o => !UnclearSubmission.NeedsConfirmation(o)).Where(o =>
         {
             if (IsStaleSubmissionClaim(o, staleCutoff))
             {
@@ -1813,7 +1957,7 @@ public class FulfilmentService(
         var fulfilmentLineItems = new List<FulfilmentLineItem>();
         foreach (var li in shippableLines)
         {
-            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0)
+            if (li.ProductId.HasValue && explodedBundles.TryGetValue(li.ProductId.Value, out var comps) && comps.Any(c => !c.IsDigital))
             {
                 // Allocate the bundle's unit price proportionally across component SKUs for 3PL customs/commercial invoices
                 var bundleStoreUnitPrice = li.AmountInStoreCurrency ?? (
@@ -1852,6 +1996,12 @@ public class FulfilmentService(
                         allocatedStoreValuePerBundle = Math.Min(remainingStoreValue, Math.Round(bundleStoreUnitPrice * share, 2, MidpointRounding.AwayFromZero));
                         remainingBundleValue -= allocatedValuePerBundle;
                         remainingStoreValue -= allocatedStoreValuePerBundle;
+                    }
+
+                    if (comp.IsDigital)
+                    {
+                        // It keeps its share of the price, but there is nothing to pick.
+                        continue;
                     }
 
                     var compUnitPrice = Math.Round(allocatedValuePerBundle / compQtyPerBundle, 2, MidpointRounding.AwayFromZero);
@@ -2142,12 +2292,12 @@ public class FulfilmentService(
         return null;
     }
 
-    private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>>> LoadExplodedBundlesAsync(
+    private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>>> LoadExplodedBundlesAsync(
         MerchelloDbContext db,
         IReadOnlyCollection<Guid> productIds,
         CancellationToken cancellationToken)
     {
-        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice)>> explodedBundles = [];
+        Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>> explodedBundles = [];
         if (productIds.Count == 0)
         {
             return explodedBundles;
@@ -2199,7 +2349,7 @@ public class FulfilmentService(
                 var leafMeta = await db.Products
                     .AsNoTracking()
                     .Where(p => leafIds.Contains(p.Id))
-                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
+                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, p.ProductRoot.IsDigitalProduct })
                     .ToDictionaryAsync(p => p.Id, cancellationToken);
 
                 var nowUtc = DateTime.UtcNow;
@@ -2210,7 +2360,7 @@ public class FulfilmentService(
                         var meta = leafMeta[kvp.Key];
                         var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
                             meta.Price, meta.OnSale, meta.PreviousPrice, meta.SaleStartUtc, meta.SaleEndUtc, nowUtc).EffectivePrice;
-                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice);
+                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice, meta.IsDigitalProduct);
                     })
                     .ToList();
             }
@@ -2358,9 +2508,9 @@ public class FulfilmentService(
     /// Goods that were given back to free stock after a completed order lost a parcel. The order has no reservation for
     /// them any more.
     /// </summary>
-    private const string ReleasedQuantitiesExtendedDataKey = "Fulfilment:ReleasedQuantities";
+    internal const string ReleasedQuantitiesExtendedDataKey = "Fulfilment:ReleasedQuantities";
 
-    private static Dictionary<string, int> ReadQuantities(Order order, string extendedDataKey)
+    internal static Dictionary<string, int> ReadQuantities(Order order, string extendedDataKey)
     {
         if (order.ExtendedData.TryGetValue(extendedDataKey, out var raw))
         {
@@ -2381,7 +2531,7 @@ public class FulfilmentService(
         return new Dictionary<string, int>(StringComparer.Ordinal);
     }
 
-    private static void SaveQuantities(Order order, string extendedDataKey, Dictionary<string, int> quantities)
+    internal static void SaveQuantities(Order order, string extendedDataKey, Dictionary<string, int> quantities)
     {
         var map = quantities.Where(x => x.Value > 0).ToDictionary();
         if (map.Count == 0)
@@ -2415,7 +2565,7 @@ public class FulfilmentService(
     /// <summary>
     /// What a "shipped" status took. Earlier versions recorded a bundle under its own product.
     /// </summary>
-    private static Dictionary<string, int> GetTakenByStatus(
+    internal static Dictionary<string, int> GetTakenByStatus(
         Order order,
         IReadOnlyList<LineItem> lines,
         Dictionary<Guid, List<BundlePart>> explodedBundles)
@@ -2469,25 +2619,33 @@ public class FulfilmentService(
     /// </summary>
     private const string BundleContentsExtendedDataKey = "Fulfilment:BundleContents";
 
+    /// <summary>
+    /// The remembered contents. An unreadable record is empty, and replaced by what the catalogue says now.
+    /// </summary>
+    internal static Dictionary<Guid, List<BundlePart>> ReadBundleContents(Order order)
+    {
+        if (order.ExtendedData.GetValueOrDefault(BundleContentsExtendedDataKey)?.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<Guid, List<BundlePart>>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     private static async Task<Dictionary<Guid, List<BundlePart>>> LoadBundlesAsync(
         MerchelloDbContext db,
         Order order,
         IEnumerable<Guid> productIds,
         CancellationToken cancellationToken)
     {
-        Dictionary<Guid, List<BundlePart>> bundles = [];
-        if (order.ExtendedData.GetValueOrDefault(BundleContentsExtendedDataKey)?.UnwrapJsonElement()?.ToString() is { Length: > 0 } json)
-        {
-            try
-            {
-                bundles = JsonSerializer.Deserialize<Dictionary<Guid, List<BundlePart>>>(json) ?? [];
-            }
-            catch (JsonException)
-            {
-                // Unreadable data is replaced by what the catalogue says now.
-            }
-        }
-
+        var bundles = ReadBundleContents(order);
         var unknown = productIds.Distinct().Where(id => !bundles.ContainsKey(id)).ToList();
         if (unknown.Count == 0)
         {
@@ -2498,6 +2656,7 @@ public class FulfilmentService(
         foreach (var productId in unknown)
         {
             bundles[productId] = (current.GetValueOrDefault(productId) ?? [])
+                .Where(part => !part.IsDigital)
                 .Select(part => new BundlePart(part.ComponentId, part.Sku.Trim(), Math.Max(1, part.QtyPerBundle)))
                 .ToList();
         }
@@ -2536,33 +2695,39 @@ public class FulfilmentService(
         await LoadBundlesAsync(db, order, productIds, cancellationToken);
     }
 
-    private async Task RevertFailedStatusAllocationsAsync(
-        Guid orderId,
-        IReadOnlyList<(Guid ProductId, int Quantity, Guid LineItemId)> failedAllocations,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Goods that the order had given up could not be taken again, so it still has no reservation for them.
+    /// </summary>
+    private async Task GiveUpAgainAsync(Guid orderId, Dictionary<string, int> quantities)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db =>
+        if (quantities.Count == 0)
         {
-            var tracked = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
-            if (tracked == null)
+            return;
+        }
+
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                return false;
-            }
+                await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
+                var tracked = await db.Orders.SingleAsync(o => o.Id == orderId, CancellationToken.None);
+                var released = ReadQuantities(tracked, ReleasedQuantitiesExtendedDataKey);
+                foreach (var (key, quantity) in quantities)
+                {
+                    released[key] = released.GetValueOrDefault(key) + quantity;
+                }
 
-            var map = ReadQuantities(tracked, StatusAllocatedQuantitiesExtendedDataKey);
-            foreach (var (productId, quantity, lineItemId) in failedAllocations)
-            {
-                var key = OrderParcels.BuildKey(lineItemId, productId);
-                map[key] = map.GetValueOrDefault(key) - quantity;
-            }
-
-            SaveQuantities(tracked, StatusAllocatedQuantitiesExtendedDataKey, map);
-
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        });
-        scope.Complete();
+                SaveQuantities(tracked, ReleasedQuantitiesExtendedDataKey, released);
+                await db.SaveChangesAsync(CancellationToken.None);
+                return true;
+            });
+            scope.Complete();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to record goods without a reservation on order {OrderId}", orderId);
+        }
     }
 
     private async Task MarkUnallocatedLineItemsOnShipmentAsync(
@@ -2612,64 +2777,10 @@ public class FulfilmentService(
         return false;
     }
 
-    /// <summary>
-    /// Collects the goods that a "shipped" or "completed" status takes from stock because no shipment did, and records
-    /// how much of each line has left, so that a shipment that arrives later does not take them again.
-    /// </summary>
-    private static async Task CollectStatusAllocationsAsync(
-        MerchelloDbContext db,
-        Order order,
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> allocations,
-        CancellationToken cancellationToken)
+    internal static async Task<OrderGoods> LoadGoodsAsync(MerchelloDbContext db, Order order, CancellationToken cancellationToken)
     {
-        var allocated = await CollectUnshippedStockAsync(db, order, allocations, cancellationToken);
-        if (allocations.Count == 0)
-        {
-            return;
-        }
-
-        foreach (var (productId, _, quantity, lineItemId) in allocations)
-        {
-            // The total for the line, with what earlier shipments took: a shipment compares its own total with it.
-            var key = OrderParcels.BuildKey(lineItemId, productId);
-            allocated[key] = allocated.GetValueOrDefault(key) + quantity;
-        }
-
-        SaveQuantities(order, StatusAllocatedQuantitiesExtendedDataKey, allocated);
-    }
-
-    /// <summary>
-    /// Collects what the order still has reserved. Returns what has already been taken from stock, per line and product.
-    /// </summary>
-    private static async Task<Dictionary<string, int>> CollectUnshippedStockAsync(
-        MerchelloDbContext db,
-        Order order,
-        List<(Guid ProductId, Guid WarehouseId, int Quantity, Guid LineItemId)> unshipped,
-        CancellationToken cancellationToken)
-    {
-        var (lines, bundles) = await LoadShippableLinesAsync(db, order, cancellationToken);
-        if (order.WarehouseId == Guid.Empty || lines.Count == 0)
-        {
-            return [];
-        }
-
-        var taken = GetTakenQuantities(order, lines, bundles);
-        foreach (var line in lines.Where(li => li.ProductId.HasValue && li.Quantity > 0))
-        {
-            var goods = bundles.TryGetValue(line.ProductId!.Value, out var components) && components.Count > 0
-                ? components.Select(x => (x.ProductId, line.Quantity * x.Quantity))
-                : [(line.ProductId.Value, line.Quantity)];
-            foreach (var (productId, ordered) in goods)
-            {
-                var left = ordered - taken.GetValueOrDefault(OrderParcels.BuildKey(line.Id, productId));
-                if (left > 0)
-                {
-                    unshipped.Add((productId, order.WarehouseId, left, line.Id));
-                }
-            }
-        }
-
-        return taken;
+        var (_, bundles) = await LoadShippableLinesAsync(db, order, cancellationToken);
+        return OrderGoods.Create(order, bundles);
     }
 
     /// <summary>
@@ -2887,6 +2998,57 @@ public class FulfilmentService(
             throw new ArgumentException("Webhook message ID cannot be empty.", nameof(messageId));
         }
 
+        // Without an event type the webhook is not finished yet: CompleteWebhookLogAsync takes the mark away.
+        return await InsertWebhookLogAsync(
+                   providerConfigId, messageId, string.IsNullOrWhiteSpace(eventType) ? UnfinishedWebhook : eventType, payload, cancellationToken) ||
+               await TakeOverInterruptedWebhookAsync(providerConfigId, messageId.Trim(), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsWebhookInProgressAsync(Guid providerConfigId, string messageId, CancellationToken cancellationToken = default)
+    {
+        var resolvedMessageId = messageId.Trim();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isFinished = await scope.ExecuteWithContextAsync(async db =>
+            await db.FulfilmentWebhookLogs.AnyAsync(
+                x => x.ProviderConfigurationId == providerConfigId && x.MessageId == resolvedMessageId && x.EventType != UnfinishedWebhook,
+                cancellationToken));
+        scope.Complete();
+
+        // A delivery that fails takes its record away, so without a record it is not done either.
+        return !isFinished;
+    }
+
+    private const string UnfinishedWebhook = "in progress";
+
+    private static readonly TimeSpan InterruptedWebhookAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// A webhook that is unfinished after this long was cut off, for example by a restart, so the next delivery may do it.
+    /// </summary>
+    private async Task<bool> TakeOverInterruptedWebhookAsync(Guid providerConfigId, string messageId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var cutOff = now - InterruptedWebhookAge;
+        using var scope = efCoreScopeProvider.CreateScope();
+        var claimed = await scope.ExecuteWriteWithContextAsync(async db =>
+            await db.FulfilmentWebhookLogs
+                .Where(x => x.ProviderConfigurationId == providerConfigId &&
+                            x.MessageId == messageId &&
+                            x.EventType == UnfinishedWebhook &&
+                            x.ProcessedAt < cutOff)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProcessedAt, now), cancellationToken));
+        scope.Complete();
+        return claimed > 0;
+    }
+
+    private async Task<bool> InsertWebhookLogAsync(
+        Guid providerConfigId,
+        string messageId,
+        string? eventType,
+        string? payload,
+        CancellationToken cancellationToken)
+    {
         var log = new FulfilmentWebhookLog
         {
             ProviderConfigurationId = providerConfigId,
@@ -2939,7 +3101,9 @@ public class FulfilmentService(
                 return false;
             }
 
-            existing.EventType = string.IsNullOrWhiteSpace(eventType) ? existing.EventType : eventType.Trim();
+            existing.EventType = !string.IsNullOrWhiteSpace(eventType)
+                ? eventType.Trim()
+                : existing.EventType == UnfinishedWebhook ? null : existing.EventType;
             if (payload != null)
             {
                 existing.Payload = payload;
@@ -2988,7 +3152,7 @@ public class FulfilmentService(
             ? throw new ArgumentException("Webhook message ID cannot be empty.", nameof(messageId))
             : messageId.Trim();
 
-        var inserted = await TryLogWebhookAsync(providerConfigId, resolvedMessageId, eventType, payload, cancellationToken);
+        var inserted = await InsertWebhookLogAsync(providerConfigId, resolvedMessageId, eventType, payload, cancellationToken);
         if (!inserted)
         {
             throw new InvalidOperationException($"Webhook '{resolvedMessageId}' has already been logged.");

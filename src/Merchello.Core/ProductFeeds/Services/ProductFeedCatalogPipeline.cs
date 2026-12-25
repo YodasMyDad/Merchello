@@ -9,6 +9,7 @@ using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -248,7 +249,7 @@ internal sealed class ProductFeedCatalogPipeline(
         HashSet<Guid>? allowedProductRootIds = null;
         Guid? restrictedCatalogStoreId = null;
         HashSet<Guid>? allowedWarehouseIds = null;
-        Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>> explodedBundleStock;
+        Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>> explodedBundleStock;
         using (var countScope = efCoreScopeProvider.CreateScope())
         {
             (variantCountByRoot, allowedProductRootIds, restrictedCatalogStoreId, allowedWarehouseIds, explodedBundleStock) = await countScope.ExecuteWithContextAsync(async db =>
@@ -1381,14 +1382,14 @@ internal sealed class ProductFeedCatalogPipeline(
         };
     }
 
-    private static async Task<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>> LoadExplodedBundleStockAsync(
+    private static async Task<Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>>> LoadExplodedBundleStockAsync(
         MerchelloDbContext db,
         HashSet<Guid>? allowedProductRootIds,
         Guid? restrictedCatalogStoreId,
         HashSet<Guid>? allowedWarehouseIds,
         CancellationToken cancellationToken)
     {
-        var result = new Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked)>>();
+        var result = new Dictionary<Guid, Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>>();
         if (allowedProductRootIds is { Count: 0 })
         {
             return result;
@@ -1423,7 +1424,8 @@ internal sealed class ProductFeedCatalogPipeline(
 
         var allComponents = await db.ProductBundleComponents
             .AsNoTracking()
-            .Include(c => c.ComponentProduct)
+            .Include(c => c.ComponentProduct!)
+                .ThenInclude(p => p.ProductRoot)
             .Where(c => !c.IsOptional && c.Quantity > 0)
             .OrderBy(c => c.SortOrder)
             .ToListAsync(cancellationToken);
@@ -1445,10 +1447,14 @@ internal sealed class ProductFeedCatalogPipeline(
 
         var leafByBundle = new Dictionary<Guid, Dictionary<Guid, int>>(bundles.Count);
         var allLeafProductIds = new HashSet<Guid>();
+        var digitalParts = allComponents
+            .Where(c => c.ComponentProduct?.ProductRoot?.IsDigitalProduct == true)
+            .Select(c => c.ComponentProductId)
+            .ToHashSet();
 
         foreach (var bundle in bundles)
         {
-            var leaves = ExpandBundleLeavesInMemory(bundle.Id, componentsByBundle);
+            var leaves = BundlePhysicalParts.Of(bundle.Id, ExpandBundleLeavesInMemory(bundle.Id, componentsByBundle), digitalParts);
             leafByBundle[bundle.Id] = leaves;
             foreach (var leafId in leaves.Keys)
             {
@@ -1456,7 +1462,7 @@ internal sealed class ProductFeedCatalogPipeline(
             }
         }
 
-        var componentStockLookup = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Stock, int Reserved, bool TrackStock)>();
+        var componentStockLookup = new Dictionary<(Guid ProductId, Guid WarehouseId), (int Stock, int Reserved, bool TrackStock, int BackorderLimit)>();
         if (allLeafProductIds.Count > 0)
         {
             foreach (var chunk in allLeafProductIds.Chunk(500))
@@ -1465,11 +1471,12 @@ internal sealed class ProductFeedCatalogPipeline(
                 var rows = await db.ProductWarehouses
                     .AsNoTracking()
                     .Where(pw => chunkIds.Contains(pw.ProductId))
-                    .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.Stock, pw.ReservedStock, pw.TrackStock })
+                    .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.Stock, pw.ReservedStock, pw.TrackStock, pw.AllowBackorder, pw.BackorderLimit })
                     .ToListAsync(cancellationToken);
                 foreach (var row in rows)
                 {
-                    componentStockLookup[(row.ProductId, row.WarehouseId)] = (row.Stock, row.ReservedStock, row.TrackStock);
+                    componentStockLookup[(row.ProductId, row.WarehouseId)] =
+                        (row.Stock, row.ReservedStock, row.TrackStock, row.AllowBackorder ? row.BackorderLimit ?? int.MaxValue : 0);
                 }
             }
         }
@@ -1477,31 +1484,28 @@ internal sealed class ProductFeedCatalogPipeline(
         foreach (var bundle in bundles)
         {
             var leaves = leafByBundle[bundle.Id];
-            var whIds = warehousesByRoot.TryGetValue(bundle.ProductRootId, out var rootWhIds) && rootWhIds.Count > 0
-                ? rootWhIds
-                : componentStockLookup.Keys
-                    .Where(k => leaves.ContainsKey(k.ProductId))
-                    .Select(k => k.WarehouseId)
-                    .Distinct()
-                    .ToList();
+
+            // Checkout sells the bundle only from the warehouses that are linked to it.
+            var whIds = warehousesByRoot.GetValueOrDefault(bundle.ProductRootId) ?? [];
 
             if (allowedWarehouseIds != null)
             {
                 whIds = whIds.Where(allowedWarehouseIds.Contains).ToList();
             }
 
-            var perWarehouse = new Dictionary<Guid, (int AvailableStock, bool IsTracked)>();
+            var perWarehouse = new Dictionary<Guid, (int AvailableStock, bool IsTracked, bool CanBackorder)>();
             foreach (var warehouseId in whIds)
             {
                 if (leaves.Count == 0)
                 {
-                    perWarehouse[warehouseId] = (0, true);
+                    perWarehouse[warehouseId] = (0, true, false);
                     continue;
                 }
 
                 var floorMin = int.MaxValue;
                 var anyTracked = false;
                 var missingComponent = false;
+                var canBackorder = true;
 
                 foreach (var (compId, requiredPerBundle) in leaves)
                 {
@@ -1523,19 +1527,21 @@ internal sealed class ProductFeedCatalogPipeline(
                     {
                         floorMin = kitsPossible;
                     }
+
+                    canBackorder &= (long)pw.Stock + pw.BackorderLimit - pw.Reserved >= requiredPerBundle;
                 }
 
                 if (missingComponent)
                 {
-                    perWarehouse[warehouseId] = (0, true);
+                    perWarehouse[warehouseId] = (0, true, false);
                 }
                 else if (!anyTracked)
                 {
-                    perWarehouse[warehouseId] = (int.MaxValue, false);
+                    perWarehouse[warehouseId] = (int.MaxValue, false, false);
                 }
                 else
                 {
-                    perWarehouse[warehouseId] = (floorMin == int.MaxValue ? 0 : floorMin, true);
+                    perWarehouse[warehouseId] = (floorMin == int.MaxValue ? 0 : floorMin, true, canBackorder);
                 }
             }
 

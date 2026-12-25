@@ -26,6 +26,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -2066,7 +2067,7 @@ public partial class InvoiceEditService(
                             var newQty = editItem.Quantity.Value;
                             var qtyDiff = newQty - oldQty;
 
-                            if (lineItem.ProductId.HasValue && !IsDigitalLineItem(lineItem))
+                            if (lineItem.ProductId.HasValue && OrderGoods.HoldsStock(lineItem))
                             {
                                 var order = loadedOrders.First(o => o.LineItems?.Contains(lineItem) == true);
                                 var reservedDiff = qtyDiff > 0 ? qtyDiff : -UnreservedStock.Take(order, lineItem.Id, -qtyDiff);
@@ -2092,7 +2093,7 @@ public partial class InvoiceEditService(
 
                         plannedQuantities.Remove(lineItem.Id);
 
-                        if (lineItem.ProductId.HasValue && !IsDigitalLineItem(lineItem))
+                        if (lineItem.ProductId.HasValue && OrderGoods.HoldsStock(lineItem))
                         {
                             var order = loadedOrders.First(o => o.LineItems?.Contains(lineItem) == true);
                             var reservedQty = UnreservedStock.Take(order, lineItem.Id, removeQty);
@@ -3094,7 +3095,7 @@ public partial class InvoiceEditService(
                                     if (!finalPlanLinesById.TryGetValue(trackedLine.Id, out var planLine))
                                     {
                                         if (trackedLine.ProductId.HasValue &&
-                                            !IsDigitalLineItem(trackedLine) &&
+                                            OrderGoods.HoldsStock(trackedLine) &&
                                             reservedQty > 0 &&
                                             removeReturnToStockById.GetValueOrDefault(trackedLine.Id, false))
                                         {
@@ -3113,7 +3114,7 @@ public partial class InvoiceEditService(
                                     if (planLine.Quantity != trackedLine.Quantity)
                                     {
                                         var qtyDiff = planLine.Quantity - unreservedAfter.GetValueOrDefault(trackedLine.Id) - reservedQty;
-                                        if (trackedLine.ProductId.HasValue && !IsDigitalLineItem(trackedLine))
+                                        if (trackedLine.ProductId.HasValue && OrderGoods.HoldsStock(trackedLine))
                                         {
                                             if (qtyDiff > 0)
                                             {
@@ -3599,6 +3600,17 @@ public partial class InvoiceEditService(
             foreach (var sli in shipment.LineItems ?? [])
             {
                 result[sli.Id] = result.GetValueOrDefault(sli.Id, 0) + sli.Quantity;
+            }
+        }
+
+        // Goods that left with a "shipped" status of the provider, without a parcel, are gone as well.
+        if (order.ExtendedData.ContainsKey(FulfilmentService.StatusAllocatedQuantitiesExtendedDataKey))
+        {
+            var goods = OrderGoods.Create(order, FulfilmentService.ReadBundleContents(order));
+            foreach (var line in goods.All.Values.GroupBy(good => good.LineId))
+            {
+                var units = line.Max(good => (good.Taken + good.PerUnit - 1) / good.PerUnit);
+                result[line.Key] = Math.Max(result.GetValueOrDefault(line.Key), units);
             }
         }
 

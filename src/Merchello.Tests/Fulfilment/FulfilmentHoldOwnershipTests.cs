@@ -242,6 +242,7 @@ public class FulfilmentHoldOwnershipTests : IClassFixture<ServiceTestFixture>
         var order = await CreateSubmittedOrderAsync();
         await _fixture.DbContext.Orders.ExecuteUpdateAsync(s => s
             .SetProperty(o => o.Status, OrderStatus.ReadyToFulfill)
+            .SetProperty(o => o.FulfilmentProviderConfigurationId, (Guid?)null)
             .SetProperty(o => o.FulfilmentProviderReference, (string?)null));
         var warehouse = await _fixture.DbContext.Warehouses.SingleAsync();
         warehouse.FulfilmentProviderConfigurationId = order.FulfilmentProviderConfigurationId;

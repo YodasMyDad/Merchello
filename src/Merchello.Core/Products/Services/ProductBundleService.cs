@@ -443,6 +443,9 @@ public class ProductBundleService(
                 return new BundleStockCapacity(0, false, 0);
             }
 
+            var digitalParts = await BundlePhysicalParts.LoadDigitalIdsAsync(db, leafQuantities.Keys, ct);
+            leafQuantities = BundlePhysicalParts.Of(bundleProductId, leafQuantities, digitalParts);
+
             var compIds = leafQuantities.Keys.ToList();
             var stockRows = await db.ProductWarehouses
                 .AsNoTracking()

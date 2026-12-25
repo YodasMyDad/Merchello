@@ -240,13 +240,11 @@ public class ShipBobFulfilmentProviderTests
     }
 
     [Fact]
-    public async Task GetInventoryLevelsAsync_WhenNotConfigured_ReturnsEmptyList()
+    public async Task GetInventoryLevelsAsync_WhenNotConfigured_SaysSo()
     {
-        // Act
-        var result = await _provider.GetInventoryLevelsAsync();
-
-        // Assert
-        result.ShouldBeEmpty();
+        // An empty list would look like a successful sync.
+        (await Should.ThrowAsync<InvalidOperationException>(() => _provider.GetInventoryLevelsAsync()))
+            .Message.ShouldContain("not set up");
     }
 
     [Fact]

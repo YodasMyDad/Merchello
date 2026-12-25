@@ -308,7 +308,9 @@ public class OrderStatusAnnouncementTests : IClassFixture<ServiceTestFixture>
     private async Task<ShipBobOrderScenario> CreateUnsentAsync(params FulfilmentOrderResult[] answers)
     {
         var scenario = await ShipBobOrderScenario.CreateAsync(_fixture, OrderStatus.ReadyToFulfill);
-        await _fixture.DbContext.Orders.ExecuteUpdateAsync(s => s.SetProperty(o => o.FulfilmentProviderReference, (string?)null));
+        await _fixture.DbContext.Orders.ExecuteUpdateAsync(s => s
+            .SetProperty(o => o.FulfilmentProviderConfigurationId, (Guid?)null)
+            .SetProperty(o => o.FulfilmentProviderReference, (string?)null));
         await _fixture.DbContext.Warehouses.ExecuteUpdateAsync(s =>
             s.SetProperty(w => w.FulfilmentProviderConfigurationId, scenario.ConfigurationId));
         var provider = new Mock<IFulfilmentProvider>();
