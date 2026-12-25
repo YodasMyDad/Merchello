@@ -3136,6 +3136,7 @@ public class SubscriptionService(
         }
 
         // Pre-resolve subscription metadata (store-scoped), original customer address, product, warehouse, shipping, and tax rate outside write scope
+        var preloadedSubscriptionId = Guid.Empty;
         Guid? preloadedStoreId = null;
         string? preloadedStoreKey = null;
         bool preloadedIsDefaultStore = false;
@@ -3320,6 +3321,7 @@ public class SubscriptionService(
                 var custName = string.Join(" ", new[] { subRow.Customer?.FirstName, subRow.Customer?.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 return new
                 {
+                    SubscriptionId = subRow.Id,
                     StoreId = resolvedStoreId,
                     StoreKey = storeKey,
                     IsDefaultStore = isDefaultStore,
@@ -3369,6 +3371,7 @@ public class SubscriptionService(
                 return result;
             }
 
+            preloadedSubscriptionId = meta.SubscriptionId;
             preloadedStoreId = meta.StoreId;
             preloadedStoreKey = meta.StoreKey;
             preloadedIsDefaultStore = meta.IsDefaultStore;
@@ -3433,6 +3436,19 @@ public class SubscriptionService(
         if (!preloadedTaxExempt && preloadedTaxGroupId.HasValue && preloadedTaxGroupId.Value != Guid.Empty && taxService != null)
         {
             preloadedTaxRate = await taxService.GetApplicableRateAsync(preloadedTaxGroupId.Value, taxCountry, taxRegion, ct);
+        }
+
+        var providerTax = await SubscriptionRenewalTax.LoadAsync(
+            taxProviderManager,
+            efCoreScopeProvider,
+            preloadedSubscriptionId,
+            preloadedProductId,
+            paid.Terms,
+            preloadedPreviousOrderData,
+            ct);
+        if (!preloadedTaxExempt && providerTax.ProductTaxRate is { } soldTaxRate)
+        {
+            preloadedTaxRate = soldTaxRate;
         }
 
         // Every period sells the bundle as it is at that time, like its stock, so a renewal gets a record of its own
@@ -3885,7 +3901,13 @@ public class SubscriptionService(
                             if (preloadedTaxExempt)
                             {
                                 inv.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+                                if (!string.IsNullOrWhiteSpace(sub.Customer?.TaxExemptionNumber))
+                                {
+                                    inv.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = sub.Customer.TaxExemptionNumber.Trim();
+                                }
                             }
+
+                            providerTax.Prepare(inv, data, renewalShippingCost, applyTaxOnRenewal ? productTaxRate : 0m, currencyService);
 
                             decimal? lockedRate = null;
                             if (string.Equals(currency, storeCurrency, StringComparison.OrdinalIgnoreCase))

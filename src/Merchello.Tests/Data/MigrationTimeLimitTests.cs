@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Data.Handlers;
 using Merchello.Core.Sqlite;
 using Merchello.Core.SqlServer;
 using Merchello.Tests.TestInfrastructure;
@@ -6,6 +7,9 @@ using Merchello.Tests.TestInfrastructure.Databases;
 using Merchello.Tests.TestInfrastructure.Migrations;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -66,6 +70,34 @@ public class MigrationTimeLimitTests
             (await CountRunsAsync(connectionString)).ShouldBe(1);
         });
     }
+
+    /// <summary>
+    /// It writes every order line, so it gets a limit of its own. The ordinary limit here is too short for any migration.
+    /// </summary>
+    [SqlServerFact]
+    [Trait("Category", SqlServerTestCollection.Category)]
+    public async Task SqlServer_TheWideningOfTheTaxRates_HasALongerLimit()
+    {
+        await UseSqlServerAsync(async connectionString =>
+        {
+            var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+                .UseSqlServer(connectionString, x => x.MigrationsAssembly(typeof(SqlServerMigrationProvider).Assembly.FullName).CommandTimeout(120))
+                .Options;
+            await using var db = new MerchelloDbContext(options);
+            var (before, widening) = TaxRateUpgrade.FindMigrations(db);
+            await db.GetService<IMigrator>().MigrateAsync(before);
+
+            var hurried = new SqlServerMigrationProvider(Monitor(connectionString), null, TimeSpan.FromMilliseconds(1));
+            await hurried.MigrateAsync();
+
+            (await hurried.GetAppliedMigrationsAsync()).ShouldContain(widening);
+        });
+    }
+
+    /// <summary>The start-up step around the migrations must not stop them earlier.</summary>
+    [Fact]
+    public void TheStepAroundTheMigrations_WaitsLongerThanTheLongestMigration() =>
+        RunMerchMigration.DefaultStepTimeout.ShouldBeGreaterThan(SqlServerMigrationProvider.LongMigrationTimeout);
 
     [Theory]
     [InlineData(60, true)]

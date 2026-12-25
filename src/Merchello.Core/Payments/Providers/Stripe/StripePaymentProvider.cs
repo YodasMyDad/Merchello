@@ -2555,6 +2555,9 @@ public partial class StripePaymentProvider(
             NextBillingDateUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd,
             IsRegularRenewal = stripeInvoice.BillingReason == "subscription_cycle",
             IsBetweenPeriods = isBetweenPeriods,
+            // Stripe Tax records an invoice with automatic tax when it is finalized, and its refunds as well:
+            // https://docs.stripe.com/tax/reports#tax-calculations-recorded-in-reports
+            IsTaxReportedByProvider = stripeInvoice.AutomaticTax?.Enabled == true,
             HasNoPrice = minorAmount <= 0 && !lines.Any(line => IsPeriodLine(line) && Math.Max(line.Amount, line.Subtotal) > 0),
             SkippedUntilUtc = ReadSkipDate(stripeInvoice.Parent?.SubscriptionDetails?.Metadata)
         };

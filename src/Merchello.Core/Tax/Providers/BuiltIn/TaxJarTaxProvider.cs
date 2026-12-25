@@ -610,6 +610,8 @@ public class TaxJarTaxProvider(
             });
         }
 
+        var providerTax = await GetProviderTaxAsync(request, cancellationToken);
+
         // Per TaxJar API v2 docs: amount = order total including shipping, excluding sales tax.
         var payload = new TaxJarOrderTransactionRequest
         {
@@ -660,7 +662,7 @@ public class TaxJarTaxProvider(
                 }
 
                 var updated = JsonSerializer.Deserialize<TaxJarOrderTransactionResponse>(putBody, JsonOptions);
-                return TaxTransactionLifecycleResult.Succeeded(updated?.Order?.TransactionId ?? transactionId);
+                return TaxTransactionLifecycleResult.Succeeded(updated?.Order?.TransactionId ?? transactionId, providerTax);
             }
 
             if (!response.IsSuccessStatusCode)
@@ -669,7 +671,7 @@ public class TaxJarTaxProvider(
             }
 
             var created = JsonSerializer.Deserialize<TaxJarOrderTransactionResponse>(responseBody, JsonOptions);
-            return TaxTransactionLifecycleResult.Succeeded(created?.Order?.TransactionId ?? transactionId);
+            return TaxTransactionLifecycleResult.Succeeded(created?.Order?.TransactionId ?? transactionId, providerTax);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -679,6 +681,23 @@ public class TaxJarTaxProvider(
         {
             return TaxTransactionLifecycleResult.Failed($"TaxJar order reporting failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// What TaxJar works out itself for a sale that it did not calculate. Null for other sales, or when it cannot say: the
+    /// sale is recorded without it.
+    /// </summary>
+    private async Task<decimal?> GetProviderTaxAsync(TaxTransactionCommitRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.IsTaxCollectedWithoutProvider || request.IsTaxExempt)
+        {
+            return null;
+        }
+
+        var calculated = await CalculateOrderTaxAsync(
+            CollectedSale.From(request).ToCalculationRequest(request, includesTax: false),
+            cancellationToken);
+        return calculated.Success ? calculated.TotalTax : null;
     }
 
     /// <inheritdoc />

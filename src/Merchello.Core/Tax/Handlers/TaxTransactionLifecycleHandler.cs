@@ -14,10 +14,12 @@ using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -61,7 +63,8 @@ public class TaxTransactionLifecycleHandler(
       INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<InvoiceAggregateChangedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
-      INotificationAsyncHandler<PaymentRefundedNotification>
+      INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>
 {
     private static readonly ConcurrentDictionary<Guid, InvoiceLockEntry> InvoiceLocks = new();
     private static readonly Lock InvoiceLockTableGuard = new();
@@ -184,8 +187,38 @@ public class TaxTransactionLifecycleHandler(
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
         => RunAsync(
             notification.RefundPayment.InvoiceId,
-            () => RecordRefundAsync(notification, cancellationToken),
+            () => RecordRefundAsync(
+                notification.RefundPayment.InvoiceId,
+                new TaxRefund(
+                    notification.RefundPayment.Id,
+                    notification.RefundAmount,
+                    notification.RefundPayment.DateCreated,
+                    IsMade: true,
+                    notification.RefundReason),
+                cancellationToken),
             cancellationToken);
+
+    public async Task HandleAsync(ReturnRefundedNotification notification, CancellationToken cancellationToken)
+    {
+        // Money that went back has a notification of its own
+        if (notification.RefundPayment != null || notification.GiftCard == null)
+        {
+            return;
+        }
+
+        var invoiceId = notification.Return.InvoiceId;
+        await RunAsync(
+            invoiceId,
+            async () =>
+            {
+                var storeCredits = await LoadStoreCreditsAsync(invoiceId, cancellationToken);
+                if (storeCredits.FirstOrDefault(c => c.Id == notification.Return.Id) is { } storeCredit)
+                {
+                    await RecordRefundAsync(invoiceId, storeCredit, cancellationToken);
+                }
+            },
+            cancellationToken);
+    }
 
     /// <summary>
     /// Handles a notification. A change that is made while the provider works on this one sends nothing itself, on any
@@ -424,15 +457,16 @@ public class TaxTransactionLifecycleHandler(
 
         var isClosed = false;
         var answers = string.Empty;
-        await PersistInvoiceExtendedDataAsync(
+        await PersistInvoiceAsync(
             invoice.Id,
-            data =>
+            (persisted, data) =>
             {
                 isClosed = TaxProviderLedger.TryClose(data, request.Id, out var closed);
                 if (isClosed && !result.Skipped)
                 {
                     // As it is stored now: part of the refund can have failed since it was sent
                     WriteAnswer(data, closed!, result.TransactionId);
+                    TellStaffAboutOtherTax(persisted, closed!, result.ProviderTax);
                 }
                 else if (isClosed && request.Kind == TaxProviderRequestKind.Sale)
                 {
@@ -526,6 +560,8 @@ public class TaxTransactionLifecycleHandler(
                 IsTaxExempt = GetExtendedDataBool(invoice, Constants.ExtendedDataKeys.IsTaxExempt),
                 TaxExemptionNumber = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxExemptionNumber),
                 LineItems = request.LineItems,
+                IsTaxCollectedWithoutProvider = request.IsTaxCollectedWithoutProvider,
+                TaxAddress = request.IsTaxCollectedWithoutProvider && await IsTaxedByOriginAsync(cancellationToken) ? originAddress : null,
                 ExtendedData = extendedData
             },
             cancellationToken);
@@ -576,6 +612,30 @@ public class TaxTransactionLifecycleHandler(
             data[Constants.ExtendedDataKeys.TaxProviderVoidedAtUtc] = now;
         }
     }
+
+    /// <summary>
+    /// Tells staff when the provider works out another tax for a sale than the customer paid. Each amount can be rounded in
+    /// its own way, so two of the smallest units do not count.
+    /// </summary>
+    private void TellStaffAboutOtherTax(Invoice persisted, TaxProviderRequest request, decimal? providerTax)
+    {
+        if (request.Sale is not { } sale ||
+            providerTax is not { } ownTax ||
+            Math.Abs(ownTax - sale.Tax) <= 2m * GetSmallestUnit(persisted.CurrencyCode))
+        {
+            return;
+        }
+
+        var note = $"The customer paid {currencyService.FormatAmount(sale.Tax, persisted.CurrencyCode)} tax on this invoice, but the tax provider " +
+                   $"works out {currencyService.FormatAmount(ownTax, persisted.CurrencyCode)}. Nothing was changed on the invoice or the payment. " +
+                   $"Check the tax rates in Merchello and the sale {persisted.InvoiceNumber} at the tax provider.";
+        if (persisted.Notes?.Any(n => n.Description == note) != true)
+        {
+            AddStaffNote(persisted, note);
+        }
+    }
+
+    private decimal GetSmallestUnit(string currencyCode) => 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(currencyCode));
 
     /// <summary>
     /// Leaves a change to whoever waits for the answer to an open request, or to the pending retry. They compare the order
@@ -694,6 +754,7 @@ public class TaxTransactionLifecycleHandler(
             .OrderBy(p => p.Id)
             .Select(p => new { p.Id, p.PaymentType, p.PaymentSuccess, p.CaptureStatus, p.Amount })
             .ToListAsync(cancellationToken);
+        var storeCredits = await StoreCreditTaxReturn.LoadAsync(db, invoiceId, cancellationToken);
         var orders = await db.Orders
             .AsNoTracking()
             .Where(o => o.InvoiceId == invoiceId)
@@ -722,6 +783,7 @@ public class TaxTransactionLifecycleHandler(
             invoice.Discount,
             TransactionId = transactionId?.UnwrapJsonElement()?.ToString(),
             Payments = payments,
+            StoreCredits = storeCredits,
             Orders = orders
         });
     }
@@ -743,16 +805,14 @@ public class TaxTransactionLifecycleHandler(
         var payments = invoice.Payments?.ToList()
             ?? (await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken))?.ToList()
             ?? [];
-        var missingRefunds = payments
-            .Where(p => p.PaymentSuccess &&
-                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund &&
-                        !recordedRefundIds.Contains(p.Id.ToString("N")))
-            .OrderBy(p => p.DateCreated)
+        var missingRefunds = (await GetRefundsAsync(invoiceId, payments, cancellationToken))
+            .Where(r => r.IsMade && !recordedRefundIds.Contains(r.Key))
+            .OrderBy(r => r.DateUtc)
             .ToList();
 
         foreach (var refund in missingRefunds)
         {
-            await RecordRefundAsync(new PaymentRefundedNotification(refund, refund), cancellationToken);
+            await RecordRefundAsync(invoiceId, refund, cancellationToken);
             if (_hasFailed || _isOutdated)
             {
                 return;
@@ -880,7 +940,7 @@ public class TaxTransactionLifecycleHandler(
 
             var invoice = await invoiceService.GetInvoiceAsync(cancelledInvoice.Id, cancellationToken) ?? cancelledInvoice;
 
-            var providerAlias = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+            var providerAlias = GetProviderAlias(invoice);
             if (string.IsNullOrWhiteSpace(providerAlias) ||
                 string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase))
             {
@@ -924,7 +984,7 @@ public class TaxTransactionLifecycleHandler(
                 var shippingPricesIncludeTax = await ResolveShippingPricesIncludeTaxAsync(invoice, cancellationToken);
                 var sale = RecordedTaxSale.Read(invoice.ExtendedData) ??
                            CreateSale(invoice, await BuildInvoiceTaxSummaryAsync(invoice, shippingPricesIncludeTax, cancellationToken));
-                var returned = GetReturnedTotal(invoice, payments, sale);
+                var returned = GetReturnedTotal(invoice, await GetRefundsAsync(invoice.Id, payments, cancellationToken), sale);
                 if (returned > 0m)
                 {
                     await HandleCancelledRefundedInvoiceAsync(
@@ -978,35 +1038,33 @@ public class TaxTransactionLifecycleHandler(
         }
     }
 
-    private async Task RecordRefundAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
+    private async Task RecordRefundAsync(Guid invoiceId, TaxRefund refund, CancellationToken cancellationToken)
     {
         try
         {
-            var refundPayment = notification.RefundPayment;
-            var refundAmount = notification.RefundAmount;
+            var refundAmount = refund.Amount;
             if (refundAmount <= 0m)
             {
                 return;
             }
 
-            using var invoiceLock = await AcquireInvoiceLockAsync(refundPayment.InvoiceId, cancellationToken);
+            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
 
-            var invoice = await invoiceService.GetInvoiceAsync(refundPayment.InvoiceId, cancellationToken);
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
             if (invoice == null)
             {
                 return;
             }
 
-            var providerAlias = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+            var providerAlias = GetProviderAlias(invoice);
             if (string.IsNullOrWhiteSpace(providerAlias) ||
                 string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            var refundPaymentKey = refundPayment.Id.ToString("N");
             var recordedRefunds = ParseRecordedRefundIds(invoice);
-            if (recordedRefunds.Contains(refundPaymentKey))
+            if (recordedRefunds.Contains(refund.Key))
             {
                 return;
             }
@@ -1027,7 +1085,7 @@ public class TaxTransactionLifecycleHandler(
             if (!IsRecorded(invoice))
             {
                 invoiceLock.Dispose();
-                await CommitWithRefundsAsync(refundPayment.InvoiceId, cancellationToken);
+                await CommitWithRefundsAsync(invoiceId, cancellationToken);
                 return;
             }
 
@@ -1059,30 +1117,29 @@ public class TaxTransactionLifecycleHandler(
                 ?? [];
 
             // It can have failed, in whole or in part, since the notification was made
-            var current = payments.FirstOrDefault(p => p.Id == refundPayment.Id);
-            if (current != null)
+            var refunds = await GetRefundsAsync(invoiceId, payments, cancellationToken);
+            if (refunds.FirstOrDefault(r => r.Id == refund.Id) is { } current)
             {
-                if (!current.PaymentSuccess)
+                if (!current.IsMade)
                 {
                     return;
                 }
 
-                refundAmount = Math.Abs(current.Amount);
+                refundAmount = current.Amount;
             }
 
             // What has to be returned after this refund, less what was returned before. Refunds that fail later stay in the
             // second part, so the next refund uses their return.
             var sale = RecordedTaxSale.Read(invoice.ExtendedData) ?? CreateSale(invoice, summary);
-            var returned = GetReturnedTotal(invoice, payments, sale);
-            var refundedTotal = refundAmount + payments
-                .Where(p => p.Id != refundPayment.Id &&
-                            IsRefund(p) &&
-                            p.PaymentSuccess &&
+            var returned = GetReturnedTotal(invoice, refunds, sale);
+            var refundedTotal = refundAmount + refunds
+                .Where(r => r.Id != refund.Id &&
+                            r.IsMade &&
                             // A later refund is not a prior one when this one is recorded late
-                            (refundPayment.DateCreated == default ||
-                             p.DateCreated <= refundPayment.DateCreated ||
-                             recordedRefunds.Contains(p.Id.ToString("N"))))
-                .Sum(p => Math.Abs(p.Amount));
+                            (refund.DateUtc == default ||
+                             r.DateUtc <= refund.DateUtc ||
+                             recordedRefunds.Contains(r.Key)))
+                .Sum(r => r.Amount);
             refundAmount = currencyService.Round(
                 sale.GetReturnDue(GetPaidTotal(payments), refundedTotal) - returned,
                 invoice.CurrencyCode);
@@ -1090,13 +1147,13 @@ public class TaxTransactionLifecycleHandler(
             if (refundAmount <= 0m)
             {
                 logger.LogInformation(
-                    "Skipping tax provider refund for invoice {InvoiceId} (refund payment {RefundPaymentId}): it returns money above the invoice total, or {ReturnedTotal} of {ProviderCoveredTotal} was returned there already.",
+                    "Skipping tax provider refund for invoice {InvoiceId} (refund or return {RefundId}): it returns money above the invoice total, or {ReturnedTotal} of {ProviderCoveredTotal} was returned there already.",
                     invoice.Id,
-                    refundPayment.Id,
+                    refund.Id,
                     returned,
                     sale.Covered);
 
-                await RecordWithoutRequestAsync(invoice, data => AddRecordedReturn(data, [refundPaymentKey], returned));
+                await RecordWithoutRequestAsync(invoice, data => AddRecordedReturn(data, [refund.Key], returned));
                 return;
             }
 
@@ -1109,6 +1166,8 @@ public class TaxTransactionLifecycleHandler(
                 ? sale.Shipping
                 : currencyService.Round(sale.Shipping * ratio, invoice.CurrencyCode);
 
+            // Only a refund of money can still fail. Store credit is given at once and stays.
+            var refundPayment = payments.FirstOrDefault(p => p.Id == refund.Id);
             await SendAsync(
                 invoice,
                 lifecycleProvider,
@@ -1117,9 +1176,9 @@ public class TaxTransactionLifecycleHandler(
                     Kind = TaxProviderRequestKind.Return,
                     Subject = "a refund",
                     TransactionId = originalTransactionId,
-                    Reference = FailedRefundTaxReturn.GetReference(invoice.ExtendedData, invoice.InvoiceNumber, refundPayment.Id, returned),
-                    ReturnKey = refundPaymentKey,
-                    DateUtc = refundPayment.DateCreated == default ? DateTime.UtcNow : refundPayment.DateCreated,
+                    Reference = FailedRefundTaxReturn.GetReference(invoice.ExtendedData, invoice.InvoiceNumber, refund.Id, returned),
+                    ReturnKey = refund.Key,
+                    DateUtc = refund.DateUtc == default ? DateTime.UtcNow : refund.DateUtc,
                     Sale = sale,
                     Amount = refundAmount,
                     Tax = refundTaxAmount,
@@ -1128,28 +1187,28 @@ public class TaxTransactionLifecycleHandler(
                     ReturnedBefore = returned
                 },
                 TaxProviderLedger.GetAnswers(invoice.ExtendedData),
-                notification.RefundReason,
+                refund.Reason,
                 cancellationToken,
-                current == null ? null : IsUnchangedAsync);
+                refundPayment == null ? null : IsUnchangedAsync);
 
             async Task<bool> IsUnchangedAsync(MerchelloDbContext db)
             {
                 var stored = await db.Payments
                     .AsNoTracking()
-                    .Where(p => p.Id == current.Id)
+                    .Where(p => p.Id == refundPayment.Id)
                     .Select(p => new { p.PaymentSuccess, p.Amount })
                     .FirstOrDefaultAsync(cancellationToken);
-                return stored is { PaymentSuccess: true } && stored.Amount == current.Amount;
+                return stored is { PaymentSuccess: true } && stored.Amount == refundPayment.Amount;
             }
         }
         catch (Exception ex)
         {
             logger.LogError(
                 ex,
-                "Error synchronizing tax transaction refund for invoice {InvoiceId} (refund payment {RefundPaymentId}).",
-                notification.RefundPayment.InvoiceId,
-                notification.RefundPayment.Id);
-            await RecordFailureAsync(notification.RefundPayment.InvoiceId, "a refund", canBeRecorded: false, cancellationToken);
+                "Error synchronizing tax transaction refund for invoice {InvoiceId} (refund or return {RefundId}).",
+                invoiceId,
+                refund.Id);
+            await RecordFailureAsync(invoiceId, "a refund", canBeRecorded: false, cancellationToken);
         }
     }
 
@@ -1203,6 +1262,12 @@ public class TaxTransactionLifecycleHandler(
             cancellationToken);
     }
 
+    /// <summary>The provider that has to know this invoice. Null when the payment gateway reports its tax.</summary>
+    private static string? GetProviderAlias(Invoice invoice) =>
+        GetExtendedDataBool(invoice, TaxLifecycleExtendedDataKeys.FiledByGateway)
+            ? null
+            : GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+
     /// <summary>Whether the provider has the sale, as far as we know.</summary>
     private static bool IsRecorded(Invoice invoice) =>
         GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc) != null ||
@@ -1216,7 +1281,17 @@ public class TaxTransactionLifecycleHandler(
             summary.ProviderTotalTax,
             summary.NetShipping);
 
-    private static bool IsRefund(Payment payment) => payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
+    /// <summary>Everything that gave back a part of the sale, also refunds that failed later.</summary>
+    private async Task<List<TaxRefund>> GetRefundsAsync(Guid invoiceId, IEnumerable<Payment> payments, CancellationToken cancellationToken) =>
+        [.. payments.Select(TaxRefund.FromPayment).OfType<TaxRefund>(), .. await LoadStoreCreditsAsync(invoiceId, cancellationToken)];
+
+    private async Task<List<TaxRefund>> LoadStoreCreditsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var storeCredits = await scope.ExecuteWithContextAsync(async db => await StoreCreditTaxReturn.LoadAsync(db, invoiceId, cancellationToken));
+        scope.Complete();
+        return storeCredits;
+    }
 
     /// <summary>A lost chargeback takes money back without a refund, so it is not there to be refunded.</summary>
     private static decimal GetPaidTotal(IReadOnlyCollection<Payment> payments) =>
@@ -1231,7 +1306,7 @@ public class TaxTransactionLifecycleHandler(
     /// How much of the sale was returned at the provider. A provider cannot take a return back, so this also has the refunds
     /// that failed later.
     /// </summary>
-    private static decimal GetReturnedTotal(Invoice invoice, IReadOnlyCollection<Payment> payments, RecordedTaxSale sale)
+    private static decimal GetReturnedTotal(Invoice invoice, IReadOnlyCollection<TaxRefund> refunds, RecordedTaxSale sale)
     {
         if (TryGetExtendedDataDecimal(invoice, TaxLifecycleExtendedDataKeys.ReturnedTotal, out var returned))
         {
@@ -1242,7 +1317,7 @@ public class TaxTransactionLifecycleHandler(
         var recordedRefundIds = ParseRecordedRefundIds(invoice);
         return Math.Min(
             sale.Covered,
-            payments.Where(p => IsRefund(p) && recordedRefundIds.Contains(p.Id.ToString("N"))).Sum(p => Math.Abs(p.Amount)));
+            refunds.Where(r => recordedRefundIds.Contains(r.Key)).Sum(r => r.Amount));
     }
 
     private static void AddRecordedReturn(Dictionary<string, object> data, IEnumerable<string> keys, decimal returnedTotal)
@@ -1260,15 +1335,16 @@ public class TaxTransactionLifecycleHandler(
     private bool IsRightAfterReturns(
         Invoice invoice,
         IReadOnlyCollection<Payment> payments,
+        IReadOnlyCollection<TaxRefund> refunds,
         RecordedTaxSale recorded,
         decimal returned,
         RecordedTaxSale current)
     {
         // A refund that failed after its return was made counts: the next refund uses that return
         var recordedRefundIds = ParseRecordedRefundIds(invoice);
-        var refunded = payments
-            .Where(p => IsRefund(p) && (p.PaymentSuccess || recordedRefundIds.Contains(p.Id.ToString("N"))))
-            .Sum(p => Math.Abs(p.Amount));
+        var refunded = refunds
+            .Where(r => r.IsMade || recordedRefundIds.Contains(r.Key))
+            .Sum(r => r.Amount);
         var due = current.Covered - current.GetReturnDue(GetPaidTotal(payments), refunded);
         var left = recorded.Covered - returned;
         if (due > left)
@@ -1277,7 +1353,7 @@ public class TaxTransactionLifecycleHandler(
         }
 
         // The same share of tax, give or take the rounding of both amounts
-        var minorUnit = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(invoice.CurrencyCode));
+        var minorUnit = GetSmallestUnit(invoice.CurrencyCode);
         return left <= 0m ||
                current.Covered <= 0m ||
                Math.Abs((recorded.Tax / recorded.Covered) - (current.Tax / current.Covered)) * left <= 2m * minorUnit;
@@ -1317,7 +1393,7 @@ public class TaxTransactionLifecycleHandler(
     {
         using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
         var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
-        var providerAlias = invoice == null ? null : GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+        var providerAlias = invoice == null ? null : GetProviderAlias(invoice);
         if (string.IsNullOrWhiteSpace(providerAlias) ||
             string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase) ||
             IsRecorded(invoice!) ||
@@ -1389,7 +1465,7 @@ public class TaxTransactionLifecycleHandler(
                 return CommitOutcome.NotRecorded;
             }
 
-            var providerAlias = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+            var providerAlias = GetProviderAlias(invoice);
             if (string.IsNullOrWhiteSpace(providerAlias) ||
                 string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase))
             {
@@ -1480,6 +1556,7 @@ public class TaxTransactionLifecycleHandler(
             NetSubTotal = summary.NetSubTotal,
             LineItems = summary.LineItems,
             Fingerprint = fingerprint,
+            IsTaxCollectedWithoutProvider = GetExtendedDataBool(invoice, TaxLifecycleExtendedDataKeys.CollectedWithoutProvider),
             Revision = revision
         };
 
@@ -1495,7 +1572,7 @@ public class TaxTransactionLifecycleHandler(
                 return;
             }
 
-            var providerAlias = GetExtendedDataString(invoice, Constants.ExtendedDataKeys.TaxProviderAlias);
+            var providerAlias = GetProviderAlias(invoice);
             if (string.IsNullOrWhiteSpace(providerAlias) ||
                 string.Equals(providerAlias, "manual", StringComparison.OrdinalIgnoreCase))
             {
@@ -1573,10 +1650,11 @@ public class TaxTransactionLifecycleHandler(
             }
 
             // A sale from before its amounts were kept: any refund needs staff. A retry records the refunds itself, after this change.
-            var returned = GetReturnedTotal(invoice, payments, recordedSale ?? currentSale);
+            var refunds = await GetRefundsAsync(invoice.Id, payments, cancellationToken);
+            var returned = GetReturnedTotal(invoice, refunds, recordedSale ?? currentSale);
             var needsStaff = recordedSale == null
-                ? returned > 0m || (!_isRetry && ResolvePaymentTotals(invoice, payments).TotalRefunded > 0m)
-                : returned > 0m && !IsRightAfterReturns(invoice, payments, recordedSale, returned, currentSale);
+                ? returned > 0m || (!_isRetry && refunds.Any(r => r.IsMade))
+                : returned > 0m && !IsRightAfterReturns(invoice, payments, refunds, recordedSale, returned, currentSale);
             if (!needsStaff && (isUnchanged || returned > 0m))
             {
                 return;
@@ -1697,6 +1775,10 @@ public class TaxTransactionLifecycleHandler(
             invoice.ExtendedData,
             storeShippingPricesIncludeTax);
     }
+
+    private async Task<bool> IsTaxedByOriginAsync(CancellationToken cancellationToken) =>
+        storeSettingsService != null &&
+        await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken) is { Merchello.TaxCalculationSource: TaxCalculationSource.Origin };
 
     private async Task<Address?> ResolveOriginAddressAsync(Invoice invoice, CancellationToken cancellationToken)
     {

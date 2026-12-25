@@ -1513,6 +1513,90 @@ public class StripeTaxProviderTests
         harness.Handler.Requests[1].IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
     }
 
+    /// <summary>
+    /// Stripe records only its own calculations. With the tax inside the amounts the total is what was paid, and a repeat of
+    /// the calculation gives the same one, so nothing is recorded twice.
+    /// </summary>
+    [Fact]
+    public async Task CommitTransactionAsync_TaxCollectedWithoutStripe_CalculatesWithTheTotalThatWasPaid()
+    {
+        using var harness = CreateHarness((req, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            req.RequestUri!.AbsolutePath == "/v1/tax/calculations"
+                ? """
+                  { "id": "taxcalc_7001", "object": "tax.calculation", "amount_total": 2750, "currency": "usd", "tax_amount_exclusive": 0, "tax_amount_inclusive": 220,
+                    "shipping_cost": { "amount": 550, "amount_tax": 44, "tax_behavior": "inclusive", "tax_code": "txcd_92010001" },
+                    "line_items": { "object": "list", "has_more": false, "data": [
+                      { "id": "tax_li_1", "object": "tax.calculation_line_item", "amount": 2200, "amount_tax": 176, "quantity": 2, "reference": "0", "tax_behavior": "inclusive", "tax_code": "txcd_99999999" } ] } }
+                  """
+                : """{ "id": "tax_txn_7001", "object": "tax.transaction", "reference": "INV-7001" }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string> { ["recordTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+        await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TransactionId.ShouldBe("tax_txn_7001");
+        result.ProviderTax.ShouldBe(2.2m);
+        var requests = harness.Handler.Requests;
+        requests.Select(r => r.Uri.AbsolutePath).ShouldBe(
+        [
+            "/v1/tax/calculations", "/v1/tax/transactions/create_from_calculation",
+            "/v1/tax/calculations", "/v1/tax/transactions/create_from_calculation"
+        ]);
+        requests[0].IdempotencyKey.ShouldNotBeNullOrWhiteSpace();
+        requests[2].IdempotencyKey.ShouldBe(requests[0].IdempotencyKey);
+        requests[3].IdempotencyKey.ShouldBe(requests[1].IdempotencyKey);
+        var calculation = ParseFormBody(requests[0].Body);
+        calculation["line_items[0][amount]"].ShouldBe("2200");
+        calculation["line_items[0][tax_behavior]"].ShouldBe("inclusive");
+        calculation["shipping_cost[amount]"].ShouldBe("550");
+        calculation["shipping_cost[tax_behavior]"].ShouldBe("inclusive");
+        ParseFormBody(requests[1].Body)["calculation"].ShouldBe("taxcalc_7001");
+    }
+
+    [Fact]
+    public async Task CommitTransactionAsync_TaxCollectedWithoutStripe_CalculationFails_NothingIsRecorded()
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.BadRequest,
+            """{ "error": { "type": "invalid_request_error", "message": "Address not valid." } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string> { ["recordTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+
+        (result.Success, result.IsRefused).ShouldBe((false, true));
+        harness.Handler.Requests.ShouldHaveSingleItem();
+    }
+
+    private static TaxTransactionCommitRequest CreateCollectedSale() =>
+        new()
+        {
+            InvoiceId = Guid.Parse("0d6b2f0a-3c1e-4f62-9a53-6a0b1c2d3e4f"),
+            InvoiceNumber = "INV-7001",
+            TransactionDateUtc = new DateTime(2026, 5, 4, 0, 0, 0, DateTimeKind.Utc),
+            CurrencyCode = "USD",
+            SubTotal = 20m,
+            ShippingAmount = 5m,
+            TotalTax = 2.5m,
+            IsTaxCollectedWithoutProvider = true,
+            LineItems =
+            [
+                new TaxTransactionLifecycleLineItem
+                {
+                    LineItemId = Guid.NewGuid(),
+                    Sku = "COFFEE",
+                    Name = "Coffee",
+                    Quantity = 2,
+                    UnitPrice = 10m,
+                    TaxAmount = 2m,
+                    TaxGroupId = Guid.NewGuid(),
+                    IsTaxable = true
+                }
+            ],
+            ShippingAddress = CreateAddress("US", "CA")
+        };
+
     [Fact]
     public async Task VoidTransactionAsync_WhenEnabled_ReversesFullTransactionWithIdempotencyKeyAndSkipsCalculations()
     {

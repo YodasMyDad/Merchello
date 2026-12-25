@@ -274,7 +274,7 @@ internal static class GdprDataManifest
          "CostInStoreCurrency QuoteBasis TaxRateSource TypedTaxRate",
             "How the price was worked out, part of the financial record."),
         ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderAmendmentVoidedTransactionId TaxProviderCommittedAmounts TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +
-         "TaxProviderCoveredTotal TaxProviderNetShipping TaxProviderNotRecorded TaxProviderOpenRequest TaxProviderPaidInPart TaxProviderReconciliationRequired TaxProviderRecordedTransactionId TaxProviderRefundedPaymentIds TaxProviderRetryAttempts TaxProviderRetryAtUtc TaxProviderReturnedTotal " +
+         "TaxFiledByPaymentGateway TaxProviderCoveredTotal TaxProviderDidNotCalculate TaxProviderNetShipping TaxProviderNotRecorded TaxProviderOpenRequest TaxProviderPaidInPart TaxProviderReconciliationRequired TaxProviderRecordedTransactionId TaxProviderRefundedPaymentIds TaxProviderRetryAttempts TaxProviderRetryAtUtc TaxProviderReturnedTotal " +
          "TaxProviderShippingTax TaxProviderTotalTax TaxProviderTransactionId TaxProviderVoidedAtUtc taxCode taxjar:exemption_type",
             "The tax record. The fingerprint is made of amounts and the tax provider's reference only. An open request has amounts, references and the names of the goods."),
         ("CancelledAuthorizations CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
@@ -285,6 +285,7 @@ internal static class GdprDataManifest
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
         ("PaymentRefundAttempts", "Refunds without a clear answer, and how earlier ones ended. Amounts, dates, payment ids and the key of the staff member who started it stay, so nothing is refunded twice and refund limits hold. The reason that staff typed is removed."),
         ("Merchello:ReturnRefundPlan", "On a return. Amounts, dates and payment ids stay, to finish an open refund. The reason that staff typed is removed."),
+        ("Merchello:StoreCreditTaxReturn", "On a return that was settled with store credit: the tax provider has to know. No personal data."),
         ("PostPurchaseEarlyChargeFailures PostPurchaseEligible PostPurchaseNeedsReview PostPurchaseOriginalOrderStatus PostPurchasePendingCharge " +
          "PostPurchasePendingVaultProvider PostPurchaseProviderAlias PostPurchaseSavedMethodId PostPurchaseWindowEndsUtc PostPurchaseWindowStartUtc",
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),

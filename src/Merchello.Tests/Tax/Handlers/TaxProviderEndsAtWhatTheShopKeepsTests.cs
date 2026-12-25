@@ -2,12 +2,15 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Handlers;
 using Merchello.Core.Tax.Models;
@@ -51,7 +54,8 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
     }
 
     /// <summary>
-    /// "total" is an edit by staff, "undo" the failure of the last refund, and "down" makes the provider refuse the next
+    /// "total" is an edit by staff, "credit" a return that is settled with store credit ("oldcredit" by a version that did not
+    /// tell the provider), "again" its notification once more, "undo" the failure of the last refund, and "down" makes the provider refuse the next
     /// request ("half" the one after it), after which "retry" is the job. "lost" and "lost2" are the same, but the provider
     /// does record the request and only its answer is lost.
     /// </summary>
@@ -119,6 +123,27 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
     [InlineData("together pay 110 total 66, refund 44", 66)]
     [InlineData("together pay 110 cancel", 0)]
     [InlineData("pay 110, lost, together refund 11 refund 22, retry", 77)]
+    [InlineData("pay 110, credit 44", 66)]
+    [InlineData("pay 110, credit 44, again", 66)]
+    [InlineData("pay 110, credit 110", 0)]
+    [InlineData("pay 110, refund 33, credit 44", 33)]
+    [InlineData("pay 110, credit 44, refund 33", 33)]
+    [InlineData("pay 110, credit 44, refund 33, undo, refund 33", 33)]
+    [InlineData("pay 110, credit 44, credit 22", 44)]
+    [InlineData("pay 110, credit 44, cancel", 0)]
+    [InlineData("pay 110, total 66, credit 44", 66)]
+    [InlineData("pay 110, credit 44, total 66", 66)]
+    [InlineData("pay 110, oldcredit 44, refund 11", 99)]
+    [InlineData("pay 110, oldcredit 44, again", 110)]
+    [InlineData("hold, pay 110, credit 44, release", 66)]
+    [InlineData("pay 110, down, credit 44, retry", 66)]
+    [InlineData("pay 110, down, credit 44, refund 11, retry", 55)]
+    [InlineData("down, pay 110, credit 44, retry", 66)]
+    [InlineData("pay 110, lost, credit 44, again, retry", 66)]
+    [InlineData("pay 110, lost, credit 44, cancel, retry", 0)]
+    [InlineData("pay 110, together credit 11 refund 22", 77)]
+    [InlineData("pay 110, together refund 22 credit 11", 77)]
+    [InlineData("together pay 110 credit 44", 66)]
     public async Task EndsAt(string steps, decimal expected)
     {
         foreach (var kind in new[] { "taxjar", "stripe" })
@@ -195,13 +220,13 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
                 await Do(random.Next(hasTwoServers ? 12 : 10) switch
                 {
                     0 or 1 => $"total {11 * random.Next(1, 13)}",
-                    2 or 3 when kept >= 11m => $"refund {11 * random.Next(1, (int)(kept / 11m) + 1)}",
+                    2 or 3 when kept >= 11m => $"{(random.Next(3) == 0 ? "credit" : "refund")} {11 * random.Next(1, (int)(kept / 11m) + 1)}",
                     4 when total > kept => $"pay {total - kept}",
                     5 => answersGetLost ? "lost" : "down",
                     6 => answersGetLost ? "lost2" : "half",
                     7 => (isHeld = !isHeld) ? "hold" : "release",
                     8 => "undo",
-                    10 when kept >= 22m => $"together refund 11 {(random.Next(2) == 0 ? "refund 11" : other)}",
+                    10 when kept >= 22m => $"together refund 11 {random.Next(3) switch { 0 => "refund 11", 1 => "credit 11", _ => other }}",
                     11 when kept >= 11m => $"together {other} refund 11",
                     _ => "retry"
                 });
@@ -281,6 +306,18 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
             case "refund":
                 var refund = await AddPaymentAsync(-amount, PaymentType.PartialRefund);
                 await handler.HandleAsync(new PaymentRefundedNotification(refund, refund), CancellationToken.None);
+                break;
+            case "credit" or "oldcredit":
+                var credited = await AddStoreCreditAsync(amount, isTold: parts[0] == "credit");
+                await handler.HandleAsync(new ReturnRefundedNotification(credited, amount, giftCard: new GiftCard()), CancellationToken.None);
+                break;
+            case "again":
+                await using (var db = _fixture.CreateDbContext())
+                {
+                    var last = await db.Returns.AsNoTracking().SingleAsync(r => r.InvoiceId == _invoice.Id);
+                    await handler.HandleAsync(new ReturnRefundedNotification(last, last.RefundAmount, giftCard: new GiftCard()), CancellationToken.None);
+                }
+
                 break;
             case "undo":
                 await ChangeAsync(async db =>
@@ -409,6 +446,33 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
         return payment;
     }
 
+    private async Task<Return> AddStoreCreditAsync(decimal amount, bool isTold)
+    {
+        var settled = new Return
+        {
+            InvoiceId = _invoice.Id,
+            CustomerId = _invoice.CustomerId,
+            RmaNumber = $"RMA-{Guid.NewGuid():N}"[..20],
+            Status = ReturnStatus.Completed,
+            ReturnType = ReturnType.StoreCredit,
+            CurrencyCode = "USD",
+            RefundAmount = amount,
+            GiftCardId = Guid.NewGuid(),
+            DateCompleted = DateTime.UtcNow
+        };
+        if (isTold)
+        {
+            StoreCreditTaxReturn.Mark(settled);
+        }
+
+        await ChangeAsync(db =>
+        {
+            db.Returns.Add(settled);
+            return Task.CompletedTask;
+        });
+        return settled;
+    }
+
     private async Task ChangeAsync(Func<MerchelloDbContext, Task> change)
     {
         await using var db = _fixture.CreateDbContext();
@@ -427,9 +491,10 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
     {
         await using var db = _fixture.CreateDbContext();
         var payments = await db.Payments.AsNoTracking().Where(p => p.InvoiceId == _invoice.Id && p.PaymentSuccess).ToListAsync();
+        var credits = await db.Returns.AsNoTracking().Where(r => r.InvoiceId == _invoice.Id).Select(r => r.RefundAmount).ToListAsync();
         return (
             payments.Where(p => p.PaymentType == PaymentType.Payment).Sum(p => p.Amount),
-            payments.Where(p => p.PaymentType == PaymentType.PartialRefund).Sum(p => -p.Amount),
+            payments.Where(p => p.PaymentType == PaymentType.PartialRefund).Sum(p => -p.Amount) + credits.Sum(),
             (await LoadAsync()).Total);
     }
 }

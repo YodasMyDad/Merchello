@@ -22,6 +22,9 @@ internal sealed record StripeInvoiceWebhook
     /// <summary>The date that Merchello puts in the metadata of a subscription when a delivery is skipped.</summary>
     public DateTime? SkippedUntil { get; init; }
 
+    /// <summary>Stripe Tax works out the tax of the subscription, and reports it.</summary>
+    public bool HasAutomaticTax { get; init; }
+
     public List<StripeInvoiceWebhookLine> Lines { get; init; } = [];
 
     public string InvoiceId { get; init; } = $"in_{Guid.NewGuid():N}";
@@ -44,6 +47,7 @@ internal sealed record StripeInvoiceWebhook
                     billing_reason = Reason,
                     currency = "gbp",
                     customer = "cus_1",
+                    automatic_tax = new { enabled = HasAutomaticTax },
                     amount_due = Paid,
                     amount_paid = Paid,
                     amount_remaining = 0,

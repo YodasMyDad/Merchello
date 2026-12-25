@@ -30,6 +30,9 @@ internal sealed record TaxProviderRequest
 
     public string? Fingerprint { get; init; }
 
+    /// <summary>The provider has no calculation of the sale, see <see cref="TaxTransactionCommitRequest"/>.</summary>
+    public bool IsTaxCollectedWithoutProvider { get; init; }
+
     /// <summary>The number of the version that replaces a voided sale.</summary>
     public int Revision { get; init; }
 

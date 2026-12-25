@@ -43,6 +43,12 @@ public class SubscriptionWebhookData
     public bool HasNoPrice { get; init; }
 
     /// <summary>
+    /// Whether the payment provider worked out the tax of this bill and reports it itself, such as with Stripe Tax in Stripe
+    /// Billing. The store's tax provider is not told about the sale then.
+    /// </summary>
+    public bool IsTaxReportedByProvider { get; init; }
+
+    /// <summary>
     /// Until when a delivery was skipped, when the provider keeps that with the bill.
     /// </summary>
     public DateTime? SkippedUntilUtc { get; init; }

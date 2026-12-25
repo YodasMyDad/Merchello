@@ -3,12 +3,15 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Handlers;
 using Merchello.Core.Tax.Models;
@@ -66,6 +69,7 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
     /// that the gateway made in two, and "failpart 1 22" the failure of 22 of it. "lost" and "down" take the answer to the
     /// next request away, with and without the provider recording it; "retry" is the job. A step after "&" runs on another
     /// server while the provider works on the step before it, and a step after "~" just before that request is stored.
+    /// "credit" is a return that is settled with store credit, which cannot fail.
     /// </summary>
     [Theory]
     [InlineData("refund 44, fail 1", 66)] // The customer is still owed the money
@@ -106,6 +110,11 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
     [InlineData("split 44 ~ failpart 1 22, refund 22", 66)]
     [InlineData("refund 44 ~ fail 1", 110)]
     [InlineData("refund 44 ~ fail 1, refund 44", 66)]
+    [InlineData("refund 44, fail 1, credit 44", 66)]
+    [InlineData("credit 22, refund 44 ~ fail 1", 88)]
+    [InlineData("credit 22, refund 44, fail 1, refund 44", 44)]
+    [InlineData("credit 22, split 44 & failpart 1 22, credit 22", 44)]
+    [InlineData("lost, credit 22, refund 44, fail 1, retry", 88)]
     public async Task EndsAt(string steps, decimal expected)
     {
         foreach (var kind in new[] { "taxjar", "stripe" })
@@ -295,6 +304,9 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
             case "untaxed":
                 await RefundAsync($"re_{++_refunds}", Amount(1), isReturned: false);
                 break;
+            case "credit":
+                await CreditAsync(Amount(1));
+                break;
             case "fail":
                 await FailAsync($"re_{parts[1]}", amount: null);
                 break;
@@ -351,6 +363,31 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
         {
             await CreateHandler().HandleAsync(new PaymentRefundedNotification(_payment, result.ResultObject!), CancellationToken.None);
         }
+    }
+
+    private async Task CreditAsync(decimal amount)
+    {
+        var settled = new Return
+        {
+            InvoiceId = _invoice.Id,
+            CustomerId = _invoice.CustomerId,
+            RmaNumber = $"RMA-{Guid.NewGuid():N}"[..20],
+            Status = ReturnStatus.Completed,
+            ReturnType = ReturnType.StoreCredit,
+            CurrencyCode = "USD",
+            RefundAmount = amount,
+            GiftCardId = Guid.NewGuid(),
+            DateCompleted = DateTime.UtcNow
+        };
+        StoreCreditTaxReturn.Mark(settled);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Returns.Add(settled);
+            await db.SaveChangesAsync();
+        }
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        await CreateHandler().HandleAsync(new ReturnRefundedNotification(settled, amount, giftCard: new GiftCard()), CancellationToken.None);
     }
 
     private async Task FailAsync(string transactionId, decimal? amount)

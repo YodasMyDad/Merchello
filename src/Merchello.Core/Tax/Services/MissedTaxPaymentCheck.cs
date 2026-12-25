@@ -147,6 +147,7 @@ internal sealed class MissedTaxPaymentCheck(
         return !string.IsNullOrWhiteSpace(alias) &&
                !string.Equals(alias, "manual", StringComparison.OrdinalIgnoreCase) &&
                !data.ContainsKey(TaxLifecycleExtendedDataKeys.NotRecordedByProvider) &&
+               !data.ContainsKey(TaxLifecycleExtendedDataKeys.FiledByGateway) &&
                !data.ContainsKey(Constants.ExtendedDataKeys.TaxProviderVoidedAtUtc) &&
                !TaxTransactionRetrySchedule.IsPending(data) &&
                TaxProviderLedger.GetOpenRequest(data) == null &&

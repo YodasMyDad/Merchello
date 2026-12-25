@@ -97,6 +97,26 @@ public class SubscriptionStripeInvoiceTests : IClassFixture<ServiceTestFixture>
         VerifyRenewed(site, Times.Once());
     }
 
+    // https://docs.stripe.com/tax/reports: Stripe reports an invoice with automatic tax, and its refunds, itself
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARenewalSaysWhetherStripeReportsItsTax(bool hasAutomaticTax)
+    {
+        var webhook = await new StripeInvoiceWebhook
+        {
+            SubscriptionId = "sub_1",
+            Reason = "subscription_cycle",
+            Paid = 1400,
+            Total = 1400,
+            HasAutomaticTax = hasAutomaticTax,
+            Lines = [new(1400)]
+        }.SendAsync();
+
+        webhook.EventType.ShouldBe(WebhookEventType.SubscriptionRenewed);
+        webhook.SubscriptionData!.IsTaxReportedByProvider.ShouldBe(hasAutomaticTax);
+    }
+
     // A full discount makes the total 0.00. A credit on the customer's balance leaves the total and nothing to pay.
     [Theory]
     [InlineData(0)]

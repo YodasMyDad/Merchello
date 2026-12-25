@@ -103,7 +103,7 @@ Real-time tax via TaxJar SmartCalcs REST API v2 (`x-api-version: 2022-01-24`) wi
 With transaction recording on, a sale, change, refund or cancellation can fail at the provider, for example by a timeout. The order goes on as normal and Merchello:
 
 1. Marks the invoice and adds a staff note to it.
-2. Sends it again after 5 minutes, 15 minutes, 1 hour, 4 hours, 12 hours and then once a day.
+2. Sends it again after 5 minutes, 15 minutes, 1 hour, 4 hours, 12 hours and then once a day. For an invoice that is more than 10 days old this can be up to an hour later.
 3. Stops after 12 attempts. A last staff note then asks you to correct the records at the provider. The reason of every failure is in the log.
 
 A request without an answer may have been recorded all the same. So Merchello first repeats exactly that request, with the same reference and amount, also when the order has changed since. The provider then records it only once. After its answer Merchello sends the difference: the change of the sale and then its refunds in order, or the cancellation. Until then nothing else is sent for that invoice. If the provider never answers, the last staff note tells you which sale, refund or cancellation to look for there, with its amount and reference. The next change of the invoice makes Merchello try again.
@@ -120,6 +120,21 @@ The sale at the provider, less its refunds, ends at what you keep:
 - A provider cannot take a refund back. When the customer pays again after a refund that was sent, or you change the tax of such an order, a staff note asks you to correct the sale at the provider.
 
 An order that is on hold and partly refunded is recorded when it is released: the sale first, then the refund.
+
+### Returns Settled With Store Credit
+
+When goods come back and you settle the return with store credit, the provider gets a return for that amount, as for a refund of money. It is sent once, and it stays when you cancel the gift card later: the goods are still back. A gift card that you give away without a return is not a tax return, so nothing is sent for it. Returns that were settled with store credit before you installed the first version that does this are not sent: correct those at the provider by hand.
+
+### Subscription Renewals
+
+Your payment gateway charges a renewal without asking the tax provider. With transaction recording on, Merchello sends the sale a few minutes after the renewal, with the amounts that were paid. The charge never changes because of it. Refunds and cancellations of a renewal follow as for any order.
+
+- **Rate:** the renewal holds tax at the rate that the provider gave when the subscription was sold, also when that was 0%. When you sold it with your own rates and chose the provider later, your own rate of today counts.
+- **Avalara** records the tax that was paid with a [tax override](https://developer.avalara.com/products/avatax/api/models/TaxOverrideModel/). **TaxJar** records the amounts that it is sent. **Stripe Tax** only records its own calculations, so it gets the total that was paid with the tax inside it.
+- When the provider works out another tax than the customer paid, a staff note on the invoice says so. Nothing is changed.
+- When Stripe Billing itself calculates the tax of a subscription (automatic tax), Stripe [files the renewal and its refunds](https://docs.stripe.com/tax/reports). Merchello then sends nothing.
+- When the provider cannot be loaded at that moment, the sale is sent later. If Merchello cannot tell which provider it is, a staff note asks you to enter the sale by hand.
+- Renewals from before you installed the first version that does this are never sent.
 
 ### When the Site Stops Right After a Payment
 
@@ -142,7 +157,7 @@ Extend `TaxProviderBase` to add a custom engine (`ExtensionManager` auto-discove
 | `CalculateOrderTaxAsync()` | Required. Calculates line item and shipping tax for `TaxCalculationRequest` (including optional `OriginAddress`). |
 | `GetShippingTaxConfigurationAsync()` | Optional (defaults to `ProviderCalculated`). Returns shipping tax mode per location. |
 | `ValidateConfigurationAsync()` | Optional (defaults to valid). Tests credentials via `POST /tax-providers/{alias}/test`. |
-| `CommitTransactionAsync()` / `VoidTransactionAsync()` / `RefundTransactionAsync()` | Optional (`ITaxTransactionLifecycleProvider`). Invoked by `TaxTransactionLifecycleHandler` on paid, cancelled, and refunded invoices. Return `Failed(...)` or throw when it is not certain that the provider recorded the change: it is then sent again with the same references, so a change that the provider already has must return `Succeeded(...)`. |
+| `CommitTransactionAsync()` / `VoidTransactionAsync()` / `RefundTransactionAsync()` | Optional (`ITaxTransactionLifecycleProvider`). Invoked by `TaxTransactionLifecycleHandler` on paid, cancelled, and refunded invoices. Return `Failed(...)` or throw when it is not certain that the provider recorded the change: it is then sent again with the same references, so a change that the provider already has must return `Succeeded(...)`. When `IsTaxCollectedWithoutProvider` is true, for a subscription renewal, there is no calculation and `TransactionId` can be empty: record the amounts of the request, and return your own tax in `ProviderTax` with `Succeeded(transactionId, providerTax)`, so that staff hear about a difference. |
 | `GetConfigurationFieldsAsync()` / `ConfigureAsync()` | Declares backoffice fields and receives saved `TaxProviderConfiguration`. |
 | `GetConfigValue` / `GetRequiredConfigValue` / `GetConfigBool` / `GetConfigInt` | Typed config accessors on `TaxProviderBase`. |
 | `GetTaxCodeForTaxGroup(taxGroupId)` / `GetShippingTaxCode()` | Lock-free lookup of pre-parsed `taxGroupMappings` and `shippingTaxCode`. |

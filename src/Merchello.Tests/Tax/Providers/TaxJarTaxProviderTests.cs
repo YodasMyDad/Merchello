@@ -1413,6 +1413,57 @@ public class TaxJarTaxProviderTests
         voided.Skipped.ShouldBeFalse();
     }
 
+    /// <summary>TaxJar records the tax that it is told. Its own calculation is only there to compare.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommitTransactionAsync_TaxCollectedWithoutTaxJar_RecordsWhatWasPaid(bool canCalculate)
+    {
+        using var harness = CreateHarness((req, _, _) => Task.FromResult(req.RequestUri!.AbsolutePath == "/v2/taxes"
+            ? canCalculate
+                ? JsonResponse(HttpStatusCode.OK, """{ "tax": { "order_total_amount": 25.00, "shipping": 5.00, "taxable_amount": 25.00, "amount_to_collect": 2.27, "rate": 0.09, "has_nexus": true, "freight_taxable": true } }""")
+                : JsonResponse(HttpStatusCode.BadRequest, """{ "status": 400, "error": "Bad Request", "detail": "No." }""")
+            : JsonResponse(HttpStatusCode.Created, """{ "order": { "transaction_id": "INV-7001" } }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(overrides: new Dictionary<string, string> { ["recordTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.ProviderTax.ShouldBe(canCalculate ? 2.27m : null);
+        var order = harness.Handler.Requests.Single(r => r.Uri.AbsolutePath == "/v2/transactions/orders");
+        using var doc = JsonDocument.Parse(order.Body!);
+        doc.RootElement.GetProperty("amount").GetDecimal().ShouldBe(25m);
+        doc.RootElement.GetProperty("sales_tax").GetDecimal().ShouldBe(2.5m);
+    }
+
+    private static TaxTransactionCommitRequest CreateCollectedSale() =>
+        new()
+        {
+            InvoiceId = Guid.Parse("0d6b2f0a-3c1e-4f62-9a53-6a0b1c2d3e4f"),
+            InvoiceNumber = "INV-7001",
+            TransactionDateUtc = new DateTime(2026, 5, 4, 0, 0, 0, DateTimeKind.Utc),
+            CurrencyCode = "USD",
+            SubTotal = 20m,
+            ShippingAmount = 5m,
+            TotalTax = 2.5m,
+            IsTaxCollectedWithoutProvider = true,
+            LineItems =
+            [
+                new TaxTransactionLifecycleLineItem
+                {
+                    LineItemId = Guid.NewGuid(),
+                    Sku = "COFFEE",
+                    Name = "Coffee",
+                    Quantity = 2,
+                    UnitPrice = 10m,
+                    TaxAmount = 2m,
+                    TaxGroupId = Guid.NewGuid(),
+                    IsTaxable = true
+                }
+            ],
+            ShippingAddress = CreateAddress("US", "CA")
+        };
+
     [Fact]
     public async Task CommitAndRefundTransactionAsync_SerializesLineDiscountsClampsRefundShippingHandles422AndConvertsNonUsd()
     {

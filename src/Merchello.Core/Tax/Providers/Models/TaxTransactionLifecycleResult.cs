@@ -33,11 +33,24 @@ public class TaxTransactionLifecycleResult : IResult
     /// </summary>
     public bool IsRefused { get; init; }
 
+    /// <summary>
+    /// The tax that the provider itself works out for a recorded sale, when it knows. Staff get a note on the invoice when
+    /// that is not what the customer paid.
+    /// </summary>
+    public decimal? ProviderTax { get; init; }
+
     public static TaxTransactionLifecycleResult Succeeded(string? transactionId = null) => new()
     {
         Success = true,
         Skipped = false,
         TransactionId = transactionId
+    };
+
+    public static TaxTransactionLifecycleResult Succeeded(string? transactionId, decimal? providerTax) => new()
+    {
+        Success = true,
+        TransactionId = transactionId,
+        ProviderTax = providerTax
     };
 
     public static TaxTransactionLifecycleResult NotApplicable() => new()

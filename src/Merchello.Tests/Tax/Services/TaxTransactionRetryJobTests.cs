@@ -933,6 +933,93 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
     private TaxTransactionLifecycleHandler CreateHandler() =>
         ActivatorUtilities.CreateInstance<TaxTransactionLifecycleHandler>(_services);
 
+    /// <summary>Looking for marks reads every invoice, so a shop without a tax provider does that once a day.</summary>
+    [Fact]
+    public async Task ShopWithoutATaxProvider_IsLookedAtOnceADay()
+    {
+        var job = CreateJob(_services);
+        var start = DateTime.UtcNow;
+        await job.RetryDueInvoicesAsync(start, CancellationToken.None);
+        await SeedDueAsync();
+
+        await job.RetryDueInvoicesAsync(start.AddHours(23), CancellationToken.None);
+        _provider.Calls.ShouldBeEmpty();
+
+        await job.RetryDueInvoicesAsync(start.AddHours(24), CancellationToken.None);
+        _provider.Calls.ShouldBe(["commit"]);
+    }
+
+    /// <summary>For example the refund of a sale at a provider that the shop has removed since.</summary>
+    [Fact]
+    public async Task SomethingIsWaiting_IsSentWhenDue_AlsoWithoutATaxProvider()
+    {
+        var invoice = await SeedDueAsync();
+        await ChangeAsync(invoice.Id, data => TaxTransactionRetrySchedule.SetNext(data, DateTime.UtcNow.AddHours(3)));
+        var job = CreateJob(_services);
+        var start = DateTime.UtcNow;
+        await job.RetryDueInvoicesAsync(start, CancellationToken.None);
+        _provider.Calls.ShouldBeEmpty();
+
+        await MakeDueAsync(invoice.Id);
+        await job.RetryDueInvoicesAsync(start.AddMinutes(5), CancellationToken.None);
+        _provider.Calls.ShouldBe(["commit"]);
+    }
+
+    [Theory]
+    [InlineData("taxjar", null)]
+    [InlineData("avalara", "7b0c5f0e-7a55-4a1d-9a07-0f6f3f0f2c11")]
+    public async Task ShopWithATaxProvider_NewInvoicesAreFoundEveryRun_OldOnesWithinAnHour(string providerKey, string? storeId)
+    {
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.ProviderConfigurations.Add(new TaxProviderSetting
+            {
+                ProviderKey = providerKey,
+                IsEnabled = true,
+                StoreId = storeId == null ? null : Guid.Parse(storeId)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var job = CreateJob(_services);
+        var start = DateTime.UtcNow;
+        await job.RetryDueInvoicesAsync(start, CancellationToken.None);
+        await SeedDueAsync();
+        var old = await SeedDueAsync(age: 200);
+
+        await job.RetryDueInvoicesAsync(start.AddMinutes(5), CancellationToken.None);
+        _provider.Calls.ShouldBe(["commit"]);
+        TaxTransactionRetrySchedule.IsPending((await LoadAsync(old.Id)).ExtendedData).ShouldBeTrue();
+
+        await job.RetryDueInvoicesAsync(start.AddHours(1), CancellationToken.None);
+        _provider.Calls.ShouldBe(["commit", "commit"]);
+    }
+
+    [Fact]
+    public async Task ManyOldInvoicesAreDue_TheNextRunGoesOn()
+    {
+        for (var i = 0; i < 52; i++)
+        {
+            await SeedDueAsync(age: 200);
+        }
+
+        var job = CreateJob(_services);
+        await job.RetryDueInvoicesAsync(DateTime.UtcNow, CancellationToken.None);
+        _provider.Calls.Count.ShouldBe(50);
+        await job.RetryDueInvoicesAsync(DateTime.UtcNow.AddMinutes(5), CancellationToken.None);
+        _provider.Calls.Count.ShouldBe(52);
+    }
+
+    private async Task<Invoice> SeedDueAsync(int age = 0)
+    {
+        var invoice = await SeedAsync();
+        await ChangeAsync(invoice.Id, data => TaxTransactionRetrySchedule.SetNext(data, DateTime.UtcNow.AddMinutes(-1)));
+        await _fixture.DbContext.Invoices
+            .Where(i => i.Id == invoice.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.DateCreated, DateTime.UtcNow.AddDays(-age)));
+        return invoice;
+    }
+
     private Task RunJobAsync()
     {
         _fixture.DbContext.ChangeTracker.Clear();

@@ -301,9 +301,15 @@ public class StripeTaxProvider(
     }
 
     /// <inheritdoc />
-    public override async Task<TaxCalculationResult> CalculateOrderTaxAsync(
+    public override Task<TaxCalculationResult> CalculateOrderTaxAsync(
         TaxCalculationRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CalculateOrderTaxAsync(request, idempotencyPrefix: null, cancellationToken);
+
+    private async Task<TaxCalculationResult> CalculateOrderTaxAsync(
+        TaxCalculationRequest request,
+        string? idempotencyPrefix,
+        CancellationToken cancellationToken)
     {
         // With a certificate the estimate asks too: it must fail when the sale would, before the shopper is charged
         if (request.IsTaxExempt && string.IsNullOrWhiteSpace(request.TaxExemptionNumber))
@@ -445,7 +451,12 @@ public class StripeTaxProvider(
 
             var stripeClient = CreateStripeClient(config);
             var calculationService = new CalculationService(stripeClient);
-            var calculation = await calculationService.CreateAsync(options, cancellationToken: cancellationToken);
+            var calculation = await calculationService.CreateAsync(
+                options,
+                idempotencyPrefix == null
+                    ? null
+                    : new RequestOptions { IdempotencyKey = FormatIdempotencyKey($"{idempotencyPrefix}-{HashCalculation(options)}") },
+                cancellationToken);
 
             var allStripeLineItems = new List<CalculationLineItem>();
             if (calculation.LineItems?.Data != null)
@@ -536,6 +547,25 @@ public class StripeTaxProvider(
         }
 
         var calculationId = NullIfWhiteSpace(request.TransactionId);
+        decimal? providerTax = null;
+        if (calculationId == null && request.IsTaxCollectedWithoutProvider)
+        {
+            // Stripe Tax records only its own calculations. With the tax in the amounts, the total is what the customer paid.
+            // The same calculation comes back for a repeat, so the sale is not recorded twice.
+            var calculated = await CalculateOrderTaxAsync(
+                CollectedSale.From(request).ToCalculationRequest(request, includesTax: true),
+                $"merchello-tax-calc-{request.InvoiceId:N}",
+                cancellationToken);
+            if (!calculated.Success)
+            {
+                // Nothing is recorded before the next step
+                return TaxTransactionLifecycleResult.Refused(calculated.ErrorMessage ?? "Stripe Tax could not calculate the sale.");
+            }
+
+            calculationId = NullIfWhiteSpace(calculated.TransactionId);
+            providerTax = calculated.TotalTax;
+        }
+
         if (string.IsNullOrWhiteSpace(calculationId) ||
             !calculationId.StartsWith("taxcalc_", StringComparison.OrdinalIgnoreCase))
         {
@@ -568,7 +598,7 @@ public class StripeTaxProvider(
                 requestOptions,
                 cancellationToken: cancellationToken);
 
-            return TaxTransactionLifecycleResult.Succeeded(transaction.Id);
+            return TaxTransactionLifecycleResult.Succeeded(transaction.Id, providerTax);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -924,6 +954,25 @@ public class StripeTaxProvider(
 
     private static Regex CreateTaxIdRegex(string pattern)
         => new(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant, RegexTimeout);
+
+    /// <summary>
+    /// Stripe repeats its answer to a key, also a refusal, so a corrected address or amount needs another key.
+    /// </summary>
+    private static string HashCalculation(CalculationCreateOptions options)
+    {
+        var address = options.CustomerDetails.Address;
+        var text = string.Join(
+            '|',
+            [
+                options.Currency, address.Line1, address.Line2, address.City, address.State, address.PostalCode, address.Country,
+                options.CustomerDetails.TaxabilityOverride, options.CustomerDetails.TaxIds?.FirstOrDefault()?.Value,
+                options.ShipFromDetails?.Address?.PostalCode, options.ShipFromDetails?.Address?.Country,
+                options.TaxDate?.ToString("O", CultureInfo.InvariantCulture),
+                FormattableString.Invariant($"{options.ShippingCost?.Amount}/{options.ShippingCost?.TaxCode}"),
+                .. options.LineItems.Select(li => FormattableString.Invariant($"{li.Amount}/{li.Quantity}/{li.TaxCode}"))
+            ]);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+    }
 
     private static string FormatIdempotencyKey(string rawKey)
     {

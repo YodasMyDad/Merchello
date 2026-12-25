@@ -34,6 +34,12 @@ public class RunMerchMigration :
     private readonly IUpgradeStateStore? _upgradeStateStore;
     private readonly IMerchelloStartupState? _startupState;
     private readonly IEFCoreScopeProvider<MerchelloDbContext>? _scopeProvider;
+    /// <summary>
+    /// Only a safety net: each provider has its own limit for its migrations, which is longer for some of them. This one has
+    /// to be longer than all of those.
+    /// </summary>
+    internal static readonly TimeSpan DefaultStepTimeout = TimeSpan.FromMinutes(65);
+
     private readonly TimeSpan _migrationTimeout;
 
     public RunMerchMigration(
@@ -92,7 +98,7 @@ public class RunMerchMigration :
         _upgradeStateStore = upgradeStateStore;
         _startupState = startupState;
         _scopeProvider = scopeProvider;
-        _migrationTimeout = migrationTimeout > TimeSpan.Zero ? migrationTimeout : StartupStepGuard.DefaultMigrationTimeout;
+        _migrationTimeout = migrationTimeout > TimeSpan.Zero ? migrationTimeout : DefaultStepTimeout;
     }
 
     public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)

@@ -28,17 +28,30 @@ public class TaxTransactionRetryJob(
     IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private const int MaxInvoicesPerRun = 50;
+    private const string ManualProviderKey = "manual";
 
     /// <summary>
     /// Every failed attempt updates the invoice, and attempts are at most a day apart. The rest is for a site that was off.
     /// </summary>
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(60);
 
+    /// <summary>
+    /// No index helps to find the marks, so not every run looks at all invoices. Those of the last days are found by the date
+    /// they were created. That is longer than the attempts for a sale go on.
+    /// </summary>
+    private static readonly TimeSpan NewInvoiceAge = TimeSpan.FromDays(10);
+    private static readonly TimeSpan AllInvoicesInterval = TimeSpan.FromHours(1);
+
+    /// <summary>Without a tax provider only an earlier one can have left a mark.</summary>
+    private static readonly TimeSpan AllInvoicesIntervalWithoutProvider = TimeSpan.FromDays(1);
+
     private static readonly MissedTaxPaymentCheck.InvoiceRange[] PaymentChecks =
         [MissedTaxPaymentCheck.NewInvoices, MissedTaxPaymentCheck.AllInvoices];
 
     private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(5);
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(3);
+    private DateTime _lookedAtAllInvoicesUtc;
+    private bool _isAnythingWaiting;
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -98,10 +111,13 @@ public class TaxTransactionRetryJob(
         }
     }
 
-    internal async Task RetryDueInvoicesAsync(CancellationToken cancellationToken)
+    internal Task RetryDueInvoicesAsync(CancellationToken cancellationToken) =>
+        RetryDueInvoicesAsync(DateTime.UtcNow, cancellationToken);
+
+    internal async Task RetryDueInvoicesAsync(DateTime nowUtc, CancellationToken cancellationToken)
     {
         var due = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-            () => GetDueInvoicesAsync(DateTime.UtcNow, cancellationToken),
+            () => GetDueInvoicesAsync(nowUtc, cancellationToken),
             logger,
             "load invoices with tax provider transactions to retry",
             cancellationToken);
@@ -208,23 +224,42 @@ public class TaxTransactionRetryJob(
         var updatedSince = nowUtc - MaxAge;
 
         using var scope = scopeProvider.CreateScope();
-        var candidates = await scope.ExecuteWithContextAsync(async db =>
-            await db.Invoices
+        var (candidates, isForAllInvoices) = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var isActive = _isAnythingWaiting || await db.ProviderConfigurations
+                .OfType<TaxProviderSetting>()
+                .AnyAsync(s => s.ProviderKey != ManualProviderKey, cancellationToken);
+            var isForAll = nowUtc - _lookedAtAllInvoicesUtc >= (isActive ? AllInvoicesInterval : AllInvoicesIntervalWithoutProvider);
+            if (!isActive && !isForAll)
+            {
+                return ([], false);
+            }
+
+            var createdSince = isForAll ? DateTime.MinValue : nowUtc - NewInvoiceAge;
+            var marked = await db.Invoices
                 .FromSqlRaw(
                     "SELECT * FROM merchelloInvoices WHERE ExtendedData LIKE {0}",
                     $"%\"{TaxLifecycleExtendedDataKeys.RetryAtUtc}\"%")
                 .AsNoTracking()
-                .Where(i => i.DateUpdated >= updatedSince)
+                .Where(i => i.DateCreated >= createdSince && i.DateUpdated >= updatedSince)
                 .Select(i => new { i.Id, i.StoreId, i.ExtendedData })
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+            return (marked.Select(i => (i.Id, i.StoreId, RetryAtUtc: TaxTransactionRetrySchedule.GetRetryAtUtc(i.ExtendedData))).ToList(), isForAll);
+        });
         scope.Complete();
 
-        return candidates
-            .Select(i => (i.Id, i.StoreId, RetryAtUtc: TaxTransactionRetrySchedule.GetRetryAtUtc(i.ExtendedData)))
+        var due = candidates
             .Where(i => i.RetryAtUtc <= nowUtc)
             .OrderBy(i => i.RetryAtUtc)
-            .Take(MaxInvoicesPerRun)
             .Select(i => (i.Id, i.StoreId))
             .ToList();
+        if (isForAllInvoices)
+        {
+            // With more than one run can handle, the next run looks at all of them again
+            _lookedAtAllInvoicesUtc = due.Count > MaxInvoicesPerRun ? DateTime.MinValue : nowUtc;
+            _isAnythingWaiting = candidates.Count > 0;
+        }
+
+        return due.Take(MaxInvoicesPerRun).ToList();
     }
 }

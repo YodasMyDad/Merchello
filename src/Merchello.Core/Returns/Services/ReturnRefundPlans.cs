@@ -4,6 +4,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Tax.Services;
 
 namespace Merchello.Core.Returns.Services;
 
@@ -220,17 +221,24 @@ internal static class ReturnRefundPlans
 
     /// <summary>
     /// The return's ExtendedData without personal data. The amounts, dates and payment ids of the plan stay, because
-    /// without them a repeat of an open refund would not know what is still owed. The reasons that staff typed go.
+    /// without them a repeat of an open refund would not know what is still owed. The mark for the tax provider stays as
+    /// well. The reasons that staff typed go.
     /// </summary>
     public static Dictionary<string, object> WithoutPersonalData(Return ret)
     {
-        if (Read(ret) is not { } plan)
+        Dictionary<string, object> kept = [];
+        if (ret.ExtendedData.ContainsKey(StoreCreditTaxReturn.ExtendedDataKey))
         {
-            return [];
+            kept[StoreCreditTaxReturn.ExtendedDataKey] = true;
         }
 
-        plan.Parts.ForEach(p => p.Reason = null);
-        return new() { [ExtendedDataKey] = JsonSerializer.Serialize(plan) };
+        if (Read(ret) is { } plan)
+        {
+            plan.Parts.ForEach(p => p.Reason = null);
+            kept[ExtendedDataKey] = JsonSerializer.Serialize(plan);
+        }
+
+        return kept;
     }
 
     /// <summary>

@@ -371,7 +371,7 @@ public class AvalaraTaxProvider(
                 transaction.code = FormatDocumentCode(normalizedReferenceNumber);
             }
 
-            ApplyTaxExemptionOrBusinessId(transaction, request, normalizedDestinationCountry);
+            ApplyTaxExemptionOrBusinessId(transaction, request.TaxExemptionNumber, request.IsTaxExempt, normalizedDestinationCountry);
 
             for (var i = 0; i < request.LineItems.Count; i++)
             {
@@ -494,6 +494,11 @@ public class AvalaraTaxProvider(
             return TaxTransactionLifecycleResult.NotApplicable();
         }
 
+        if (request.IsTaxCollectedWithoutProvider)
+        {
+            return await RecordCollectedSaleAsync(config, request, cancellationToken);
+        }
+
         var rawTransactionId = NullIfWhiteSpace(request.TransactionId);
         if (string.IsNullOrWhiteSpace(rawTransactionId))
         {
@@ -538,6 +543,124 @@ public class AvalaraTaxProvider(
         {
             return TaxTransactionLifecycleResult.Failed($"Avalara commit failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Creates and commits the document of a sale that Avalara did not calculate. The tax that was collected is recorded with
+    /// a tax amount override, and Avalara still returns what it works out itself. The code belongs to the invoice, so a
+    /// repeat replaces the document.
+    /// </summary>
+    private async Task<TaxTransactionLifecycleResult> RecordCollectedSaleAsync(
+        AvalaraConfig config,
+        TaxTransactionCommitRequest request,
+        CancellationToken cancellationToken)
+    {
+        // As at the checkout: without a certificate an exempt sale is not sent to Avalara
+        if (request.IsTaxExempt && string.IsNullOrWhiteSpace(request.TaxExemptionNumber))
+        {
+            return TaxTransactionLifecycleResult.NotApplicable();
+        }
+
+        var taxAddress = request.TaxAddress ?? request.ShippingAddress;
+        if (string.IsNullOrWhiteSpace(taxAddress.CountryCode))
+        {
+            return TaxTransactionLifecycleResult.Refused("Shipping address with country code is required to record a sale at Avalara.");
+        }
+
+        var sale = CollectedSale.From(request);
+        var country = taxAddress.CountryCode.Trim().ToUpperInvariant();
+        var transactionCode = FormatDocumentCode(request.InvoiceNumber);
+        var transaction = new CreateTransactionModel
+        {
+            type = DocumentType.SalesInvoice,
+            code = transactionCode,
+            commit = true,
+            companyCode = config.CompanyCode,
+            customerCode = Truncate(
+                request.CustomerId?.ToString() ?? NullIfWhiteSpace(request.CustomerEmail) ?? "GUEST",
+                MaxCustomerCodeLength) ?? "GUEST",
+            email = Truncate(NullIfWhiteSpace(request.CustomerEmail), MaxEmailLength),
+            date = request.TransactionDateUtc,
+            currencyCode = NormalizeCurrencyCode(request.CurrencyCode),
+            referenceCode = Truncate(request.InvoiceNumber, MaxReferenceCodeLength),
+            addresses = new AddressesModel { shipTo = MapAddress(taxAddress) },
+            lines = sale.Lines.Select((line, index) => new LineItemModel
+            {
+                number = (index + 1).ToString(CultureInfo.InvariantCulture),
+                itemCode = Truncate(NullIfWhiteSpace(line.Sku), MaxItemCodeLength),
+                description = Truncate(NullIfWhiteSpace(line.Name), MaxDescriptionLength),
+                quantity = line.Quantity,
+                amount = line.NetAmount,
+                taxCode = line.IsTaxable
+                    ? ResolveMappedTaxCode(config, line.TaxGroupId) ?? NullIfWhiteSpace(line.TaxCode) ?? DefaultTaxCode
+                    : NonTaxableTaxCode,
+                taxIncluded = false,
+                taxOverride = CreateOverride(line.Tax)
+            }).ToList()
+        };
+        if (!string.IsNullOrWhiteSpace(request.OriginAddress?.CountryCode))
+        {
+            transaction.addresses.shipFrom = MapAddress(request.OriginAddress);
+        }
+
+        if (sale.Shipping > 0m)
+        {
+            transaction.lines.Add(new LineItemModel
+            {
+                number = "SHIPPING",
+                itemCode = "SHIPPING",
+                description = "Shipping & Handling",
+                quantity = 1,
+                amount = sale.Shipping,
+                taxCode = config.ShippingTaxCode,
+                taxIncluded = false,
+                taxOverride = CreateOverride(sale.ShippingTax)
+            });
+        }
+
+        ApplyTaxExemptionOrBusinessId(transaction, request.TaxExemptionNumber, request.IsTaxExempt, country);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var recorded = await CreateAvaTaxClient(config).CreateOrAdjustTransactionAsync(
+                TransactionResponseIncludes,
+                new CreateOrAdjustTransactionModel
+                {
+                    adjustmentReason = AdjustmentReason.Other,
+                    adjustmentDescription = AuthoritativeAdjustmentDescription,
+                    createTransactionModel = transaction
+                }).WaitAsync(cancellationToken);
+
+            // Avalara cannot override every tax. What it recorded is then the difference that staff have to know.
+            var recordedTax = recorded.totalTax;
+            return TaxTransactionLifecycleResult.Succeeded(
+                recorded.code ?? transactionCode,
+                recordedTax.HasValue && recordedTax != request.TotalTax ? recordedTax : recorded.totalTaxCalculated ?? recordedTax);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (AvaTaxError ex)
+        {
+            return ToLifecycleFailure(
+                ex,
+                $"Avalara did not record the sale ({ex.error?.error?.code?.ToString() ?? "Unknown"}): {ex.error?.error?.message ?? "Unknown Avalara error"}");
+        }
+        catch (Exception ex)
+        {
+            return TaxTransactionLifecycleResult.Failed($"Avalara did not record the sale: {ex.Message}");
+        }
+
+        // An exemption certificate gives no tax by itself
+        TaxOverrideModel? CreateOverride(decimal tax) => request.IsTaxExempt
+            ? null
+            : new TaxOverrideModel
+            {
+                type = TaxOverrideType.TaxAmount,
+                taxAmount = tax,
+                reason = "Tax collected by the shop"
+            };
     }
 
     /// <inheritdoc />
@@ -732,10 +855,11 @@ public class AvalaraTaxProvider(
 
     private static void ApplyTaxExemptionOrBusinessId(
         CreateTransactionModel transaction,
-        TaxCalculationRequest request,
+        string? taxExemptionNumber,
+        bool isTaxExempt,
         string destinationCountry)
     {
-        var rawTaxId = NullIfWhiteSpace(request.TaxExemptionNumber);
+        var rawTaxId = NullIfWhiteSpace(taxExemptionNumber);
         if (rawTaxId == null)
         {
             return;
@@ -754,14 +878,14 @@ public class AvalaraTaxProvider(
         {
             // International/EU VAT & GST reverse-charge requires businessIdentificationNo in AvaTax REST v2.
             transaction.businessIdentificationNo = sanitized;
-            if (request.IsTaxExempt)
+            if (isTaxExempt)
             {
                 // Also set exemptionNo whenever Merchello marks the transaction tax-exempt so Avalara
                 // records $0 tax matching Merchello's charge even on domestic GB/DE or non-EU B2B sales.
                 transaction.exemptionNo = sanitized;
             }
         }
-        else if (!isNorthAmerica && !request.IsTaxExempt)
+        else if (!isNorthAmerica && !isTaxExempt)
         {
             // Non-exempt B2B counterparty tax identifier outside North America.
             transaction.businessIdentificationNo = sanitized;

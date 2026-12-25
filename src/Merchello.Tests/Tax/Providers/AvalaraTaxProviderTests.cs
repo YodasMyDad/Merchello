@@ -868,6 +868,69 @@ public class AvalaraTaxProviderTests
         harness.Handler.Requests.ShouldBeEmpty();
     }
 
+    /// <summary>A renewal is charged without asking Avalara. It keeps the tax that was paid, and says what it works out itself.</summary>
+    [Theory]
+    [InlineData("2.5", "3.1", "3.1")]
+    [InlineData("2.5", "2.5", "2.5")]
+    // The override was not possible, so Avalara recorded its own tax
+    [InlineData("3.1", "3.1", "3.1")]
+    [InlineData("2.4", "2.5", "2.4")]
+    public async Task CommitTransactionAsync_TaxCollectedWithoutAvalara_RecordsWhatWasPaid(string recorded, string calculated, string expectedTax)
+    {
+        using var harness = CreateHarness((_, _, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            $$"""{ "id": 7001, "code": "INV-7001", "status": "Committed", "totalTax": {{recorded}}, "totalTaxCalculated": {{calculated}} }""")));
+        await harness.Provider.ConfigureAsync(CreateValidConfig(
+            companyCode: "ACME",
+            overrides: new Dictionary<string, string> { ["commitTransactions"] = "true" }));
+
+        var result = await harness.Provider.CommitTransactionAsync(CreateCollectedSale());
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.TransactionId.ShouldBe("INV-7001");
+        result.ProviderTax.ShouldBe(decimal.Parse(expectedTax, System.Globalization.CultureInfo.InvariantCulture));
+        var request = harness.Handler.Requests.ShouldHaveSingleItem();
+        request.Uri.AbsolutePath.ShouldBe("/api/v2/transactions/createoradjust");
+        using var doc = JsonDocument.Parse(request.Body!);
+        var sale = doc.RootElement.GetProperty("createTransactionModel");
+        sale.GetProperty("commit").GetBoolean().ShouldBeTrue();
+        sale.GetProperty("code").GetString().ShouldBe("INV-7001");
+        sale.GetProperty("type").GetString().ShouldBe("SalesInvoice");
+        var lines = sale.GetProperty("lines").EnumerateArray().Select(line => (
+            Amount: line.GetProperty("amount").GetDecimal(),
+            Type: line.GetProperty("taxOverride").GetProperty("type").GetString(),
+            Tax: line.GetProperty("taxOverride").GetProperty("taxAmount").GetDecimal())).ToList();
+        lines.ShouldBe([(20m, "TaxAmount", 2m), (5m, "TaxAmount", 0.5m)]);
+    }
+
+    private static TaxTransactionCommitRequest CreateCollectedSale() =>
+        new()
+        {
+            InvoiceId = Guid.Parse("0d6b2f0a-3c1e-4f62-9a53-6a0b1c2d3e4f"),
+            InvoiceNumber = "INV-7001",
+            TransactionDateUtc = new DateTime(2026, 5, 4, 0, 0, 0, DateTimeKind.Utc),
+            CurrencyCode = "USD",
+            SubTotal = 20m,
+            ShippingAmount = 5m,
+            TotalTax = 2.5m,
+            IsTaxCollectedWithoutProvider = true,
+            LineItems =
+            [
+                new TaxTransactionLifecycleLineItem
+                {
+                    LineItemId = Guid.NewGuid(),
+                    Sku = "COFFEE",
+                    Name = "Coffee",
+                    Quantity = 2,
+                    UnitPrice = 10m,
+                    TaxAmount = 2m,
+                    TaxGroupId = Guid.NewGuid(),
+                    IsTaxable = true
+                }
+            ],
+            ShippingAddress = CreateAddress("US", "CA")
+        };
+
     [Fact]
     public async Task VoidTransactionAsync_WhenEnabled_VoidsDocumentAndHandlesNotFoundIdempotently()
     {

@@ -20,6 +20,10 @@ internal sealed class LedgerTaxProvider : TaxProviderBase, ITaxTransactionLifecy
 
     public string Kind { get; set; } = "taxjar";
     public List<string> Calls { get; } = [];
+    public List<TaxTransactionCommitRequest> Commits { get; } = [];
+
+    /// <summary>What it works out for a sale that was charged without asking it.</summary>
+    public decimal? OwnTax { get; set; }
     public decimal Net => _sales.Values.Sum(s => s.Amount) - _returns.Values.Sum(r => r.Amount);
     public decimal NetTax => _sales.Values.Sum(s => s.Tax) - _returns.Values.Sum(r => r.Tax);
 
@@ -35,6 +39,7 @@ internal sealed class LedgerTaxProvider : TaxProviderBase, ITaxTransactionLifecy
         _transactionByCalculation.Clear();
         _saleReferences.Clear();
         Calls.Clear();
+        Commits.Clear();
         (AnswersBeforeFailure, IsLost, DuringNextCall) = (null, false, null);
     }
 
@@ -52,19 +57,26 @@ internal sealed class LedgerTaxProvider : TaxProviderBase, ITaxTransactionLifecy
     public Task<TaxTransactionLifecycleResult> CommitTransactionAsync(TaxTransactionCommitRequest request, CancellationToken cancellationToken = default) =>
         AnswerAsync($"commit {request.SubTotal + request.ShippingAmount + request.TotalTax}", () =>
         {
+            Commits.Add(request);
             var amount = request.SubTotal + request.ShippingAmount + request.TotalTax;
-            if (Kind == "taxjar")
+            var calculationId = request.TransactionId;
+            if (calculationId == null && request.IsTaxCollectedWithoutProvider)
             {
-                _sales[request.TransactionId!] = (amount, request.TotalTax);
-                return TaxTransactionLifecycleResult.Succeeded(request.TransactionId);
+                calculationId = Kind == "taxjar" ? request.InvoiceNumber : $"taxcalc_{request.InvoiceNumber}";
             }
 
-            if (!request.TransactionId!.StartsWith("taxcalc_", StringComparison.Ordinal))
+            if (Kind == "taxjar")
+            {
+                _sales[calculationId!] = (amount, request.TotalTax);
+                return TaxTransactionLifecycleResult.Succeeded(calculationId, OwnTax);
+            }
+
+            if (!calculationId!.StartsWith("taxcalc_", StringComparison.Ordinal))
             {
                 return TaxTransactionLifecycleResult.NotApplicable();
             }
 
-            if (_transactionByCalculation.TryGetValue(request.TransactionId, out var known))
+            if (_transactionByCalculation.TryGetValue(calculationId, out var known))
             {
                 return TaxTransactionLifecycleResult.Succeeded(known);
             }
@@ -77,9 +89,9 @@ internal sealed class LedgerTaxProvider : TaxProviderBase, ITaxTransactionLifecy
             }
 
             var id = "tax_" + Guid.NewGuid().ToString("N");
-            _transactionByCalculation[request.TransactionId] = id;
+            _transactionByCalculation[calculationId] = id;
             _sales[id] = (amount, request.TotalTax);
-            return TaxTransactionLifecycleResult.Succeeded(id);
+            return TaxTransactionLifecycleResult.Succeeded(id, OwnTax);
         });
 
     public Task<TaxTransactionLifecycleResult> VoidTransactionAsync(TaxTransactionVoidRequest request, CancellationToken cancellationToken = default) =>

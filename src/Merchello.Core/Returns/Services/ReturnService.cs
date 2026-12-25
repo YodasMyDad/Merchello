@@ -36,6 +36,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Tax.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Models.Membership;
@@ -2201,6 +2202,11 @@ public class ReturnService(
             if (plan != null)
             {
                 tracked.ExtendedData = ReturnRefundPlans.Write(tracked, plan);
+            }
+
+            if (giftCardId != null)
+            {
+                StoreCreditTaxReturn.Mark(tracked);
             }
 
             tracked.Status = ReturnStatus.Completed;

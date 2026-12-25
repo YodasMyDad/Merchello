@@ -95,7 +95,7 @@ public class MyNotificationComposer : IComposer
 | `1650` | SEO & URL history | `ProductUrlHistoryNotificationHandler` (records immutable URL change history without silent 301s and invalidates sitemap/redirect caches on `ProductCreated`/`Saved`/`Deleted`) |
 | `1700` | Post-purchase upsells | `PaymentPostPurchaseHandler` (opens post-purchase hold window before 3PL `1800`) |
 | `1800` | 3PL fulfilment | `FulfilmentOrderSubmissionHandler` (submits paid non-pickup orders on `PaymentCreated`/`PaymentCaptured`), `FulfilmentCancellationHandler` (cancels at 3PL), `FulfilmentHoldReleaseHandler` (submits on `OnHold` → `ReadyToFulfill`) |
-| `1850` | Tax transaction sync | `TaxTransactionLifecycleHandler` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s on `PaymentCreated`/`PaymentCaptured`/`InvoiceCancelled`/`PaymentRefunded`) |
+| `1850` | Tax transaction sync | `TaxTransactionLifecycleHandler` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s on `PaymentCreated`/`PaymentCaptured`/`InvoiceCancelled`/`PaymentRefunded`/`ReturnRefunded` for store credit) |
 | `1900` | Post-fulfilment / links | `FulfilmentAutoShipmentHandler` (creates `Preparing` shipment), `PaymentLinkLifecycleHandler` (deactivates links on `InvoiceCancelled`/`PaymentCreated`/`PaymentCaptured`) |
 | `2000` | Audit & timeline | `InvoiceTimelineHandler`, `FulfilmentTimelineHandler`, `AuditTrailHandler` (domain-wide compliance audit trail) |
 | `2050` | Email enrichment | `UpsellEmailEnrichmentHandler` (populates `State["UpsellSuggestions"]`), `OrderStatusEmailEnrichmentHandler` (populates persistent HMAC-signed `OrderStatusUrl`) |
