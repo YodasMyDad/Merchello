@@ -6,6 +6,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
@@ -722,7 +723,8 @@ public class ReportingService(
             .ToListAsync(cancellationToken);
 
         // Calculate returns and lost chargebacks attributed to the period when the refund/chargeback occurred
-        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated, so closed prior periods never shift retroactively).
+        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated). An earlier period can still change:
+        // how much of a refund takes back a sale depends on everything that happened to the invoice later (see ReturnedSales).
         var refundPayments = await db.Payments
             .AsNoTracking()
             .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
@@ -1578,7 +1580,7 @@ public class ReportingService(
                 }
 
                 // Pre-filter candidate unpaid invoices in SQL using double aggregates (SQLite & SQL Server compatible)
-                // matching IsInvoiceSettledOrRefunded / CalculatePaymentStatus semantics (only Captured payments count as paid).
+                // matching InvoiceBalanceRule.IsSettled / CalculatePaymentStatus semantics (only Captured payments count as paid).
                 const double eps = 0.00001;
                 var paymentTotalsByInvoice = db.Payments
                     .AsNoTracking()
@@ -1711,7 +1713,7 @@ public class ReportingService(
                 StoreCurrencyCode = invoiceStoreCurrency
             });
 
-            if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total))
+            if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total))
             {
                 continue;
             }
@@ -2305,22 +2307,6 @@ public class ReportingService(
             sourceCurrencies,
             reportingCurrencyCode,
             cancellationToken);
-
-    private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
-    {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
-            paymentStatus.TotalChargedBack > 0m)
-        {
-            return true;
-        }
-
-        if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoiceTotal)
-        {
-            return true;
-        }
-
-        return paymentStatus.BalanceDue <= 0m;
-    }
 
     private static bool TryReadExtendedDecimal(
         Dictionary<string, object>? extendedData,

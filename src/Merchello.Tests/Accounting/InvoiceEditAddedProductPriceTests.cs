@@ -85,6 +85,47 @@ public class InvoiceEditAddedProductPriceTests(ServiceTestFixture fixture) : ICl
         (await LoadAsync(invoice.Id)).Total.ShouldBe(165m);
     }
 
+    /// <summary>
+    /// One costs 10.00, five or more cost 8.00 each. The quantity of a line decides, as it does in checkout.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 5)]
+    [InlineData(5, 1)]
+    [InlineData(5, 5)]
+    [InlineData(4, 4)]
+    public async Task TwoLinesOfOneProduct_EachHaveTheTierPriceOfTheirOwnQuantity(int first, int second)
+    {
+        using var store = await MixedTaxBasisStore.CreateAsync(fixture, "GBP", true, true, listPrice: 10m, storePrice: 105m);
+        await fixture.GetService<IPriceListService>().UpsertEntriesAsync(
+            store.PriceListId,
+            [new UpsertPriceListEntryDto { ProductId = store.ListProduct.Id, CurrencyCode = "GBP", MinQuantity = 5, Price = 8m }]);
+        var request = new EditInvoiceDto
+        {
+            EditReason = "Two more lines",
+            ProductsToAdd = [.. new[] { first, second }.Select(quantity => new AddProductToOrderDto
+            {
+                ProductId = store.ListProduct.Id, Quantity = quantity, WarehouseId = store.Warehouse.Id, ShippingOptionId = store.Delivery.Id
+            })]
+        };
+        var expected = 105m;
+        foreach (var quantity in new[] { first, second })
+        {
+            var bought = await store.CheckOutAsync(await store.FillBasketAsync(store.Buyer, quantity, 0));
+            bought.Total.ShouldBe(quantity * (quantity >= 5 ? 8m : 10m));
+            expected += bought.Total;
+        }
+
+        var invoice = await store.CheckOutAsync(await store.FillBasketAsync(store.Buyer, 0, 1));
+        var edit = fixture.GetService<IInvoiceEditService>();
+        var preview = await edit.PreviewInvoiceEditAsync(invoice.Id, request);
+        var result = await edit.EditInvoiceAsync(new EditInvoiceParameters { InvoiceId = invoice.Id, AuthorId = Guid.NewGuid(), AuthorName = "Staff", Request = request });
+        fixture.DbContext.ChangeTracker.Clear();
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        preview!.Total.ShouldBe(expected);
+        (await LoadAsync(invoice.Id)).Total.ShouldBe(expected);
+    }
+
     [Fact]
     public async Task FixedOrderDiscount_IsWorthTheSame_WhenTheInvoiceStartsToCountWithTax()
     {

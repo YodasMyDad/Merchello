@@ -284,4 +284,39 @@ describe("Phase 1 Chargeback & Dispute UI Guards (P1-01, P2-02, P2-06)", () => {
     const button = panel.shadowRoot?.querySelector('uui-button[label="Record Payment"]');
     expect(button !== null).toBe(canRecordPayment);
   });
+
+  it.each([
+    ["underpaid", "Balance Due", "$30.00"],
+    ["balanced", "", "$0.00"],
+  ])("payment panel shows a balance only when the order is underpaid (%s)", async (cssClass, label, shown) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({ data: [] });
+    apiMocks.getPaymentStatus.mockResolvedValue({
+      data: {
+        status: InvoicePaymentStatus.PartiallyRefunded,
+        statusDisplay: "Partially Refunded",
+        statusCssClass: "partial",
+        invoiceTotal: 80,
+        totalPaid: 80,
+        totalRefunded: 30,
+        netPayment: 50,
+        balanceDue: 30,
+        creditDue: 0,
+        balanceStatusCssClass: cssClass,
+        balanceStatusLabel: label,
+        currencyCode: "USD",
+        currencySymbol: "$",
+        isCancelled: false,
+        canRecordPayment: true,
+      },
+    });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-part-refund";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    const row = panel.shadowRoot?.querySelector(".status-row.total:last-child")?.textContent?.replace(/\s+/g, " ").trim();
+    expect(row).toBe(`Balance Due ${shown}`);
+  });
 });

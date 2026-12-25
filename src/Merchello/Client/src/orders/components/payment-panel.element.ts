@@ -930,6 +930,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   status.currencyCode &&
                   status.currencyCode.toUpperCase() !== status.storeCurrencyCode.toUpperCase()
                 );
+                const isBalanceDue = status.balanceStatusCssClass === 'underpaid';
                 return html`
                 <div class="status-details">
                   <div class="status-row">
@@ -1019,11 +1020,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                                 : localizeTerm(this, "merchelloOrders_statusBalanceDue", "Balance Due")}
                             </span>
                             <span class="status-amount-stack">
-                              <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
-                                ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                              <span class="${isBalanceDue ? 'negative' : ''}">
+                                ${formatCurrency(isBalanceDue ? status.balanceDue : 0, status.currencyCode, status.currencySymbol)}
                               </span>
                               ${isMultiCurrency && status.balanceDueInStoreCurrency != null
-                                ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.balanceDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                                ? html`<small class="status-store-equivalent">≈ ${formatCurrency(isBalanceDue ? status.balanceDueInStoreCurrency : 0, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
                                 : nothing}
                             </span>
                           </div>

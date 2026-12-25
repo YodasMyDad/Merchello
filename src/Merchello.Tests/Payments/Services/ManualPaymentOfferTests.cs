@@ -61,6 +61,18 @@ public class ManualPaymentOfferTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
+    public async Task APartRefundOfAPaidOrder_IsNotAskedFor_ButCanBeRecorded()
+    {
+        var invoice = await _driver.CreateInvoiceAsync();
+        Ok(await RefundAsync(Ok(await _driver.RecordAsync(invoice, 100m)), 30m));
+
+        var status = await ShouldBeOfferedAsync(invoice, true);
+
+        status.BalanceDue.ShouldBe(30m);
+        (status.BalanceStatus, status.BalanceStatusCssClass, status.BalanceStatusLabel).ShouldBe(("Balanced", "balanced", ""));
+    }
+
+    [Fact]
     public async Task ACancelledOrder_IsNotOfferedAndNotAccepted()
     {
         var invoice = await _driver.CreateInvoiceAsync();
@@ -88,6 +100,6 @@ public class ManualPaymentOfferTests : IClassFixture<ServiceTestFixture>
     private Task<Core.Shared.Models.CrudResult<Payment>> RecordAsync(Invoice invoice) =>
         _driver.Payments.RecordManualPaymentAsync(new RecordManualPaymentParameters { InvoiceId = invoice.Id, Amount = 100m, PaymentMethod = "Bank" });
 
-    private Task<Core.Shared.Models.CrudResult<Payment>> RefundAsync(Payment payment) =>
-        _driver.Payments.RecordManualRefundAsync(new RecordManualRefundParameters { PaymentId = payment.Id, Amount = 100m, Reason = "Given back" });
+    private Task<Core.Shared.Models.CrudResult<Payment>> RefundAsync(Payment payment, decimal amount = 100m) =>
+        _driver.Payments.RecordManualRefundAsync(new RecordManualRefundParameters { PaymentId = payment.Id, Amount = amount, Reason = "Given back" });
 }

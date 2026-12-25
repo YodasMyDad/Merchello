@@ -137,38 +137,7 @@ public class PaymentsApiController(
         });
 
         // Calculate balance status (backend-provided to avoid frontend logic duplication)
-        // Refunded/charged-back invoices are closed even though net payment is 0; cancelled invoices cannot be paid.
-        var isSettledOrInactive = details.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
-        var balanceStatus = isSettledOrInactive
-            ? (invoice.IsCancelled
-                ? "Cancelled"
-                : details.Status == InvoicePaymentStatus.ChargedBack
-                    ? Constants.StatusLabels.Payment.ChargedBack
-                    : "Refunded")
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            };
-
-        var balanceStatusCssClass = isSettledOrInactive
-            ? "balanced"
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            };
-
-        var balanceStatusLabel = isSettledOrInactive
-            ? ""
-            : (details.BalanceDue, details.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            };
+        var (balanceStatus, balanceStatusCssClass, balanceStatusLabel) = InvoiceBalanceRule.Describe(invoice, details);
 
         return Ok(new PaymentStatusDto
         {

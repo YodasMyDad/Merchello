@@ -57,26 +57,35 @@ public class CustomerAccountService(
         var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
         var hiddenInvoiceIds = await GetHiddenInvoiceIdsAsync(customerId, ct);
 
-        List<(decimal Total, string? StoreCurrencyCode)> invoiceTotals;
+        List<(decimal Spent, string? StoreCurrencyCode)> invoices;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var rows = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
+            invoices = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var rows = await db.Invoices
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, i => i.StoreId)
                     .Where(i => i.CustomerId == customerId && !i.IsDeleted && !i.IsCancelled && !hiddenInvoiceIds.Contains(i.Id))
-                    .Select(i => new { Amount = i.TotalInStoreCurrency ?? i.Total, i.StoreCurrencyCode })
-                    .ToListAsync(ct));
+                    .Select(i => new { i.Id, i.Total, i.TotalInStoreCurrency, i.StoreCurrencyCode, i.CurrencyCode })
+                    .ToListAsync(ct);
+
+                // The same amount as staff see: refunds and lost disputes are not spent
+                var refunds = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(db, rows.Select(r => r.Id).ToList(), ct);
+                return rows
+                    .Select(r => (
+                        CustomerSpendMathHelper.ComputeNetInvoiceSpend(r.Total, r.TotalInStoreCurrency, r.StoreCurrencyCode, r.CurrencyCode, refunds.GetValueOrDefault(r.Id)),
+                        (string?)r.StoreCurrencyCode))
+                    .ToList();
+            });
             scope.Complete();
-            invoiceTotals = rows.Select(r => (r.Amount, (string?)r.StoreCurrencyCode)).ToList();
         }
 
         // Only sum totals matching the active store currency so multi-currency stores never add EUR + USD
         var totalSpent = currencyService.Round(
-            invoiceTotals
-                .Where(r => string.IsNullOrWhiteSpace(r.StoreCurrencyCode) ||
-                            string.Equals(r.StoreCurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
-                .Sum(r => r.Total),
+            invoices
+                .Where(i => string.IsNullOrWhiteSpace(i.StoreCurrencyCode) ||
+                            string.Equals(i.StoreCurrencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+                .Sum(i => i.Spent),
             storeCurrency);
 
         var storeDecimals = currencyService.GetDecimalPlaces(storeCurrency);
@@ -93,7 +102,7 @@ public class CustomerAccountService(
             MarketingConsentSource = customer.MarketingConsentSource,
             MarketingOptInLevel = customer.MarketingOptInLevel,
             DateCreated = customer.DateCreated,
-            OrderCount = invoiceTotals.Count,
+            OrderCount = invoices.Count,
             TotalSpent = totalSpent,
             FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol, storeDecimals)
         };

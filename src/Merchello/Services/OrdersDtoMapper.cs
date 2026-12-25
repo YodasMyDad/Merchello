@@ -105,12 +105,7 @@ public class OrdersDtoMapper(
             ItemCount = itemCount,
             DeliveryStatus = deliveryStatus,
             DueDate = invoice.DueDate,
-            IsOverdue = !invoice.IsCancelled &&
-                        invoice.DueDate.HasValue &&
-                        invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
-                        paymentDetails.TotalChargedBack <= 0m &&
-                        paymentDetails.BalanceDue > 0,
+            IsOverdue = InvoiceBalanceRule.IsOverdue(invoice, paymentDetails),
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
             SourceName = invoice.Source?.SourceName ?? invoice.Source?.DisplayName,
@@ -238,35 +233,7 @@ public class OrdersDtoMapper(
             }
         }
 
-        var isSettledOrInactive = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
-        var balanceStatus = isSettledOrInactive
-            ? (invoice.IsCancelled
-                ? "Cancelled"
-                : paymentDetails.Status == InvoicePaymentStatus.ChargedBack
-                    ? Constants.StatusLabels.Payment.ChargedBack
-                    : "Refunded")
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            };
-        var balanceStatusCssClass = isSettledOrInactive
-            ? "balanced"
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            };
-        var balanceStatusLabel = isSettledOrInactive
-            ? ""
-            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            };
+        var (balanceStatus, balanceStatusCssClass, balanceStatusLabel) = InvoiceBalanceRule.Describe(invoice, paymentDetails);
 
         return new OrderDetailDto
         {
@@ -340,12 +307,7 @@ public class OrdersDtoMapper(
             ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon),
             CanFulfill = !invoice.IsCancelled && mappedOrders.Any(o => o.CanFulfill),
             DueDate = invoice.DueDate,
-            IsOverdue = !invoice.IsCancelled &&
-                        invoice.DueDate.HasValue &&
-                        invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
-                        paymentDetails.TotalChargedBack <= 0m &&
-                        paymentDetails.BalanceDue > 0,
+            IsOverdue = InvoiceBalanceRule.IsOverdue(invoice, paymentDetails),
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto
             {

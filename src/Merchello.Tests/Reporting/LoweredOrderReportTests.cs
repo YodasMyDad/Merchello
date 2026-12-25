@@ -12,8 +12,10 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
 using Merchello.Core.Returns.Models;
+using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Shouldly;
 using Xunit;
 
@@ -24,33 +26,46 @@ namespace Merchello.Tests.Reporting;
 /// refund must not be subtracted from the sales and the tax a second time. A refund on top of that still is.
 /// </summary>
 [Collection("Integration Tests")]
-public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture<ServiceTestFixture>
+public class LoweredOrderReportTests : IClassFixture<ServiceTestFixture>, IDisposable
 {
     private static readonly DateTime January = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     // All reports are compared before a test fails, so that it names every report that is wrong
     private readonly List<string> _wrong = [];
+    private readonly ServiceTestFixture _fixture;
+    private readonly MerchelloSettings _settings;
+    private readonly string _previousCurrency;
+
+    public LoweredOrderReportTests(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _settings = fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        _previousCurrency = _settings.StoreCurrencyCode;
+        _settings.StoreCurrencyCode = "GBP";
+    }
+
+    public void Dispose() => _settings.StoreCurrencyCode = _previousCurrency;
 
     [Fact]
     public async Task OrderThatStaffLoweredAndPaidBack_ReportsWhatTheShopKeeps()
     {
-        fixture.ResetDatabase();
-        fixture.ResetMocks();
-        var builder = fixture.CreateDataBuilder();
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+        var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: 120m);
         invoice.SubTotal = invoice.AdjustedSubTotal = 100m;
         invoice.Tax = 20m;
         var order = builder.CreateOrder(invoice, builder.CreateWarehouse(), status: OrderStatus.Pending);
         var line = builder.CreateLineItem(order, name: "Product", quantity: 2, amount: 50m, taxRate: 20m);
         await builder.SaveChangesAsync();
-        fixture.DbContext.ChangeTracker.Clear();
-        var payments = fixture.GetService<IPaymentService>();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var payments = _fixture.GetService<IPaymentService>();
         var paid = await payments.RecordPaymentAsync(new RecordPaymentParameters
         {
             InvoiceId = invoice.Id, ProviderAlias = "manual", TransactionId = "t1", Amount = 120m
         });
         paid.Success.ShouldBeTrue();
-        var edit = await fixture.GetService<IInvoiceEditService>().EditInvoiceAsync(new EditInvoiceParameters
+        var edit = await _fixture.GetService<IInvoiceEditService>().EditInvoiceAsync(new EditInvoiceParameters
         {
             InvoiceId = invoice.Id,
             Request = new EditInvoiceDto { LineItems = [new EditLineItemDto { Id = line.Id, Quantity = 1 }] },
@@ -63,9 +78,9 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
             PaymentId = paid.ResultObject!.Id, Amount = 60m, Reason = "One unit less"
         });
         refund.Success.ShouldBeTrue();
-        fixture.DbContext.ChangeTracker.Clear();
+        _fixture.DbContext.ChangeTracker.Clear();
 
-        var saved = await fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
+        var saved = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
 
         (saved.Total, saved.Tax).ShouldBe((60m, 10m));
         await CheckReportsAsync(DateTime.UtcNow.AddDays(-2), DateTime.UtcNow.AddDays(2), 60m, "all");
@@ -147,7 +162,7 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
         await CheckReportsAsync(January, January.AddMonths(1).AddDays(-1), 48m, "January");
         await CheckReportsAsync(January.AddMonths(1), January.AddMonths(2).AddDays(-1), -24m, "February");
         await CheckCustomerAsync(January, January.AddMonths(3), 24m);
-        var currencies = await fixture.GetService<IFinancialReportingService>().GetDimensionalSalesReportAsync(
+        var currencies = await _fixture.GetService<IFinancialReportingService>().GetDimensionalSalesReportAsync(
             new DimensionalSalesReportParameters { StartDate = January, EndDate = January.AddMonths(3), Dimension = SalesDimension.Currency });
         Check("sales in dollars", currencies.Items.Single().NativeTotalSales, 30m);
         _wrong.ShouldBeEmpty();
@@ -166,9 +181,9 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
     {
         await CreateOrderAsync(60, events);
 
-        var products = await fixture.GetService<IFinancialReportingService>().GetProductPerformanceReportAsync(
+        var products = await _fixture.GetService<IFinancialReportingService>().GetProductPerformanceReportAsync(
             new ProductPerformanceReportParameters { StartDate = January, EndDate = January.AddMonths(3) });
-        var sales = await fixture.GetService<IReportingService>().GetSalesBreakdownAsync(January, January.AddMonths(3));
+        var sales = await _fixture.GetService<IReportingService>().GetSalesBreakdownAsync(January, January.AddMonths(3));
 
         Check("product report", (products.TotalReturnsAmount, products.TotalNetRevenue), (returned, 50m - returned));
         Check("rows by product", products.Items.Single().ReturnsAmount, returned);
@@ -178,9 +193,9 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
 
     private async Task CreateOrderAsync(int total, string events, Action<Invoice>? change = null, Action<Payment>? changePayment = null)
     {
-        fixture.ResetDatabase();
-        fixture.ResetMocks();
-        var builder = fixture.CreateDataBuilder();
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+        var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: total);
         invoice.SubTotal = invoice.AdjustedSubTotal = total / 1.2m;
         invoice.Tax = total - invoice.SubTotal;
@@ -219,12 +234,12 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
 
             if (type is "credit" or "rma")
             {
-                fixture.DbContext.Returns.Add(CreateReturn(invoice, order, line!, amount, date, payment));
+                _fixture.DbContext.Returns.Add(CreateReturn(invoice, order, line!, amount, date, payment));
             }
         }
 
         await builder.SaveChangesAsync();
-        fixture.DbContext.ChangeTracker.Clear();
+        _fixture.DbContext.ChangeTracker.Clear();
     }
 
     private static Return CreateReturn(Invoice invoice, Order order, LineItem line, decimal amount, DateTime date, Payment? refund) => new()
@@ -269,10 +284,10 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
     /// </summary>
     private async Task CheckReportsAsync(DateTime from, DateTime to, decimal salesWithTax, string period)
     {
-        var reports = fixture.GetService<IFinancialReportingService>();
+        var reports = _fixture.GetService<IFinancialReportingService>();
         var expected = (Net: salesWithTax / 1.2m, Tax: salesWithTax / 6m, Total: salesWithTax);
 
-        var sales = await fixture.GetService<IReportingService>().GetSalesBreakdownAsync(from, to);
+        var sales = await _fixture.GetService<IReportingService>().GetSalesBreakdownAsync(from, to);
         Check($"sales breakdown, {period}", (sales.NetSales, sales.Taxes, sales.TotalSales), expected);
 
         var tax = await reports.GetTaxLiabilityReportAsync(new TaxLiabilityReportParameters { StartDate = from, EndDate = to });
@@ -289,19 +304,20 @@ public class LoweredOrderReportTests(ServiceTestFixture fixture) : IClassFixture
     /// </summary>
     private async Task CheckCustomerAsync(DateTime from, DateTime to, decimal spend)
     {
-        var cohorts = await fixture.GetService<IFinancialReportingService>().GetCustomerCohortReportAsync(
+        var cohorts = await _fixture.GetService<IFinancialReportingService>().GetCustomerCohortReportAsync(
             new CustomerCohortReportParameters { StartDate = from, EndDate = to });
         Check("customer report", cohorts.AverageLtv, spend);
 
-        var customer = (await fixture.GetService<ICustomerService>().GetPagedAsync(new CustomerQueryParameters())).Items.Single();
+        var customer = (await _fixture.GetService<ICustomerService>().GetPagedAsync(new CustomerQueryParameters())).Items.Single();
         Check("customer list", customer.TotalSpend, spend);
+        Check("account of the customer", (await _fixture.GetService<ICustomerAccountService>().GetProfileAsync(customer.Id))!.TotalSpent, spend);
 
         var criteria = new SegmentCriteriaSet
         {
             Criteria = [new SegmentCriteria { Field = nameof(SegmentCriteriaField.TotalSpend), Operator = SegmentCriteriaOperator.Equals, Value = spend }]
         };
-        Check("segment rule", await fixture.GetService<ISegmentCriteriaEvaluator>().EvaluateAsync(customer.Id, criteria), true);
-        var statistics = await fixture.GetService<ICustomerSegmentService>().GetStatisticsForCriteriaAsync(criteria);
+        Check("segment rule", await _fixture.GetService<ISegmentCriteriaEvaluator>().EvaluateAsync(customer.Id, criteria), true);
+        var statistics = await _fixture.GetService<ICustomerSegmentService>().GetStatisticsForCriteriaAsync(criteria);
         Check("segment statistics", (statistics.TotalMembers, statistics.TotalRevenue), (1, spend));
     }
 }

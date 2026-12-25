@@ -8,6 +8,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
@@ -121,44 +122,9 @@ public class StatementService(
             ? ExcludeUnconvertibleInvoices(invoices, effectiveStoreCurrency, fx)
             : invoices;
 
-        // Calculate opening balance (unpaid amount before period start, excluding refunded/settled invoices)
-        decimal openingBalance = 0;
-        foreach (var invoice in statementInvoices.Where(i => i.DateCreated < periodStart))
-        {
-            var invoiceStoreCurrency = ResolveInvoiceStoreCurrency(invoice, effectiveStoreCurrency);
-            var paymentsBeforePeriod = (invoice.Payments ?? [])
-                .Where(p => IsSettledStatementPayment(p) && p.DateCreated < periodStart)
-                .ToList();
-
-            var priorStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-            {
-                Payments = paymentsBeforePeriod,
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = invoice.CurrencyCode,
-                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                StoreCurrencyCode = invoiceStoreCurrency
-            });
-
-            if (IsInvoiceSettledOrRefunded(priorStatus, invoice.Total))
-            {
-                continue;
-            }
-
-            if (useStoreCurrency)
-            {
-                var balanceInInvoiceStore = priorStatus.BalanceDueInStoreCurrency
-                    ?? ResolveStoreCurrencyAmount(priorStatus.BalanceDue, invoice, invoiceStoreCurrency);
-                openingBalance += ConvertToReportingCurrency(balanceInInvoiceStore, invoiceStoreCurrency, fx);
-            }
-            else
-            {
-                openingBalance += priorStatus.BalanceDue;
-            }
-        }
-
         // Build statement lines for transactions within the period
         var lines = new List<StatementLineDto>();
-        decimal runningBalance = openingBalance;
+        decimal openingBalance = 0;
 
         // Get all transactions in period, ordered by date
         var transactions = new List<(DateTime Date, int SortOrder, string Type, string Reference, string Description, decimal? Debit, decimal? Credit)>();
@@ -187,116 +153,82 @@ public class StatementService(
                 ));
             }
 
-            // Add settled payments and refunds in chronological order (exclude uncaptured Authorized and Voided payments)
-            var netPaidOnInvoice = 0m;
-            foreach (var payment in (invoice.Payments ?? [])
-                         .Where(IsSettledStatementPayment)
-                         .OrderBy(p => p.DateCreated))
+            // The balance of this invoice at the start of the period. A credit counts too: the last statement closed with it.
+            var payments = (invoice.Payments ?? []).Where(IsSettledStatementPayment).OrderBy(p => p.DateCreated).ToList();
+            var paymentsBeforePeriod = payments.Where(p => p.DateCreated < periodStart).ToList();
+            var invoiceBalance = invoice.DateCreated < periodStart
+                ? GetInvoiceBalance(invoice, paymentsBeforePeriod, useStoreCurrency, effectiveStoreCurrency, fx)
+                : -paymentsBeforePeriod.Sum(GetPaidAmount);
+            openingBalance += invoiceBalance;
+            if (invoice.DateCreated >= periodStart)
             {
-                var paymentAmount = useStoreCurrency
+                invoiceBalance += invoiceAmount;
+            }
+
+            // Add settled payments and refunds in chronological order (exclude uncaptured Authorized and Voided payments)
+            for (var index = paymentsBeforePeriod.Count; index < payments.Count && payments[index].DateCreated <= periodEnd; index++)
+            {
+                var payment = payments[index];
+                var paid = GetPaidAmount(payment);
+                var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
+                var isChargeback = payment.PaymentType == PaymentType.Chargeback;
+                var (type, description) = isRefund ? ("Refund", null)
+                    : isChargeback ? ("Chargeback", payment.Description)
+                    : ("Payment", null);
+                transactions.Add((
+                    Date: payment.DateCreated,
+                    SortOrder: 1,
+                    Type: type,
+                    Reference: invoice.InvoiceNumber,
+                    Description: description ?? payment.PaymentMethod ?? payment.PaymentProviderAlias ?? type,
+                    Debit: isRefund || isChargeback ? -paid : null,
+                    Credit: isRefund || isChargeback ? null : paid
+                ));
+                invoiceBalance -= paid;
+
+                // The lines must add up to what the invoice says is due. Refunded money is not owed again when the invoice
+                // was paid, so a credit note takes it off; when the customer then pays once more, that credit is taken back.
+                var adjustment = invoice.DateCreated <= periodEnd
+                    ? invoiceBalance - GetInvoiceBalance(invoice, payments.Take(index + 1), useStoreCurrency, effectiveStoreCurrency, fx)
+                    : 0m;
+                if (adjustment == 0m)
+                {
+                    continue;
+                }
+
+                var isAfterMoneyWentBack = payments.Take(index).Any(p => p.PaymentType != PaymentType.Payment);
+                var (adjustmentType, adjustmentDescription) = adjustment > 0m && isChargeback ? ("Dispute Adjustment", "Dispute write-off adjustment")
+                    : adjustment > 0m && (isRefund || isAfterMoneyWentBack) ? ("Credit Note", "Credit adjustment")
+                    : adjustment < 0m && isAfterMoneyWentBack ? ("Credit Reversal", "Earlier credit adjustment taken back")
+                    : ("Rounding", "Rounding difference");
+                transactions.Add((
+                    Date: payment.DateCreated,
+                    SortOrder: 2,
+                    Type: adjustmentType,
+                    Reference: invoice.InvoiceNumber,
+                    Description: $"{adjustmentDescription} for {invoice.InvoiceNumber}",
+                    Debit: adjustment < 0m ? -adjustment : null,
+                    Credit: adjustment > 0m ? adjustment : null
+                ));
+                invoiceBalance -= adjustment;
+            }
+
+            // What a payment took off the balance; negative for money that went back.
+            decimal GetPaidAmount(Payment payment)
+            {
+                var amount = useStoreCurrency
                     ? ConvertToReportingCurrency(
                         payment.AmountInStoreCurrency ?? ResolveStoreCurrencyAmount(payment.Amount, invoice, invoiceStoreCurrency),
                         invoiceStoreCurrency,
                         fx)
                     : payment.Amount;
-                var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
-                var isChargeback = payment.PaymentType == PaymentType.Chargeback;
-
-                if (isRefund)
-                {
-                    var refundAbs = Math.Abs(paymentAmount);
-                    var netBefore = netPaidOnInvoice;
-                    netPaidOnInvoice -= refundAbs;
-                    var netAfter = netPaidOnInvoice;
-
-                    if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
-                    {
-                        transactions.Add((
-                            Date: payment.DateCreated,
-                            SortOrder: 1,
-                            Type: "Refund",
-                            Reference: invoice.InvoiceNumber,
-                            Description: payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Refund",
-                            Debit: refundAbs,
-                            Credit: null
-                        ));
-
-                        // Only offset the portion of the refund that reduced payment against the invoice debt
-                        // (not an overpayment refund, which simply returns excess funds above the invoice total).
-                        var creditNoteAmount = Math.Max(
-                            0m,
-                            Math.Min(netBefore, invoiceAmount) - Math.Max(0m, Math.Min(netAfter, invoiceAmount)));
-                        if (creditNoteAmount > 0m)
-                        {
-                            transactions.Add((
-                                Date: payment.DateCreated,
-                                SortOrder: 2,
-                                Type: "Credit Note",
-                                Reference: invoice.InvoiceNumber,
-                                Description: $"Credit adjustment for {invoice.InvoiceNumber}",
-                                Debit: null,
-                                Credit: creditNoteAmount
-                            ));
-                        }
-                    }
-                }
-                else if (isChargeback)
-                {
-                    var chargebackAbs = Math.Abs(paymentAmount);
-                    var netBefore = netPaidOnInvoice;
-                    netPaidOnInvoice -= chargebackAbs;
-                    var netAfter = netPaidOnInvoice;
-
-                    if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
-                    {
-                        transactions.Add((
-                            Date: payment.DateCreated,
-                            SortOrder: 1,
-                            Type: "Chargeback",
-                            Reference: invoice.InvoiceNumber,
-                            Description: payment.Description ?? payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Chargeback",
-                            Debit: chargebackAbs,
-                            Credit: null
-                        ));
-
-                        // Offset the charged-back portion against A/R so customer statements do not bill the customer
-                        // for bank-reversed dispute losses (matches Aging & Outstanding Balances).
-                        var disputeAdjustmentAmount = Math.Max(
-                            0m,
-                            Math.Min(netBefore, invoiceAmount) - Math.Max(0m, Math.Min(netAfter, invoiceAmount)));
-                        if (disputeAdjustmentAmount > 0m)
-                        {
-                            transactions.Add((
-                                Date: payment.DateCreated,
-                                SortOrder: 2,
-                                Type: "Dispute Adjustment",
-                                Reference: invoice.InvoiceNumber,
-                                Description: $"Dispute write-off adjustment for {invoice.InvoiceNumber}",
-                                Debit: null,
-                                Credit: disputeAdjustmentAmount
-                            ));
-                        }
-                    }
-                }
-                else
-                {
-                    netPaidOnInvoice += paymentAmount;
-
-                    if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
-                    {
-                        transactions.Add((
-                            Date: payment.DateCreated,
-                            SortOrder: 1,
-                            Type: "Payment",
-                            Reference: invoice.InvoiceNumber,
-                            Description: payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Payment",
-                            Debit: null,
-                            Credit: paymentAmount
-                        ));
-                    }
-                }
+                return payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback
+                    ? -Math.Abs(amount)
+                    : amount;
             }
         }
+
+        decimal runningBalance = openingBalance;
 
         // Sort all transactions chronologically and build statement lines
         foreach (var tx in transactions.OrderBy(t => t.Date).ThenBy(t => t.SortOrder))
@@ -769,33 +701,8 @@ public class StatementService(
         foreach (var invoice in invoices.Where(i => i.DateCreated <= asOfDate))
         {
             var invoiceStoreCurrency = ResolveInvoiceStoreCurrency(invoice, reportingStoreCurrencyCode);
-            var paymentsAsOf = (invoice.Payments ?? [])
-                .Where(p => p.DateCreated <= asOfDate)
-                .ToList();
-
-            var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-            {
-                Payments = paymentsAsOf,
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = invoice.CurrencyCode,
-                InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
-                StoreCurrencyCode = invoiceStoreCurrency
-            });
-
-            if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
-
-            decimal balance;
-            if (useStoreCurrency)
-            {
-                var balanceInInvoiceStore = paymentStatus.BalanceDueInStoreCurrency
-                    ?? ResolveStoreCurrencyAmount(paymentStatus.BalanceDue, invoice, invoiceStoreCurrency);
-                balance = ConvertToReportingCurrency(balanceInInvoiceStore, invoiceStoreCurrency, fx);
-            }
-            else
-            {
-                balance = paymentStatus.BalanceDue;
-            }
-
+            var paymentsAsOf = (invoice.Payments ?? []).Where(p => p.DateCreated <= asOfDate);
+            var balance = GetInvoiceBalance(invoice, paymentsAsOf, useStoreCurrency, reportingStoreCurrencyCode, fx);
             if (balance <= 0) continue;
 
             var dueDate = invoice.DueDate ?? invoice.DateCreated;
@@ -821,21 +728,44 @@ public class StatementService(
         };
     }
 
-    private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
+    /// <summary>
+    /// What the customer owes on an invoice after these payments, in the currency of the statement. Negative when more was
+    /// paid than the invoice total; zero when the invoice was paid and then refunded.
+    /// </summary>
+    private decimal GetInvoiceBalance(
+        Invoice invoice,
+        IEnumerable<Payment> payments,
+        bool useStoreCurrency,
+        string reportingStoreCurrencyCode,
+        ReportingCurrencyConverter fx)
     {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
-            paymentStatus.TotalChargedBack > 0m)
+        var invoiceStoreCurrency = ResolveInvoiceStoreCurrency(invoice, reportingStoreCurrencyCode);
+        var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
-            return true;
+            Payments = payments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
+            InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
+            StoreCurrencyCode = invoiceStoreCurrency
+        });
+
+        var hasCredit = status.CreditDue > 0m;
+        if (!hasCredit && InvoiceBalanceRule.IsSettled(status, invoice.Total))
+        {
+            return 0m;
         }
 
-        // An invoice paid in full and later partially refunded is settled; customer does not owe the refund back
-        if (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoiceTotal)
+        var balance = hasCredit ? -status.CreditDue : status.BalanceDue;
+        if (!useStoreCurrency)
         {
-            return true;
+            return balance;
         }
 
-        return paymentStatus.BalanceDue <= 0m;
+        var balanceInStoreCurrency = hasCredit ? -status.CreditDueInStoreCurrency : status.BalanceDueInStoreCurrency;
+        return ConvertToReportingCurrency(
+            balanceInStoreCurrency ?? ResolveStoreCurrencyAmount(balance, invoice, invoiceStoreCurrency),
+            invoiceStoreCurrency,
+            fx);
     }
 
     private static string GetInvoiceDescription(Invoice invoice)
@@ -897,7 +827,7 @@ public class StatementService(
                     StoreCurrencyCode = invoiceStoreCurrency
                 });
 
-                if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
+                if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total)) continue;
 
                 outstandingInvoices.Add(MapOutstandingInvoice(invoice, paymentStatus, now));
             }
@@ -1002,7 +932,7 @@ public class StatementService(
                     StoreCurrencyCode = invoiceStoreCurrency
                 });
 
-                if (IsInvoiceSettledOrRefunded(paymentStatus, invoice.Total)) continue;
+                if (InvoiceBalanceRule.IsSettled(paymentStatus, invoice.Total)) continue;
 
                 // Never count an amount that cannot be converted into the store currency 1:1.
                 if (!CanConvertToReportingCurrency(invoice, invoiceStoreCurrency, fx))
@@ -1103,7 +1033,7 @@ public class StatementService(
             }
 
             // Push unsettled-invoice filtering into SQL using double aggregates (SQLite & SQL Server compatible)
-            // matching IsInvoiceSettledOrRefunded / CalculatePaymentStatus semantics (only Captured payments count as paid).
+            // matching InvoiceBalanceRule.IsSettled / CalculatePaymentStatus semantics (only Captured payments count as paid).
             const double eps = 0.00001;
             var paymentTotalsByInvoice = db.Payments
                 .AsNoTracking()

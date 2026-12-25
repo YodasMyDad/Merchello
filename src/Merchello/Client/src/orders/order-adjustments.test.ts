@@ -54,7 +54,7 @@ HTMLElement.prototype.attachInternals = function () {
 import { MerchelloOrderDetailElement } from "@orders/components/order-detail.element.js";
 import { MerchelloExportModalElement } from "@orders/modals/export-modal.element.js";
 
-function renderOrderPage(amounts: Partial<OrderDetailDto>): string[] {
+function renderPage(amounts: Partial<OrderDetailDto>): HTMLElement {
   const element = new MerchelloOrderDetailElement();
   const order = {
     id: "invoice-1",
@@ -80,6 +80,11 @@ function renderOrderPage(amounts: Partial<OrderDetailDto>): string[] {
   Object.assign(element, { _order: order, _isLoading: false });
   const page = document.createElement("div");
   render(element.render(), page);
+  return page;
+}
+
+function renderOrderPage(amounts: Partial<OrderDetailDto>): string[] {
+  const page = renderPage(amounts);
   return Array.from(page.querySelectorAll(".summary-row")).map((row) => row.textContent!.replace(/\s+/g, " ").trim());
 }
 
@@ -139,5 +144,22 @@ describe("adjustments after tax", () => {
     mocks.downloadCsv.mockClear();
     const [, none] = await exportCsv({ adjustmentsAfterTax: 0, adjustmentsAfterTaxInStoreCurrency: null });
     expect(none.slice(-2)).toEqual(["0.00", "0.00"]);
+  });
+});
+
+describe("balance on the order page", () => {
+  const due = { balanceDue: 30, balanceDueInStoreCurrency: 25, dueDate: "2026-05-01T00:00:00Z", daysUntilDue: 4 };
+
+  it("is asked for while the order is underpaid", () => {
+    const page = renderPage({ ...due, balanceStatusCssClass: "underpaid", balanceStatusLabel: "Balance Due" });
+    expect(page.querySelector(".summary-row.balance")?.textContent).toContain("€30.00");
+    expect(page.querySelector(".status-banner--info")?.textContent).toContain("€30.00");
+  });
+
+  it("is not asked for after a refund on a paid order", () => {
+    const page = renderPage({ ...due, balanceStatusCssClass: "balanced", balanceStatusLabel: "" });
+    expect(page.querySelector(".summary-row.balance")).toBeNull();
+    expect(page.querySelector(".status-banner--info")).toBeNull();
+    expect(page.textContent).not.toContain("30.00");
   });
 });

@@ -2788,7 +2788,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               </p>
             </div>
           </div>
-        ` : order.dueDate && order.balanceDue > 0 && !order.isCancelled ? html`
+        ` : order.dueDate && order.balanceStatusCssClass === "underpaid" ? html`
           <div class="status-banner status-banner--info" role="status">
             <uui-icon name="icon-calendar"></uui-icon>
             <div>

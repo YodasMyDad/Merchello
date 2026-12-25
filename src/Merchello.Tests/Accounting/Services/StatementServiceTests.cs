@@ -66,6 +66,7 @@ public class StatementServiceTests : IDisposable
                     Status = balance <= 0 ? InvoicePaymentStatus.Paid : InvoicePaymentStatus.Unpaid,
                     StatusDisplay = balance <= 0 ? "Paid" : "Unpaid",
                     BalanceDue = Math.Max(0, balance),
+                    CreditDue = Math.Max(0, -balance),
                     TotalPaid = totalPaid
                 };
             });

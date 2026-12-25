@@ -82,7 +82,8 @@ public class OrderDetailDto
     public decimal? CreditDueInStoreCurrency { get; set; }
 
     /// <summary>
-    /// Balance status classification: "Balanced", "Underpaid", "Overpaid".
+    /// Balance status classification: "Balanced", "Underpaid", "Overpaid". "Balanced" also when a refund on a paid
+    /// invoice leaves a <see cref="BalanceDue"/>: that is not asked for again.
     /// Calculated by backend to avoid frontend logic duplication from comparing balanceDue values.
     /// </summary>
     public string BalanceStatus { get; set; } = "Balanced";
@@ -202,7 +203,7 @@ public class OrderDetailDto
     public DateTime? DueDate { get; set; }
 
     /// <summary>
-    /// Whether the invoice is overdue (DueDate has passed and balance is outstanding).
+    /// Whether the invoice is overdue (DueDate has passed and money is still asked for).
     /// Computed at mapping time.
     /// </summary>
     public bool IsOverdue { get; set; }

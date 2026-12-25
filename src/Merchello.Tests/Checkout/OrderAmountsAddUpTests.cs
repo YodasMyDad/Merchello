@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Merchello.AI.Security;
+using Merchello.AI.Tools;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -39,6 +41,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
+using Umbraco.AI.Core.Tools;
 using Xunit;
 
 namespace Merchello.Tests.Checkout;
@@ -534,6 +537,15 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
                 Read(answer, "subTotal"), Read(answer, "discount"), Read(answer, "shipping"), Read(answer, "paymentFee"), Read(answer, "tax"), Read(answer, "adjustmentsAfterTax"), Read(answer, "total"))
             .ShouldBe(orderPage, $"assistant {name}");
 
+        var aiAnswer = await AskAiToolAsync(invoiceId);
+        var totals = aiAnswer["totals"]!;
+        new Shown(
+                aiAnswer["orders"]!.AsArray().Sum(o => SumGoods(o!["lineItems"]!, "lineItemType")),
+                Read(totals, "subTotal"), Read(totals, "discount"), Read(totals, "shipping"), Read(totals, "paymentFee"), Read(totals, "tax"), Read(totals, "adjustmentsAfterTax"), Read(totals, "total"))
+            .ShouldBe(orderPage, $"Umbraco AI {name}");
+        totals["pricesIncludeTax"]!.GetValue<bool>().ShouldBe(isGross, name);
+        Read(totals, "adjustedSubTotal").ShouldBe(orderPage.SubTotal - orderPage.Discount, name);
+
         await EditScreenShouldAddUpAsync(invoice, orderPage, name);
     }
 
@@ -590,6 +602,21 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         shown.Tax.ShouldBe(invoice.Tax, name);
         shown.Lines.ShouldBe(shown.SubTotal, $"lines: {name}");
         (shown.SubTotal - shown.Discount + shown.Shipping + shown.Fee + (invoice.PricesIncludeTax ? 0m : shown.Tax) + shown.Adjustments).ShouldBe(shown.Total, $"rows: {name}");
+    }
+
+    private async Task<JsonNode> AskAiToolAsync(Guid invoiceId)
+    {
+        var authorizer = new Mock<IMerchelloAIToolAuthorizer>();
+        authorizer.Setup(a => a.CanAccessMerchello()).Returns(true);
+        authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(true);
+        authorizer.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        await using var provider = new ServiceCollection()
+            .AddScoped(_ => authorizer.Object)
+            .AddScoped(_ => fixture.GetService<IInvoiceService>())
+            .AddScoped(_ => fixture.GetService<IPaymentService>())
+            .BuildServiceProvider();
+        IAITool tool = new GetOrderTool(provider.GetRequiredService<IServiceScopeFactory>());
+        return JsonNode.Parse(JsonSerializer.Serialize(await tool.ExecuteAsync(new GetOrderArgs(invoiceId), CancellationToken.None)))!;
     }
 
     private static decimal Read(JsonNode node, string property) => node[property]!.GetValue<decimal>();

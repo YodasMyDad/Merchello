@@ -713,6 +713,10 @@ public partial class InvoiceEditService(
 
         var orders = invoice.Orders?.ToList() ?? [];
         List<string> warnings = [];
+        if (GetGiftCardEditError(orders, request) is { } giftCardError)
+        {
+            warnings.Add(giftCardError);
+        }
 
         var previewRuntime = _storeSettingsService != null
             ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)
@@ -1988,7 +1992,7 @@ public partial class InvoiceEditService(
             Dictionary<Guid, Product> preloadedDiscountProducts = [];
             Dictionary<Guid, Guid?> preloadedWarehouseSuppliers = [];
             var plannedProductsForPricing = new List<(Guid ProductId, EffectiveSalePricing SalePricing, int Quantity)>();
-            Dictionary<Guid, AddedProductPrice> addedProductPrices = [];
+            Dictionary<(Guid ProductId, int Quantity), AddedProductPrice> addedProductPrices = [];
 
             static void AccumulateStockDelta(
                 Dictionary<(Guid ProductId, Guid WarehouseId), (int Delta, string ProductName)> target,
@@ -2314,9 +2318,10 @@ public partial class InvoiceEditService(
             if (plannedProductsForPricing.Count > 0)
             {
                 var audience = await ResolvePricingAudienceAsync(planInvoice, cancellationToken);
-                foreach (var (productId, salePricing, quantity) in plannedProductsForPricing.DistinctBy(p => p.ProductId))
+                // A tier price is for the quantity of the line, as in checkout, so two lines of one product can cost different prices
+                foreach (var (productId, salePricing, quantity) in plannedProductsForPricing.DistinctBy(p => (p.ProductId, p.Quantity)))
                 {
-                    addedProductPrices[productId] = await ResolveAddedProductPriceAsync(
+                    addedProductPrices[(productId, quantity)] = await ResolveAddedProductPriceAsync(
                         planInvoice,
                         productId,
                         salePricing,
@@ -3656,6 +3661,22 @@ public partial class InvoiceEditService(
         return result;
     }
 
+    /// <summary>
+    /// The buyer of a gift card can have its code already, so the line of a card stays as it was bought.
+    /// </summary>
+    private static string? GetGiftCardEditError(List<Order> orders, EditInvoiceDto request)
+    {
+        var changed = orders
+            .SelectMany(o => o.LineItems ?? [])
+            .FirstOrDefault(li => li.LineItemType == LineItemType.GiftCard &&
+                (request.RemovedLineItems.Any(r => r.Id == li.Id) ||
+                 request.LineItems.Any(e => e.Id == li.Id &&
+                     ((e.Quantity.HasValue && e.Quantity.Value != li.Quantity) || e.Discount != null || e.ShouldRemoveDiscount))));
+        return changed == null
+            ? null
+            : $"Cannot change or remove '{changed.Name}' because it is a gift card, and its code may have been sent already. Refund it, or cancel the order, to take the card back.";
+    }
+
     private static string? ValidatePartialShipmentEdits(
         List<Order> orders,
         EditInvoiceDto request,
@@ -3663,6 +3684,11 @@ public partial class InvoiceEditService(
         string currencyCode,
         ICurrencyService currencyService)
     {
+        if (GetGiftCardEditError(orders, request) is { } giftCardError)
+        {
+            return giftCardError;
+        }
+
         if (request.ShouldRemoveTax &&
             orders.Any(o => !CanEditOrder(o) || o.Status == OrderStatus.PartiallyShipped))
         {
@@ -6421,7 +6447,7 @@ public partial class InvoiceEditService(
         string currencyCode,
         string effectiveStoreCurrency,
         List<string> changes,
-        IReadOnlyDictionary<Guid, AddedProductPrice> addedProductPrices,
+        IReadOnlyDictionary<(Guid ProductId, int Quantity), AddedProductPrice> addedProductPrices,
         CancellationToken cancellationToken,
         Product? preloadedProduct = null,
         Address? preloadedOriginAddress = null)
@@ -6455,7 +6481,7 @@ public partial class InvoiceEditService(
         var isTaxable = false;
         var taxGroupId = product.ProductRoot?.TaxGroupId;
 
-        var addedPrice = addedProductPrices.TryGetValue(product.Id, out var resolvedPrice)
+        var addedPrice = addedProductPrices.TryGetValue((product.Id, productDto.Quantity), out var resolvedPrice)
             ? resolvedPrice
             : new AddedProductPrice(
                 ConvertStoreToPresentmentCurrency(invoice, product.GetEffectiveSalePricing().EffectivePrice, currencyCode, effectiveStoreCurrency),

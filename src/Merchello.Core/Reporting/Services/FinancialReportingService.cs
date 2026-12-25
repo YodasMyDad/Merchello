@@ -255,6 +255,7 @@ public class FinancialReportingService(
                                 || li.LineItemType == LineItemType.Discount
                                 || li.LineItemType == LineItemType.PaymentFee))
                         .Select(li => new TaxLineItemProjection(
+                            li.Id,
                             li.Order!.InvoiceId,
                             li.ProductId,
                             li.Sku,
@@ -1880,7 +1881,7 @@ public class FinancialReportingService(
 
             if (productLines.Count > 0)
             {
-                // Allocate product discounts to lines (targeted by DependantLineItemSku first, then proportional)
+                // Allocate product discounts to lines (those of one line first, then proportional)
                 var lineTaxBases = productLines
                     .Select(line => LineTaxBasis.Create(line.ExtendedData, line.LineItemType, line.IsTaxable, line.TaxRate, inv.PricesIncludeTax))
                     .ToArray();
@@ -2539,12 +2540,16 @@ public class FinancialReportingService(
 
         var remainingDiscount = invoiceDiscount;
 
-        // 1. Targeted discounts matched by DependantLineItemSku
+        // 1. Discounts of one line, matched by its id. Two lines can have one SKU and still include tax or not, so the
+        // SKU only counts for a discount that does not say which line it belongs to.
         if (discountLines.Count > 0)
         {
             foreach (var disc in discountLines)
             {
-                if (string.IsNullOrWhiteSpace(disc.DependantLineItemSku))
+                var parentIndex = Guid.TryParse(ReadExtendedString(disc.ExtendedData, Constants.ExtendedDataKeys.ParentLineItemId), out var parentId)
+                    ? lineGrossList.FindIndex(l => GetIdentity(l.Line).Id == parentId)
+                    : -1;
+                if (parentIndex < 0 && string.IsNullOrWhiteSpace(disc.DependantLineItemSku))
                 {
                     continue;
                 }
@@ -2561,13 +2566,9 @@ public class FinancialReportingService(
                 var matchingGross = 0m;
                 for (var i = 0; i < lineGrossList.Count; i++)
                 {
-                    var sku = lineGrossList[i].Line switch
-                    {
-                        TaxLineItemProjection tl => tl.Sku,
-                        PerfLineItemProjection pl => pl.Sku,
-                        _ => null
-                    };
-                    if (string.Equals(sku, disc.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
+                    if (parentIndex >= 0
+                            ? i == parentIndex
+                            : string.Equals(GetIdentity(lineGrossList[i].Line).Sku, disc.DependantLineItemSku, StringComparison.OrdinalIgnoreCase))
                     {
                         matchingIndices.Add(i);
                         matchingGross += Math.Max(0m, lineGrossList[i].Gross - allocated[i]);
@@ -2611,6 +2612,13 @@ public class FinancialReportingService(
         }
 
         return allocated;
+
+        static (Guid Id, string? Sku) GetIdentity(TLine line) => line switch
+        {
+            TaxLineItemProjection taxLine => (taxLine.Id, taxLine.Sku),
+            PerfLineItemProjection performanceLine => (performanceLine.Id, performanceLine.Sku),
+            _ => default
+        };
     }
 
     // =========================================================================
@@ -2700,7 +2708,7 @@ public class FinancialReportingService(
 
             var taxStyleDiscountLines = discountLines
                 .Select(d => new TaxLineItemProjection(
-                    d.InvoiceId, d.ProductId, d.Sku, d.DependantLineItemSku, d.LineItemType,
+                    d.Id, d.InvoiceId, d.ProductId, d.Sku, d.DependantLineItemSku, d.LineItemType,
                     d.Quantity, d.Amount, d.AmountInStoreCurrency, d.IsTaxable, d.TaxRate, null, d.ExtendedData))
                 .ToList();
 
@@ -4658,6 +4666,7 @@ public class FinancialReportingService(
         string? RegionName);
 
     private sealed record TaxLineItemProjection(
+        Guid Id,
         Guid InvoiceId,
         Guid? ProductId,
         string? Sku,
