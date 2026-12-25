@@ -4596,24 +4596,7 @@ public class FinancialReportingService(
             return false;
         }
 
-        var unwrapped = raw.UnwrapJsonElement();
-        if (unwrapped is decimal d)
-        {
-            value = d;
-            return true;
-        }
-        if (unwrapped is double dbl)
-        {
-            value = (decimal)dbl;
-            return true;
-        }
-        if (unwrapped is int i)
-        {
-            value = i;
-            return true;
-        }
-
-        return decimal.TryParse(unwrapped?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out value);
+        return DecimalConversionExtensions.TryConvertToDecimal(raw, out value);
     }
 
     // =========================================================================

@@ -259,32 +259,7 @@ public static class LineItemTaxCalculationExtensions
             return false;
         }
 
-        var unwrapped = raw.UnwrapJsonElement();
-        if (unwrapped is decimal dec)
-        {
-            amount = dec;
-            return true;
-        }
-
-        if (unwrapped is double dbl)
-        {
-            amount = (decimal)dbl;
-            return true;
-        }
-
-        if (unwrapped is int i)
-        {
-            amount = i;
-            return true;
-        }
-
-        if (unwrapped is long l)
-        {
-            amount = l;
-            return true;
-        }
-
-        return decimal.TryParse(unwrapped?.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
+        return DecimalConversionExtensions.TryConvertToDecimal(raw, out amount);
     }
 
     /// <summary>

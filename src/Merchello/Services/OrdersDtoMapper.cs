@@ -837,16 +837,10 @@ public class OrdersDtoMapper(
         }
 
         var value = Math.Abs(d.Amount);
-        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj))
+        if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj) &&
+            DecimalConversionExtensions.TryConvertToDecimal(valueObj, out var parsedValue))
         {
-            try
-            {
-                value = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture);
-            }
-            catch
-            {
-                // Fall back to absolute amount
-            }
+            value = parsedValue;
         }
 
         string? reason = null;

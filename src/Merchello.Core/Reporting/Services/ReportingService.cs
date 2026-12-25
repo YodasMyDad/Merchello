@@ -1,4 +1,3 @@
-using System.Globalization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
@@ -2319,29 +2318,6 @@ public class ReportingService(
             return false;
         }
 
-        var unwrapped = raw.UnwrapJsonElement();
-        if (unwrapped is decimal d)
-        {
-            value = d;
-            return true;
-        }
-
-        if (unwrapped is double dbl)
-        {
-            value = (decimal)dbl;
-            return true;
-        }
-
-        if (unwrapped is int i)
-        {
-            value = i;
-            return true;
-        }
-
-        return decimal.TryParse(
-            unwrapped?.ToString(),
-            NumberStyles.Any,
-            CultureInfo.InvariantCulture,
-            out value);
+        return DecimalConversionExtensions.TryConvertToDecimal(raw, out value);
     }
 }
