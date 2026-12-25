@@ -29,7 +29,8 @@ internal static class DataSyncTestServices
         IDataSyncEntityProcessor processor,
         IDataSyncQueueSignal? queueSignal = null,
         TimeSpan? heartbeatInterval = null,
-        IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null) => new(
+        IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null,
+        IProductService? productService = null) => new(
         scopeProvider ?? fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
         fixture.GetService<IDataSyncArtifactService>(),
         fixture.GetService<IDataSyncCsvEngine>(),
@@ -41,13 +42,14 @@ internal static class DataSyncTestServices
         new DataSyncMappingPresetFactory(),
         queueSignal ?? new DataSyncQueueSignal(),
         fixture.GetService<IDataSyncProgressNotifier>(),
-        fixture.GetService<IProductService>(),
+        productService ?? fixture.GetService<IProductService>(),
         fixture.GetService<IMerchelloStoreSettingsService>(),
         Options.Create(new DataSyncSettings()),
         NullLogger<DataSyncService>.Instance,
         dataProtectionProvider: fixture.GetService<IDataProtectionProvider>())
     {
-        HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(100)
+        HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(100),
+        RevertClaimInterval = TimeSpan.Zero
     };
 
     public static async Task<DataSyncSessionDto> UploadCustomersAsync(IDataSyncService sync, string csv)

@@ -64,13 +64,6 @@ public class DataSyncService(
     private static readonly DataSyncIssueFactory IssueFactory = new();
     private static readonly ConcurrentDictionary<Guid, byte> ActiveReverts = new();
 
-    /// <summary>
-    /// A revert claim (<see cref="DataSyncRun.RevertedAtUtc"/> set while the status never reached
-    /// <see cref="DataSyncRunStatus.Reverted"/>) older than this was abandoned by a crashed process and may be taken over.
-    /// A live revert refreshes its claim every <see cref="RevertClaimHeartbeatInterval"/>.
-    /// </summary>
-    private static readonly TimeSpan StaleRevertClaimThreshold = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan RevertClaimHeartbeatInterval = TimeSpan.FromMinutes(5);
     internal const int StageMessageMaxLength = 500;
     private static readonly TimeSpan RecordSaveInterval = TimeSpan.FromSeconds(5);
 
@@ -1116,30 +1109,38 @@ public class DataSyncService(
         {
             List<DataSyncRunRecord> records = [];
             DataSyncRun? run;
+            string? runningImport;
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                (run, revertClaimedInDb) = await scope.ExecuteWriteWithContextAsync(async db =>
+                (run, revertClaimedInDb, runningImport) = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
+                    await SyncImportClaim.LockAsync(db, cancellationToken);
                     var r = await db.DataSyncRuns
                         .ApplyStoreScope(storeContext, x => x.StoreId)
                         .FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
                     if (r == null)
                     {
-                        return ((DataSyncRun?)null, false);
+                        return ((DataSyncRun?)null, false, (string?)null);
                     }
 
                     if (r.Direction != DataSyncDirection.Import ||
                         r.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
                     {
-                        return (r, false);
+                        return (r, false, null);
+                    }
+
+                    // The revert would overwrite what the import saves in the meantime
+                    var import = await SyncImportClaim.FindRunningImportAsync(db, cancellationToken);
+                    if (import != null)
+                    {
+                        return (r, false, import);
                     }
 
                     // Atomically claim the run for revert across nodes. An unclaimed run (RevertedAtUtc == null) can be
                     // claimed, and so can a claim abandoned by a crashed revert: still un-reverted and not refreshed
-                    // for longer than StaleRevertClaimThreshold (a live revert keeps its claim fresh).
-                    var claimedAtUtc = DateTime.UtcNow;
-                    var staleClaimCutoffUtc = claimedAtUtc - StaleRevertClaimThreshold;
+                    // for longer than RevertTimeoutMinutes (a live revert keeps its claim fresh). The database's own
+                    // time is used, so servers with different clocks agree.
                     var claimedRows = await db.DataSyncRuns
                         .Where(x => x.Id == runId &&
                                     x.Direction == DataSyncDirection.Import &&
@@ -1147,18 +1148,19 @@ public class DataSyncService(
                                      x.Status == DataSyncRunStatus.CompletedWithErrors ||
                                      x.Status == DataSyncRunStatus.Cancelled ||
                                      x.Status == DataSyncRunStatus.Failed) &&
-                                    (x.RevertedAtUtc == null || x.RevertedAtUtc < staleClaimCutoffUtc))
+                                    (x.RevertedAtUtc == null ||
+                                     x.RevertedAtUtc < DateTime.UtcNow.AddMinutes(-SyncImportClaim.RevertTimeoutMinutes)))
                         .ExecuteUpdateAsync(setters => setters
-                                .SetProperty(x => x.RevertedAtUtc, claimedAtUtc)
+                                .SetProperty(x => x.RevertedAtUtc, _ => DateTime.UtcNow)
                                 .SetProperty(x => x.StageMessage, "Reverting..."),
                             cancellationToken);
 
                     if (claimedRows != 1)
                     {
-                        return (r, false);
+                        return (r, false, null);
                     }
 
-                    return (r, true);
+                    return (r, true, null);
                 });
                 scope.Complete();
             }
@@ -1185,6 +1187,12 @@ public class DataSyncService(
                 run.Status is not (DataSyncRunStatus.Completed or DataSyncRunStatus.CompletedWithErrors or DataSyncRunStatus.Cancelled or DataSyncRunStatus.Failed))
             {
                 result.AddErrorMessage("Only completed, failed, or cancelled import runs can be reverted.");
+                return result;
+            }
+
+            if (runningImport != null)
+            {
+                result.AddErrorMessage($"This run cannot be reverted now, because {runningImport} is running. Try again when it has finished.");
                 return result;
             }
 
@@ -1395,6 +1403,8 @@ public class DataSyncService(
                         continue;
                     }
 
+                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+
                     // A revert is an undo, not a privacy request. It must not delete a corrected upload or an earlier export.
                     var deleteResult = await customerService.DeleteAsync(
                         new DeleteCustomerParameters { CustomerId = customerId, KeepImportData = true },
@@ -1407,8 +1417,6 @@ public class DataSyncService(
                     {
                         keptCustomers++;
                     }
-
-                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                 }
 
                 tally.Skip("imported customer(s) with order, payment, account or other history", keptCustomers);
@@ -1449,6 +1457,7 @@ public class DataSyncService(
                 var keptRoots = 0;
                 foreach (var rootId in createdRootIds.Where(existingRootIds.Contains))
                 {
+                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                     var deleteRes = await productService.DeleteProductRoot(rootId, cancellationToken);
                     if (deleteRes.Success)
                     {
@@ -1458,8 +1467,6 @@ public class DataSyncService(
                     {
                         keptRoots++;
                     }
-
-                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                 }
 
                 tally.Skip("imported product(s) that could not be deleted", keptRoots);
@@ -1619,6 +1626,7 @@ public class DataSyncService(
                             continue;
                         }
 
+                        claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                         var restoreRes = await productService.UpdateVariant(beforeImage.ProductRootId, rowKey.ProductId, new UpdateVariantDto
                         {
                             WarehouseStock =
@@ -1643,8 +1651,6 @@ public class DataSyncService(
                             failedStockRestores += entries.Count;
                         }
                     }
-
-                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
                 }
 
                 tally.Skip("stock level(s) imported again by a later run", touchedByLaterRun);
@@ -1944,6 +1950,14 @@ public class DataSyncService(
                 result.AddWarningMessage(stageMessage);
             }
 
+            return result;
+        }
+        catch (RevertClaimLostException)
+        {
+            // The claim is not released: another server may have it now, and otherwise it has expired
+            logger.LogWarning("The revert of DataSync run {RunId} stopped here, because its claim had expired.", runId);
+            result.AddErrorMessage(
+                "The revert was stopped, because this server did not respond for too long. What it reverted until then stays. Revert the run again to finish.");
             return result;
         }
         catch
@@ -2501,15 +2515,7 @@ public class DataSyncService(
         {
             claimedRunId = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
-                // Two servers must not each start another import: neither sees the other's uncommitted claim. On SQLite the
-                // write scope already lets only one in. The lock comes before the first read, or two servers that each read the
-                // queue would wait for each other's rows.
-                if (!db.Database.IsSqlite())
-                {
-                    await db.Database.ExecuteSqlRawAsync(
-                        "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
-                        cancellationToken);
-                }
+                await SyncImportClaim.LockAsync(db, cancellationToken);
 
                 var queuedRuns = await db.DataSyncRuns
                     .AsNoTracking()
@@ -2522,18 +2528,11 @@ public class DataSyncService(
                     return (Guid?)null;
                 }
 
-                foreach (var queuedRun in queuedRuns)
+                var importBlocker = await SyncImportClaim.FindImportBlockerAsync(db, cancellationToken);
+                foreach (var queuedRun in queuedRuns.Where(r => r.Direction == DataSyncDirection.Export || importBlocker == null))
                 {
                     var claimQuery = db.DataSyncRuns
                         .Where(r => r.Id == queuedRun.Id && r.Status == DataSyncRunStatus.Queued);
-
-                    if (queuedRun.Direction == DataSyncDirection.Import)
-                    {
-                        claimQuery = claimQuery.Where(_ =>
-                            !db.DataSyncRuns.Any(x =>
-                                x.Direction == DataSyncDirection.Import &&
-                                x.Status == DataSyncRunStatus.Running));
-                    }
 
                     // CompletedAtUtc is the first sign of life. See DataSyncRunHeartbeat.
                     var startedAtUtc = DateTime.UtcNow;
@@ -2550,12 +2549,18 @@ public class DataSyncService(
                     }
                 }
 
-                // Only imports are left, and one is running.
+                if (importBlocker == null)
+                {
+                    return (Guid?)null;
+                }
+
+                // Only imports are left, and they have to wait.
+                var waitingMessage = $"Waiting for {importBlocker} to finish.";
                 await db.DataSyncRuns
                     .Where(r => r.Status == DataSyncRunStatus.Queued &&
                                 r.Direction == DataSyncDirection.Import &&
-                                (r.StageMessage == null || r.StageMessage != WaitingForImportMessage))
-                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.StageMessage, WaitingForImportMessage), cancellationToken);
+                                (r.StageMessage == null || r.StageMessage != waitingMessage))
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.StageMessage, waitingMessage), cancellationToken);
 
                 return (Guid?)null;
             });
@@ -2663,8 +2668,6 @@ public class DataSyncService(
         }
     }
 
-    private const string WaitingForImportMessage = "Waiting for another import to finish.";
-
     /// <summary>
     /// A run that an older version started shows no signs of life, so it gets longer.
     /// </summary>
@@ -2682,6 +2685,11 @@ public class DataSyncService(
     /// How often a run shows that it is alive. Tests shorten it.
     /// </summary>
     internal TimeSpan HeartbeatInterval { get; init; } = DataSyncRunHeartbeat.DefaultInterval;
+
+    /// <summary>
+    /// How often a revert refreshes its claim, between two steps. Tests shorten it.
+    /// </summary>
+    internal TimeSpan RevertClaimInterval { get; init; } = TimeSpan.FromMinutes(1);
 
     private TimeSpan StaleRunTimeout => TimeSpan.FromMinutes(Math.Max(5, _settings.StaleRunTimeoutMinutes));
 
@@ -3927,23 +3935,27 @@ public class DataSyncService(
 
     /// <summary>
     /// Refreshes the revert claim (<see cref="DataSyncRun.RevertedAtUtc"/>) at most once per
-    /// <see cref="RevertClaimHeartbeatInterval"/> so a long-running revert is never mistaken for an abandoned one.
+    /// <see cref="RevertClaimInterval"/> so a long-running revert is never mistaken for an abandoned one. Throws when the
+    /// claim has expired, because the server was paused: an import may have started since.
     /// </summary>
     private async Task<DateTime> KeepRevertClaimAliveAsync(Guid runId, DateTime lastRefreshedUtc, CancellationToken cancellationToken)
     {
         var nowUtc = DateTime.UtcNow;
-        if (nowUtc - lastRefreshedUtc < RevertClaimHeartbeatInterval)
+        if (nowUtc - lastRefreshedUtc < RevertClaimInterval)
         {
             return lastRefreshedUtc;
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db => await db.DataSyncRuns
-            .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevertedAtUtc, nowUtc), cancellationToken));
+        var refreshed = await scope.ExecuteWriteWithContextAsync(async db => await db.DataSyncRuns
+            .Where(x => x.Id == runId && x.Status != DataSyncRunStatus.Reverted &&
+                        x.RevertedAtUtc >= DateTime.UtcNow.AddMinutes(-SyncImportClaim.RevertTimeoutMinutes))
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevertedAtUtc, _ => DateTime.UtcNow), cancellationToken));
         scope.Complete();
-        return nowUtc;
+        return refreshed == 1 ? nowUtc : throw new RevertClaimLostException();
     }
+
+    private sealed class RevertClaimLostException : Exception;
 
     /// <summary>
     /// True when the imported invoice gained payments (including refunds) or shipments after the import recorded it.

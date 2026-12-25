@@ -20,7 +20,11 @@ public class ProductSyncWorkerJob(
     IServerRoleAccessor? serverRoleAccessor = null) : BackgroundService
 {
     private readonly ProductSyncSettings _settings = settings.Value;
-    private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Long enough for the migrations of a first install. Tests shorten it.
+    /// </summary>
+    internal TimeSpan InitialDelay { get; init; } = TimeSpan.FromMinutes(2);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -43,42 +47,15 @@ public class ProductSyncWorkerJob(
 
         try
         {
-            await Task.Delay(_initialDelay, stoppingToken);
+            await Task.Delay(InitialDelay, stoppingToken);
         }
         catch (OperationCanceledException)
         {
             return;
         }
 
-        // Recover any runs left in Running state from a prior unexpected host shutdown/crash
-        // Runs after initial delay so EF Core migrations have completed on first install.
-        try
-        {
-            if (!seedDataInstallationState.IsInstalling &&
-                HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(ProductSyncWorkerJob)))
-            {
-                using var startupScope = serviceScopeFactory.CreateScope();
-                var startupSyncService = startupScope.ServiceProvider.GetRequiredService<IProductSyncService>();
-                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                    () => startupSyncService.RecoverStaleRunsAsync(recoverAllRunning: true, stoppingToken),
-                    logger,
-                    "product sync stale-run startup recovery",
-                    stoppingToken);
-            }
-        }
-        catch (Exception ex) when (IsDatabaseNotReadyException(ex))
-        {
-            logger.LogDebug("Database not ready yet, skipping product sync startup recovery.");
-        }
-        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error while recovering stale product sync runs on startup.");
-        }
-
+        // Interrupted runs are found by TryProcessNextQueuedRunAsync, on every cycle. Not all running ones at start-up: during a
+        // deployment the old server can still be busy with one.
         var interval = TimeSpan.FromSeconds(Math.Max(2, _settings.WorkerIntervalSeconds));
         using var timer = new PeriodicTimer(interval);
 

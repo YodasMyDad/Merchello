@@ -28,6 +28,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Security;
+using Merchello.Core.Shared.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -117,6 +118,11 @@ public partial class ProductSyncService(
 
     private readonly ProductSyncSettings _settings = options.Value;
     private readonly string? _storeWebsiteUrl = merchelloOptions.Value.Store?.WebsiteUrl;
+
+    /// <summary>
+    /// How often a run shows that it is alive. Tests shorten it.
+    /// </summary>
+    internal TimeSpan HeartbeatInterval { get; init; } = DataSyncRunHeartbeat.DefaultInterval;
 
     public async Task<ProductImportValidationDto> ValidateImportAsync(
         Stream csvStream,
@@ -508,13 +514,7 @@ public partial class ProductSyncService(
         {
             claimedRunId = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                // As in DataSyncService: on SQL Server, two servers must not each start another import
-                if (!db.Database.IsSqlite())
-                {
-                    await db.Database.ExecuteSqlRawAsync(
-                        "EXEC sp_getapplock @Resource = 'merchello:productsync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
-                        cancellationToken);
-                }
+                await SyncImportClaim.LockAsync(db, cancellationToken);
 
                 var queuedRuns = await db.ProductSyncRuns
                     .AsNoTracking()
@@ -522,24 +522,22 @@ public partial class ProductSyncService(
                     .OrderBy(x => x.DateCreatedUtc)
                     .Select(x => new { x.Id, x.Direction })
                     .ToListAsync(cancellationToken);
-
-                foreach (var queuedRun in queuedRuns)
+                if (queuedRuns.Count == 0)
                 {
-                    var claimQuery = db.ProductSyncRuns
-                        .Where(x => x.Id == queuedRun.Id && x.Status == ProductSyncRunStatus.Queued);
+                    return (Guid?)null;
+                }
 
-                    if (queuedRun.Direction == ProductSyncDirection.Import)
-                    {
-                        claimQuery = claimQuery.Where(_ =>
-                            !db.ProductSyncRuns.Any(x =>
-                                x.Direction == ProductSyncDirection.Import &&
-                                x.Status == ProductSyncRunStatus.Running));
-                    }
-
+                var importBlocker = await SyncImportClaim.FindImportBlockerAsync(db, cancellationToken);
+                foreach (var queuedRun in queuedRuns.Where(x => x.Direction == ProductSyncDirection.Export || importBlocker == null))
+                {
+                    // CompletedAtUtc is the first sign of life. See DataSyncRunHeartbeat.
                     var startedAtUtc = DateTime.UtcNow;
-                    var affectedRows = await claimQuery.ExecuteUpdateAsync(setters => setters
+                    var affectedRows = await db.ProductSyncRuns
+                        .Where(x => x.Id == queuedRun.Id && x.Status == ProductSyncRunStatus.Queued)
+                        .ExecuteUpdateAsync(setters => setters
                             .SetProperty(x => x.Status, ProductSyncRunStatus.Running)
                             .SetProperty(x => x.StartedAtUtc, startedAtUtc)
+                            .SetProperty(x => x.CompletedAtUtc, _ => DateTime.UtcNow)
                             .SetProperty(x => x.ErrorMessage, (string?)null),
                         cancellationToken);
 
@@ -559,176 +557,192 @@ public partial class ProductSyncService(
             return false;
         }
 
+        // From here the run must always reach an end state: while it is running, no other import can start.
+        var runId = claimedRunId.Value;
+        using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var heartbeat = new ProductSyncRunHeartbeat(efCoreScopeProvider, runId, HeartbeatInterval, runCts, logger);
+        try
+        {
+            await ExecuteClaimedRunAsync(runId, heartbeat, runCts.Token);
+        }
+        catch (Exception) when (heartbeat.IsLost)
+        {
+            logger.LogWarning("Product sync run {RunId} stopped here, because another server had ended it.", runId);
+        }
+        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
+        {
+            logger.LogWarning("Product sync run {RunId} was cancelled during shutdown; transitioning to Failed.", runId);
+            await EndFailedRunAsync(runId, "run_cancelled", "Product sync run was interrupted by host shutdown.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Product sync run {RunId} failed unexpectedly.", runId);
+            await EndFailedRunAsync(runId, "unexpected_error", ex.Message);
+        }
+
+        return true;
+    }
+
+    private async Task ExecuteClaimedRunAsync(Guid runId, ProductSyncRunHeartbeat heartbeat, CancellationToken ct)
+    {
         ProductSyncRun? run;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             run = await scope.ExecuteWithContextAsync(async db =>
                 await db.ProductSyncRuns
                     .AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.Id == claimedRunId.Value, cancellationToken));
+                    .FirstOrDefaultAsync(x => x.Id == runId, ct));
             scope.Complete();
         }
 
         if (run == null)
         {
-            return false;
+            return;
         }
 
-        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, cancellationToken);
+        var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(run.StoreId, multiStoreService, ct);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
 
+        if (run.Direction == ProductSyncDirection.Import)
+        {
+            var importResult = await ProcessImportRunAsync(run, heartbeat, ct);
+            await CompleteRunAsync(
+                run.Id,
+                importResult.Success,
+                importResult.ErrorMessage,
+                importResult.ItemsProcessed,
+                importResult.ItemsSucceeded,
+                importResult.ItemsFailed,
+                importResult.Issues,
+                outputFileName: null,
+                outputFilePath: null,
+                ct);
+            return;
+        }
+
+        var exportResult = await ProcessExportRunAsync(run, ct);
+        var isSaved = false;
         try
         {
-            if (run.Direction == ProductSyncDirection.Import)
+            isSaved = await CompleteRunAsync(
+                run.Id,
+                exportResult.Success,
+                exportResult.ErrorMessage,
+                exportResult.ItemsProcessed,
+                exportResult.ItemsSucceeded,
+                exportResult.ItemsFailed,
+                exportResult.Issues,
+                exportResult.OutputFileName,
+                exportResult.OutputFilePath,
+                ct);
+        }
+        finally
+        {
+            if (!isSaved)
             {
-                var importResult = await ProcessImportRunAsync(run, cancellationToken);
-                await CompleteRunAsync(
-                    run.Id,
-                    importResult.Success,
-                    importResult.ErrorMessage,
-                    importResult.ItemsProcessed,
-                    importResult.ItemsSucceeded,
-                    importResult.ItemsFailed,
-                    importResult.Issues,
-                    outputFileName: null,
-                    outputFilePath: null,
-                    cancellationToken);
-            }
-            else
-            {
-                var exportResult = await ProcessExportRunAsync(run, cancellationToken);
-                await CompleteRunAsync(
-                    run.Id,
-                    exportResult.Success,
-                    exportResult.ErrorMessage,
-                    exportResult.ItemsProcessed,
-                    exportResult.ItemsSucceeded,
-                    exportResult.ItemsFailed,
-                    exportResult.Issues,
-                    exportResult.OutputFileName,
-                    exportResult.OutputFilePath,
-                    cancellationToken);
+                // Nothing points at the file, so nobody would ever delete it
+                await artifactService.DeleteIfExistsAsync(exportResult.OutputFilePath, CancellationToken.None);
             }
         }
-        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
-        {
-            logger.LogWarning("Product sync run {RunId} was cancelled during shutdown; transitioning to Failed.", run.Id);
-            var issue = issueFactory.Create(
-                run.Id,
-                ProductSyncIssueSeverity.Error,
-                ProductSyncStage.System,
-                "run_cancelled",
-                "Product sync run was interrupted by host shutdown.");
+    }
 
-            try
-            {
-                await CompleteRunAsync(
-                    run.Id,
+    /// <summary>
+    /// Ends a run that stopped, also while the site is stopping. If even this cannot be written, the missing signs of life
+    /// end the run later.
+    /// </summary>
+    private async Task EndFailedRunAsync(Guid runId, string code, string message)
+    {
+        try
+        {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                () => CompleteRunAsync(
+                    runId,
                     success: false,
-                    errorMessage: "Product sync run was interrupted by host shutdown.",
+                    errorMessage: message,
                     itemsProcessed: 0,
                     itemsSucceeded: 0,
                     itemsFailed: 1,
-                    [issue],
+                    [issueFactory.Create(runId, ProductSyncIssueSeverity.Error, ProductSyncStage.System, code, message)],
                     outputFileName: null,
                     outputFilePath: null,
-                    CancellationToken.None);
-            }
-            catch (Exception completeEx)
-            {
-                logger.LogError(completeEx, "Failed to persist cancelled state for interrupted product sync run {RunId}.", run.Id);
-            }
-
-            throw;
+                    CancellationToken.None),
+                logger,
+                "product sync run end",
+                CancellationToken.None);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Product sync run {RunId} failed unexpectedly.", run.Id);
-            var issue = issueFactory.Create(
-                run.Id,
-                ProductSyncIssueSeverity.Error,
-                ProductSyncStage.System,
-                "unexpected_error",
-                ex.Message);
-
-            await CompleteRunAsync(
-                run.Id,
-                success: false,
-                errorMessage: ex.Message,
-                itemsProcessed: 0,
-                itemsSucceeded: 0,
-                itemsFailed: 1,
-                [issue],
-                outputFileName: null,
-                outputFilePath: null,
-                CancellationToken.None);
+            logger.LogError(ex, "Could not record that product sync run {RunId} ended. It is marked as failed later.", runId);
         }
-
-        return true;
     }
 
+    /// <summary>
+    /// A run that an older version started shows no signs of life, so it gets longer.
+    /// </summary>
+    private const int MinUnmonitoredRunTimeoutMinutes = 120;
+
+    [CrossStoreQuery("A dead run of any store blocks the imports of every store. Only a count reaches the caller.")]
     public async Task<int> RecoverStaleRunsAsync(
         bool recoverAllRunning = false,
         CancellationToken cancellationToken = default)
     {
-        var now = DateTime.UtcNow;
-        var staleCutoffUtc = now.AddMinutes(-Math.Max(15, _settings.StaleRunTimeoutMinutes));
+        // The database's own time is used throughout, so servers with different clocks agree.
+        var timeoutMinutes = Math.Max(5, _settings.StaleRunTimeoutMinutes);
+        var unmonitoredTimeoutMinutes = Math.Max(MinUnmonitoredRunTimeoutMinutes, timeoutMinutes);
+        IQueryable<ProductSyncRun> StaleRuns(MerchelloDbContext db) => db.ProductSyncRuns
+            .Where(x => x.Status == ProductSyncRunStatus.Running &&
+                        (recoverAllRunning ||
+                         (x.CompletedAtUtc != null
+                             ? x.CompletedAtUtc < DateTime.UtcNow.AddMinutes(-timeoutMinutes)
+                             : (x.StartedAtUtc ?? x.DateCreatedUtc) < DateTime.UtcNow.AddMinutes(-unmonitoredTimeoutMinutes))));
 
-        var recoveredCount = 0;
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+        List<(Guid Id, ProductSyncDirection Direction)> staleRuns;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var runningRuns = await db.ProductSyncRuns
-                .Where(x => x.Status == ProductSyncRunStatus.Running)
-                .ToListAsync(cancellationToken);
-
-            var staleRuns = recoverAllRunning
-                ? runningRuns
-                : runningRuns
-                    .Where(x => (x.StartedAtUtc ?? x.DateCreatedUtc) < staleCutoffUtc)
-                    .ToList();
-
-            if (staleRuns.Count == 0)
-            {
-                return false;
-            }
-
-            var code = recoverAllRunning ? "run_interrupted" : "run_timed_out";
-            var message = recoverAllRunning
-                ? "Product sync run was interrupted by an unexpected host restart and marked failed."
-                : "Product sync run exceeded the maximum runtime lease and was marked failed.";
-
-            foreach (var staleRun in staleRuns)
-            {
-                staleRun.Status = ProductSyncRunStatus.Failed;
-                staleRun.CompletedAtUtc = now;
-                staleRun.ErrorMessage = message;
-                staleRun.ErrorCount = Math.Max(1, staleRun.ErrorCount);
-                staleRun.ItemsFailed = Math.Max(1, staleRun.ItemsFailed);
-
-                db.ProductSyncIssues.Add(issueFactory.Create(
-                    staleRun.Id,
-                    ProductSyncIssueSeverity.Error,
-                    ProductSyncStage.System,
-                    code,
-                    message));
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            recoveredCount = staleRuns.Count;
-            return true;
-        });
-        scope.Complete();
-
-        if (recoveredCount > 0)
-        {
-            logger.LogWarning(
-                "Recovered {RecoveredCount} stale running product sync run(s) (recoverAllRunning={RecoverAll}).",
-                recoveredCount,
-                recoverAllRunning);
+            staleRuns = await readScope.ExecuteWithContextAsync(db =>
+                StaleRuns(db).Select(x => new ValueTuple<Guid, ProductSyncDirection>(x.Id, x.Direction)).ToListAsync(cancellationToken));
+            readScope.Complete();
         }
 
-        return recoveredCount;
+        var recovered = 0;
+        foreach (var (runId, direction) in staleRuns)
+        {
+            var message = direction == ProductSyncDirection.Import
+                ? "The import was interrupted because the server that ran it stopped. What was imported until then is saved. Import the file again to add the rest."
+                : "The export was interrupted because the server that ran it stopped. No file was created. Start the export again.";
+            using var scope = efCoreScopeProvider.CreateScope();
+            var isEnded = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                // Asks again in the same statement: the run may have shown a sign of life or ended since.
+                var ended = await StaleRuns(db)
+                    .Where(x => x.Id == runId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.Status, ProductSyncRunStatus.Failed)
+                        .SetProperty(x => x.CompletedAtUtc, _ => DateTime.UtcNow)
+                        .SetProperty(x => x.ErrorMessage, message)
+                        .SetProperty(x => x.ErrorCount, x => x.ErrorCount < 1 ? 1 : x.ErrorCount)
+                        .SetProperty(x => x.ItemsFailed, x => x.ItemsFailed < 1 ? 1 : x.ItemsFailed), cancellationToken);
+                if (ended == 0)
+                {
+                    return false;
+                }
+
+                db.ProductSyncIssues.Add(issueFactory.Create(
+                    runId, ProductSyncIssueSeverity.Error, ProductSyncStage.System, "run_interrupted", message));
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            });
+            scope.Complete();
+
+            if (isEnded)
+            {
+                recovered++;
+                logger.LogWarning("Product sync run {RunId} showed no sign of life and was marked as failed.", runId);
+            }
+        }
+
+        return recovered;
     }
 
     public async Task CleanupRunsAsync(CancellationToken cancellationToken = default)
@@ -823,6 +837,7 @@ public partial class ProductSyncService(
         int ItemsFailed,
         List<ProductSyncIssue> Issues)> ProcessImportRunAsync(
         ProductSyncRun run,
+        ProductSyncRunHeartbeat heartbeat,
         CancellationToken cancellationToken)
     {
         var issues = new List<ProductSyncIssue>();
@@ -879,6 +894,7 @@ public partial class ProductSyncService(
             foreach (var handleRows in rowsByHandle)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                await heartbeat.EnsureStillRunningAsync(cancellationToken);
 
                 var handle = handleRows.Key;
                 itemsProcessed++;
@@ -911,6 +927,7 @@ public partial class ProductSyncService(
             foreach (var (handle, rows) in state.HandlesWaitingForSku.ToList())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                await heartbeat.EnsureStillRunningAsync(cancellationToken);
                 try
                 {
                     if (await ImportHandleAsync(state, handle, rows, cancellationToken, canWait: false))
@@ -939,6 +956,7 @@ public partial class ProductSyncService(
             foreach (var (handle, rootId, variant, fields, rowNumber) in waiting)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                await heartbeat.EnsureStillRunningAsync(cancellationToken);
                 try
                 {
                     if (!await SaveVariantAsync(state, handle, rootId, variant, fields, rowNumber, cancellationToken, canWait))
@@ -2065,7 +2083,10 @@ public partial class ProductSyncService(
         }
     }
 
-    private async Task CompleteRunAsync(
+    /// <summary>
+    /// Returns false, and saves nothing, when another server had ended the run.
+    /// </summary>
+    private async Task<bool> CompleteRunAsync(
         Guid runId,
         bool success,
         string? errorMessage,
@@ -2080,22 +2101,27 @@ public partial class ProductSyncService(
         var warnings = issues.Count(x => x.Severity == ProductSyncIssueSeverity.Warning);
         var errors = issues.Count(x => x.Severity == ProductSyncIssueSeverity.Error);
 
+        var status = success ? ProductSyncRunStatus.Completed : ProductSyncRunStatus.Failed;
+
         using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWriteWithContextAsync(async db =>
+        var isSaved = await scope.ExecuteWriteWithContextAsync(async db =>
         {
-            var run = await db.ProductSyncRuns.FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
-            if (run == null)
+            var ended = await db.ProductSyncRuns
+                .Where(x => x.Id == runId && x.Status == ProductSyncRunStatus.Running)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.Status, status)
+                    .SetProperty(x => x.CompletedAtUtc, _ => DateTime.UtcNow), cancellationToken);
+            if (ended == 0)
             {
                 return false;
             }
 
-            run.Status = success ? ProductSyncRunStatus.Completed : ProductSyncRunStatus.Failed;
+            var run = await db.ProductSyncRuns.FirstAsync(x => x.Id == runId, cancellationToken);
             run.ItemsProcessed = itemsProcessed;
             run.ItemsSucceeded = itemsSucceeded;
             run.ItemsFailed = itemsFailed;
             run.WarningCount = warnings;
             run.ErrorCount = errors;
-            run.CompletedAtUtc = DateTime.UtcNow;
             run.ErrorMessage = errorMessage;
             run.OutputFileName = outputFileName;
             run.OutputFilePath = outputFilePath;
@@ -2109,6 +2135,13 @@ public partial class ProductSyncService(
             return true;
         });
         scope.Complete();
+
+        if (!isSaved)
+        {
+            logger.LogWarning("Product sync run {RunId} finished after another server had ended it. Its result was not changed.", runId);
+        }
+
+        return isSaved;
     }
 
     private static string BuildVariantName(DataSyncMappedRow row, string fallbackTitle)
@@ -3116,7 +3149,8 @@ public partial class ProductSyncService(
             WarningCount = run.WarningCount,
             ErrorCount = run.ErrorCount,
             StartedAtUtc = run.StartedAtUtc,
-            CompletedAtUtc = run.CompletedAtUtc,
+            // While it is running, this is its last sign of life
+            CompletedAtUtc = run.Status is ProductSyncRunStatus.Completed or ProductSyncRunStatus.Failed ? run.CompletedAtUtc : null,
             DateCreatedUtc = run.DateCreatedUtc,
             ErrorMessage = run.ErrorMessage
         };

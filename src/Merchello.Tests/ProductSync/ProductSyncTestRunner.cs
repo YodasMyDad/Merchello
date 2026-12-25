@@ -38,6 +38,23 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreS
     public List<string> Downloads { get; } = [];
 
     /// <summary>
+    /// Runs during the download of a picture, so in the middle of the import of a product.
+    /// </summary>
+    public Func<CancellationToken, Task>? OnDownload { get; init; }
+
+    public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// The files that exist now.
+    /// </summary>
+    public IReadOnlyCollection<string> Files => _files.Keys;
+
+    /// <summary>
+    /// Runs before an export file is made.
+    /// </summary>
+    public Func<Task>? OnExport { get; init; }
+
+    /// <summary>
     /// The paths of pictures in the media library that do not follow from their key.
     /// </summary>
     public Dictionary<Guid, string> MediaPaths { get; } = [];
@@ -88,7 +105,16 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreS
         (await Record.ExceptionAsync(() => service.TryProcessNextQueuedRunAsync(siteStopping))).ShouldNotBeNull();
     }
 
-    private ProductSyncService CreateService()
+    public async Task<Guid> QueueImportAsync(string csv)
+    {
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var start = await CreateService().StartImportAsync(
+            stream, "products.csv", new StartProductImportDto { Profile = ProductSyncProfile.ShopifyStrict, ContinueOnImageFailure = true }, "user", "User");
+        start.Success.ShouldBeTrue(string.Join("; ", start.Messages.Select(m => m.Message)));
+        return start.ResultObject!.Id;
+    }
+
+    public ProductSyncService CreateService()
     {
         var settings = Options.Create(new ProductSyncSettings { MediaImportRootFolderName = "", MaxValidationIssuesReturned = 1000 });
         return new ProductSyncService(
@@ -109,7 +135,10 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreS
             CreateHttpClientFactory(),
             Options.Create(new MerchelloSettings { Store = new StoreSettings { WebsiteUrl = WebsiteUrl } }),
             settings,
-            NullLogger<ProductSyncService>.Instance);
+            NullLogger<ProductSyncService>.Instance)
+        {
+            HeartbeatInterval = HeartbeatInterval
+        };
     }
 
     private IProductSyncArtifactService CreateArtifactService()
@@ -125,14 +154,18 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreS
             });
         artifacts
             .Setup(a => a.CreateExportArtifactAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string name, CancellationToken _) =>
+            .Returns(async (string name, CancellationToken _) =>
             {
+                await (OnExport?.Invoke() ?? Task.CompletedTask);
                 var path = $"{Guid.NewGuid()}/{name}";
                 return (name, path, _files[path] = new MemoryStream());
             });
         artifacts
             .Setup(a => a.OpenReadAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string? path, CancellationToken _) => new MemoryStream(_files[path!].ToArray()));
+        artifacts
+            .Setup(a => a.DeleteIfExistsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((string? path, CancellationToken _) => Task.FromResult(_files.Remove(path ?? "")));
         return artifacts.Object;
     }
 
@@ -161,16 +194,17 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreS
     private IHttpClientFactory CreateHttpClientFactory()
     {
         var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new FailingHandler(Downloads)));
+        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new FailingHandler(Downloads, OnDownload)));
         return factory.Object;
     }
 
-    private sealed class FailingHandler(List<string> requests) : HttpMessageHandler
+    private sealed class FailingHandler(List<string> requests, Func<CancellationToken, Task>? onDownload) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             requests.Add(request.RequestUri!.ToString());
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+            await (onDownload?.Invoke(cancellationToken) ?? Task.CompletedTask);
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request };
         }
     }
 

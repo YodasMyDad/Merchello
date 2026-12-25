@@ -25,7 +25,7 @@ Merchello registers **30 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |
 | `AbandonedCheckoutDetectionJob` | `CheckIntervalMinutes` (`15m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) | Marks abandoned carts, triggers 3-stage recovery emails, expires old tokens |
 | `ProductFeedRefreshJob` | `RefreshIntervalHours` (`3h`) | `Merchello:ProductFeeds` | Rebuilds enabled Google Shopping (XML + Promotions), OpenAI (JSONL/JSON/CSV/TSV), and social catalog feeds (Meta, TikTok, Pinterest) |
-| `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs |
+| `ProductSyncWorkerJob` | `WorkerIntervalSeconds` (`10s`) | `Merchello:ProductSync` | Processes queued legacy Shopify CSV import/export runs, and ends runs whose server stopped. Its imports never run at the same time as those of `DataSyncWorkerJob` |
 | `ProductSyncCleanupJob` | Fixed `24h` | `Merchello:ProductSync` | Purges expired product sync runs and CSV artifact files |
 | `DataSyncWorkerJob` | Channel-signaled (fallback `10s`) | `Merchello:DataSync` | Processes queued universal DataSync multi-entity import/export runs (incl. AI-staged sessions) |
 | `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and CSV files, and removes values that older versions copied from import files into presets and runs. Runs on **every** server to delete unused files from its own disk; the database part runs on the scheduling server only |
@@ -83,7 +83,7 @@ Infrastructure worker settings live in `appsettings.json` (configuring any retry
     },
     "ProductSync": {
       "WorkerIntervalSeconds": 10,
-      "StaleRunTimeoutMinutes": 60,
+      "StaleRunTimeoutMinutes": 10,
       "RunRetentionDays": 90,
       "ArtifactRetentionDays": 30
     },

@@ -22,8 +22,11 @@ namespace Merchello.Core.DataSync.Services;
 /// keeps the database locked. A server that was paused for so long that its run was ended finds out in
 /// <see cref="EnsureStillRunningAsync"/>, before it saves the next batch.
 /// </para>
+/// <para>
+/// <c>ProductSyncRunHeartbeat</c> does the same for the runs of the older product sync.
+/// </para>
 /// </remarks>
-internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
+internal class DataSyncRunHeartbeat : IAsyncDisposable
 {
     public static readonly TimeSpan DefaultInterval = TimeSpan.FromSeconds(15);
 
@@ -47,7 +50,7 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
         _interval = interval;
         _run = run;
         _logger = logger;
-        _loop = HostedServiceRuntimeGate.RunIsolatedAsync(BeatAsync, _stop.Token);
+        _loop = HostedServiceRuntimeGate.RunIsolatedAsync(RunAsync, _stop.Token);
     }
 
     /// <summary>
@@ -59,7 +62,6 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
     /// Call this before each batch. Throws when the run was cancelled or is no longer this server's to continue. Only the
     /// stored run says that: if it cannot be read now, the import goes on, and the next batch asks again.
     /// </summary>
-    [CrossStoreQuery("Reads the status of the run that this server is busy with.")]
     public async Task EnsureStillRunningAsync(CancellationToken ct)
     {
         bool isRunning;
@@ -67,17 +69,12 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
         try
         {
             using var scope = _scopeProvider.CreateScope();
-            var state = await scope.ExecuteWithContextAsync(db => db.DataSyncRuns
-                .Where(r => r.Id == _runId && r.Status == DataSyncRunStatus.Running)
-                .Select(r => new { r.CancelRequested })
-                .FirstOrDefaultAsync(ct));
-            isRunning = state != null;
-            isCancelRequested = state?.CancelRequested == true;
+            (isRunning, isCancelRequested) = await scope.ExecuteWithContextAsync(db => ReadAsync(db, _runId, ct));
             scope.Complete();
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Could not check that DataSync run {RunId} is still running here. It goes on.", _runId);
+            _logger.LogWarning(ex, "Could not check that sync run {RunId} is still running here. It goes on.", _runId);
             return;
         }
 
@@ -110,7 +107,7 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
         _stop.Dispose();
     }
 
-    private async Task BeatAsync(CancellationToken ct)
+    private async Task RunAsync(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(_interval);
         while (await timer.WaitForNextTickAsync(ct))
@@ -132,7 +129,7 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogDebug(ex, "Could not record that DataSync run {RunId} is alive. Trying again.", _runId);
+                _logger.LogDebug(ex, "Could not record that sync run {RunId} is alive. Trying again.", _runId);
             }
         }
     }
@@ -142,7 +139,7 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
         if (!IsLost)
         {
             IsLost = true;
-            _logger.LogWarning("DataSync run {RunId} was ended by another server. Stopping it here.", _runId);
+            _logger.LogWarning("Sync run {RunId} was ended by another server. Stopping it here.", _runId);
         }
 
         await _run.CancelAsync();
@@ -151,19 +148,28 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
     private async Task<(bool IsRunning, bool IsCancelRequested)> WriteAsync(CancellationToken ct)
     {
         using var scope = _scopeProvider.CreateScope();
-        var state = await scope.ExecuteWriteWithContextAsync(async db =>
-        {
-            var updated = await db.DataSyncRuns
-                .Where(r => r.Id == _runId && r.Status == DataSyncRunStatus.Running)
-                .ExecuteUpdateAsync(s => s.SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow), ct);
-            if (updated == 0)
-            {
-                return (false, false);
-            }
-
-            return (true, await db.DataSyncRuns.AnyAsync(r => r.Id == _runId && r.CancelRequested, ct));
-        });
+        var state = await scope.ExecuteWriteWithContextAsync(db => BeatAsync(db, _runId, ct));
         scope.Complete();
         return state;
+    }
+
+    [CrossStoreQuery("Reads the status of the run that this server is busy with.")]
+    protected virtual async Task<(bool IsRunning, bool IsCancelRequested)> ReadAsync(MerchelloDbContext db, Guid id, CancellationToken ct)
+    {
+        var state = await db.DataSyncRuns
+            .Where(r => r.Id == id && r.Status == DataSyncRunStatus.Running)
+            .Select(r => new { r.CancelRequested })
+            .FirstOrDefaultAsync(ct);
+        return (state != null, state?.CancelRequested == true);
+    }
+
+    protected virtual async Task<(bool IsRunning, bool IsCancelRequested)> BeatAsync(MerchelloDbContext db, Guid id, CancellationToken ct)
+    {
+        var updated = await db.DataSyncRuns
+            .Where(r => r.Id == id && r.Status == DataSyncRunStatus.Running)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow), ct);
+        return updated == 0
+            ? (false, false)
+            : (true, await db.DataSyncRuns.AnyAsync(r => r.Id == id && r.CancelRequested, ct));
     }
 }

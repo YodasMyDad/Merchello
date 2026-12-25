@@ -58,6 +58,74 @@ public class SqlServerDataSyncClaimTests
     }
 
     /// <summary>
+    /// The imports of DataSync and of the older product sync change the same products, so their claims share the lock.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClaimOfTheOtherKindOfImportThatIsNotCommittedYet_IsWaitedFor(bool isProductSync)
+    {
+        using var services = new SqlServerServiceTestFixture();
+        await using var otherServer = services.CreateDbContext();
+        await otherServer.Database.ExecuteSqlRawAsync("ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE");
+        var dataSync = DataSyncTestServices.CreateServer(services, new FakeDataSyncProcessor());
+        var productSync = new ProductSyncTestRunner(services);
+        await DataSyncTestServices.QueueImportAsync(dataSync, Csv);
+        await productSync.QueueImportAsync("Handle,Title\nshirt,Shirt\n");
+
+        await using var transaction = await otherServer.Database.BeginTransactionAsync();
+        await otherServer.Database.ExecuteSqlRawAsync(
+            "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'");
+        if (isProductSync)
+        {
+            await otherServer.DataSyncRuns.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, DataSyncRunStatus.Running)
+                .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow));
+        }
+        else
+        {
+            await otherServer.ProductSyncRuns.ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, ProductSyncRunStatus.Running)
+                .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow));
+        }
+
+        var claim = Task.Run(() => isProductSync
+            ? productSync.CreateService().TryProcessNextQueuedRunAsync()
+            : dataSync.TryProcessNextQueuedRunAsync());
+        await Task.WhenAny(claim, Task.Delay(TimeSpan.FromSeconds(2)));
+        claim.IsCompleted.ShouldBeFalse("it has to wait for the other claim");
+        await transaction.CommitAsync();
+
+        (await claim).ShouldBeFalse("the other server is running an import");
+    }
+
+    [SqlServerFact]
+    public async Task RevertThatStartsDuringTheClaimOfAnImport_WaitsForIt_AndIsRefused()
+    {
+        using var services = new SqlServerServiceTestFixture();
+        await using var otherServer = services.CreateDbContext();
+        await otherServer.Database.ExecuteSqlRawAsync("ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE");
+        var server = DataSyncTestServices.CreateServer(services, new FakeDataSyncProcessor());
+        var imported = await DataSyncTestServices.QueueImportAsync(server, Csv);
+        (await server.TryProcessNextQueuedRunAsync()).ShouldBeTrue();
+        var next = await DataSyncTestServices.QueueImportAsync(server, Csv);
+
+        await using var transaction = await otherServer.Database.BeginTransactionAsync();
+        await otherServer.Database.ExecuteSqlRawAsync(
+            "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'");
+        await otherServer.DataSyncRuns.Where(r => r.Id == next).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.Status, DataSyncRunStatus.Running)
+            .SetProperty(r => r.CompletedAtUtc, _ => DateTime.UtcNow));
+
+        var revert = Task.Run(() => server.RevertRunAsync(imported));
+        await Task.WhenAny(revert, Task.Delay(TimeSpan.FromSeconds(2)));
+        revert.IsCompleted.ShouldBeFalse("it has to wait for the claim");
+        await transaction.CommitAsync();
+
+        (await revert).Success.ShouldBeFalse("the other server is running an import");
+    }
+
+    /// <summary>
     /// A server that reads the queue while another one changes it can end in a deadlock (1205). That needs bad luck, so this
     /// looks at the order of the commands instead.
     /// </summary>
@@ -68,18 +136,25 @@ public class SqlServerDataSyncClaimTests
         var commands = new CommandRecorder();
         var scopeProvider = InterceptedScopeProviderFactory.Create(services, commands);
         var server = DataSyncTestServices.CreateServer(services, new FakeDataSyncProcessor(), scopeProvider: scopeProvider);
-        await DataSyncTestServices.QueueImportAsync(server, Csv);
+        var imported = await DataSyncTestServices.QueueImportAsync(server, Csv);
 
         (await server.TryProcessNextQueuedRunAsync()).ShouldBeTrue();
-        await new ProductSyncTestRunner(services, scopeProvider).ExportAsync(ProductSyncProfile.ShopifyStrict);
-
         commands.TextsBefore("merchello:datasync-claim").ShouldBeEmpty();
-        commands.TextsBefore("merchello:productsync-claim").ShouldBeEmpty();
+
+        commands.Clear();
+        (await server.RevertRunAsync(imported)).Success.ShouldBeTrue();
+        commands.TextsBefore("merchello:datasync-claim").ShouldBeEmpty();
+
+        commands.Clear();
+        await new ProductSyncTestRunner(services, scopeProvider).ExportAsync(ProductSyncProfile.ShopifyStrict);
+        commands.TextsBefore("merchello:datasync-claim").ShouldBeEmpty();
     }
 
     private sealed class CommandRecorder : DbCommandInterceptor
     {
         private readonly ConcurrentQueue<(DbTransaction? Transaction, string Text)> _commands = [];
+
+        public void Clear() => _commands.Clear();
 
         /// <summary>The commands that ran in the same transaction before the one with this text.</summary>
         public List<string> TextsBefore(string text)

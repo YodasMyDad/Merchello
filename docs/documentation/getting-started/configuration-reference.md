@@ -156,7 +156,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `ProductFeeds:AutoRefreshEnabled` / `RefreshIntervalHours` | `true` / `3` | Scheduled Google Shopping & OpenAI feed rebuilds (`ProductFeedSettings`). |
 | `ProductFeeds:ArtifactStoragePath` | `"App_Data/ProductFeeds"` | Atomic feed artifact directory (`xml`, `jsonl`, `json`, `csv`, `tsv`). |
 | `ProductFeeds:GoogleAutoDiscountPublicKeyUrl` | `"https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json"` | Google ES256 public key URL for PV2 auto-discount JWTs. |
-| `ProductSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `60` | Legacy Shopify CSV worker interval and stale run timeout (`ProductSyncSettings`). |
+| `ProductSync:WorkerIntervalSeconds` / `StaleRunTimeoutMinutes` | `10` / `10` | Legacy Shopify CSV worker interval, and minutes without a sign of life after which a running import or export counts as interrupted (minimum `5`), as for `DataSync` (`ProductSyncSettings`). |
 | `ProductSync:RunRetentionDays` / `ArtifactRetentionDays` | `90` / `30` | Legacy sync run and CSV artifact retention. |
 | `ProductSync:MaxCsvBytes` / `MaxValidationIssuesReturned` | `15728640` (15 MB) / `1000` | Legacy CSV byte cap and max returned validation issues. |
 | `ProductSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | Legacy remote image import limits. |
