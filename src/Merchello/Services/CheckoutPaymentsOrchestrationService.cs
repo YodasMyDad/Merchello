@@ -476,7 +476,7 @@ public class CheckoutPaymentsOrchestrationService(
                     {
                         await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingAfterLock.InvoiceId, postReturnCt);
                         guardService.SetConfirmationToken(existingAfterLock.InvoiceId);
-                        guardService.ClearBasketCookieAndSession();
+                        guardService.ClearBasketCookieAndSession(lockedInvoice.BasketId);
                         existingRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                             existingAfterLock.InvoiceId,
                             existingAfterLock.PaymentProviderAlias ?? Core.Constants.PaymentProviders.Aliases.Stripe,
@@ -646,7 +646,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(setupInvoice.Id, postSetupCt);
                 guardService.SetConfirmationToken(setupInvoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(setupInvoice.BasketId);
                 var stripeRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     setupInvoice.Id,
                     Core.Constants.PaymentProviders.Aliases.Stripe,
@@ -713,7 +713,7 @@ public class CheckoutPaymentsOrchestrationService(
                     var replayCt = CancellationToken.None;
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, replayCt);
                     guardService.SetConfirmationToken(paypalInvoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(paypalInvoice.BasketId);
                     var replayRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                         paypalInvoice.Id,
                         Core.Constants.PaymentProviders.Aliases.PayPal,
@@ -842,7 +842,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, postVaultCt);
                 guardService.SetConfirmationToken(paypalInvoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(paypalInvoice.BasketId);
                 var ppRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     paypalInvoice.Id,
                     Core.Constants.PaymentProviders.Aliases.PayPal,
@@ -935,7 +935,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var postAmazonCt = CancellationToken.None;
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postAmazonCt);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
                 var existingRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     invoice.Id,
                     providerAlias,
@@ -1051,7 +1051,7 @@ public class CheckoutPaymentsOrchestrationService(
                 // Publish deferred invoice/order notifications now that payment is confirmed
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postAmazonPayCt);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
                 var completedRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     invoice.Id,
                     providerAlias,
@@ -1213,7 +1213,7 @@ public class CheckoutPaymentsOrchestrationService(
                     var postGenericCt = CancellationToken.None;
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postGenericCt);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
                     var returnRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                         invoice.Id,
                         successfulPayment.PaymentProviderAlias ?? providerAlias ?? string.Empty,
@@ -1797,7 +1797,7 @@ public class CheckoutPaymentsOrchestrationService(
                     {
                         await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                         guardService.SetConfirmationToken(invoice.Id);
-                        guardService.ClearBasketCookieAndSession();
+                        guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                         return CheckoutApiResult.Ok(new PaymentSessionResultDto
                         {
@@ -2699,7 +2699,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                     return CheckoutApiResult.Ok(new ProcessPaymentResultDto
                     {
@@ -3080,7 +3080,7 @@ public class CheckoutPaymentsOrchestrationService(
         guardService.SetConfirmationToken(request.InvoiceId);
 
         // Clear basket after successful payment
-        guardService.ClearBasketCookieAndSession();
+        guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
         string redirectUrl;
         if (preparedPendingVault && !savedPaymentMethodId.HasValue)
@@ -3345,7 +3345,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var settledDirectCt = CancellationToken.None;
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledDirect.Id, settledDirectCt);
                 guardService.SetConfirmationToken(existingSettledDirect.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(existingSettledDirect.BasketId);
 
                 var settledDirectPayment = existingSettledDirect.Payments?
                     .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
@@ -3661,7 +3661,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                 return CheckoutApiResult.Ok(new ProcessPaymentResultDto
                 {
@@ -3765,7 +3765,7 @@ public class CheckoutPaymentsOrchestrationService(
             guardService.SetConfirmationToken(invoice.Id);
 
             // Clear basket after successful order submission
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
             logger.LogInformation(
                 "DirectForm payment accepted for invoice {InvoiceId} with provider {Provider} (no payment recorded - awaiting payment)",
@@ -3877,7 +3877,7 @@ public class CheckoutPaymentsOrchestrationService(
         guardService.SetConfirmationToken(invoice.Id);
 
         // Clear basket after successful payment
-        guardService.ClearBasketCookieAndSession();
+        guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
         logger.LogInformation(
             "DirectForm payment processed successfully for invoice {InvoiceId} with provider {Provider}, PaymentId: {PaymentId}, TransactionId: {TransactionId}",
@@ -4053,7 +4053,7 @@ public class CheckoutPaymentsOrchestrationService(
             var settledZeroCt = CancellationToken.None;
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledZero.Id, settledZeroCt);
             guardService.SetConfirmationToken(existingSettledZero.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(existingSettledZero.BasketId);
 
             var settledZeroPayment = existingSettledZero.Payments?
                 .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
@@ -4373,7 +4373,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPaid.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(existingPaid.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(existingPaid.BasketId);
                     var existingPayment = existingPaid.Payments?
                         .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
                         .OrderByDescending(p => p.DateCreated)
@@ -4430,7 +4430,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                 return CheckoutApiResult.Ok(new ProcessPaymentResultDto
                 {
@@ -4498,7 +4498,7 @@ public class CheckoutPaymentsOrchestrationService(
 
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
             var redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
             return CheckoutApiResult.Ok(new ProcessPaymentResultDto
@@ -5249,7 +5249,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var postExistingCt = CancellationToken.None;
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postExistingCt);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
                 var existingRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     invoice.Id,
                     providerAlias,
@@ -5430,7 +5430,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postReturnCt);
                 guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
                 var completedRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     invoice.Id,
                     providerAlias,
@@ -5541,7 +5541,7 @@ public class CheckoutPaymentsOrchestrationService(
         {
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postReturnCt);
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
             redirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                 invoice.Id,
                 payment.PaymentProviderAlias ?? string.Empty,

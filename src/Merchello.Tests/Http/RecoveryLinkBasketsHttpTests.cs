@@ -225,12 +225,22 @@ public class RecoveryLinkBasketsHttpTests
         using var response = await ContinueAsync(shopper);
         await SettleAsync(invoiceId);
 
-        var token = ConfirmationTokenHelper.CreateToken(_site.Services.GetRequiredService<IDataProtectionProvider>(), invoiceId);
+        var cookies = new Dictionary<string, string>
+        {
+            [Core.Constants.Cookies.BasketId] = (await GetBasketIdAsync(shopper)).ToString(),
+            [Core.Constants.Cookies.ConfirmationToken] =
+                ConfirmationTokenHelper.CreateToken(_site.Services.GetRequiredService<IDataProtectionProvider>(), invoiceId)
+        };
+        using var browser = _site.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/checkout/confirmation/{invoiceId}");
-        request.Headers.Add("Cookie", $"{Core.Constants.Cookies.ConfirmationToken}={Uri.EscapeDataString(token)}");
-        using var page = await shopper.SendAsync(request);
+        request.Headers.Add("Cookie", string.Join("; ", cookies.Select(c => $"{c.Key}={Uri.EscapeDataString(c.Value)}")));
+        using var page = await browser.SendAsync(request);
 
         page.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var invoiceNumber = await QueryAsync(db => db.Invoices.Where(i => i.Id == invoiceId).Select(i => i.InvoiceNumber).SingleAsync());
+        (await page.Content.ReadAsStringAsync()).ShouldContain(invoiceNumber);
+        page.Headers.TryGetValues("Set-Cookie", out var set);
+        (set ?? []).ShouldNotContain(c => c.StartsWith($"{Core.Constants.Cookies.BasketId}=;", StringComparison.Ordinal));
         (await GetUnitsAsync(shopper)).ShouldBe(new Dictionary<Guid, int> { [_productId] = 1 });
     }
 

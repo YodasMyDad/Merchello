@@ -414,7 +414,7 @@ public class CheckoutSavedPaymentService(
                 var postCommitSettledCt = CancellationToken.None;
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledInvoice.Id, postCommitSettledCt);
                 guardService.SetConfirmationToken(existingSettledInvoice.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(existingSettledInvoice.BasketId);
 
                 string settledRedirectUrl;
                 try
@@ -742,7 +742,7 @@ public class CheckoutSavedPaymentService(
             {
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
                 guardService.SetConfirmationToken(invoiceId);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                 return CheckoutApiResult.Ok(new ProcessPaymentResultDto
                 {
@@ -1211,7 +1211,7 @@ public class CheckoutSavedPaymentService(
 
         await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, postCommitCt);
         guardService.SetConfirmationToken(invoiceId);
-        guardService.ClearBasketCookieAndSession();
+        guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
         string redirectUrl;
         try

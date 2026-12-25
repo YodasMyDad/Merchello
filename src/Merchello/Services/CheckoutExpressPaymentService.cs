@@ -1210,7 +1210,7 @@ public partial class CheckoutExpressPaymentService(
                 await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, settledCt);
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledExpress.Id, settledCt);
                 guardService.SetConfirmationToken(existingSettledExpress.Id);
-                guardService.ClearBasketCookieAndSession();
+                guardService.ClearBasketCookieAndSession(existingSettledExpress.BasketId);
 
                 var settledPayment = existingSettledExpress.Payments?
                     .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
@@ -1418,7 +1418,7 @@ public partial class CheckoutExpressPaymentService(
                     await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, CancellationToken.None);
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
                     {
@@ -1847,7 +1847,7 @@ public partial class CheckoutExpressPaymentService(
             await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, postExpressCt);
             await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, postExpressCt);
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
             string redirectUrl;
             try
@@ -3238,7 +3238,7 @@ public partial class CheckoutExpressPaymentService(
 
                     await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
                     guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
+                    guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
                     return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
                     {
@@ -3524,7 +3524,7 @@ public partial class CheckoutExpressPaymentService(
             }
 
             guardService.SetConfirmationToken(invoice.Id);
-            guardService.ClearBasketCookieAndSession();
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
             string redirectUrl;
             if (preparedPendingVault && !savedPaymentMethodId.HasValue)

@@ -150,6 +150,32 @@ public class QuoteRecoveryLinkHttpTests(MerchelloHttpFixture site) : IAsyncLifet
         QuoteShop.Amounts.Of(await _shop.GetBasketAsync(quoteBasketId)).ShouldBe(quote.Amounts);
     }
 
+    /// <summary>A guest's own cart waits behind a quote while they use the link of another cart, and may open the quote again.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RecoveryLinkOfACart_WhileAQuoteIsOpen_KeepsTheGuestsOwnCart(bool opensQuoteAgain)
+    {
+        using var elsewhere = site.CreateStorefrontClient();
+        await _shop.PostOkAsync(elsewhere, "/api/merchello/storefront/basket/add", new { productId = _shop.Machine.Id, quantity = 1 });
+        var token = await _shop.AbandonAsync(await GetCartIdAsync(elsewhere));
+        var quote = await _shop.CreateQuoteAsync();
+        using var browser = site.CreateStorefrontClient();
+        await _shop.PostOkAsync(browser, "/api/merchello/storefront/basket/add", new { productId = _shop.Warranty.Id, quantity = 3 });
+        await _shop.OpenLinkAsync(browser, quote);
+
+        await _shop.RecoverAsync(browser, token);
+        if (opensQuoteAgain)
+        {
+            await _shop.OpenLinkAsync(browser, quote);
+            await _shop.PayAsync(browser);
+        }
+
+        var lines = (await _shop.GetBasketAsync(await GetCartIdAsync(browser))).LineItems;
+        lines.Where(x => x.ProductId == _shop.Machine.Id).Sum(x => x.Quantity).ShouldBe(1);
+        lines.Where(x => x.ProductId == _shop.Warranty.Id).Sum(x => x.Quantity).ShouldBeGreaterThanOrEqualTo(3, "the guest's own cart is lost");
+    }
+
     /// <summary>The next person on this device does not get the cart of the one who signed out.</summary>
     [Theory]
     [InlineData("/api/merchello/account/sign-out")]

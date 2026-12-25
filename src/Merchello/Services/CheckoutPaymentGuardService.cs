@@ -328,10 +328,8 @@ public class CheckoutPaymentGuardService(
             return true;
         }
 
-        var activeStoreId = storeContext.GetStampStoreId();
-        return activeStoreId == null
-            ? !invoice.StoreId.HasValue
-            : invoice.StoreId == activeStoreId;
+        // The default store also owns the orders without a store: from before 2.5.0, or before its own row existed.
+        return invoice.StoreId.MatchesStoreScope(storeContext);
     }
 
     /// <inheritdoc />
@@ -1010,5 +1008,20 @@ public class CheckoutPaymentGuardService(
                 CurrentHttpContext,
                 httpOnly: true));
         CurrentHttpContext.Items.Remove("merchello:Basket");
+    }
+
+    /// <inheritdoc />
+    public void ClearBasketCookieAndSession(Guid? orderedBasketId)
+    {
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
+        if (orderedBasketId.HasValue &&
+            Guid.TryParse(CurrentHttpContext.Request.Cookies[cookieName], out var cookieBasketId) &&
+            cookieBasketId != orderedBasketId)
+        {
+            CurrentHttpContext.Items.Remove("merchello:Basket");
+            return;
+        }
+
+        ClearBasketCookieAndSession();
     }
 }

@@ -701,11 +701,36 @@ public partial class CheckoutService(
         {
             basket = keptBasket;
             needsMerge = false;
+            if (anonBasket.CustomerId == null && resolvedCustomerId is { } newOwnerId)
+            {
+                await RemoveDetailsOfSomeoneElseAsync(anonBasket, newOwnerId, cancellationToken);
+                if (basket.Id != anonBasket.Id)
+                {
+                    await SetAsideForCustomerAsync(anonBasket, basket, newOwnerId, cancellationToken);
+                }
+            }
+
             if (basket.CustomerId == null)
             {
                 basket.CustomerId = resolvedCustomerId;
                 linkedAnonymousBasketToCustomer = true;
                 needsRecalculationAfterMerge = true;
+                if (!isGuestOnlyAmbientLookup &&
+                    !RecoveredItems.IsFromLink(basket) &&
+                    httpContext is { Response.HasStarted: false } &&
+                    !await IsAnyBeingPaidAsync([basket.Id], cancellationToken))
+                {
+                    // The cookie names the one being paid, so later requests look at both again. The customer's newest
+                    // basket is the one they go on with.
+                    httpContext.Response.Cookies.Append(
+                        basketCookieName,
+                        userBasket.Id.ToString(),
+                        StorefrontCookieHelper.BuildAppendOptions(
+                            _settings.Cookies,
+                            httpContext,
+                            expires: DateTimeOffset.UtcNow.AddDays(30),
+                            httpOnly: true));
+                }
             }
         }
 
@@ -915,14 +940,25 @@ public partial class CheckoutService(
             }
 
             basket.DateUpdated = DateTime.UtcNow;
+            var basketId = basket.Id;
+            var isSaved = false;
             try
             {
-                await SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+                // Its payment can have settled meanwhile. A paid basket must not come back.
+                isSaved = await SaveBasketAsync(basket, db => db.Baskets.AnyAsync(b => b.Id == basketId, cancellationToken), cancellationToken);
             }
             catch (DbUpdateConcurrencyException ex)
             {
-                logger.LogWarning(ex, "Basket {BasketId} was modified concurrently during GetBasket refresh; reloading latest state.", basket.Id);
-                basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basket.Id }, cancellationToken) ?? basket;
+                logger.LogWarning(ex, "Basket {BasketId} was modified concurrently during GetBasket refresh; reloading latest state.", basketId);
+            }
+
+            if (!isSaved)
+            {
+                basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
+                if (basket == null && new[] { userBasket, anonBasket }.FirstOrDefault(b => b != null && b.Id != basketId) is { } otherBasket)
+                {
+                    basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = otherBasket.Id }, cancellationToken);
+                }
             }
         }
 
@@ -6797,32 +6833,8 @@ public partial class CheckoutService(
         guestBasket.MarketId = sourceBasket.MarketId;
         guestBasket.PricesIncludeTax = sourceBasket.PricesIncludeTax;
 
-        guestBasket.BillingAddress = addressFactory.CreateAddress(
-            name: string.Empty,
-            addressOne: string.Empty,
-            addressTwo: null,
-            townCity: string.Empty,
-            postalCode: string.Empty,
-            countryCode: sourceBasket.BillingAddress?.CountryCode ?? string.Empty,
-            countyState: sourceBasket.BillingAddress?.CountyState?.Name,
-            regionCode: sourceBasket.BillingAddress?.CountyState?.RegionCode,
-            phone: null,
-            email: null);
-        guestBasket.BillingAddress.Country = sourceBasket.BillingAddress?.Country;
-
-        guestBasket.ShippingAddress = addressFactory.CreateAddress(
-            name: string.Empty,
-            addressOne: string.Empty,
-            addressTwo: null,
-            townCity: string.Empty,
-            postalCode: string.Empty,
-            countryCode: sourceBasket.ShippingAddress?.CountryCode ?? string.Empty,
-            countyState: sourceBasket.ShippingAddress?.CountyState?.Name,
-            regionCode: sourceBasket.ShippingAddress?.CountyState?.RegionCode,
-            phone: null,
-            email: null);
-        guestBasket.ShippingAddress.Country = sourceBasket.ShippingAddress?.Country;
-
+        guestBasket.BillingAddress = CreateDestinationOnly(sourceBasket.BillingAddress);
+        guestBasket.ShippingAddress = CreateDestinationOnly(sourceBasket.ShippingAddress);
         guestBasket.LineItems = CopyLineItems(sourceBasket);
 
         if (QuotedBasket.IsQuote(sourceBasket))
@@ -6862,9 +6874,9 @@ public partial class CheckoutService(
             visitorBasket = await FindSetAsideBasketAsync(recovered, cancellationToken);
         }
 
-        if (AgentBasket.IsAgentBasket(visitorBasket))
+        if (AgentBasket.IsAgentBasket(visitorBasket) || QuotedBasket.IsQuote(visitorBasket))
         {
-            // Nothing goes into the checkout of an agent. The visitor's own cart is the one that waits behind it.
+            // Nothing goes into the checkout of an agent or a quote. The visitor's own cart is the one that waits behind it.
             visitorBasket = await FindOwnCartAsync(recovered, cancellationToken);
         }
 
@@ -6876,7 +6888,6 @@ public partial class CheckoutService(
 
         if (visitorBasket == null ||
             isAgentCheckout ||
-            QuotedBasket.IsQuote(visitorBasket) ||
             QuotedBasket.IsQuote(recovered) || // RefreshRecoveredBasketAsync remembers the visitor's cart
             !visitorBasket.LineItems.Any(li => li.LineItemType is LineItemType.Product or LineItemType.Custom))
         {
@@ -6982,7 +6993,7 @@ public partial class CheckoutService(
     }
 
     /// <summary>
-    /// The guest's own cart, while the checkout of an agent has its place in the basket cookie.
+    /// The guest's own cart, while the checkout of an agent or a quote has its place in the basket cookie.
     /// </summary>
     private async Task<Basket?> FindOwnCartAsync(Basket recovered, CancellationToken cancellationToken)
     {
@@ -7049,22 +7060,136 @@ public partial class CheckoutService(
     }
 
     /// <summary>
-    /// The basket of a recovery link is not merged into the member's own basket while one of the two is being paid. The
-    /// member goes on with the recovered one, and the other comes back when that is gone.
+    /// Two baskets are not merged while one of them is being paid, because that one is deleted when its payment settles.
+    /// The member goes on with one of them, and gets the other back when that one is gone.
     /// </summary>
-    /// <returns>The recovered basket, or null when the two can be merged.</returns>
+    /// <returns>The basket to go on with, or null when the two can be merged.</returns>
     private async Task<Basket?> KeepApartAsync(Basket memberBasket, Basket cookieBasket, CancellationToken cancellationToken)
     {
-        // Both can belong to the member already: then an earlier request kept them apart.
-        var recovered = RecoveredItems.IsFromLink(cookieBasket)
-            ? cookieBasket
-            : cookieBasket.CustomerId == memberBasket.CustomerId && RecoveredItems.IsFromLink(memberBasket) ? memberBasket : null;
-        if (recovered == null || RecoveredItems.HoldsOnlyCopiesOf(cookieBasket, memberBasket.Id))
+        if (RecoveredItems.HoldsOnlyCopiesOf(cookieBasket, memberBasket.Id) ||
+            !await IsAnyBeingPaidAsync([memberBasket.Id, cookieBasket.Id], cancellationToken))
         {
             return null;
         }
 
-        return await IsAnyBeingPaidAsync([memberBasket.Id, cookieBasket.Id], cancellationToken) ? recovered : null;
+        if (RecoveredItems.IsFromLink(cookieBasket))
+        {
+            return cookieBasket;
+        }
+
+        // Both can belong to the member already: then an earlier request kept them apart.
+        if (cookieBasket.CustomerId == memberBasket.CustomerId)
+        {
+            return memberBasket;
+        }
+
+        // Somebody who signs in after a declined payment goes on with what they were paying. While the money is on its way
+        // they go on with the other one, and keep that one whatever happens to the payment.
+        return memberBasket.LineItems.Any(li => li.LineItemType is LineItemType.Product or LineItemType.Custom) &&
+               await HasPaymentInFlightAsync(cookieBasket.Id, cancellationToken) &&
+               !await HasPaymentInFlightAsync(memberBasket.Id, cancellationToken)
+            ? memberBasket
+            : cookieBasket;
+    }
+
+    /// <summary>
+    /// Gives the customer the basket whose payment is on its way, behind the one they go on with. A customer's newest basket
+    /// is the one in front, also after that payment fails. The two are merged when its order is cancelled.
+    /// </summary>
+    private async Task SetAsideForCustomerAsync(Basket paidBasket, Basket basketInUse, Guid customerId, CancellationToken cancellationToken)
+    {
+        basketInUse.DateUpdated = DateTime.UtcNow;
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var stored = await db.Baskets.FirstOrDefaultAsync(b => b.Id == paidBasket.Id && b.CustomerId == null, cancellationToken);
+            if (stored != null)
+            {
+                stored.CustomerId = customerId;
+                stored.BillingAddress = paidBasket.BillingAddress;
+                stored.ShippingAddress = paidBasket.ShippingAddress;
+                stored.CustomerNote = paidBasket.CustomerNote;
+                stored.DeliveryInstructions = paidBasket.DeliveryInstructions;
+                stored.GiftMessage = paidBasket.GiftMessage;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return await db.Baskets
+                .Where(b => b.Id == basketInUse.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(b => b.DateUpdated, basketInUse.DateUpdated), cancellationToken);
+        });
+        scope.Complete();
+    }
+
+    /// <summary>
+    /// Somebody else can have used this browser as a guest. The customer who signs in gets their items, as in a merge, but
+    /// what they typed only when the email address is the customer's own.
+    /// </summary>
+    private async Task RemoveDetailsOfSomeoneElseAsync(Basket guestBasket, Guid customerId, CancellationToken cancellationToken)
+    {
+        string? ownEmail;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            ownEmail = await scope.ExecuteWithContextAsync(async db => await db.Customers
+                .Where(c => c.Id == customerId)
+                .Select(c => c.Email)
+                .FirstOrDefaultAsync(cancellationToken));
+            scope.Complete();
+        }
+
+        List<string> emails = new[] { guestBasket.BillingAddress?.Email, guestBasket.ShippingAddress?.Email }
+            .Where(email => !string.IsNullOrWhiteSpace(email))
+            .Select(email => email!.Trim())
+            .ToList();
+        if (emails.Count > 0 && emails.All(email => string.Equals(email, ownEmail?.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        guestBasket.BillingAddress = CreateDestinationOnly(guestBasket.BillingAddress);
+        guestBasket.ShippingAddress = CreateDestinationOnly(guestBasket.ShippingAddress);
+        guestBasket.CustomerNote = null;
+        guestBasket.DeliveryInstructions = null;
+        guestBasket.GiftMessage = null;
+        if (httpContextAccessor.HttpContext is { Response.HasStarted: false })
+        {
+            // Checkout shows what this browser has in its session
+            await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+            {
+                BasketId = guestBasket.Id,
+                Billing = guestBasket.BillingAddress,
+                Shipping = guestBasket.ShippingAddress,
+                PreserveExistingMarketingPreference = true
+            }, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// The country and region of an address, which prices and tax need, without who lives there.
+    /// </summary>
+    private Locality.Models.Address CreateDestinationOnly(Locality.Models.Address? address)
+    {
+        var destination = addressFactory.CreateAddress(
+            name: string.Empty,
+            addressOne: string.Empty,
+            addressTwo: null,
+            townCity: string.Empty,
+            postalCode: string.Empty,
+            countryCode: address?.CountryCode ?? string.Empty,
+            countyState: address?.CountyState?.Name,
+            regionCode: address?.CountyState?.RegionCode,
+            phone: null,
+            email: null);
+        destination.Country = address?.Country;
+        return destination;
+    }
+
+    private async Task<bool> HasPaymentInFlightAsync(Guid basketId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isInFlight = await scope.ExecuteWithContextAsync(db => BasketPayments.HasPaymentInFlightAsync(db, basketId, cancellationToken));
+        scope.Complete();
+        return isInFlight;
     }
 
     /// <summary>
