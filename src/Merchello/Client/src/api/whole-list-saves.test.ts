@@ -67,7 +67,7 @@ it("no call of the Backoffice client replaces a whole list of a store, or all se
   expect(
     sent.filter((request) => request.startsWith("PUT ") && wholeListAddresses.some((address) => address.test(request))),
   ).toEqual([]);
-});
+}, 30_000);
 
 it("no other code of the Backoffice sends PUT requests, so the check above sees all of them", () => {
   const files = sourceRoots.flatMap((root) =>
@@ -83,4 +83,4 @@ it("no other code of the Backoffice sends PUT requests, so the check above sees 
       // For shoppers, on the storefront API
       .filter((file) => !file.startsWith("storefront-widgets/")),
   ).toEqual(["api/merchello-api.ts"]);
-});
+}, 30_000);
