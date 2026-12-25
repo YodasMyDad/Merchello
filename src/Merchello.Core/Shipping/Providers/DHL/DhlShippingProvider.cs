@@ -359,7 +359,8 @@ public class DhlShippingProvider(
                     ProviderName = Metadata.DisplayName,
                     Metadata = Metadata,
                     ServiceLevels = [],
-                    Errors = response.Errors
+                    Errors = response.Errors,
+                    Outage = response.Outage
                 };
             }
 
@@ -494,7 +495,8 @@ public class DhlShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"DHL Express API error: {ex.Message}"]
+                Errors = [$"DHL Express API error: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
         catch (Exception ex)
@@ -505,7 +507,8 @@ public class DhlShippingProvider(
                 ProviderName = Metadata.DisplayName,
                 Metadata = Metadata,
                 ServiceLevels = [],
-                Errors = [$"Error getting DHL Express rates: {ex.Message}"]
+                Errors = [$"Error getting DHL Express rates: {ex.Message}"],
+                Outage = CarrierFailure.ReadOutage(ex)
             };
         }
     }
@@ -588,7 +591,8 @@ public class DhlShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 
@@ -659,7 +663,8 @@ public class DhlShippingProvider(
             Metadata = quote.Metadata,
             IsFallbackRate = quote.IsFallbackRate,
             FallbackReason = quote.FallbackReason,
-            Errors = quote.Errors
+            Errors = quote.Errors,
+            Outage = quote.Outage
         };
     }
 

@@ -1235,7 +1235,7 @@ public class DefaultOrderGroupingStrategy(
                     quote.ProviderKey, warehouseId, string.Join("; ", quote.Errors));
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex,
                 "Failed to fetch dynamic provider rates for warehouse {WarehouseId} in group {GroupId}",

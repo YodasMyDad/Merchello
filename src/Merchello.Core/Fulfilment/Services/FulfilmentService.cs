@@ -343,7 +343,7 @@ public class FulfilmentService(
 
                             if (canFail && trackedOrder.FulfilmentRetryCount >= _settings.MaxRetryAttempts)
                             {
-                                OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
+                                await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                             }
                         }
                         else if (providerResult!.Success)
@@ -381,7 +381,7 @@ public class FulfilmentService(
                             {
                                 if (canFail)
                                 {
-                                    OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
+                                    await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                                 }
                                 // Prevent retry job from re-processing non-retryable failures.
                                 trackedOrder.FulfilmentRetryCount = Math.Max(trackedOrder.FulfilmentRetryCount, _settings.MaxRetryAttempts);
@@ -395,7 +395,7 @@ public class FulfilmentService(
                             {
                                 if (canFail)
                                 {
-                                    OrderHoldState.SetStatus(trackedOrder, OrderStatus.FulfilmentFailed);
+                                    await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.FulfilmentFailed, ct: CancellationToken.None);
                                 }
                                 logger.LogError("Order {OrderId} fulfilment failed after {RetryCount} attempts. Error: {Error}",
                                     orderId, trackedOrder.FulfilmentRetryCount, providerResult.ErrorMessage);
@@ -815,7 +815,7 @@ public class FulfilmentService(
                     await statusHandler.OnStatusChangingAsync(tracked, oldStatus, effectiveTargetStatus, cancellationToken);
                 }
 
-                OrderHoldState.SetStatus(tracked, effectiveTargetStatus, holdOwner);
+                await OrderHoldState.SetStatusAsync(db, tracked, effectiveTargetStatus, holdOwner, ct: cancellationToken);
                 tracked.DateUpdated = DateTime.UtcNow;
 
                 // Store provider status in extended data for reference
@@ -2845,12 +2845,12 @@ public class FulfilmentService(
 
         if (totalShipped >= totalOrdered)
         {
-            OrderHoldState.SetStatus(order, OrderStatus.Shipped);
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.Shipped, ct: cancellationToken);
             order.ShippedDate ??= DateTime.UtcNow;
         }
         else if (totalShipped > 0)
         {
-            OrderHoldState.SetStatus(order, OrderStatus.PartiallyShipped);
+            await OrderHoldState.SetStatusAsync(db, order, OrderStatus.PartiallyShipped, ct: cancellationToken);
         }
 
         if (oldStatus != order.Status)

@@ -2576,6 +2576,7 @@ public class MerchelloStoreSettingsService(
             DefaultRounding = source.DefaultRounding,
             OrderGroupingStrategy = source.OrderGroupingStrategy,
             ShippingAutoSelectStrategy = source.ShippingAutoSelectStrategy,
+            CarrierQuoteTimeoutSeconds = source.CarrierQuoteTimeoutSeconds,
             OptionTypeAliases = source.OptionTypeAliases != null ? [.. source.OptionTypeAliases] : [],
             OptionUiAliases = source.OptionUiAliases != null ? [.. source.OptionUiAliases] : [],
             MaxProductOptions = source.MaxProductOptions,

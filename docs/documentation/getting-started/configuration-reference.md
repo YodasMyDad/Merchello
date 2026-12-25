@@ -68,6 +68,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `DefaultRounding` | `MidpointRounding` | `AwayFromZero` | Monetary rounding (`AwayFromZero` vs `ToEven`). |
 | `OrderGroupingStrategy` | `string?` | `null` | Custom strategy key (e.g. `"vendor-grouping"`) or type name; `null` uses `"default-warehouse"`. |
 | `ShippingAutoSelectStrategy` | `string` | `"cheapest"` | Auto-select on checkout init: `"cheapest"`, `"fastest"`, or `"cheapest-then-fastest"`. |
+| `CarrierQuoteTimeoutSeconds` | `int` | `10` | How long checkout waits for one live-rate carrier, or for its delivery date check (1 to 30 seconds). A carrier that does not answer in time is left out, and the other options are shown. |
 | `MaxProductOptions` / `MaxOptionValuesPerOption` | `int` | `5` / `20` | Option and option-value caps per product. |
 | `ProductDescriptionDataTypeKey` | `Guid?` | `null` | TipTap DataType GUID for product descriptions (auto-created when `null`). |
 | `DefaultMemberGroup` / `DefaultMemberTypeAlias` | `string` | `"MerchelloCustomer"` / `"Member"` | Member group (auto-created if missing) and type alias for checkout account creation. |

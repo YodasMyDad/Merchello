@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -29,10 +30,38 @@ internal static class OrderHoldState
     private const string ReasonKey = "HoldReason";
     private const string StaffNameKey = "HoldStaffName";
 
-    private static readonly string[] RecordKeys = [PlacedByKey, PlacedAtKey, PreviousStatusKey, ReasonKey, StaffNameKey];
+    // Since when the hold blocks downloads. A new hold on a held order does not change it.
+    private const string DownloadsBlockedSinceKey = "HoldDownloadsBlockedSinceUtc";
+
+    private static readonly string[] RecordKeys =
+        [PlacedByKey, PlacedAtKey, PreviousStatusKey, ReasonKey, StaffNameKey, DownloadsBlockedSinceKey];
 
     // Written by fulfilment status updates since before holds had an owner.
     private const string ProviderStatusDateKey = "Fulfilment:StatusUpdatedAt";
+
+    /// <summary>
+    /// <see cref="SetStatus"/> for a change that can let a held order continue: download links get back the time during
+    /// which the hold blocked them. Call it in the write scope that changes the status.
+    /// </summary>
+    public static async Task SetStatusAsync(
+        MerchelloDbContext db,
+        Order order,
+        OrderStatus status,
+        OrderHoldOwner holdOwner = OrderHoldOwner.Staff,
+        OrderHoldDetails? details = null,
+        CancellationToken ct = default)
+    {
+        var blockedSinceUtc = order.Status == OrderStatus.OnHold && status is not (OrderStatus.OnHold or OrderStatus.Cancelled)
+            ? ReadDateUtc(order, DownloadsBlockedSinceKey)
+            : null;
+
+        SetStatus(order, status, holdOwner, details);
+
+        if (blockedSinceUtc is { } since)
+        {
+            await HeldDownloadTime.GiveBackAsync(db, order.Id, since, ct);
+        }
+    }
 
     /// <summary>
     /// Sets the status together with its hold record. Every write that can place or end a hold must go through here, so
@@ -69,7 +98,13 @@ internal static class OrderHoldState
             }
 
             data[PlacedByKey] = holdOwner.ToString();
-            data[PlacedAtKey] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+            var now = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+            data[PlacedAtKey] = now;
+            if (holdOwner != OrderHoldOwner.PostPurchase && (!wasOnHold || !data.ContainsKey(DownloadsBlockedSinceKey)))
+            {
+                data[DownloadsBlockedSinceKey] = now;
+            }
+
             SetOrRemove(data, ReasonKey, details?.Reason);
             SetOrRemove(data, StaffNameKey, details?.StaffName);
             if (!wasOnHold)
@@ -93,13 +128,15 @@ internal static class OrderHoldState
     /// <summary>
     /// When the hold was placed (UTC), when it is known.
     /// </summary>
-    public static DateTime? GetPlacedAtUtc(Order order) =>
+    public static DateTime? GetPlacedAtUtc(Order order) => ReadDateUtc(order, PlacedAtKey);
+
+    private static DateTime? ReadDateUtc(Order order, string key) =>
         DateTime.TryParse(
-            ReadValue(order, PlacedAtKey),
+            ReadValue(order, key),
             CultureInfo.InvariantCulture,
             DateTimeStyles.RoundtripKind,
-            out var placedAtUtc)
-            ? placedAtUtc
+            out var dateUtc)
+            ? dateUtc
             : null;
 
     /// <summary>

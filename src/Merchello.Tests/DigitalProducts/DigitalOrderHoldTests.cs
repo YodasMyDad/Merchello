@@ -89,7 +89,7 @@ public class DigitalOrderHoldTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task ExistingLink_BlockedDuringTheHold_WorksAgainAfterwardsUnchanged()
+    public async Task ExistingLink_BlockedDuringTheHold_WorksAgainAfterwardsForAsLong()
     {
         await ConfigureEmailAsync();
         var (invoice, orderId) = await CreateDigitalInvoiceAsync();
@@ -109,7 +109,8 @@ public class DigitalOrderHoldTests : IClassFixture<ServiceTestFixture>
         var stored = await _fixture.DbContext.DownloadLinks.AsNoTracking().SingleAsync();
         stored.Id.ShouldBe(link.Id);
         stored.DownloadCount.ShouldBe(0);
-        stored.ExpiresUtc.ShouldBe(link.ExpiresUtc);
+        stored.ExpiresUtc!.Value.ShouldBeGreaterThan(link.ExpiresUtc!.Value);
+        stored.ExpiresUtc.Value.ShouldBe(link.ExpiresUtc.Value, TimeSpan.FromMinutes(1));
         (await CountEmailsAsync()).ShouldBe(0);
     }
 

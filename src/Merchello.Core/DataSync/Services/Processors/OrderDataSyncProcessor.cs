@@ -340,7 +340,7 @@ public class OrderDataSyncProcessor(
 
                         try
                         {
-                            var sync = SyncExistingImportedInvoice(existingInvoice, rows, context.Run.Id, opts, entity => db.Add(entity));
+                            var sync = await SyncExistingImportedInvoiceAsync(existingInvoice, rows, context.Run.Id, opts, db, ct);
                             if (sync.Problem is { } problem)
                             {
                                 result.ItemsSkipped++;
@@ -1030,7 +1030,7 @@ public class OrderDataSyncProcessor(
                     var sync = existing.TryGetValue(id, out var invoice) &&
                                OrderDataSyncResyncHelper.IsImportedInvoice(invoice) &&
                                !OrderExportComparer.IsUnchanged(invoice, rows)
-                        ? SyncExistingImportedInvoice(invoice, rows, Guid.Empty, opts, static _ => { })
+                        ? await SyncExistingImportedInvoiceAsync(invoice, rows, Guid.Empty, opts, db: null, cancellationToken)
                         : new OrderSyncResult(false, 0);
                     AddProblem(number, sync.Problem);
                     kept.AddRange((sync.Kept ?? []).Select(k => (number, k)));
@@ -1403,13 +1403,14 @@ public class OrderDataSyncProcessor(
     /// <summary>
     /// Brings an order that exists up to date with the rows of a file. The preview runs it on a copy.
     /// </summary>
-    /// <param name="add">Stores a new shipment or payment.</param>
-    private OrderSyncResult SyncExistingImportedInvoice(
+    /// <param name="db">Null for the preview, which writes nothing.</param>
+    private async Task<OrderSyncResult> SyncExistingImportedInvoiceAsync(
         Invoice existingInvoice,
         IReadOnlyList<DataSyncMappedRow> rows,
         Guid runId,
         DataSyncImportOptionsDto opts,
-        Action<object> add)
+        MerchelloDbContext? db,
+        CancellationToken ct)
     {
         var createdShipmentCount = 0;
         var changed = false;
@@ -1536,7 +1537,15 @@ public class OrderDataSyncProcessor(
                 _ => paidAtUtc ?? DateTime.UtcNow
             };
 
-            OrderHoldState.SetStatus(primaryOrder, targetStatus);
+            if (db == null)
+            {
+                OrderHoldState.SetStatus(primaryOrder, targetStatus);
+            }
+            else
+            {
+                await OrderHoldState.SetStatusAsync(db, primaryOrder, targetStatus, ct: ct);
+            }
+
             primaryOrder.CustomOrderStatusId = null;
             primaryOrder.CustomOrderStatus = null;
             primaryOrder.DateUpdated = transitionDate;
@@ -1587,7 +1596,7 @@ public class OrderDataSyncProcessor(
                     primaryOrder.Shipments ??= [];
                     foreach (var shipment in newShipments)
                     {
-                        add(shipment);
+                        db?.Add(shipment);
                         primaryOrder.Shipments.Add(shipment);
                         createdShipmentCount++;
                     }
@@ -1666,7 +1675,7 @@ public class OrderDataSyncProcessor(
                             targetStatus,
                             fulfilledAtUtc,
                             shipDate);
-                        add(newShipment);
+                        db?.Add(newShipment);
                         primaryOrder.Shipments.Add(newShipment);
                         createdShipmentCount++;
                         changed = true;
@@ -1719,7 +1728,7 @@ public class OrderDataSyncProcessor(
                     methodDisplayName: method);
                 payment.DateCreated = paidAtUtc ?? DateTime.UtcNow;
 
-                add(payment);
+                db?.Add(payment);
                 existingInvoice.Payments.Add(payment);
                 existingPaid += payDelta;
                 changed = true;
@@ -1754,7 +1763,7 @@ public class OrderDataSyncProcessor(
                     isPartialRefund: isPartial);
                 refund.DateCreated = cancelledAtUtc ?? DateTime.UtcNow;
 
-                add(refund);
+                db?.Add(refund);
                 existingInvoice.Payments.Add(refund);
                 changed = true;
             }

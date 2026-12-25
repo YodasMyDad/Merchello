@@ -5779,6 +5779,7 @@ public partial class InvoiceEditService(
     /// Gets the portion of shipping that should be taxed, excluding shipping from providers
     /// where rates already include tax (RatesIncludeTax = true).
     /// Handles both flat-rate/option-backed orders and dynamic carrier orders (ShippingOptionId == Guid.Empty).
+    /// <paramref name="shippingTotal"/> is made of the costs from before a VAT adjustment, so those are subtracted too.
     /// </summary>
     private async Task<decimal> GetTaxableShippingTotalAsync(
         Invoice invoice,
@@ -5791,7 +5792,7 @@ public partial class InvoiceEditService(
         }
 
         var proposedOrders = invoice.Orders
-            .Select(o => (o.ShippingOptionId, o.ShippingProviderKey, o.ShippingCost))
+            .Select(o => (o.ShippingOptionId, o.ShippingProviderKey, InvoiceTaxShippingHelper.ResolveRawOrderShippingCost(o)))
             .ToList();
 
         return await GetTaxableShippingTotalForProposedOrdersAsync(proposedOrders, shippingTotal, ct);

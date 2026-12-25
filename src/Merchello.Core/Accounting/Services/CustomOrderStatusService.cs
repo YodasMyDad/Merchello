@@ -437,7 +437,7 @@ public partial class CustomOrderStatusService(
                         await orderStatusHandler.OnStatusChangingAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);
                     }
 
-                    OrderHoldState.SetStatus(order, targetStatus.MappedOrderStatus);
+                    await OrderHoldState.SetStatusAsync(db, order, targetStatus.MappedOrderStatus, ct: ct);
                     if (orderStatusHandler != null)
                     {
                         await orderStatusHandler.OnStatusChangedAsync(order, oldCoreStatus, targetStatus.MappedOrderStatus, ct);

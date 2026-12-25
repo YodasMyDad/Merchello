@@ -784,19 +784,34 @@ public class InvoiceService(
                         return result;
                     }
 
-                    var (providerValid, providerSurcharge) = await EvaluateInvoiceDeliveryDateAsync(
-                        basket,
-                        checkoutSession,
-                        selectedOptionInfo,
-                        selectedDate.Date,
+                    var dateAnswer = await ProviderDeliveryDateCheck.AskAsync(
+                        shippingProviderManager,
+                        new ProviderDeliveryDateQuestion
+                        {
+                            Basket = basket,
+                            Session = checkoutSession,
+                            GroupId = group.GroupId,
+                            Option = selectedOptionInfo,
+                            Date = selectedDate.Date,
+                            StoreCurrencyCode = runtimeSettings?.Merchello.StoreCurrencyCode ?? _settings.StoreCurrencyCode,
+                            BasketFingerprint = basketFingerprint
+                        },
+                        _settings,
+                        logger,
                         cancellationToken);
-                    if (!providerValid)
+                    if (!dateAnswer.IsKnown)
+                    {
+                        result.AddErrorMessage(ProviderDeliveryDateAnswer.UnknownMessage);
+                        return result;
+                    }
+
+                    if (!dateAnswer.IsAvailable)
                     {
                         result.AddErrorMessage($"The requested delivery date ({selectedDate:yyyy-MM-dd}) is no longer available.");
                         return result;
                     }
 
-                    groupSurcharge = Math.Max(0m, providerSurcharge);
+                    groupSurcharge = dateAnswer.Surcharge;
                     validatedDeliveryDatesByGroup[group.GroupId] = selectedDate.Date;
                     deliveryDateSurchargesByGroup[group.GroupId] = groupSurcharge;
                 }
@@ -805,7 +820,10 @@ public class InvoiceService(
                 {
                     var groupTotal = resolvedCost.Value + groupSurcharge;
                     totalShippingCost += groupTotal;
-                    if (selectedOptionInfo?.RatesIncludeTax != true)
+                    // A live rate that is missing right now was still quoted, and the quote knows whether it includes tax.
+                    var ratesIncludeTax = selectedOptionInfo?.RatesIncludeTax
+                        ?? (checkoutSession.QuotedShippingCosts.TryGetValue(group.GroupId, out var quoted) && quoted.RatesIncludeTax);
+                    if (!ratesIncludeTax)
                     {
                         totalTaxableShippingCost += groupTotal;
                     }
@@ -3193,61 +3211,6 @@ public class InvoiceService(
         return result;
     }
 
-    private async Task<(bool IsValid, decimal Surcharge)> EvaluateInvoiceDeliveryDateAsync(
-        Basket basket,
-        CheckoutSession session,
-        ShippingOptionInfo option,
-        DateTime requestedDate,
-        CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(option.ProviderKey))
-        {
-            return (true, 0m);
-        }
-
-        try
-        {
-            var provider = await shippingProviderManager.GetProviderAsync(option.ProviderKey, requireEnabled: false, ct);
-            if (provider?.Provider == null)
-            {
-                return (true, 0m);
-            }
-
-            var request = new ShippingQuoteRequest
-            {
-                BasketId = basket.Id,
-                CountryCode = session.ShippingAddress.CountryCode ?? string.Empty,
-                RegionCode = session.ShippingAddress.CountyState?.RegionCode,
-                PostalCode = session.ShippingAddress.PostalCode,
-                City = session.ShippingAddress.TownCity,
-                DestinationAddress = session.ShippingAddress,
-                CurrencyCode = basket.Currency,
-                ItemsSubtotal = basket.SubTotal
-            };
-            var serviceLevel = new ShippingServiceLevel
-            {
-                ServiceCode = option.ServiceCode ?? option.SelectionKey,
-                ServiceName = option.ServiceName ?? option.Name,
-                TotalCost = option.Cost,
-                CurrencyCode = basket.Currency ?? string.Empty
-            };
-
-            var isValid = await provider.Provider.ValidateDeliveryDateAsync(request, serviceLevel, requestedDate, ct);
-            if (!isValid)
-            {
-                return (false, 0m);
-            }
-
-            var surcharge = await provider.Provider.CalculateDeliveryDateSurchargeAsync(request, serviceLevel, requestedDate, ct);
-            return (true, Math.Max(0m, surcharge));
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to validate delivery date with shipping provider {ProviderKey} during invoice creation", option.ProviderKey);
-            return (true, 0m);
-        }
-    }
-
     private Task<string> GenerateNextInvoiceNumberAsync(
         MerchelloDbContext db,
         string invoiceNumberPrefix,
@@ -3642,11 +3605,13 @@ public class InvoiceService(
 
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 
-                    OrderHoldState.SetStatus(
+                    await OrderHoldState.SetStatusAsync(
+                        db,
                         order,
                         parameters.NewStatus,
                         parameters.RequestedBy,
-                        parameters.HoldDetails ?? new OrderHoldDetails(parameters.InternalReason ?? parameters.Reason, StaffName: null));
+                        parameters.HoldDetails ?? new OrderHoldDetails(parameters.InternalReason ?? parameters.Reason, StaffName: null),
+                        cancellationToken);
                     if (parameters.GetStaffNote() is { } staffNote)
                     {
                         order.Invoice!.Notes.Add(staffNote);
@@ -6532,6 +6497,7 @@ public class InvoiceService(
     /// Gets the portion of shipping that should be taxed, excluding shipping from providers
     /// where rates already include tax (RatesIncludeTax = true).
     /// Handles both flat-rate/option-backed orders and dynamic carrier orders (ShippingOptionId == Guid.Empty).
+    /// <paramref name="shippingTotal"/> is made of the costs from before a VAT adjustment, so those are subtracted too.
     /// </summary>
     private async Task<decimal> GetTaxableShippingTotalAsync(
         Invoice invoice,
@@ -6587,7 +6553,7 @@ public class InvoiceService(
             {
                 taxInclusiveShipping += invoice.Orders
                     .Where(o => o.ShippingOptionId == shippingOptionId)
-                    .Sum(o => o.ShippingCost);
+                    .Sum(o => InvoiceTaxShippingHelper.ResolveRawOrderShippingCost(o));
             }
         }
 
@@ -6605,7 +6571,7 @@ public class InvoiceService(
                 taxInclusiveShipping += invoice.Orders
                     .Where(o => o.ShippingOptionId == Guid.Empty &&
                                 string.Equals(o.ShippingProviderKey, providerKey, StringComparison.OrdinalIgnoreCase))
-                    .Sum(o => o.ShippingCost);
+                    .Sum(o => InvoiceTaxShippingHelper.ResolveRawOrderShippingCost(o));
             }
         }
 

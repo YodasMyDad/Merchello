@@ -1,7 +1,9 @@
+using System.Text.Json.Nodes;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Shipping.Models;
 using Merchello.Tests.DataSync.Release2142;
 using Merchello.Tests.TestInfrastructure;
@@ -100,6 +102,45 @@ public class OrderHoldImportTests : IClassFixture<ServiceTestFixture>
         var once = await DatabaseSnapshot.CaptureAsync(_fixture);
         await _runner.ImportAsync(DataSyncEntityType.Orders, csv);
         once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task TheStoreOfAnOrder_EndsItsHold_DownloadLinksGetTheHeldTimeBack()
+    {
+        await SeedHeldOrderAsync("shopify");
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var order = await db.Orders.Include(o => o.Invoice).Include(o => o.LineItems).SingleAsync();
+            var data = JsonNode.Parse(order.ProtectedExtendedDataJson!)!.AsObject();
+            data["HoldDownloadsBlockedSinceUtc"] = DateTime.UtcNow.AddDays(-5).ToString("O");
+            order.ProtectedExtendedDataJson = data.ToJsonString();
+            db.DownloadLinks.Add(new DownloadLink
+            {
+                Id = Guid.NewGuid(),
+                InvoiceId = order.InvoiceId,
+                LineItemId = order.LineItems!.First().Id,
+                CustomerId = order.Invoice!.CustomerId,
+                MediaId = Guid.NewGuid().ToString(),
+                FileName = "book.pdf",
+                Token = Guid.NewGuid().ToString("N"),
+                DateCreated = DateTime.UtcNow.AddDays(-6),
+                ExpiresUtc = DateTime.UtcNow.AddDays(1)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Orders, await CreateFileAsync("shopify, fulfilled"));
+        (await ReadTimeLeftAsync()).ShouldBe(TimeSpan.FromDays(1), TimeSpan.FromMinutes(5));
+
+        await _runner.RunAsync(preview);
+        (await ReadAsync()).Order.Status.ShouldBe(OrderStatus.Completed);
+        (await ReadTimeLeftAsync()).ShouldBe(TimeSpan.FromDays(6), TimeSpan.FromMinutes(5));
+
+        async Task<TimeSpan> ReadTimeLeftAsync()
+        {
+            await using var db = _fixture.CreateDbContext();
+            return (await db.DownloadLinks.AsNoTracking().SingleAsync()).ExpiresUtc!.Value - DateTime.UtcNow;
+        }
     }
 
     /// <summary>

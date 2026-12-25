@@ -4420,19 +4420,34 @@ public class CheckoutService(
                                         break;
                                     }
 
-                                    var (providerValid, providerSurcharge) = await EvaluateProviderDeliveryDateAsync(
-                                        updatedBasket,
-                                        workingSession,
-                                        selectedOption,
-                                        requestedDate.Date,
+                                    var dateAnswer = await ProviderDeliveryDateCheck.AskAsync(
+                                        shippingProviderManager,
+                                        new ProviderDeliveryDateQuestion
+                                        {
+                                            Basket = updatedBasket,
+                                            Session = workingSession,
+                                            GroupId = group.GroupId,
+                                            Option = selectedOption,
+                                            Date = requestedDate.Date,
+                                            StoreCurrencyCode = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode,
+                                            BasketFingerprint = basketFingerprint
+                                        },
+                                        _settings,
+                                        logger,
                                         cancellationToken);
-                                    if (!providerValid)
+                                    if (!dateAnswer.IsKnown)
+                                    {
+                                        deliveryDateError = ProviderDeliveryDateAnswer.UnknownMessage;
+                                        break;
+                                    }
+
+                                    if (!dateAnswer.IsAvailable)
                                     {
                                         deliveryDateError = $"The requested delivery date ({requestedDate:yyyy-MM-dd}) is no longer available.";
                                         break;
                                     }
 
-                                    deliveryDateSurcharge = Math.Max(0m, providerSurcharge);
+                                    deliveryDateSurcharge = dateAnswer.Surcharge;
                                     cleanedDeliveryDates[group.GroupId] = requestedDate.Date;
                                 }
                                 // If the selected option does not allow delivery date selection, silently prune stale date.
@@ -4452,7 +4467,11 @@ public class CheckoutService(
                                 DateTime.UtcNow,
                                 selectedOption.SelectionKey,
                                 basketFingerprint,
-                                ratesIncludeTax);
+                                ratesIncludeTax)
+                            {
+                                DeliveryDate = cleanedDeliveryDates.TryGetValue(group.GroupId, out var acceptedDate) ? acceptedDate : null,
+                                DeliveryDateSurcharge = cleanedDeliveryDates.ContainsKey(group.GroupId) ? deliveryDateSurcharge : null
+                            };
                         }
                         else
                         {
@@ -7392,61 +7411,6 @@ public class CheckoutService(
         }
 
         return true;
-    }
-
-    private async Task<(bool IsValid, decimal Surcharge)> EvaluateProviderDeliveryDateAsync(
-        Basket basket,
-        CheckoutSession session,
-        ShippingOptionInfo option,
-        DateTime requestedDate,
-        CancellationToken ct)
-    {
-        if (shippingProviderManager == null || string.IsNullOrWhiteSpace(option.ProviderKey))
-        {
-            return (true, 0m);
-        }
-
-        try
-        {
-            var provider = await shippingProviderManager.GetProviderAsync(option.ProviderKey, requireEnabled: false, ct);
-            if (provider?.Provider == null)
-            {
-                return (true, 0m);
-            }
-
-            var request = new ShippingQuoteRequest
-            {
-                BasketId = basket.Id,
-                CountryCode = session.ShippingAddress.CountryCode ?? string.Empty,
-                RegionCode = session.ShippingAddress.CountyState?.RegionCode,
-                PostalCode = session.ShippingAddress.PostalCode,
-                City = session.ShippingAddress.TownCity,
-                DestinationAddress = session.ShippingAddress,
-                CurrencyCode = basket.Currency,
-                ItemsSubtotal = basket.SubTotal
-            };
-            var serviceLevel = new ShippingServiceLevel
-            {
-                ServiceCode = option.ServiceCode ?? option.SelectionKey,
-                ServiceName = option.ServiceName ?? option.Name,
-                TotalCost = option.Cost,
-                CurrencyCode = basket.Currency ?? string.Empty
-            };
-
-            var isValid = await provider.Provider.ValidateDeliveryDateAsync(request, serviceLevel, requestedDate, ct);
-            if (!isValid)
-            {
-                return (false, 0m);
-            }
-
-            var surcharge = await provider.Provider.CalculateDeliveryDateSurchargeAsync(request, serviceLevel, requestedDate, ct);
-            return (true, Math.Max(0m, surcharge));
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to validate delivery date with shipping provider {ProviderKey}", option.ProviderKey);
-            return (true, 0m);
-        }
     }
 
     private const string AuthenticatedCustomerIdCacheKey = "merchello:AuthenticatedCustomerId";

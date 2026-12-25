@@ -20,6 +20,16 @@ public record QuotedShippingCost(
 {
     public static readonly TimeSpan DefaultQuoteLifetime = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// The delivery date the shopper chose together with this option.
+    /// </summary>
+    public DateTime? DeliveryDate { get; init; }
+
+    /// <summary>
+    /// What the provider charges for <see cref="DeliveryDate"/>, in the store currency. Not part of <see cref="Cost"/>.
+    /// </summary>
+    public decimal? DeliveryDateSurcharge { get; init; }
+
     public bool IsValidFor(string? selectionKey, string? basketFingerprint, DateTime? utcNow = null)
     {
         var now = utcNow ?? DateTime.UtcNow;

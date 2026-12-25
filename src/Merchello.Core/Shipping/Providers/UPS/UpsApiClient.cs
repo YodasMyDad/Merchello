@@ -159,6 +159,7 @@ public class UpsApiClient : IDisposable
             {
                 return new UpsRateResponseWrapper
                 {
+                    Outage = CarrierFailure.ReadOutage(statusCode),
                     RateResponse = new UpsRateResponse
                     {
                         Response = new UpsResponseInfo
@@ -189,6 +190,7 @@ public class UpsApiClient : IDisposable
 
         return new UpsRateResponseWrapper
         {
+            Outage = CarrierFailure.ReadOutage(statusCode),
             RateResponse = new UpsRateResponse
             {
                 Response = new UpsResponseInfo
@@ -282,13 +284,13 @@ public class UpsApiClient : IDisposable
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException(
-                $"UPS authentication failed: {response.StatusCode} - {content}");
+                $"UPS authentication failed: {response.StatusCode} - {content}", inner: null, response.StatusCode);
         }
 
         var authResponse = JsonSerializer.Deserialize<UpsAuthResponse>(content, JsonOptions);
         if (string.IsNullOrWhiteSpace(authResponse?.AccessToken))
         {
-            throw new HttpRequestException("UPS authentication failed: No access token received");
+            throw new HttpRequestException("UPS authentication failed: No access token received", inner: null, response.StatusCode);
         }
 
         var expiresInSeconds = Math.Max(0, authResponse.ExpiresIn);

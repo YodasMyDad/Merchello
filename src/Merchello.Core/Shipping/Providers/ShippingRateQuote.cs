@@ -9,7 +9,17 @@ public record ShippingRateQuote
     public required string ProviderName { get; init; }
     public IReadOnlyCollection<ShippingServiceLevel> ServiceLevels { get; init; } = [];
     public IDictionary<string, string>? ExtendedProperties { get; init; }
+    /// <summary>
+    /// Why there are no rates, in the carrier's own words. Merchello writes them to the log and shows shoppers a text of
+    /// its own.
+    /// </summary>
     public IReadOnlyCollection<string> Errors { get; init; } = [];
+
+    /// <summary>
+    /// Set it on a failed answer when the carrier itself has a problem. Merchello then stops asking a carrier that keeps
+    /// failing for a while. Leave it empty when the carrier refused this request, for example because of a wrong postcode.
+    /// </summary>
+    public CarrierOutageKind? Outage { get; init; }
 
     /// <summary>
     /// Provider metadata for downstream processing (e.g., checking UsesLiveRates capability).

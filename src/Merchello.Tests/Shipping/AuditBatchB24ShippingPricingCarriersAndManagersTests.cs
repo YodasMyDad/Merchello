@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
-using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
@@ -205,22 +204,12 @@ public class AuditBatchB24ShippingPricingCarriersAndManagersTests : IClassFixtur
         whConfigServiceMock.Setup(s => s.GetByProviderAsync("flat-rate", It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
-        var cacheMock = new Mock<ICacheService>();
-        cacheMock.Setup(c => c.GetOrCreateAsync(
-                It.IsAny<string>(),
-                It.IsAny<Func<CancellationToken, Task<List<ShippingRateQuote>>>>(),
-                It.IsAny<TimeSpan?>(),
-                It.IsAny<IEnumerable<string>?>(),
-                It.IsAny<CancellationToken>()))
-            .Returns<string, Func<CancellationToken, Task<List<ShippingRateQuote>>>, TimeSpan?, IEnumerable<string>?, CancellationToken>(
-                (_, factory, _, _, ct) => factory(ct));
-
         var quoteService = new ShippingQuoteService(
             scopeProvider,
             providerManagerMock.Object,
             costResolver,
             whConfigServiceMock.Object,
-            cacheMock.Object,
+            new PassThroughCacheService(),
             Options.Create(new MerchelloSettings { StoreCurrencyCode = "GBP" }),
             currencyService,
             NullLogger<ShippingQuoteService>.Instance,
