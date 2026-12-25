@@ -75,6 +75,7 @@ public static class MerchelloAutomateBuilderExtensions
         // Payments
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<InvoicePaidByEditNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentFailedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, MerchelloAutomateNotificationBridgeHandler>();

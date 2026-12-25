@@ -4527,6 +4527,8 @@ public partial class PaymentService(
     {
         var result = new CrudResult<Payment?>();
         Payment? updatedPayment = null;
+        Payment? reversedChargeback = null;
+        var wasNeverOpened = false;
 
         // Resolve invoice ID up front so we can serialize dispute mutations under the per-invoice lock
         var lockInvoiceId = parameters.InvoiceId;
@@ -4574,37 +4576,42 @@ public partial class PaymentService(
                     var owningInvoice = await db.Invoices.FirstOrDefaultAsync(
                         i => i.Id == payment.InvoiceId,
                         cancellationToken);
-                    var processedDisputeEvents = owningInvoice != null
-                        ? ReadBoundedStringSet(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents")
-                        : [];
                     var disputeIdNormalized = string.IsNullOrWhiteSpace(parameters.DisputeId)
                         ? null
                         : parameters.DisputeId.Trim();
+                    var history = owningInvoice != null && disputeIdNormalized != null
+                        ? DisputeHistory.Read(owningInvoice.ExtendedData, payment.Id, disputeIdNormalized)
+                        : null;
                     var outcome = parameters.IsResolved
                         ? (string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim())
                         : null;
                     var normalizedOutcome = outcome != null
                         ? (outcome.Length > 100 ? outcome[..100] : outcome)
                         : null;
-                    var normalizedOutcomeKey = normalizedOutcome?.ToLowerInvariant();
-                    var disputeEventKey = disputeIdNormalized != null
-                        ? (parameters.IsResolved
-                            ? $"{payment.Id:N}:{disputeIdNormalized}:resolved:{normalizedOutcomeKey}"
-                            : $"{payment.Id:N}:{disputeIdNormalized}:opened")
-                        : null;
-                    var disputeResolvedPrefix = disputeIdNormalized != null
-                        ? $"{payment.Id:N}:{disputeIdNormalized}:resolved"
-                        : null;
+                    var isLost = IsLostDisputeOutcome(normalizedOutcome);
+                    var chargebackTxId = GetChargebackTransactionId(payment, disputeIdNormalized);
+                    var earlierChargebacks = isLost || IsWonDisputeOutcome(normalizedOutcome)
+                        ? await GetChargebacksOfDisputeAsync(db, payment.Id, chargebackTxId, cancellationToken)
+                        : [];
                     Payment? pendingChargebackPayment = null;
 
                     if (parameters.IsResolved)
                     {
-                        var alreadyResolved = (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
-                                              ((disputeEventKey == null || processedDisputeEvents.Count == 0) &&
-                                               !payment.IsDisputed &&
-                                               string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase));
+                        // Won after it was lost. Earlier versions kept the chargeback, so a repeat can still take it back.
+                        var chargebackToReverse = isLost ? null : earlierChargebacks.FirstOrDefault(p => p.PaymentSuccess);
+                        var alreadyResolved = history is { IsEmpty: false }
+                            ? history.IsKnown(normalizedOutcome!, parameters.OccurredAtUtc) &&
+                              !(chargebackToReverse != null && history.IsLast(normalizedOutcome!))
+                            : !payment.IsDisputed &&
+                              chargebackToReverse == null &&
+                              string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase);
                         if (alreadyResolved)
                         {
+                            if (history?.KeepLaterTime(normalizedOutcome!, parameters.OccurredAtUtc) == true)
+                            {
+                                await db.SaveChangesAsync(cancellationToken);
+                            }
+
                             result.ResultObject = payment;
                             logger.LogInformation(
                                 "Dispute resolution already recorded for payment {PaymentId} (Outcome={Outcome}); skipping duplicate update and notification.",
@@ -4612,9 +4619,18 @@ public partial class PaymentService(
                             return true;
                         }
 
+                        wasNeverOpened = isLost &&
+                                         !payment.IsDisputed &&
+                                         (history is { IsEmpty: false } ? !history.WasOpened : string.IsNullOrWhiteSpace(payment.DisputeStatus));
                         payment.IsDisputed = false;
                         payment.DisputeStatus = normalizedOutcome;
                         payment.DateDisputedUtc ??= DateTime.UtcNow;
+
+                        if (chargebackToReverse != null)
+                        {
+                            ReverseChargeback(chargebackToReverse, owningInvoice, disputeIdNormalized);
+                            reversedChargeback = chargebackToReverse;
+                        }
 
                         if (string.Equals(normalizedOutcome, "resolved_unknown", StringComparison.OrdinalIgnoreCase))
                         {
@@ -4636,7 +4652,7 @@ public partial class PaymentService(
                                 });
                             }
                         }
-                        else if (IsLostDisputeOutcome(normalizedOutcome) &&
+                        else if (isLost &&
                             payment.PaymentSuccess &&
                             payment.PaymentType == PaymentType.Payment &&
                             payment.CaptureStatus == PaymentCaptureStatus.Captured)
@@ -4648,14 +4664,17 @@ public partial class PaymentService(
                                 ? owningInvoice.StoreCurrencyCode
                                 : _settings.StoreCurrencyCode;
 
-                            var rawTxId = disputeIdNormalized != null
-                                ? $"CHB-{disputeIdNormalized}"
-                                : $"CHB-{payment.Id:N}";
-                            var chargebackTxId = rawTxId.Length > 350 ? rawTxId[..350] : rawTxId;
                             var rawIdempotencyKey = $"chargeback:{payment.Id:N}:{(disputeIdNormalized ?? chargebackTxId)}";
                             var chargebackIdempotencyKey = rawIdempotencyKey.Length > 256
                                 ? rawIdempotencyKey[..256]
                                 : rawIdempotencyKey;
+                            if (earlierChargebacks.Count(p => !p.PaymentSuccess) is > 0 and var reversedCount)
+                            {
+                                // Lost again after it was won
+                                chargebackTxId += $"{RepeatedChargebackSeparator}{reversedCount + 1}";
+                                chargebackIdempotencyKey += $"{RepeatedChargebackSeparator}{reversedCount + 1}";
+                            }
+
                             var webhookEventId = string.IsNullOrWhiteSpace(parameters.WebhookEventId)
                                 ? null
                                 : (parameters.WebhookEventId.Trim().Length > 255
@@ -4765,16 +4784,10 @@ public partial class PaymentService(
                     }
                     else
                     {
-                        var hasPriorResolution = disputeResolvedPrefix != null &&
-                            processedDisputeEvents.Any(k =>
-                                string.Equals(k, disputeResolvedPrefix, StringComparison.OrdinalIgnoreCase) ||
-                                k.StartsWith(disputeResolvedPrefix + ":", StringComparison.OrdinalIgnoreCase));
-
                         // Never allow a replayed DisputeOpened webhook to re-open a dispute that is already open or already resolved.
                         if ((payment.IsDisputed &&
                              string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase)) ||
-                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
-                            hasPriorResolution ||
+                            history is { WasOpened: true } or { WasResolved: true } ||
                             (disputeIdNormalized == null && !payment.IsDisputed && !string.IsNullOrWhiteSpace(payment.DisputeStatus)))
                         {
                             result.ResultObject = payment;
@@ -4789,9 +4802,14 @@ public partial class PaymentService(
                         payment.DateDisputedUtc = DateTime.UtcNow;
                     }
 
-                    if (disputeEventKey != null && owningInvoice != null)
+                    if (!parameters.IsResolved || wasNeverOpened)
                     {
-                        RecordBoundedStringSetEntry(owningInvoice.ExtendedData, "Merchello:ProcessedDisputeEvents", processedDisputeEvents, disputeEventKey);
+                        history?.AddOpened();
+                    }
+
+                    if (normalizedOutcome != null)
+                    {
+                        history?.AddOutcome(normalizedOutcome, parameters.OccurredAtUtc);
                     }
 
                     if (!string.IsNullOrWhiteSpace(parameters.Reason))
@@ -4848,17 +4866,8 @@ public partial class PaymentService(
         {
             try
             {
-                if (parameters.IsResolved)
-                {
-                    await notificationPublisher.PublishAsync(
-                        new PaymentDisputeResolvedNotification(
-                            updatedPayment,
-                            parameters.DisputeId,
-                            updatedPayment.DisputeStatus,
-                            parameters.Amount),
-                        CancellationToken.None);
-                }
-                else
+                // Some gateways only tell about a dispute when the money is gone. Orders are then held all the same.
+                if (!parameters.IsResolved || wasNeverOpened)
                 {
                     await notificationPublisher.PublishAsync(
                         new PaymentDisputeOpenedNotification(
@@ -4866,6 +4875,20 @@ public partial class PaymentService(
                             parameters.DisputeId,
                             parameters.Reason,
                             parameters.Amount),
+                        CancellationToken.None);
+                }
+
+                if (parameters.IsResolved)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new PaymentDisputeResolvedNotification(
+                            updatedPayment,
+                            parameters.DisputeId,
+                            updatedPayment.DisputeStatus,
+                            parameters.Amount)
+                        {
+                            ReversedChargeback = reversedChargeback
+                        },
                         CancellationToken.None);
                 }
             }
@@ -5788,7 +5811,8 @@ public partial class PaymentService(
             decimal netLine;
             decimal lineTax;
             decimal grossLine;
-            if (li.GetPricesIncludeTax(invoice.PricesIncludeTax))
+            // The tax on a payment fee comes on top of it, also when prices include tax
+            if (li.LineItemType != LineItemType.PaymentFee && li.GetPricesIncludeTax(invoice.PricesIncludeTax))
             {
                 grossLine = rawLine;
                 netLine = rate > 0m
@@ -5897,12 +5921,13 @@ public partial class PaymentService(
                 discountRate = 0m;
             }
 
-            var discountIncludesTax = li.IsPaymentFeeDiscount()
-                ? invoice.PricesIncludeTax
-                : FindLinkedDiscountTarget(li, productLikeItems)?.GetPricesIncludeTax(invoice.PricesIncludeTax) ?? invoice.PricesIncludeTax;
+            // A discount on the payment fee comes off before the tax on the fee is added
+            var isFeeDiscount = li.IsPaymentFeeDiscount();
+            var discountIncludesTax = !isFeeDiscount &&
+                (FindLinkedDiscountTarget(li, productLikeItems)?.GetPricesIncludeTax(invoice.PricesIncludeTax) ?? invoice.PricesIncludeTax);
             decimal discountGross;
             decimal discountTax;
-            if (discountIncludesTax || li.NeedsAfterTaxReverseCalculation())
+            if (discountIncludesTax || (!isFeeDiscount && li.NeedsAfterTaxReverseCalculation()))
             {
                 discountGross = -rawDiscountAbs;
                 var discountNet = discountRate > 0m
@@ -6314,7 +6339,4 @@ public partial class PaymentService(
 
         return true;
     }
-
-    private static bool IsLostDisputeOutcome(string? outcome) =>
-        string.Equals(outcome?.Trim(), "lost", StringComparison.OrdinalIgnoreCase);
 }

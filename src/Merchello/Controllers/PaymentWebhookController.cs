@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -908,6 +910,13 @@ public class PaymentWebhookController(
                         return (null, true);
                     }
 
+                    // Before the refund, because a chargeback that was reversed makes room for it
+                    if (result.DisputeEntries is { Count: > 0 } &&
+                        await RecordDisputesAsync(providerAlias, result, webhookEventId) is { } chargebackError)
+                    {
+                        return (chargebackError, false);
+                    }
+
                     if (result.RefundEntries is { Count: > 0 })
                     {
                         foreach (var entry in result.RefundEntries)
@@ -1028,6 +1037,12 @@ public class PaymentWebhookController(
                             return (refundFailure.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile refund failure.", false);
                         }
                     }
+
+                    if (result.DisputeEntries is { Count: > 0 } &&
+                        await RecordDisputesAsync(providerAlias, result, webhookEventId) is { } chargebackError)
+                    {
+                        return (chargebackError, false);
+                    }
                 }
                 break;
 
@@ -1043,41 +1058,10 @@ public class PaymentWebhookController(
                         return (null, true);
                     }
 
-                    var isResolved = result.EventType == WebhookEventType.DisputeResolved;
-                    var disputeResult = await paymentService.RecordPaymentDisputeAsync(
-                        new RecordPaymentDisputeParameters
-                        {
-                            ProviderAlias = providerAlias,
-                            DisputeId = result.TransactionId ?? webhookEventId,
-                            OriginalTransactionId = result.OriginalTransactionId,
-                            FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
-                            InvoiceId = result.InvoiceId,
-                            IsResolved = isResolved,
-                            Amount = result.Amount,
-                            CurrencyCode = result.CurrencyCode,
-                            Reason = result.Reason,
-                            Outcome = result.DisputeOutcome,
-                            WebhookEventId = webhookEventId
-                        },
-                        CancellationToken.None);
-
-                    if (!disputeResult.Success)
+                    if (await RecordDisputesAsync(providerAlias, result, webhookEventId) is { } disputeError)
                     {
-                        var errorMessage = disputeResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile dispute webhook.";
-                        logger.LogError(
-                            "RecordPaymentDisputeAsync failed for Provider={Provider}, DisputeId={DisputeId}: {Error}",
-                            providerAlias,
-                            result.TransactionId,
-                            errorMessage);
-                        return (errorMessage, false);
+                        return (disputeError, false);
                     }
-
-                    logger.LogWarning(
-                        "Reconciled {EventType} webhook: DisputeId={DisputeId}, OriginalTransactionId={OriginalTransactionId}, PaymentId={PaymentId}",
-                        result.EventType,
-                        result.TransactionId,
-                        result.OriginalTransactionId,
-                        disputeResult.ResultObject?.Id);
                 }
                 break;
 
@@ -1373,6 +1357,74 @@ public class PaymentWebhookController(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Records what a webhook says about disputes: those in its list, or else the one that the webhook itself is about.
+    /// </summary>
+    /// <returns>The error, or null.</returns>
+    private async Task<string?> RecordDisputesAsync(string providerAlias, WebhookProcessingResult result, string webhookEventId)
+    {
+        var isResolved = result.EventType == WebhookEventType.DisputeResolved;
+        IEnumerable<RecordPaymentDisputeParameters> disputes = result.DisputeEntries is { Count: > 0 }
+            ? result.DisputeEntries.Select(entry => new RecordPaymentDisputeParameters
+            {
+                ProviderAlias = providerAlias,
+                DisputeId = entry.DisputeId,
+                OriginalTransactionId = result.OriginalTransactionId,
+                FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
+                InvoiceId = result.InvoiceId,
+                IsResolved = entry.Outcome != null,
+                Amount = entry.Amount,
+                CurrencyCode = entry.CurrencyCode ?? result.CurrencyCode,
+                Reason = entry.Reason ?? result.Reason,
+                Outcome = entry.Outcome,
+                OccurredAtUtc = entry.OccurredAtUtc,
+                // One event has more than one dispute, so each needs an ID of its own
+                WebhookEventId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{entry.DisputeId}:{webhookEventId}")))
+            })
+            :
+            [
+                new RecordPaymentDisputeParameters
+                {
+                    ProviderAlias = providerAlias,
+                    DisputeId = result.TransactionId ?? webhookEventId,
+                    OriginalTransactionId = result.OriginalTransactionId,
+                    FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
+                    InvoiceId = result.InvoiceId,
+                    IsResolved = isResolved,
+                    Amount = result.Amount,
+                    CurrencyCode = result.CurrencyCode,
+                    Reason = result.Reason,
+                    Outcome = result.DisputeOutcome,
+                    OccurredAtUtc = result.OccurredAtUtc,
+                    WebhookEventId = webhookEventId
+                }
+            ];
+
+        foreach (var dispute in disputes)
+        {
+            var disputeResult = await paymentService.RecordPaymentDisputeAsync(dispute, CancellationToken.None);
+            if (!disputeResult.Success)
+            {
+                var errorMessage = disputeResult.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile dispute webhook.";
+                logger.LogError(
+                    "RecordPaymentDisputeAsync failed for Provider={Provider}, DisputeId={DisputeId}: {Error}",
+                    providerAlias,
+                    dispute.DisputeId,
+                    errorMessage);
+                return errorMessage;
+            }
+
+            logger.LogWarning(
+                "Reconciled {EventType} webhook: DisputeId={DisputeId}, OriginalTransactionId={OriginalTransactionId}, PaymentId={PaymentId}",
+                result.EventType,
+                dispute.DisputeId,
+                result.OriginalTransactionId,
+                disputeResult.ResultObject?.Id);
+        }
+
+        return null;
     }
 
     private async Task<bool> IsWebhookTargetInActiveStoreAsync(

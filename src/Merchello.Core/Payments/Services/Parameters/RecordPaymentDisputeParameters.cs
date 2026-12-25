@@ -56,6 +56,12 @@ public class RecordPaymentDisputeParameters
     public string? Outcome { get; init; }
 
     /// <summary>
+    /// When the dispute got to this state, if the gateway says so. An older state never replaces a newer one, whatever the
+    /// order in which the webhooks arrive.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; init; }
+
+    /// <summary>
     /// Unique webhook event ID.
     /// </summary>
     public string? WebhookEventId { get; init; }

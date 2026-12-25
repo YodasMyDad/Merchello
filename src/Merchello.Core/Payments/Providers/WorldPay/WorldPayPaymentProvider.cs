@@ -213,7 +213,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                - `refused` - Payment declined
                - `error` - Payment not completed
                - `expired` - Authorization expired before it was captured
-               - `chargedBack` - Chargeback opened
+               - `chargedBack` - Payment charged back: the money went back to the shopper
                - `refundFailed` - Refund unsuccessful
             3. Enter your **Webhook Secret** for `Event-Signature` (`{keyId}/SHA256/{hex}`) HMAC verification
 
@@ -1909,7 +1909,11 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 "refused" => WebhookEventType.PaymentFailed,
                 // Payouts have an event with the same name
                 "error" when NormalizeOutcome(details?.Classification) is null or "payment" => WebhookEventType.PaymentFailed,
-                "chargedback" or "chargebackopened" => WebhookEventType.DisputeOpened,
+                // The money went back to the shopper
+                "chargedback" => WebhookEventType.DisputeResolved,
+                "chargebackopened" => WebhookEventType.DisputeOpened,
+                // The shopper disputes the payment. Nothing is decided yet.
+                "informationrequested" when NormalizeOutcome(details?.Classification) == "chargeback" => WebhookEventType.DisputeOpened,
                 "refundfailed" => WebhookEventType.RefundFailed,
                 _ => WebhookEventType.Unknown
             };
@@ -1917,10 +1921,11 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
             string? originalTransactionId = null;
             string transactionId;
 
-            if (eventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened)
+            var isDispute = eventType is WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved;
+            if (isDispute || eventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed)
             {
                 originalTransactionId = !string.IsNullOrWhiteSpace(paymentId) ? paymentId : txRef;
-                transactionId = (eventType is not WebhookEventType.DisputeOpened ? NullIfWhiteSpace(details?.Reference) : null)
+                transactionId = (isDispute ? null : NullIfWhiteSpace(details?.Reference))
                     ?? NullIfWhiteSpace(commandId)
                     ?? NullIfWhiteSpace(paymentId)
                     ?? txRef
@@ -1974,6 +1979,11 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 EventId = eventId,
                 CurrencyCode = webhookCurrency,
                 OriginalTransactionId = originalTransactionId,
+                DisputeOutcome = eventType == WebhookEventType.DisputeResolved ? "lost" : null,
+                OccurredAtUtc = isDispute &&
+                    DateTime.TryParse(webhookEvent.EventTimestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var occurredAtUtc)
+                        ? occurredAtUtc
+                        : null,
                 IsAuthorizedOnly = string.Equals(normalizedType, "authorized", StringComparison.Ordinal)
             });
         }
@@ -2054,9 +2064,9 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
             {
                 EventType = "chargedBack",
                 DisplayName = "Charged Back",
-                Description = "Fired when a chargeback/dispute is opened against a payment.",
+                Description = "Fired when a payment was charged back, so the money went back to the shopper.",
                 Category = WebhookEventCategory.Dispute,
-                MerchelloEventType = WebhookEventType.DisputeOpened
+                MerchelloEventType = WebhookEventType.DisputeResolved
             },
             new()
             {

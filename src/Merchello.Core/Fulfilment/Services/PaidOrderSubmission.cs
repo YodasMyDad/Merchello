@@ -12,7 +12,7 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Fulfilment.Services;
 
 /// <summary>
-/// Remembers with a payment that its orders still have to go to their fulfilment provider, and sends them later when the
+/// Remembers with a payment, or an edit that made the order fully paid, that its orders still have to go to their fulfilment provider, and sends them later when the
 /// site stopped before that. <see cref="Handlers.FulfilmentOrderSubmissionHandler"/> normally sends them and removes the mark.
 /// </summary>
 internal sealed class PaidOrderSubmission(
@@ -22,12 +22,12 @@ internal sealed class PaidOrderSubmission(
     ILogger logger)
 {
     private const string NotSentNote =
-        "The site stopped right after a payment of this order, before Merchello could send it to its fulfilment provider.";
+        "The site stopped right after this order was paid, before Merchello could send it to its fulfilment provider.";
 
     private const string HowToSend = "If the provider still has to deliver it, put the order on hold and end the hold. A fully paid order is then sent.";
 
     /// <summary>
-    /// Sets the mark on the invoices of payments that are about to be saved. Shops without a fulfilment provider do not need it.
+    /// Sets the mark on the invoices of payments, or of an edit, that are about to be saved. Shops without a fulfilment provider do not need it.
     /// </summary>
     public static async Task StartAsync(MerchelloDbContext db, IEnumerable<Guid> invoiceIds, CancellationToken ct)
     {

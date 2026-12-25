@@ -1073,6 +1073,7 @@ public partial class ShopPayPaymentProvider(
 
         TryGetHeader(headers, "X-Shopify-Topic", out var topicHeader);
         TryGetHeader(headers, "X-Shopify-Webhook-Id", out var webhookIdHeader);
+        TryGetHeader(headers, "X-Shopify-Triggered-At", out var triggeredAtHeader);
 
         var topic = topicHeader.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(topic))
@@ -1092,7 +1093,9 @@ public partial class ShopPayPaymentProvider(
                 "orders/cancelled" => ProcessOrderWebhook(payload, WebhookEventType.PaymentCancelled, topic, webhookId, isTestMode),
                 "refunds/create" => await ProcessRefundWebhookAsync(payload, topic, webhookId, config, cancellationToken),
                 "disputes/create" => await ProcessDisputeWebhookAsync(payload, isUpdate: false, topic, webhookId, config, cancellationToken),
-                "disputes/update" => await ProcessDisputeWebhookAsync(payload, isUpdate: true, topic, webhookId, config, cancellationToken),
+                "disputes/update" => WithTime(
+                    await ProcessDisputeWebhookAsync(payload, isUpdate: true, topic, webhookId, config, cancellationToken),
+                    triggeredAtHeader),
                 _ => WebhookProcessingResult.Successful(
                     eventType: WebhookEventType.Unknown,
                     transactionId: webhookId ?? "unknown",
@@ -1484,6 +1487,19 @@ public partial class ShopPayPaymentProvider(
             originalTransactionId: originalTransactionId);
     }
 
+    /// <summary>
+    /// Shopify may deliver messages in another order than they happened.
+    /// </summary>
+    private static WebhookProcessingResult WithTime(WebhookProcessingResult result, string? triggeredAt)
+    {
+        if (DateTimeOffset.TryParse(triggeredAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time))
+        {
+            result.OccurredAtUtc = time.UtcDateTime;
+        }
+
+        return result;
+    }
+
     private async Task<WebhookProcessingResult> ProcessDisputeWebhookAsync(
         string payload,
         bool isUpdate,
@@ -1542,8 +1558,15 @@ public partial class ShopPayPaymentProvider(
         {
             eventType = WebhookEventType.DisputeOpened;
         }
-        else if (normalizedStatus is "won" or "lost")
+        else if (normalizedStatus is "won" or "lost" or "accepted")
         {
+            // An accepted dispute is one that the merchant does not contest, so the money is gone
+            eventType = WebhookEventType.DisputeResolved;
+            disputeOutcome = normalizedStatus == "won" ? "won" : "lost";
+        }
+        else if (normalizedStatus == "charge_refunded")
+        {
+            // The inquiry ended because the money was refunded. The refund has a webhook of its own.
             eventType = WebhookEventType.DisputeResolved;
             disputeOutcome = normalizedStatus;
         }

@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -42,6 +43,7 @@ public class SubscriptionCheckoutHandler(
     ISubscriptionSetUpService? subscriptionSetUpService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     private readonly ISubscriptionSetUpService _setUpService = subscriptionSetUpService ?? new SubscriptionSetUpService(
@@ -68,6 +70,11 @@ public class SubscriptionCheckoutHandler(
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         SetUpAsync(() => _setUpService.SetUpForPaymentAsync(notification.Payment, cancellationToken), notification.Payment.InvoiceId);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken) =>
+        SetUpAsync(
+            () => notification.Payment is { } payment ? _setUpService.SetUpForPaymentAsync(payment, cancellationToken) : Task.CompletedTask,
+            notification.Invoice.Id);
 
     /// <summary>
     /// Starts the subscriptions that waited for staff to release an order held for a late or second payment.

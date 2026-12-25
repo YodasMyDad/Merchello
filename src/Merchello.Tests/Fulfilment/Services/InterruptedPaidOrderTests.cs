@@ -1,6 +1,8 @@
 using Merchello.Core;
+using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Handlers;
 using Merchello.Core.Fulfilment.Providers;
@@ -8,6 +10,7 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
@@ -46,7 +49,7 @@ public class InterruptedPaidOrderTests
         _payments = ActivatorUtilities.CreateInstance<PaymentService>(fixture.ServiceProvider, _site, _site.ScopeProvider);
     }
 
-    public enum PaidBy { Gateway, CaptureReportedByGateway, CaptureByStaff, Staff, StaffForSeveral }
+    public enum PaidBy { Gateway, CaptureReportedByGateway, CaptureByStaff, Staff, StaffForSeveral, Edit }
 
     public enum Waiting
     {
@@ -59,6 +62,7 @@ public class InterruptedPaidOrderTests
     [InlineData(PaidBy.CaptureByStaff)]
     [InlineData(PaidBy.Staff)]
     [InlineData(PaidBy.StaffForSeveral)]
+    [InlineData(PaidBy.Edit)]
     public async Task TheSiteStopsAfterThePayment_TheJobSendsTheOrder_Once(PaidBy paidBy)
     {
         var order = await CreateOrderAsync();
@@ -83,6 +87,7 @@ public class InterruptedPaidOrderTests
     [InlineData(PaidBy.CaptureByStaff)]
     [InlineData(PaidBy.Staff)]
     [InlineData(PaidBy.StaffForSeveral)]
+    [InlineData(PaidBy.Edit)]
     public async Task NothingStops_TheOrderIsSentAtOnce_AndNotAgain(PaidBy paidBy)
     {
         var order = await CreateOrderAsync();
@@ -250,9 +255,22 @@ public class InterruptedPaidOrderTests
             _provider.SubmittedOrders.ShouldBeEmpty("an authorization is no payment yet");
         }
 
+        EditInvoiceDto? removal = null;
+        if (paidBy == PaidBy.Edit)
+        {
+            removal = await AddUnpaidLineAsync(order, amount);
+            _site.OnPublishing = HandleAsync;
+            (await RecordAsync(PaymentCaptureStatus.Captured)).Success.ShouldBeTrue();
+            _site.OnPublishing = null;
+            _provider.SubmittedOrders.ShouldBeEmpty("a part is still to be paid");
+            (await HasMarkAsync(order)).ShouldBeFalse();
+        }
+
         if (isInterrupted)
         {
-            _site.StopsBefore = isCapture ? typeof(PaymentCapturedNotification) : typeof(PaymentCreatedNotification);
+            _site.StopsBefore = paidBy == PaidBy.Edit
+                ? typeof(InvoicePaidByEditNotification)
+                : isCapture ? typeof(PaymentCapturedNotification) : typeof(PaymentCreatedNotification);
         }
         else
         {
@@ -265,6 +283,8 @@ public class InterruptedPaidOrderTests
                 new RecordManualPaymentParameters { InvoiceId = order.InvoiceId, Amount = amount, PaymentMethod = "Cash" })).Success,
             PaidBy.StaffForSeveral => (await _payments.BatchMarkAsPaidAsync(
                 new BatchMarkAsPaidParameters { InvoiceIds = [order.InvoiceId], PaymentMethod = "Cash" })).Success,
+            PaidBy.Edit => (await ActivatorUtilities.CreateInstance<InvoiceEditService>(_fixture.ServiceProvider, _payments, _site, _site.ScopeProvider)
+                .EditInvoiceAsync(new EditInvoiceParameters { InvoiceId = order.InvoiceId, AuthorId = Guid.NewGuid(), AuthorName = "Staff", Request = removal! })).Success,
             PaidBy.CaptureByStaff => (await _payments.CapturePaymentAsync(
                 new CapturePaymentParameters { PaymentId = authorized!.Id, IsManualCapture = true })).Success,
             _ => (await RecordAsync(PaymentCaptureStatus.Captured)).Success
@@ -292,9 +312,24 @@ public class InterruptedPaidOrderTests
             {
                 PaymentCreatedNotification created => handler.HandleAsync(created, CancellationToken.None),
                 PaymentCapturedNotification captured => handler.HandleAsync(captured, CancellationToken.None),
+                InvoicePaidByEditNotification paid => handler.HandleAsync(paid, CancellationToken.None),
                 _ => Task.CompletedTask
             });
         }
+    }
+
+    /// <summary>Adds a line to the order. The edit that takes it off again leaves an order of <paramref name="paid"/>.</summary>
+    private async Task<EditInvoiceDto> AddUnpaidLineAsync(Order order, decimal paid)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var saved = await _fixture.DbContext.Orders.Include(o => o.LineItems).SingleAsync(o => o.Id == order.Id);
+        var line = data.CreateLineItem(saved, name: "Cap", amount: 10m, isTaxable: false, taxRate: 0m);
+        saved.LineItems!.Single(l => l.Name == "Belt").IsTaxable = false;
+        var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == order.InvoiceId);
+        invoice.SubTotal = invoice.Total = paid + 10m;
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        return new EditInvoiceDto { EditReason = "Not in stock", RemovedLineItems = [new RemoveLineItemDto { Id = line.Id }] };
     }
 
     private async Task<Order> CreateOrderAsync(Waiting? waiting = null)

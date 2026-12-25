@@ -290,6 +290,11 @@ public static class Constants
 
         // Payment lifecycle & invoice expiration markers
         public const string NotificationsPublished = "NotificationsPublished";
+
+        /// <summary>
+        /// The invoice was fully paid, and a change to the order then raised its total.
+        /// </summary>
+        public const string PaidBeforeEdit = "Merchello:PaidBeforeEdit";
         public const string PendingPaymentInitiatedUtc = "PendingPaymentInitiatedUtc";
         public const string PendingPaymentProviderAlias = "PendingPaymentProviderAlias";
         public const string PendingPaymentTransactionId = "PendingPaymentTransactionId";

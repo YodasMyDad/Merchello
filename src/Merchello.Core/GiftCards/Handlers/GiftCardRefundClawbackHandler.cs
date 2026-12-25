@@ -131,6 +131,11 @@ public class GiftCardRefundClawbackHandler(
             }
 
             await ReviewAsync(invoiceId, trigger.Value, notification.Payment.Id, cancellationToken);
+            if (notification.ReversedChargeback != null)
+            {
+                await TellAboutCancelledCardsAsync(invoiceId, cancellationToken);
+            }
+
             await IssueWaitingCardsAsync(invoiceId, cancellationToken);
         }, cancellationToken);
     }
@@ -316,6 +321,18 @@ public class GiftCardRefundClawbackHandler(
             .OfType<string>()
             .ToList();
         await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, refund.InvoiceId, notes, onlyOnce: false);
+    }
+
+    /// <summary>
+    /// A cancelled card is gone for good, and the customer may have been given something else for it, so staff decide.
+    /// </summary>
+    private async Task TellAboutCancelledCardsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        var notes = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
+            .Where(card => card.CardType != GiftCardType.StoreCredit && card.Status == GiftCardStatus.Cancelled)
+            .Select(card => $"The payment dispute was won after it had been lost, and {Describe(card)} is cancelled. If the card was cancelled because of the lost dispute and the customer should have it, issue a new card under Gift cards.")
+            .ToList();
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, notes, onlyOnce: false);
     }
 
     private async Task<string?> ReleaseAsync(

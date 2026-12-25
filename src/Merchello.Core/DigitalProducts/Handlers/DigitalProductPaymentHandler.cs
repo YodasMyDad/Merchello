@@ -8,6 +8,7 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -39,6 +40,7 @@ public class DigitalProductPaymentHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
@@ -46,6 +48,9 @@ public class DigitalProductPaymentHandler(
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => HandlePaidInvoiceAsync(notification.Invoice.Id, notification.Invoice.StoreId, ct);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => HandleHoldEndedAsync(notification, ct);

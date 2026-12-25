@@ -58,6 +58,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<CustomerCreatedNotification>,
@@ -207,21 +208,27 @@ public class EmailNotificationHandler(
         }
     }
 
-    public async Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
+        => SendInvoicePaidAsync(notification, notification.Payment, ct);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => SendInvoicePaidAsync(notification, notification.WasPaidBefore ? null : notification.Payment, ct);
+
+    private async Task SendInvoicePaidAsync(MerchelloNotification notification, Accounting.Models.Payment? payment, CancellationToken ct)
     {
         try
         {
-            if (!notification.Payment.PaymentSuccess || notification.Payment.PaymentType != PaymentType.Payment)
+            if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
             {
                 return;
             }
 
-            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.Payment, ct);
+            var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(payment, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
             if (paymentService != null)
             {
-                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(notification.Payment.InvoiceId, ct);
+                var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
                 if (paymentStatus != InvoicePaymentStatus.Paid)
                 {
                     return;
@@ -230,13 +237,13 @@ public class EmailNotificationHandler(
 
             // Reuse PaymentCreatedNotification shape so existing invoice.paid email templates and token resolvers work unchanged,
             // and carry forward notification.State (e.g., UpsellSuggestions enriched at priority 2050).
-            var paymentNotification = new PaymentCreatedNotification(notification.Payment);
+            var paymentNotification = new PaymentCreatedNotification(payment);
             foreach (var (key, value) in notification.State)
             {
                 paymentNotification.State[key] = value;
             }
 
-            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, notification.Payment.InvoiceId, "Invoice", ct);
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoicePaid, paymentNotification, payment.InvoiceId, "Invoice", ct);
 
             if (paymentNotification.State.TryGetValue(EmailsQueuedStateKey, out var emailsQueued))
             {
@@ -252,8 +259,9 @@ public class EmailNotificationHandler(
         {
             logger.LogError(
                 ex,
-                "Failed to handle PaymentCapturedNotification for invoice {InvoiceId}",
-                notification.Payment.InvoiceId);
+                "Failed to handle {Notification} for invoice {InvoiceId}",
+                notification.GetType().Name,
+                payment?.InvoiceId);
         }
     }
 

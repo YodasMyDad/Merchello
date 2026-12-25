@@ -7,6 +7,7 @@ using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -29,7 +30,8 @@ public class FulfilmentOrderSubmissionHandler(
     ILogger<FulfilmentOrderSubmissionHandler> logger,
     IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null)
     : INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
@@ -37,9 +39,12 @@ public class FulfilmentOrderSubmissionHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken ct)
         => HandlePaymentSettledAsync(notification.Payment, ct);
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => HandlePaymentSettledAsync(notification.Payment, ct);
+
+    private async Task HandlePaymentSettledAsync(Payment? payment, CancellationToken ct)
     {
-        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
         {
             return;
         }

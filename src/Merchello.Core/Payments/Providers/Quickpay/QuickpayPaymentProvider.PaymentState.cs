@@ -38,6 +38,12 @@ public partial class QuickpayPaymentProvider
     private static bool IsOperation(QuickpayOperation operation, string type) =>
         string.Equals(operation.Type?.Trim(), type, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Quickpay documents no message for the end of a chargeback, so staff have to look there. This is shown with the hold.
+    /// </summary>
+    private static string DescribeChargeback(string? message) =>
+        $"{(string.IsNullOrWhiteSpace(message) ? null : $"{message.Trim()}. ")}Quickpay does not tell the shop how a chargeback ends. Look it up in the Quickpay manager.";
+
     private static bool IsApproved(QuickpayOperation operation) =>
         string.Equals(operation.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal);
 }

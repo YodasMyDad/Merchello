@@ -2385,7 +2385,7 @@ public partial class PayPalPaymentProvider(
                 outcomeCode ?? "<null>");
         }
 
-        return WebhookProcessingResult.Successful(
+        var result = WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeResolved,
             transactionId: disputeId,
             invoiceId: invoiceId,
@@ -2395,6 +2395,9 @@ public partial class PayPalPaymentProvider(
             originalTransactionId: sellerTxId,
             reason: reason,
             disputeOutcome: disputeOutcome);
+        // An appeal can give the dispute another outcome later
+        result.OccurredAtUtc = webhookEvent.CreateTime?.UtcDateTime;
+        return result;
     }
 
     private async Task<(

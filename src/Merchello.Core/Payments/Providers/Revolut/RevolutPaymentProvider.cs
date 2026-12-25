@@ -1176,7 +1176,7 @@ public partial class RevolutPaymentProvider(
                 }
             }
 
-            return WebhookProcessingResult.Successful(
+            var disputeResult = WebhookProcessingResult.Successful(
                 eventType: disputeEventType,
                 transactionId: disputeTxId,
                 invoiceId: invoiceId,
@@ -1186,6 +1186,11 @@ public partial class RevolutPaymentProvider(
                 originalTransactionId: disputeOrderId,
                 reason: string.IsNullOrWhiteSpace(webhookEvent.Reason) ? null : webhookEvent.Reason.Trim(),
                 disputeOutcome: disputeOutcome);
+            disputeResult.OccurredAtUtc =
+                DateTime.TryParse(webhookEvent.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var occurredAtUtc)
+                    ? occurredAtUtc
+                    : null;
+            return disputeResult;
         }
 
         if (string.IsNullOrWhiteSpace(webhookEvent.OrderId))

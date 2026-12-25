@@ -117,6 +117,12 @@ public class WebhookProcessingResult
     public IReadOnlyList<WebhookRefundEntry>? RefundEntries { get; init; }
 
     /// <summary>
+    /// The disputes when a dispute webhook is about more than one. They are used in place of the dispute in the other
+    /// properties. A RefundCompleted or RefundFailed webhook can have them as well, next to its refund.
+    /// </summary>
+    public IReadOnlyList<WebhookDisputeEntry>? DisputeEntries { get; init; }
+
+    /// <summary>
     /// Optional human-readable reason reported by the provider (e.g., refund reason, dispute reason, failure message).
     /// </summary>
     public string? Reason { get; init; }

@@ -25,7 +25,8 @@ public class PaymentLinkLifecycleHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>
 {
     public async Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken)
     {
@@ -59,11 +60,14 @@ public class PaymentLinkLifecycleHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
         => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
-    private async Task HandlePaymentSettledAsync(Accounting.Models.Payment payment, CancellationToken cancellationToken)
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken)
+        => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    private async Task HandlePaymentSettledAsync(Accounting.Models.Payment? payment, CancellationToken cancellationToken)
     {
         try
         {
-            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+            if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
             {
                 return;
             }
@@ -113,7 +117,7 @@ public class PaymentLinkLifecycleHandler(
             logger.LogWarning(
                 ex,
                 "Failed to deactivate payment link after invoice {InvoiceId} was paid.",
-                payment.InvoiceId);
+                payment?.InvoiceId);
         }
     }
 }

@@ -1731,10 +1731,10 @@ public partial class BraintreePaymentProvider(
             case WebhookKind.DISPUTE_ACCEPTED:
             case WebhookKind.DISPUTE_AUTO_ACCEPTED:
             case WebhookKind.DISPUTE_EXPIRED:
-                return HandleDisputeLost(notification);
+                return WithTime(HandleDisputeLost(notification), notification);
 
             case WebhookKind.DISPUTE_WON:
-                return HandleDisputeWon(notification);
+                return WithTime(HandleDisputeWon(notification), notification);
 
             case WebhookKind.REFUND_FAILED:
                 return HandleRefundFailed(notification);
@@ -1927,6 +1927,12 @@ public partial class BraintreePaymentProvider(
             currencyCode: transaction.CurrencyIsoCode,
             originalTransactionId: IsRefund(transaction) ? transaction.RefundedTransactionId : null,
             reason: reason);
+    }
+
+    private static WebhookProcessingResult WithTime(WebhookProcessingResult result, WebhookNotification notification)
+    {
+        result.OccurredAtUtc = notification.Timestamp?.ToUniversalTime();
+        return result;
     }
 
     private WebhookProcessingResult HandleDisputeOpened(WebhookNotification notification)

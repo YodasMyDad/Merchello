@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -22,6 +23,7 @@ namespace Merchello.Core.GiftCards.Handlers;
 public class GiftCardPurchaseFulfilmentHandler
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     private readonly IPurchasedGiftCardService? _purchasedGiftCardService;
@@ -64,6 +66,9 @@ public class GiftCardPurchaseFulfilmentHandler
 
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
         => IssueGiftCardsAsync(GetSettledInvoiceId(notification.Payment), cancellationToken);
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken)
+        => IssueGiftCardsAsync(notification.Invoice.Id, cancellationToken);
 
     // GiftCardRefundClawbackHandler does this for a cancelled order, after it took back the cards of that order.
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)

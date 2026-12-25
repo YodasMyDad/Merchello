@@ -1953,6 +1953,7 @@ public partial class InvoiceEditService(
             ?? (storeContext?.CurrentStoreId is { } activeStoreId && activeStoreId != Guid.Empty ? activeStoreId : null);
 
         Invoice? updatedInvoiceForNotification = null;
+        var canBePaidByEdit = false;
         List<(Order Order, OrderStatus OldStatus, OrderStatus NewStatus)> orderStatusTransitions = [];
 
         // Serialize edits, cancellations, expirations, and payments per invoice so concurrent requests
@@ -3270,6 +3271,7 @@ public partial class InvoiceEditService(
                             invoice.AdjustedSubTotal = planInvoice.AdjustedSubTotal;
                             invoice.PaymentFee = planInvoice.PaymentFee;
                             invoice.Tax = planInvoice.Tax;
+                            var totalBefore = invoice.Total;
                             invoice.Total = planInvoice.Total;
                             invoice.SubTotalInStoreCurrency = planInvoice.SubTotalInStoreCurrency;
                             invoice.DiscountInStoreCurrency = planInvoice.DiscountInStoreCurrency;
@@ -3425,6 +3427,7 @@ public partial class InvoiceEditService(
                                 }
                             }
 
+                            canBePaidByEdit = await PaidByEdit.CheckAsync(db, invoice, totalBefore, paymentService, cancellationToken);
                             await db.SaveChangesAsync(cancellationToken);
                             updatedInvoiceForNotification = invoice;
 
@@ -3546,6 +3549,11 @@ public partial class InvoiceEditService(
                     AggregateChangeSource.Invoice,
                     updatedInvoiceForNotification),
                 cancellationToken);
+
+            if (canBePaidByEdit)
+            {
+                await PaidByEdit.PublishIfPaidAsync(efCoreScopeProvider, paymentService, notificationPublisher, invoiceId, logger);
+            }
         }
 
         return editResult;

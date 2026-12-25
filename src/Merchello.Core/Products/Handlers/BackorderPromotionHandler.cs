@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -26,6 +27,7 @@ public class BackorderPromotionHandler(
       INotificationAsyncHandler<StockReleasedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<InvoiceAggregateChangedNotification>
 {
     public async Task HandleAsync(StockAdjustedNotification notification, CancellationToken cancellationToken)
@@ -84,6 +86,9 @@ public class BackorderPromotionHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
         HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken) =>
+        HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
     /// <summary>
     /// Removing what is missing from a late paid order changes no stock, so nothing else would let the order go on.
     /// </summary>
@@ -125,9 +130,9 @@ public class BackorderPromotionHandler(
         }
     }
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    private async Task HandlePaymentSettledAsync(Payment? payment, CancellationToken cancellationToken)
     {
-        if (invoiceService == null || !payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (invoiceService == null || payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
         {
             return;
         }

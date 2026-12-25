@@ -62,6 +62,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
@@ -312,11 +313,14 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
     public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken)
         => HandlePaymentSettledAsync(notification.Payment, cancellationToken);
 
-    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken cancellationToken)
+        => HandlePaymentSettledAsync(notification.WasPaidBefore ? null : notification.Payment, cancellationToken);
+
+    private async Task HandlePaymentSettledAsync(Payment? payment, CancellationToken cancellationToken)
     {
         try
         {
-            if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+            if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
             {
                 return;
             }

@@ -654,7 +654,8 @@ public class WorldPayPaymentProviderTests
     [InlineData("cancelled", WebhookEventType.PaymentCancelled, false)]
     [InlineData("sentForCancellation", WebhookEventType.PaymentCancelled, false)]
     [InlineData("refused", WebhookEventType.PaymentFailed, false)]
-    [InlineData("chargedBack", WebhookEventType.DisputeOpened, false)]
+    [InlineData("chargedBack", WebhookEventType.DisputeResolved, false)]
+    [InlineData("chargebackOpened", WebhookEventType.DisputeOpened, false)]
     [InlineData("refundFailed", WebhookEventType.RefundFailed, false)]
     public async Task ProcessWebhookAsync_MapsOfficialEventDetailsTypeAccurately(
         string worldPayEventType,
@@ -693,11 +694,32 @@ public class WorldPayPaymentProviderTests
         result.Amount.ShouldBe(49.99m);
         result.CurrencyCode.ShouldBe("GBP");
 
-        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened)
+        result.DisputeOutcome.ShouldBe(expectedEventType == WebhookEventType.DisputeResolved ? "lost" : null);
+        if (expectedEventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed or WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved)
         {
             result.OriginalTransactionId.ShouldBe("pay_orig_123");
             result.TransactionId.ShouldBe("cmd_act_456");
         }
+    }
+
+    [Theory]
+    [InlineData("chargeback", WebhookEventType.DisputeOpened)]
+    [InlineData("payment", WebhookEventType.Unknown)]
+    public async Task ProcessWebhookAsync_InformationRequested_IsAnOpenDisputeOnlyForAChargeback(string classification, WebhookEventType expected)
+    {
+        var provider = CreateProvider();
+        await provider.ConfigureAsync(CreateConfig());
+
+        var result = await provider.ProcessWebhookAsync($$"""
+            {
+              "eventId": "evt-info",
+              "eventTimestamp": "2026-01-01T12:00:00Z",
+              "eventDetails": { "classification": "{{classification}}", "type": "informationRequested", "transactionReference": "{{Guid.NewGuid()}}", "paymentId": "pay_1" }
+            }
+            """, new Dictionary<string, string>());
+
+        result.EventType.ShouldBe(expected);
+        result.DisputeOutcome.ShouldBeNull();
     }
 
     [Fact]
@@ -709,7 +731,7 @@ public class WorldPayPaymentProviderTests
         var templates = await provider.GetWebhookEventTemplatesAsync();
         templates.ShouldContain(t => t.EventType == "sentForRefund" && t.MerchelloEventType == WebhookEventType.RefundCompleted);
         templates.ShouldContain(t => t.EventType == "cancelled" && t.MerchelloEventType == WebhookEventType.PaymentCancelled);
-        templates.ShouldContain(t => t.EventType == "chargedBack" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "chargedBack" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
         templates.ShouldContain(t => t.EventType == "refundFailed" && t.MerchelloEventType == WebhookEventType.RefundFailed);
 
         var invoiceId = Guid.NewGuid();

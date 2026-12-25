@@ -21,7 +21,8 @@ public class UpsellEmailEnrichmentHandler(
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
-      INotificationAsyncHandler<PaymentCapturedNotification>
+      INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>
 {
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken ct) =>
         EnrichAsync(notification, notification.Order.InvoiceId, ct);
@@ -48,6 +49,9 @@ public class UpsellEmailEnrichmentHandler(
 
         return EnrichAsync(notification, notification.Payment.InvoiceId, ct);
     }
+
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct) =>
+        EnrichAsync(notification, notification.Invoice.Id, ct);
 
     private async Task EnrichAsync(MerchelloNotification notification, Guid invoiceId, CancellationToken ct)
     {

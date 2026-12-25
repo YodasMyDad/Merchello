@@ -1193,7 +1193,7 @@ public partial class MolliePaymentProvider(
 
             if (FindFailedRefundsToReport(payment) is [var newest, ..] failedRefunds)
             {
-                return new WebhookProcessingResult
+                var failure = new WebhookProcessingResult
                 {
                     Success = true,
                     EventType = WebhookEventType.RefundFailed,
@@ -1212,9 +1212,10 @@ public partial class MolliePaymentProvider(
                         })
                         .ToList()
                 };
+                return await AddChargebacksAsync(failure, payment, config, eventIdOverride: null, cancellationToken);
             }
 
-            return MapPaymentToWebhookResult(payment, eventIdOverride: null, eventTypeHint: null);
+            return await MapPaymentWithChargebacksAsync(payment, config, eventIdOverride: null, eventTypeHint: null, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1294,9 +1295,9 @@ public partial class MolliePaymentProvider(
             {
                 EventType = "chargeback.received",
                 DisplayName = "Chargeback Received",
-                Description = "Fired when a customer disputes a Mollie payment and a chargeback is opened.",
+                Description = "Fired when a Mollie payment is charged back. Mollie has then taken the money from your balance.",
                 Category = WebhookEventCategory.Dispute,
-                MerchelloEventType = WebhookEventType.DisputeOpened
+                MerchelloEventType = WebhookEventType.DisputeResolved
             },
             new()
             {
@@ -1363,6 +1364,7 @@ public partial class MolliePaymentProvider(
                         id = chargebackId,
                         paymentId = parentPaymentId,
                         amount = formattedAmount,
+                        createdAt,
                         reason = new
                         {
                             code = "AM04",
@@ -1535,7 +1537,14 @@ public partial class MolliePaymentProvider(
                     embedded.Id = webhookEvent.EntityId;
                 }
 
-                return MapPaymentToWebhookResult(embedded, webhookEvent.Id, webhookEvent.Type);
+                if (IsChargeback(embedded, webhookEvent.Type))
+                {
+                    return MapChargebackToWebhookResult(embedded, webhookEvent);
+                }
+
+                return allowNetworkFetch && config is not null
+                    ? await MapPaymentWithChargebacksAsync(embedded, config, webhookEvent.Id, webhookEvent.Type, cancellationToken)
+                    : MapPaymentToWebhookResult(embedded, webhookEvent.Id, webhookEvent.Type);
             }
 
             // Thin Next-Gen chargeback event without embedded entity: fetch authoritative chargeback details when possible
@@ -1547,6 +1556,11 @@ public partial class MolliePaymentProvider(
                 if (allowNetworkFetch && config is not null)
                 {
                     chargebackEntity = await FetchChargebackAsync(webhookEvent.EntityId, config, cancellationToken);
+                    if (chargebackEntity is null)
+                    {
+                        // Without it nobody knows which payment lost its money. Mollie sends the event again.
+                        return WebhookProcessingResult.Failure($"Failed to fetch Mollie chargeback '{webhookEvent.EntityId}'.");
+                    }
                 }
 
                 chargebackEntity ??= new MolliePaymentResponse
@@ -1565,7 +1579,7 @@ public partial class MolliePaymentProvider(
                     chargebackEntity.Id = webhookEvent.EntityId;
                 }
 
-                return MapPaymentToWebhookResult(chargebackEntity, webhookEvent.Id, webhookEvent.Type);
+                return MapChargebackToWebhookResult(chargebackEntity, webhookEvent);
             }
 
             // Thin Next-Gen refund failure: the refund ID is all that is needed to reverse the recorded refund
@@ -1591,7 +1605,7 @@ public partial class MolliePaymentProvider(
                         fetchError ?? $"Failed to fetch Mollie payment '{webhookEvent.EntityId}'.");
                 }
 
-                return MapPaymentToWebhookResult(fetchedPayment, webhookEvent.Id, webhookEvent.Type);
+                return await MapPaymentWithChargebacksAsync(fetchedPayment, config, webhookEvent.Id, webhookEvent.Type, cancellationToken);
             }
 
             return WebhookProcessingResult.Failure("Mollie webhook payload did not include a recognizable payment entity.");
@@ -1634,12 +1648,144 @@ public partial class MolliePaymentProvider(
                     : $"{paymentLinkId}:no_payments");
         }
 
-        return MapPaymentToWebhookResult(
+        return await MapPaymentWithChargebacksAsync(
             selectedPayment,
+            config,
             eventIdOverride,
             eventTypeHint: null,
+            cancellationToken,
             fallbackInvoiceId: TryExtractInvoiceIdFromDescription(fallbackDescription));
     }
+
+    /// <summary>
+    /// Maps a payment with its refunds and its chargebacks. Mollie sends the same webhook for both.
+    /// </summary>
+    private async Task<WebhookProcessingResult> MapPaymentWithChargebacksAsync(
+        MolliePaymentResponse payment,
+        MollieConfiguration config,
+        string? eventIdOverride,
+        string? eventTypeHint,
+        CancellationToken cancellationToken,
+        Guid? fallbackInvoiceId = null)
+    {
+        var mapped = MapPaymentToWebhookResult(payment, eventIdOverride, eventTypeHint, fallbackInvoiceId);
+        if (mapped.EventType == WebhookEventType.DisputeOpened && ParseMollieAmount(payment.AmountRefunded?.Value) is > 0m)
+        {
+            var refund = MapPaymentToWebhookResult(payment, eventIdOverride, "payment.refunded", fallbackInvoiceId);
+            var withChargebacks = await AddChargebacksAsync(refund, payment, config, eventIdOverride, cancellationToken);
+            // Without its chargebacks the payment stays an open dispute
+            return withChargebacks is { Success: true, DisputeEntries: null } ? mapped : withChargebacks;
+        }
+
+        return await AddChargebacksAsync(mapped, payment, config, eventIdOverride, cancellationToken);
+    }
+
+    /// <summary>
+    /// A payment that was charged back only has the total, so its chargebacks are read as well: each is reported under its
+    /// own ID, the same one that chargeback events have, so no chargeback is ever recorded twice. A refund stays in the result.
+    /// </summary>
+    private async Task<WebhookProcessingResult> AddChargebacksAsync(
+        WebhookProcessingResult mapped,
+        MolliePaymentResponse payment,
+        MollieConfiguration config,
+        string? eventIdOverride,
+        CancellationToken cancellationToken)
+    {
+        var isRefund = mapped.EventType is WebhookEventType.RefundCompleted or WebhookEventType.RefundFailed;
+        // Mollie does not say whether a reversed chargeback leaves the total. The link tells that there was one.
+        var isChargedBack = ParseMollieAmount(payment.AmountChargedBack?.Value) is > 0m ||
+            ((isRefund || mapped.EventType == WebhookEventType.PaymentCompleted) && !string.IsNullOrWhiteSpace(payment.Links?.Chargebacks?.Href));
+        if (!isChargedBack || payment.Id is not { Length: > 0 } paymentId)
+        {
+            return mapped;
+        }
+
+        var chargebacks = await FetchChargebacksAsync($"payments/{Uri.EscapeDataString(paymentId)}/chargebacks?limit=250", paymentId, config, cancellationToken);
+        if (chargebacks is null)
+        {
+            return WebhookProcessingResult.Failure($"Failed to fetch the chargebacks of Mollie payment '{paymentId}'.");
+        }
+
+        var entries = chargebacks
+            .Where(c => !string.IsNullOrWhiteSpace(c.Id))
+            .Select(c => new WebhookDisputeEntry
+            {
+                DisputeId = c.Id!,
+                Outcome = GetChargebackOutcome(c, eventType: null),
+                Amount = ParseMollieAmount(c.Amount?.Value),
+                CurrencyCode = c.Amount?.Currency,
+                Reason = ExtractReason(c.Reason),
+                OccurredAtUtc = ParseMollieTime(c.ReversedAt ?? c.CreatedAt)
+            })
+            .ToList();
+        if (entries.Count == 0)
+        {
+            // Nobody can tell what happened to the money, so this stays an open dispute
+            return mapped;
+        }
+
+        // A chargeback that comes or goes is a new event, also when the totals stay the same
+        var chargebackState = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(',', entries.Select(e => $"{e.DisputeId}={e.Outcome}")))));
+        if (isRefund)
+        {
+            return new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = mapped.EventType,
+                TransactionId = mapped.TransactionId,
+                OriginalTransactionId = mapped.OriginalTransactionId,
+                InvoiceId = mapped.InvoiceId,
+                Amount = mapped.Amount,
+                CurrencyCode = mapped.CurrencyCode,
+                IsCumulativeRefundAmount = mapped.IsCumulativeRefundAmount,
+                RefundEntries = mapped.RefundEntries,
+                EventId = !string.IsNullOrWhiteSpace(eventIdOverride) ? eventIdOverride : $"{mapped.EventId}:chargebacks:{chargebackState}",
+                DisputeEntries = entries
+            };
+        }
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.DisputeResolved,
+            TransactionId = entries[0].DisputeId,
+            OriginalTransactionId = paymentId,
+            InvoiceId = mapped.InvoiceId,
+            Amount = entries[0].Amount,
+            CurrencyCode = entries[0].CurrencyCode ?? mapped.CurrencyCode,
+            Reason = entries[0].Reason,
+            DisputeOutcome = entries[0].Outcome,
+            OccurredAtUtc = entries[0].OccurredAtUtc,
+            EventId = !string.IsNullOrWhiteSpace(eventIdOverride) ? eventIdOverride : $"{paymentId}:chargebacks:{chargebackState}",
+            DisputeEntries = entries
+        };
+    }
+
+    private static bool IsChargeback(MolliePaymentResponse entity, string? eventType) =>
+        string.Equals(entity.Resource, "chargeback", StringComparison.OrdinalIgnoreCase) ||
+        eventType?.StartsWith("chargeback.", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static WebhookProcessingResult MapChargebackToWebhookResult(MolliePaymentResponse chargeback, MollieWebhookEvent webhookEvent)
+    {
+        var result = MapPaymentToWebhookResult(chargeback, webhookEvent.Id, webhookEvent.Type);
+        result.OccurredAtUtc ??= ParseMollieTime(webhookEvent.CreatedAt);
+        return result;
+    }
+
+    /// <summary>
+    /// Mollie takes the money from the balance when it receives a chargeback, and gives it back when the chargeback is
+    /// reversed. It has no state in between.
+    /// </summary>
+    private static string GetChargebackOutcome(MolliePaymentResponse chargeback, string? eventType) =>
+        !string.IsNullOrWhiteSpace(chargeback.ReversedAt) ||
+        string.Equals(eventType, "chargeback.reversed", StringComparison.OrdinalIgnoreCase)
+            ? "won"
+            : "lost";
+
+    private static DateTime? ParseMollieTime(string? time) =>
+        DateTime.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
 
     private static WebhookProcessingResult MapPaymentToWebhookResult(
         MolliePaymentResponse payment,
@@ -1648,11 +1794,7 @@ public partial class MolliePaymentProvider(
         Guid? fallbackInvoiceId = null)
     {
         // 1. Next-Gen chargeback entity (chargeback.received / chargeback.reversed)
-        var isChargebackEntity = string.Equals(payment.Resource, "chargeback", StringComparison.OrdinalIgnoreCase) ||
-                                 (!string.IsNullOrWhiteSpace(eventTypeHint) &&
-                                  eventTypeHint.StartsWith("chargeback.", StringComparison.OrdinalIgnoreCase));
-
-        if (isChargebackEntity)
+        if (IsChargeback(payment, eventTypeHint))
         {
             var chargebackId = !string.IsNullOrWhiteSpace(payment.Id) ? payment.Id : payment.PaymentId;
             if (string.IsNullOrWhiteSpace(chargebackId))
@@ -1660,8 +1802,7 @@ public partial class MolliePaymentProvider(
                 return WebhookProcessingResult.Failure("Mollie chargeback webhook payload did not contain a chargeback ID.");
             }
 
-            var isReversed = string.Equals(eventTypeHint, "chargeback.reversed", StringComparison.OrdinalIgnoreCase) ||
-                             !string.IsNullOrWhiteSpace(payment.ReversedAt);
+            var outcome = GetChargebackOutcome(payment, eventTypeHint);
             var disputeInvoiceId = TryExtractInvoiceId(payment.Metadata)
                 ?? TryExtractInvoiceIdFromDescription(payment.Description)
                 ?? fallbackInvoiceId;
@@ -1670,10 +1811,10 @@ public partial class MolliePaymentProvider(
             var disputeReason = ExtractReason(payment.Reason);
             var disputeEventId = !string.IsNullOrWhiteSpace(eventIdOverride)
                 ? eventIdOverride
-                : $"{chargebackId}:{(isReversed ? "reversed" : "received")}";
+                : $"{chargebackId}:{(outcome == "won" ? "reversed" : "received")}";
 
-            return WebhookProcessingResult.Successful(
-                eventType: isReversed ? WebhookEventType.DisputeResolved : WebhookEventType.DisputeOpened,
+            var chargebackResult = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeResolved,
                 transactionId: chargebackId,
                 invoiceId: disputeInvoiceId,
                 amount: disputeAmount,
@@ -1681,7 +1822,10 @@ public partial class MolliePaymentProvider(
                 currencyCode: disputeCurrency,
                 originalTransactionId: !string.IsNullOrWhiteSpace(payment.PaymentId) ? payment.PaymentId : null,
                 reason: disputeReason,
-                disputeOutcome: isReversed ? "won" : null);
+                disputeOutcome: outcome);
+            // When the chargeback got to this state, so that an event that arrives late does not undo a newer one
+            chargebackResult.OccurredAtUtc = ParseMollieTime(outcome == "won" ? payment.ReversedAt : payment.CreatedAt);
+            return chargebackResult;
         }
 
         // 2. Next-Gen refund entity (resource == "refund", id = re_*, paymentId = tr_*)
@@ -1970,11 +2114,20 @@ public partial class MolliePaymentProvider(
     private async Task<MolliePaymentResponse?> FetchChargebackAsync(
         string chargebackId,
         MollieConfiguration config,
+        CancellationToken cancellationToken) =>
+        (await FetchChargebacksAsync("chargebacks?limit=250", chargebackId, config, cancellationToken))?
+        .FirstOrDefault(c => string.Equals(c.Id, chargebackId, StringComparison.Ordinal));
+
+    /// <returns>Null when Mollie could not be read.</returns>
+    private async Task<List<MolliePaymentResponse>?> FetchChargebacksAsync(
+        string uri,
+        string resourceId,
+        MollieConfiguration config,
         CancellationToken cancellationToken)
     {
         try
         {
-            var relativeUri = AppendTestModeQueryIfNeeded("chargebacks?limit=250", config);
+            var relativeUri = AppendTestModeQueryIfNeeded(uri, config);
             using var httpRequest = CreateHttpRequest(HttpMethod.Get, relativeUri, config.ApiKey);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1983,16 +2136,15 @@ public partial class MolliePaymentProvider(
             {
                 var (errorMessage, _) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning(
-                    "Mollie chargebacks lookup failed while resolving {ChargebackId}: {StatusCode} - {Error}",
-                    chargebackId,
+                    "Mollie chargebacks lookup failed while resolving {ResourceId}: {StatusCode} - {Error}",
+                    resourceId,
                     response.StatusCode,
                     errorMessage);
                 return null;
             }
 
             var list = JsonSerializer.Deserialize<MolliePaymentListResponse>(responseBody, MollieJsonOptions.Default);
-            return list?.Embedded?.Chargebacks?
-                .FirstOrDefault(c => string.Equals(c.Id, chargebackId, StringComparison.Ordinal));
+            return list?.Embedded?.Chargebacks ?? [];
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -2000,7 +2152,7 @@ public partial class MolliePaymentProvider(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to fetch Mollie chargeback details for {ChargebackId}.", chargebackId);
+            logger.LogWarning(ex, "Failed to fetch Mollie chargeback details for {ResourceId}.", resourceId);
             return null;
         }
     }

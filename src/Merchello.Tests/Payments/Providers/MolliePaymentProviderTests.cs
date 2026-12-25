@@ -1145,10 +1145,13 @@ public class MolliePaymentProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessWebhookAsync_ChargebackNextGenAndClassic_MapsDisputeOpenedAndResolved()
+    public async Task ProcessWebhookAsync_ChargebackNextGenAndClassic_MapsLostAndWon()
     {
         var invoiceId = Guid.NewGuid();
-        var handler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.OK, $$"""
+        var chargebacks = JsonResponse(HttpStatusCode.OK, """{ "count": 0, "_embedded": { "chargebacks": [] } }""");
+        var handler = new StubHttpMessageHandler((req, _) => req.RequestUri!.AbsolutePath.EndsWith("/chargebacks")
+            ? chargebacks
+            : JsonResponse(HttpStatusCode.OK, $$"""
             {
                 "resource": "payment",
                 "id": "tr_classic_cb_1",
@@ -1161,7 +1164,7 @@ public class MolliePaymentProviderTests : IDisposable
 
         var provider = await CreateConfiguredProviderAsync(handler);
 
-        // 1. Classic id=tr_* webhook with amountChargedBack > 0
+        // 1. Classic id=tr_* webhook with amountChargedBack > 0. Without a chargeback nobody can tell where the money is
         var classicResult = await provider.ProcessWebhookAsync("id=tr_classic_cb_1", new Dictionary<string, string>());
         classicResult.Success.ShouldBeTrue();
         classicResult.EventType.ShouldBe(WebhookEventType.DisputeOpened);
@@ -1169,6 +1172,31 @@ public class MolliePaymentProviderTests : IDisposable
         classicResult.OriginalTransactionId.ShouldBe("tr_classic_cb_1");
         classicResult.Amount.ShouldBe(80.00m);
         classicResult.InvoiceId.ShouldBe(invoiceId);
+
+        chargebacks = JsonResponse(HttpStatusCode.OK, """
+            {
+                "count": 2,
+                "_embedded": {
+                    "chargebacks": [
+                        { "resource": "chargeback", "id": "chb_1", "paymentId": "tr_classic_cb_1", "amount": { "currency": "EUR", "value": "50.00" }, "createdAt": "2026-03-01T10:00:00+00:00", "reversedAt": "2026-04-01T10:00:00+00:00" },
+                        { "resource": "chargeback", "id": "chb_2", "paymentId": "tr_classic_cb_1", "amount": { "currency": "EUR", "value": "30.00" }, "createdAt": "2026-03-02T10:00:00+00:00", "reversedAt": null }
+                    ]
+                }
+            }
+            """);
+        classicResult = await provider.ProcessWebhookAsync("id=tr_classic_cb_1", new Dictionary<string, string>());
+        classicResult.EventType.ShouldBe(WebhookEventType.DisputeResolved);
+        classicResult.OriginalTransactionId.ShouldBe("tr_classic_cb_1");
+        classicResult.InvoiceId.ShouldBe(invoiceId);
+        classicResult.DisputeEntries!.Select(e => (e.DisputeId, e.Outcome, e.Amount, e.OccurredAtUtc)).ShouldBe(
+        [
+            ("chb_1", "won", 50m, new DateTime(2026, 4, 1, 10, 0, 0, DateTimeKind.Utc)),
+            ("chb_2", "lost", 30m, new DateTime(2026, 3, 2, 10, 0, 0, DateTimeKind.Utc))
+        ]);
+
+        // Mollie sends the webhook again when it does not get a 200
+        chargebacks = JsonResponse(HttpStatusCode.ServiceUnavailable, "{}");
+        (await provider.ProcessWebhookAsync("id=tr_classic_cb_1", new Dictionary<string, string>())).Success.ShouldBeFalse();
 
         // 2. Next-Gen chargeback.received
         var receivedPayload = $$"""
@@ -1192,12 +1220,12 @@ public class MolliePaymentProviderTests : IDisposable
 
         var receivedResult = await provider.ProcessWebhookAsync(receivedPayload, new Dictionary<string, string>());
         receivedResult.Success.ShouldBeTrue();
-        receivedResult.EventType.ShouldBe(WebhookEventType.DisputeOpened);
+        receivedResult.EventType.ShouldBe(WebhookEventType.DisputeResolved);
         receivedResult.TransactionId.ShouldBe("chb_n9z0tp");
         receivedResult.OriginalTransactionId.ShouldBe("tr_pay_cb_1");
         receivedResult.Amount.ShouldBe(45.00m);
         receivedResult.Reason.ShouldBe("AM04: Insufficient funds");
-        receivedResult.DisputeOutcome.ShouldBeNull();
+        receivedResult.DisputeOutcome.ShouldBe("lost");
 
         // 3. Next-Gen chargeback.reversed
         var reversedPayload = $$"""
@@ -1539,7 +1567,8 @@ public class MolliePaymentProviderTests : IDisposable
         var result = await provider.ProcessWebhookAsync(thinPayload, new Dictionary<string, string>());
 
         result.Success.ShouldBeTrue();
-        result.EventType.ShouldBe(WebhookEventType.DisputeOpened);
+        result.EventType.ShouldBe(WebhookEventType.DisputeResolved);
+        result.DisputeOutcome.ShouldBe("lost");
         result.TransactionId.ShouldBe("chb_thin_99");
         result.OriginalTransactionId.ShouldBe("tr_orig_pay_99");
         result.Amount.ShouldBe(45.00m);

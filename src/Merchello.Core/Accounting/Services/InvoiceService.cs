@@ -7539,6 +7539,7 @@ public class InvoiceService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Invoice>();
+        var canBePaidByEdit = false;
 
         if (discountEngine == null)
         {
@@ -8064,6 +8065,7 @@ public class InvoiceService(
                 invoice.AdjustedSubTotal = previewInvoice.AdjustedSubTotal;
                 invoice.PaymentFee = previewInvoice.PaymentFee;
                 invoice.Tax = previewInvoice.Tax;
+                var totalBefore = invoice.Total;
                 invoice.Total = previewInvoice.Total;
                 invoice.SubTotalInStoreCurrency = previewInvoice.SubTotalInStoreCurrency;
                 invoice.DiscountInStoreCurrency = previewInvoice.DiscountInStoreCurrency;
@@ -8141,6 +8143,7 @@ public class InvoiceService(
 
                 invoice.DateUpdated = DateTime.UtcNow;
 
+                canBePaidByEdit = await PaidByEdit.CheckAsync(db, invoice, totalBefore, _paymentService, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
 
                 logger.LogInformation(
@@ -8177,6 +8180,11 @@ public class InvoiceService(
                     "Error publishing InvoiceAggregateChangedNotification after applying promotional discount {DiscountId} to invoice {InvoiceId}.",
                     parameters.DiscountId,
                     parameters.InvoiceId);
+            }
+
+            if (canBePaidByEdit)
+            {
+                await PaidByEdit.PublishIfPaidAsync(efCoreScopeProvider, _paymentService, notificationPublisher, parameters.InvoiceId, logger);
             }
         }
 

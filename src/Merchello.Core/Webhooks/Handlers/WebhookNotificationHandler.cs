@@ -65,6 +65,7 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<InvoiceCancelledNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
+      INotificationAsyncHandler<InvoicePaidByEditNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
@@ -340,6 +341,9 @@ public class WebhookNotificationHandler(
         await HandlePaymentSettledWebhookAsync(notification, payment, ct);
     }
 
+    public Task HandleAsync(InvoicePaidByEditNotification notification, CancellationToken ct)
+        => HandlePaymentSettledWebhookAsync(notification, notification.WasPaidBefore ? null : notification.Payment, ct);
+
     public Task HandleAsync(PaymentFailedNotification notification, CancellationToken ct)
         => DispatchScopedAsync(Constants.WebhookTopics.PaymentFailed, notification, new
         {
@@ -406,9 +410,9 @@ public class WebhookNotificationHandler(
             notification.Payment.DateDisputedUtc
         }, notification.Payment.Id, "Payment", token => ResolvePaymentStoreScopeTargetAsync(notification.Payment, token), ct);
 
-    private async Task HandlePaymentSettledWebhookAsync(MerchelloNotification notification, Accounting.Models.Payment payment, CancellationToken ct)
+    private async Task HandlePaymentSettledWebhookAsync(MerchelloNotification notification, Accounting.Models.Payment? payment, CancellationToken ct)
     {
-        if (!payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        if (payment is not { PaymentSuccess: true, PaymentType: PaymentType.Payment })
         {
             return;
         }

@@ -1076,12 +1076,25 @@ public class ShopPayPaymentProviderTests
         var resolved = await provider.ProcessWebhookAsync(wonPayload, new Dictionary<string, string>
         {
             ["X-Shopify-Topic"] = "disputes/update",
-            ["X-Shopify-Webhook-Id"] = "wh_disp_2"
+            ["X-Shopify-Webhook-Id"] = "wh_disp_2",
+            ["X-Shopify-Triggered-At"] = "2026-04-01T12:00:00+02:00"
         });
 
         resolved.Success.ShouldBeTrue();
         resolved.EventType.ShouldBe(WebhookEventType.DisputeResolved);
         resolved.DisputeOutcome.ShouldBe("won");
+        resolved.OccurredAtUtc.ShouldBe(new DateTime(2026, 4, 1, 10, 0, 0, DateTimeKind.Utc));
+
+        // The merchant accepts the dispute, so the money is gone. An inquiry that ended with a refund is no chargeback.
+        foreach (var (status, outcome) in new[] { ("accepted", "lost"), ("lost", "lost"), ("charge_refunded", "charge_refunded") })
+        {
+            var ended = await provider.ProcessWebhookAsync(wonPayload.Replace("\"won\"", $"\"{status}\""), new Dictionary<string, string>
+            {
+                ["X-Shopify-Topic"] = "disputes/update",
+                ["X-Shopify-Webhook-Id"] = $"wh_{status}"
+            });
+            (ended.EventType, ended.DisputeOutcome).ShouldBe((WebhookEventType.DisputeResolved, outcome));
+        }
 
         var reviewPayload = $$"""
             {

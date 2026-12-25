@@ -1277,7 +1277,7 @@ public partial class QuickpayPaymentProvider(
                 eventId: eventId,
                 currencyCode: currency,
                 originalTransactionId: originalTransactionId,
-                reason: normalizedOpType == "chargeback" ? latestCompletedOp.QpStatusMsg : null,
+                reason: normalizedOpType == "chargeback" ? DescribeChargeback(latestCompletedOp.QpStatusMsg) : null,
                 isAuthorizedOnly: normalizedOpType == "authorize" && payment.Accepted));
         }
         catch (JsonException ex)

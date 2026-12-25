@@ -24,7 +24,11 @@ using Merchello.Core.Mcp.Protocol;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Mcp.Tools.Read;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -379,6 +383,41 @@ public class OrderAmountsAddUpTests(ServiceTestFixture fixture) : IClassFixture<
         void SetDeliveryTax(string country, ShippingTaxConfigurationResult tax) => fixture.TaxProviderManagerMock
             .Setup(x => x.GetShippingTaxConfigurationAsync(country, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(tax);
+    }
+
+    /// <summary>The tax on a payment fee comes on top of it, also in a shop whose prices include tax.</summary>
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    public async Task PaymentFee_TheGatewayGetsLinesThatAddUpToTheTotal(bool pricesIncludeTax, int feeDiscount)
+    {
+        using var store = await CreateStoreWithFeeAsync(pricesIncludeTax, "GBP");
+        var invoiceId = await CheckOutWithFeeAsync(store, isExempt: false, "GBP", MixedTaxBasisStore.FixedCode, 2.50m, feeDiscount);
+        var total = (await LoadAsync(invoiceId)).Total;
+        PaymentRequest? sent = null;
+        var gateway = new Mock<IPaymentProvider>();
+        gateway.SetupGet(p => p.Metadata).Returns(new PaymentProviderMetadata { Alias = "gateway", DisplayName = "Gateway" });
+        gateway.Setup(p => p.GetAvailablePaymentMethods()).Returns([new PaymentMethodDefinition { Alias = "cards", DisplayName = "Card", IntegrationType = PaymentIntegrationType.Redirect }]);
+        gateway.Setup(p => p.CreatePaymentSessionAsync(It.IsAny<PaymentRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((PaymentRequest request, CancellationToken _) => sent = request)
+            .ReturnsAsync(PaymentSessionResult.Redirect("https://example.com/pay", "session"));
+        fixture.PaymentProviderManagerMock
+            .Setup(m => m.GetProviderAsync("gateway", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(gateway.Object, new PaymentProviderSetting { ProviderAlias = "gateway", DisplayName = "Gateway", IsEnabled = true }));
+
+        var session = await fixture.GetService<IPaymentService>().CreatePaymentSessionAsync(new CreatePaymentSessionParameters
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "gateway",
+            MethodAlias = "cards",
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        session.Success.ShouldBeTrue(session.ErrorMessage);
+        sent!.OrderLines.ShouldNotBeNull().Sum(l => l.TotalAmount).ShouldBe(total);
     }
 
     private async Task<MixedTaxBasisStore> CreateStoreWithFeeAsync(bool pricesIncludeTax, string currency)
