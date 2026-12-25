@@ -124,6 +124,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 
 - **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds & refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express). Shopify authorizes the payment after checkout submits it, so the order is confirmed by the `orders/paid` webhook. Shopify has no webhook for a payment that fails: the Shop Pay window tells the customer, and the invoice stays unpaid.
+- **Enter an `adminAccessToken`, even though it is optional.** Without it, Merchello cannot match an `orders/paid` webhook that arrives before Shopify's answer to the charge. One charge then gives two payments, and the order looks overpaid. Staff get a note on the order that these can be two charges, or one charge that was reported twice. Look in Shopify before you send or refund that order.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
 ## European & Regional Gateways

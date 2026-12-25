@@ -1296,6 +1296,7 @@ Three small database migrations run by themselves at the first start. If the ser
 | Subscriptions with physical products | New subscriptions charge delivery on every renewal. To keep renewals free of it, switch on **Free shipping on renewals** on the selling plan. |
 | Avalara, Stripe Tax or TaxJar with recording switched on | Renewals and returns for store credit are now reported too, but not those from before the upgrade. Enter these at the provider, and check the tax returns you have filed. Also open and save the quotes that are still open. |
 | WorldPay | Ask WorldPay to confirm that your account can use the Payments API with 3D Secure. Keep the Card Payments API enabled as well, until payments from before the upgrade can no longer be refunded. To cancel a payment when the security code or address does not match, use the setting **If Card Details Do Not Match**. |
+| Shop Pay | Enter an **Admin API Access Token** if you have not. Without it, one charge can show as two payments ([why](../payments/payment-providers.md#shop-pay)). |
 | Mollie or WorldPay | Check open disputes by hand. A chargeback now counts as lost at once, but older ones stay open. |
 | Kustom | *Pay now*, *Pay later* and *Slice it* are gone, because they opened the same page. A shop that offered only one of them keeps Kustom, with that name and fee. Set up a discount that was limited to one of them again. |
 | Braintree | Test a saved card. The charge is refused when your account does not support API request keys: ask Braintree to enable them. Open each subscription with a quantity above 1 and press **Sync** ([why](../products/subscriptions.md#braintree-subscriptions-with-a-wrong-price)). |
@@ -7380,6 +7381,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 
 - **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds & refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express). Shopify authorizes the payment after checkout submits it, so the order is confirmed by the `orders/paid` webhook. Shopify has no webhook for a payment that fails: the Shop Pay window tells the customer, and the invoice stays unpaid.
+- **Enter an `adminAccessToken`, even though it is optional.** Without it, Merchello cannot match an `orders/paid` webhook that arrives before Shopify's answer to the charge. One charge then gives two payments, and the order looks overpaid. Staff get a note on the order that these can be two charges, or one charge that was reported twice. Look in Shopify before you send or refund that order.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
 ## European & Regional Gateways
