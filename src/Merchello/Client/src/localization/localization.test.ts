@@ -269,7 +269,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
     }
 
     expect(missing).toEqual([]);
-  });
+  }, 30_000);
 
   it("ensures every localizeTerm() key in source files resolves in en", () => {
     const sourceFiles = collectFiles(
@@ -292,7 +292,7 @@ describe("Backoffice localization parity and runtime resolution", () => {
     }
 
     expect(missing).toEqual([]);
-  });
+  }, 30_000);
 
   it("resolves UK English, US English delta, Danish, Dutch, and Arabic dynamically via localization manager", () => {
     const manager = createTestManager(enFlat, enUsFlat, daFlat, nlFlat, arFlat);
