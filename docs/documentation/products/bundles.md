@@ -46,7 +46,7 @@ A component can be a [digital product](digital-products.md). In both modes the b
 - Optional components are not delivered.
 - An order remembers which digital products the bundle had when it was sold. If you change the bundle later, earlier buyers keep what they bought and do not get what you added. The files, expiry and download limit are those the digital product has when the links are made, so a new edition of a file also reaches earlier buyers when you regenerate their links.
 - Each subscription renewal sells the bundle as it is at that renewal.
-- Orders without this record, such as older or imported orders, get the digital components that the bundle has when their first links are made. After that, they keep those files.
+- Orders without this record, such as older or imported orders, get the digital components that the bundle has when their first links are made. After that, they keep those files. If the bundle is a digital product itself, its own files do not count for this: you can still send the files of its components with **Regenerate Download Links**.
 
 Inside an **Explode Components** bundle, a digital product needs no stock and no warehouse: only the physical parts decide how many you can sell, and only they are reserved, sent to a fulfilment provider and taken from stock. A bundle with only digital parts goes by its own stock record, like any other product.
 

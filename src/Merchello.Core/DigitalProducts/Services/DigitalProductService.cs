@@ -775,13 +775,25 @@ public class DigitalProductService(
         var linkSpecs = new List<(Guid LineItemId, string MediaId, int? ExpiryDays, int? MaxDownloads)>();
         foreach (var lineItem in lineItems)
         {
-            var (digitalProducts, isAsSold) = GetDigitalProducts(lineItem);
+            var (own, parts, isAsSold) = GetDigitalProducts(lineItem);
             var deliveredLinks = linksByLine[lineItem.Id].ToList();
-            // Without knowing what was sold, the files that the buyer already has are the best answer
-            var deliveredKeys = isAsSold || deliveredLinks.Count == 0 ? null : deliveredLinks.Select(GetLinkKey).ToHashSet();
-            foreach (var product in digitalProducts)
+            // Without knowing which parts were sold, the files that the buyer already has are the best answer. Files of the
+            // product itself do not count: older versions delivered those, but never the parts.
+            var ownKeys = (own?.GetDigitalFileIds() ?? []).Select(id => (lineItem.Id, id?.Trim() ?? string.Empty)).ToHashSet();
+            var deliveredKeys = isAsSold ? null : deliveredLinks.Select(GetLinkKey).Where(key => !ownKeys.Contains(key)).ToHashSet();
+            if (deliveredKeys is { Count: 0 })
             {
-                AddFiles(lineItem, product, deliveredKeys);
+                deliveredKeys = null;
+            }
+
+            if (own != null)
+            {
+                AddFiles(lineItem, own, allowedKeys: null);
+            }
+
+            foreach (var part in parts)
+            {
+                AddFiles(lineItem, part, deliveredKeys);
             }
 
             var hasMissingPart = recordedPartIds.GetValueOrDefault(lineItem.Id)?.Any(id => !recordedParts.ContainsKey(id)) == true;
@@ -844,19 +856,19 @@ public class DigitalProductService(
 
         // The product itself and the digital parts of a bundle, each with its own files and limits, and whether that is
         // what the buyer paid for
-        (List<ProductRoot> Products, bool IsAsSold) GetDigitalProducts(LineItem lineItem)
+        (ProductRoot? Own, List<ProductRoot> Parts, bool IsAsSold) GetDigitalProducts(LineItem lineItem)
         {
             var productId = lineItem.ProductId ?? Guid.Empty;
             var product = products.GetValueOrDefault(productId);
-            List<ProductRoot> own = product is { IsDigitalProduct: true } ? [product] : [];
+            var own = product is { IsDigitalProduct: true } ? product : null;
             if (recordedPartIds.TryGetValue(lineItem.Id, out var partIds))
             {
-                return ([.. own, .. partIds.Select(id => recordedParts.GetValueOrDefault(id)).OfType<ProductRoot>()], true);
+                return (own, partIds.Select(id => recordedParts.GetValueOrDefault(id)).OfType<ProductRoot>().ToList(), true);
             }
 
             return currentParts.TryGetValue(productId, out var parts)
-                ? ([.. own, .. parts], false)
-                : (own, own.Count > 0);
+                ? (own, parts, false)
+                : (own, [], own != null);
         }
 
         void AddFiles(LineItem lineItem, ProductRoot product, HashSet<(Guid LineItemId, string MediaId)>? allowedKeys)

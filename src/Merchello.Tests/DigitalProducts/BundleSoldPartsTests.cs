@@ -151,6 +151,38 @@ public class BundleSoldPartsTests : IClassFixture<ServiceTestFixture>
         (link.ExpiresUtc!.Value - DateTime.UtcNow).ShouldBe(TimeSpan.FromDays(5), TimeSpan.FromMinutes(2));
     }
 
+    /// <summary>
+    /// An order from before the parts of a bundle were delivered. The bundle is a digital product itself, so its own file was.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // Control: nothing was delivered yet
+    public async Task OldOrder_BundleWithAFileOfItsOwn_StaffCanSendTheFileOfThePartToo(bool gotItsOwnFile)
+    {
+        await SeedAsync();
+        await SaveSetAsync(_mug, _paidBook);
+        var ownFile = Guid.NewGuid().ToString();
+        await SetFilesAsync(_set, ownFile);
+        var invoice = await CheckOutAsync(_set);
+        await RemoveRecordAsync(invoice);
+        await PayAsync(invoice);
+        await _fixture.DbContext.DownloadLinks.Where(l => l.MediaId != ownFile || !gotItsOwnFile).ExecuteDeleteAsync();
+        (await GetFilesAsync(invoice)).ShouldBe(gotItsOwnFile ? [ownFile] : []);
+
+        IsPlainSuccess(await ResendAsync(invoice)).ShouldBeTrue();
+        (await GetFilesAsync(invoice)).ShouldBe([ownFile, _paidFile], ignoreOrder: true);
+
+        // The part is delivered now, so another book is not for this buyer. A new edition of the bundle's own file is.
+        await SaveSetAsync(_mug, _newBook);
+        var newEdition = Guid.NewGuid().ToString();
+        await SetFilesAsync(_set, newEdition);
+        await ResendAsync(invoice);
+        var files = await GetFilesAsync(invoice);
+        files.ShouldContain(newEdition);
+        files.ShouldContain(_paidFile);
+        files.ShouldNotContain(_newFile);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -179,17 +211,23 @@ public class BundleSoldPartsTests : IClassFixture<ServiceTestFixture>
         await SaveSetAsync(_mug, _paidBook);
         var invoice = await CheckOutAsync(_set);
         await PayAsync(invoice);
-        var root = await _fixture.DbContext.RootProducts.SingleAsync(r => r.Id == _paidBook.ProductRootId);
-        root.SetDigitalFileIds(isReplaced ? [_newFile] : []);
-        _fixture.DbContext.Entry(root).Property(r => r.ExtendedData).IsModified = true;
-        await _fixture.DbContext.SaveChangesAsync();
-        _fixture.DbContext.ChangeTracker.Clear();
+        await SetFilesAsync(_paidBook, isReplaced ? [_newFile] : []);
 
         var result = await ResendAsync(invoice);
 
         IsPlainSuccess(result).ShouldBe(!isWarned);
         result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Warning && m.Message!.Contains("1 file(s) less")).ShouldBe(isWarned);
         (await GetFilesAsync(invoice)).ShouldBe(isReplaced ? [_newFile] : []);
+    }
+
+    private async Task SetFilesAsync(Product product, params string[] files)
+    {
+        var root = await _fixture.DbContext.RootProducts.SingleAsync(r => r.Id == product.ProductRootId);
+        root.IsDigitalProduct = true;
+        root.SetDigitalFileIds([.. files]);
+        _fixture.DbContext.Entry(root).Property(r => r.ExtendedData).IsModified = true;
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
     }
 
     private async Task<Invoice> SellAsync(string route)
