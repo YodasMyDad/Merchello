@@ -1,3 +1,4 @@
+using Merchello.Core.Data;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -69,7 +70,7 @@ public class DataSyncCleanupJob(
                     await scope.ServiceProvider.GetRequiredService<IDataSyncService>().DeleteUnusedLocalFilesAsync(stoppingToken);
                 }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
             {
                 break;
             }

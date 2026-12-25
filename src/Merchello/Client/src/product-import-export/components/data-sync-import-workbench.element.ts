@@ -2255,6 +2255,14 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           </div>
         </div>
 
+        ${this._confirmRevert && run.canRevert && this._canRevert(run.entityType)
+          ? html`<p class="revert-hint" role="status">${localizeTerm(
+                this,
+                "merchelloImportExport_revertScopeHint",
+                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored.",
+              )}</p>`
+          : nothing}
+
         <div class="progress-bar-track" role="progressbar" aria-valuenow=${run.progressPercent} aria-valuemin="0" aria-valuemax="100">
           <div class="progress-bar-fill ${run.statusCssClass}" style="width: ${run.progressPercent}%"></div>
         </div>
@@ -2688,6 +2696,10 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       gap: var(--uui-size-space-3);
       flex-wrap: wrap;
       margin-bottom: var(--uui-size-space-3);
+    }
+
+    .revert-hint {
+      margin: 0 0 var(--uui-size-space-3);
     }
 
     .live-actions,

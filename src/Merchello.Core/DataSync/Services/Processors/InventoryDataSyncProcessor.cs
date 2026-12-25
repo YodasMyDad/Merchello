@@ -153,7 +153,7 @@ public class InventoryDataSyncProcessor(
                         result.ItemsSkipped++;
                     }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, ct))
                 {
                     throw;
                 }
@@ -463,18 +463,25 @@ public class InventoryDataSyncProcessor(
         }
 
         var stock = variant.Stocks.GetValueOrDefault(warehouseId);
-        var exportedOnHand = inventoryRow.IsExportedVariant && isExportedWarehouse
-            ? row.GetInt("ExportedOnHand") ?? DataSyncMappedRow.ToInt(row.GetFromColumn(ExportedOnHandHeader))
-            : null;
+        var exportedOnHand = inventoryRow.IsExportedVariant && isExportedWarehouse ? ReadExportedOnHand(row) : null;
+
+        // Rows that repeat the figures are one change. Only the first can be compared with the stock as it was, best of all
+        // the one that has the stock at export; the others would be read against the new stock. A row without a figure repeats
+        // nothing, and may not even have a warehouse. A figure that only another of the rows has counts as well.
+        var isRepeated = hasQuantity && IsOwnExport(row) && rowsOfStock
+            .Where(r => r.GetInt("OnHand").HasValue || r.GetInt("Available").HasValue)
+            .OrderByDescending(HasExportedStock)
+            .ThenBy(r => r.RowNumber)
+            .First() != row;
         var isReplaced = contradiction?.RowNumber > row.RowNumber;
         if (isReplaced)
         {
             plan.AddWarning($"Rows {row.RowNumber} and {contradiction!.RowNumber} are about the same stock, but have different figures. The figures of the last row are used.");
         }
 
-        var (newOnHand, uneditedFigure, figureProblem) = isReplaced
+        var (newOnHand, uneditedFigure, figureProblem) = isReplaced || isRepeated
             ? default
-            : ReadOnHand(row, stock, exportedOnHand, options.InventoryStockSource, variant.EarlierImports.GetValueOrDefault(warehouseId));
+            : ReadOnHand(row, Figure("OnHand"), Figure("Available"), stock, exportedOnHand, options.InventoryStockSource, variant.EarlierImports.GetValueOrDefault(warehouseId));
         if (newOnHand == stock?.Stock && newOnHand == stock?.ImportedStock)
         {
             // An earlier import of the file already stored the figure
@@ -517,6 +524,17 @@ public class InventoryDataSyncProcessor(
             UneditedFigure = uneditedFigure
         };
 
+        int? Figure(string field) =>
+            row.GetInt(field) ??
+            (hasQuantity && IsOwnExport(row) && rowsOfStock.Select(r => r.GetInt(field)).OfType<int>().Distinct().ToList() is [var only] ? only : null);
+
+        bool HasExportedStock(DataSyncMappedRow other) =>
+            Guid.TryParse(other.Get("VariantId") ?? other.GetFromColumn(VariantIdHeader), out var variantId) && variantId == variant.ProductId &&
+            FindWarehouse(other, catalog, options).IsExportedWarehouse && ReadExportedOnHand(other).HasValue;
+
+        static int? ReadExportedOnHand(DataSyncMappedRow other) =>
+            other.GetInt("ExportedOnHand") ?? DataSyncMappedRow.ToInt(other.GetFromColumn(ExportedOnHandHeader));
+
         bool HasOtherFigure(DataSyncMappedRow other)
         {
             var (onHand, available) = (row.GetInt("OnHand"), row.GetInt("Available"));
@@ -540,13 +558,13 @@ public class InventoryDataSyncProcessor(
     /// </summary>
     private static (int? NewOnHand, string? UneditedFigure, InventoryRowProblem? Problem) ReadOnHand(
         DataSyncMappedRow row,
+        int? onHand,
+        int? available,
         InventoryStockSnapshot? stock,
         int? exportedOnHand,
         DataSyncInventoryStockSource source,
         (int Before, int After)? earlierImport)
     {
-        var onHand = row.GetInt("OnHand");
-        var available = row.GetInt("Available");
         var committed = row.GetInt("Committed");
         var current = stock?.ImportedStock ?? 0;
         var reserved = stock?.ReservedStock ?? 0;

@@ -2501,6 +2501,16 @@ public class DataSyncService(
         {
             claimedRunId = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
+                // Two servers must not each start another import: neither sees the other's uncommitted claim. On SQLite the
+                // write scope already lets only one in. The lock comes before the first read, or two servers that each read the
+                // queue would wait for each other's rows.
+                if (!db.Database.IsSqlite())
+                {
+                    await db.Database.ExecuteSqlRawAsync(
+                        "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
+                        cancellationToken);
+                }
+
                 var queuedRuns = await db.DataSyncRuns
                     .AsNoTracking()
                     .Where(r => r.Status == DataSyncRunStatus.Queued)
@@ -2510,15 +2520,6 @@ public class DataSyncService(
                 if (queuedRuns.Count == 0)
                 {
                     return (Guid?)null;
-                }
-
-                // Two servers must not each start another import: neither sees the other's uncommitted claim. On SQLite the
-                // write scope already lets only one in.
-                if (!db.Database.IsSqlite())
-                {
-                    await db.Database.ExecuteSqlRawAsync(
-                        "EXEC sp_getapplock @Resource = 'merchello:datasync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
-                        cancellationToken);
                 }
 
                 foreach (var queuedRun in queuedRuns)
@@ -2577,7 +2578,7 @@ public class DataSyncService(
         }
         catch (Exception ex)
         {
-            var isStopped = ex is OperationCanceledException && runCts.IsCancellationRequested;
+            var isStopped = DatabaseCancellation.IsCausedBy(ex, runCts.Token);
             if (heartbeat.IsLost)
             {
                 logger.LogWarning("DataSync run {RunId} stopped here, because another server had ended it.", runId);
@@ -2588,7 +2589,7 @@ public class DataSyncService(
             }
             else if (isStopped)
             {
-                await EndRunAsync(runId, DataSyncRunStatus.Cancelled, "Cancelled by user.");
+                await EndRunAsync(runId, DataSyncRunStatus.Cancelled, CancelledMessage);
             }
             else
             {
@@ -2669,6 +2670,14 @@ public class DataSyncService(
     /// </summary>
     private const int MinUnmonitoredRunTimeoutMinutes = 120;
 
+    private const string CancelledMessage = "Cancelled by user.";
+
+    /// <summary>
+    /// A server that still works on a run notices a cancellation within seconds. When it shows no sign of life for this
+    /// long, it is gone, and nobody has to wait for <see cref="StaleRunTimeout"/>.
+    /// </summary>
+    private const int CancelledRunTimeoutMinutes = 2;
+
     /// <summary>
     /// How often a run shows that it is alive. Tests shorten it.
     /// </summary>
@@ -2685,6 +2694,7 @@ public class DataSyncService(
         IQueryable<DataSyncRun> StaleRuns(MerchelloDbContext db) => db.DataSyncRuns
             .Where(r => r.Status == DataSyncRunStatus.Running &&
                         (recoverAllRunning ||
+                         (r.CancelRequested && r.CompletedAtUtc < DateTime.UtcNow.AddMinutes(-CancelledRunTimeoutMinutes)) ||
                          (r.CompletedAtUtc != null
                              ? r.CompletedAtUtc < DateTime.UtcNow.AddMinutes(-timeoutMinutes)
                              : (r.StartedAtUtc ?? r.DateCreatedUtc) < DateTime.UtcNow.AddMinutes(-unmonitoredTimeoutMinutes))));
@@ -2717,7 +2727,7 @@ public class DataSyncService(
                     }
 
                     var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, cancellationToken);
-                    SetRunEnd(tracked, DescribeInterruption(tracked, "the server that ran it stopped"));
+                    EndInterrupted(tracked, "the server that ran it stopped");
                     await db.SaveChangesAsync(cancellationToken);
                     return tracked;
                 });
@@ -2730,8 +2740,8 @@ public class DataSyncService(
             }
 
             recovered++;
-            logger.LogWarning("DataSync run {RunId} showed no sign of life and was marked as failed.", runId);
-            await PublishRunEndAsync(run, run.ErrorMessage);
+            logger.LogWarning("DataSync run {RunId} showed no sign of life and was marked as {Status}.", runId, run.Status);
+            await PublishRunEndAsync(run, run.StageMessage);
         }
 
         return recovered;
@@ -3537,7 +3547,7 @@ public class DataSyncService(
         if (!isSaved)
         {
             await artifactService.DeleteIfExistsAsync(filePath, CancellationToken.None);
-            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Cancelled, "Cancelled by user.", null, CancellationToken.None);
+            await MarkRunTerminalAsync(run.Id, DataSyncRunStatus.Cancelled, CancelledMessage, null, CancellationToken.None);
             return;
         }
 
@@ -3581,7 +3591,7 @@ public class DataSyncService(
             });
             scope.Complete();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
         {
             logger.LogDebug(ex, "Non-fatal progress snapshot update error for run {RunId}", progress.RunId);
         }
@@ -3614,14 +3624,22 @@ public class DataSyncService(
                 var tracked = await db.DataSyncRuns.FirstAsync(r => r.Id == runId, ct);
                 if (isInterrupted)
                 {
-                    message = DescribeInterruption(tracked, message);
+                    message = EndInterrupted(tracked, message);
                 }
-                else if (tracked.StageMessage == ExportStoppedByErasureMessage)
+                else
                 {
-                    message = ExportStoppedByErasureMessage;
+                    if (tracked.StageMessage == ExportStoppedByErasureMessage)
+                    {
+                        message = ExportStoppedByErasureMessage;
+                    }
+                    else if (status == DataSyncRunStatus.Cancelled)
+                    {
+                        message = DescribeCancellation(tracked);
+                    }
+
+                    SetRunEnd(tracked, message);
                 }
 
-                SetRunEnd(tracked, message);
                 if (summaryJson != null)
                 {
                     tracked.SummaryJson = summaryJson;
@@ -3651,6 +3669,22 @@ public class DataSyncService(
         run.StageMessage = DataSyncHelpers.Truncate(message, StageMessageMaxLength);
         run.OptionsJson = DataSyncStoredMappings.StripRunOptions(run.OptionsJson);
     }
+
+    /// <summary>
+    /// Ends a run whose server stopped. When somebody had already cancelled it, it ends as cancelled.
+    /// </summary>
+    private static string EndInterrupted(DataSyncRun run, string? reason)
+    {
+        run.Status = run.CancelRequested ? DataSyncRunStatus.Cancelled : DataSyncRunStatus.Failed;
+        var message = run.CancelRequested ? DescribeCancellation(run) : DescribeInterruption(run, reason);
+        SetRunEnd(run, message);
+        return message;
+    }
+
+    private static string DescribeCancellation(DataSyncRun run) =>
+        run.StageMessage == ExportStoppedByErasureMessage ? ExportStoppedByErasureMessage
+            : run.Direction == DataSyncDirection.Export ? CancelledMessage
+            : $"{CancelledMessage} What was imported until then is saved. Import the file again to add the rest, or revert this run to remove what it created.";
 
     /// <summary>
     /// Tells staff why the run stopped, what is already in the store and what to do next.

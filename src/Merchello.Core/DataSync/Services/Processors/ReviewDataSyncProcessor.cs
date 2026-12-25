@@ -70,6 +70,7 @@ public class ReviewDataSyncProcessor(
         var plan = context.Plan;
         var lookups = await LoadLookupsAsync(mappedRows, ct);
         var rowsByReview = GroupByReview(mappedRows, lookups);
+        var repeatedRows = FindRepeatedNewReviews(mappedRows, lookups);
         bool runPersistedInDb;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
@@ -97,9 +98,10 @@ public class ReviewDataSyncProcessor(
             var existingReviews = await LoadExportItemsAsync(
                 batch.Select(r => FindExistingReviewId(r, lookups)).OfType<Guid>().Distinct().ToList(), ct);
 
-            foreach (var row in batch)
+            foreach (var fileRow in batch)
             {
                 processed++;
+                var row = fileRow;
                 var rowNumber = row.RowNumber;
                 if (lookups.UnclearRows.Contains(rowNumber))
                 {
@@ -168,6 +170,11 @@ public class ReviewDataSyncProcessor(
 
                     updates.Add(update);
                     continue;
+                }
+
+                if (GetNewReviewKey(row, lookups) is { } newKey && repeatedRows.TryGetValue(newKey, out var sameReview))
+                {
+                    row = FillBlanksFrom(row, sameReview, context.TargetToSourceMap);
                 }
 
                 var ratingVal = row.GetInt("Rating");
@@ -317,10 +324,50 @@ public class ReviewDataSyncProcessor(
                         .ApplyStoreScope(storeContext, r => r.StoreId)
                         .Where(r => changedIds.Contains(r.Id) && !r.IsAnonymized)
                         .ToDictionaryAsync(r => r.Id, ct);
+                    var links = await ReviewLinks.LoadAsync(
+                        db,
+                        [.. preparedBatch.Select(r => r.CustomerId), .. updates.Select(u => u.CustomerId), .. tracked.Values.Select(r => r.CustomerId)],
+                        [.. preparedBatch.Select(r => r.InvoiceId), .. updates.Select(u => u.InvoiceId)],
+                        [.. preparedBatch.Select(r => r.ProductRootId), .. updates.Select(u => u.ProductRootId)],
+                        ct);
+                    List<(ProductReview Review, DataSyncRunRecord Record, int RowNumber, bool IsNew)> unsaved = [];
 
-                    foreach (var update in updates.Where(u => u.HasChanges))
+                    foreach (var changed in updates.Where(u => u.HasChanges))
                     {
-                        if (!tracked.TryGetValue(update.ReviewId, out var review))
+                        if (!tracked.TryGetValue(changed.ReviewId, out var review))
+                        {
+                            result.ItemsSkipped++;
+                            result.ItemsUpdated--;
+                            result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import, "review_deleted",
+                                $"Row {changed.RowNumber}: the review was deleted or erased during the import, so the row was not imported.",
+                                rowNumber: changed.RowNumber, field: "ExternalReviewId"));
+                            continue;
+                        }
+
+                        var update = changed.WithLinks(links);
+                        if (changed.ProductRootId.HasValue && !update.ProductRootId.HasValue)
+                        {
+                            AddDeletedProduct(changed.RowNumber, "The review stays with its current product.");
+                        }
+
+                        var customerId = update.CustomerId ?? review.CustomerId;
+                        var productRootId = update.ProductRootId ?? review.ProductRootId;
+                        if (customerId != review.CustomerId || productRootId != review.ProductRootId)
+                        {
+                            if (links.TryTake(review.Id, review.StoreId, productRootId, customerId))
+                            {
+                                links.Leave(review);
+                            }
+                            else
+                            {
+                                // With a part of the row, the next import of the file would find another customer or product
+                                result.ItemsUpdated--;
+                                AddDuplicate(changed.RowNumber, review.ExternalReviewId);
+                                continue;
+                            }
+                        }
+
+                        if (!update.HasChanges)
                         {
                             continue;
                         }
@@ -334,6 +381,7 @@ public class ReviewDataSyncProcessor(
                             db.DataSyncRunRecords.Add(updateRec);
                         }
 
+                        unsaved.Add((review, updateRec, changed.RowNumber, IsNew: false));
                         result.Records.Add(updateRec);
                         context.SharedRecords.Add(updateRec);
                     }
@@ -342,9 +390,27 @@ public class ReviewDataSyncProcessor(
                     {
                         try
                         {
+                            if (!links.HasProduct(item.ProductRootId))
+                            {
+                                result.ItemsSkipped++;
+                                AddDeletedProduct(item.RowNumber, "The row was not imported.");
+                                continue;
+                            }
+
+                            var customerId = links.KeepCustomer(item.CustomerId);
+                            var invoiceId = links.KeepInvoice(item.InvoiceId);
+
                             // The same review twice in one file
                             if (!lookups.ExistingByExternalId.TryAdd(item.ExternalReviewId, Guid.Empty))
                             {
+                                if (repeatedRows.GetValueOrDefault(item.ExternalReviewId) is { } repeated && HasOtherValues(repeated))
+                                {
+                                    result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import,
+                                        "review_repeated",
+                                        $"Rows {string.Join(", ", repeated.Select(r => r.RowNumber))} are about the same review, so it was imported once. Where the rows are different, the first one was used.",
+                                        rowNumber: item.RowNumber, entityKey: item.ExternalReviewId, field: "ExternalReviewId"));
+                                }
+
                                 result.ItemsSkipped++;
                                 continue;
                             }
@@ -356,9 +422,9 @@ public class ReviewDataSyncProcessor(
                                 body: item.Body,
                                 storeId: targetStoreId,
                                 productId: item.ProductId,
-                                customerId: item.CustomerId,
-                                invoiceId: item.InvoiceId,
-                                orderId: item.OrderId,
+                                customerId: customerId,
+                                invoiceId: invoiceId,
+                                orderId: invoiceId == null ? null : item.OrderId,
                                 authorEmail: item.AuthorEmail,
                                 reviewerLocation: item.ReviewerLocation,
                                 variantSummary: item.VariantSummary,
@@ -372,9 +438,21 @@ public class ReviewDataSyncProcessor(
                                 merchantReply: item.MerchantReply,
                                 merchantReplyDateUtc: item.MerchantReplyDateUtc);
 
+                            if (!links.TryTake(created.Id, targetStoreId, item.ProductRootId, customerId))
+                            {
+                                lookups.ExistingByExternalId.Remove(item.ExternalReviewId);
+                                AddDuplicate(item.RowNumber, item.ExternalReviewId);
+                                continue;
+                            }
+
                             db.ProductReviews.Add(created);
                             lookups.ExistingByExternalId[item.ExternalReviewId] = created.Id;
                             lookups.ExistingIds.Add(created.Id);
+                            if (repeatedRows.TryGetValue(item.ExternalReviewId, out var rowsOfReview))
+                            {
+                                rowsByReview[created.Id] = rowsOfReview;
+                            }
+
                             result.ItemsCreated++;
 
                             var createRec = runRecordFactory.Create(run.Id, "ProductReview", created.Id, DataSyncRecordAction.Created, item.ExternalReviewId);
@@ -383,10 +461,11 @@ public class ReviewDataSyncProcessor(
                                 db.DataSyncRunRecords.Add(createRec);
                             }
 
+                            unsaved.Add((created, createRec, item.RowNumber, IsNew: true));
                             result.Records.Add(createRec);
                             context.SharedRecords.Add(createRec);
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
                         {
                             result.Issues.Add(issueFactory.Create(
                                 run.Id,
@@ -400,8 +479,30 @@ public class ReviewDataSyncProcessor(
                         }
                     }
 
-                    await db.SaveChangesAsync(ct);
-                    return true;
+                    while (true)
+                    {
+                        try
+                        {
+                            await db.SaveChangesAsync(ct);
+                            return true;
+                        }
+                        catch (DbUpdateException ex) when (ReviewService.IsCustomerReviewUniqueConstraintViolation(ex))
+                        {
+                            // The shop saved a review of the same customer and product a moment ago. That one stays.
+                            var late = await ReviewLinks.FindLateDuplicatesAsync(db, [.. unsaved.Select(u => u.Review)], ct);
+                            if (late.Count == 0)
+                            {
+                                throw;
+                            }
+
+                            foreach (var row in unsaved.Where(u => late.Contains(u.Review.Id)).ToList())
+                            {
+                                LeaveOut(db, row.Review, row.Record, row.IsNew);
+                                AddDuplicate(row.RowNumber, row.Review.ExternalReviewId);
+                                unsaved.Remove(row);
+                            }
+                        }
+                    }
                 });
                 writeScope.Complete();
             }
@@ -436,6 +537,39 @@ public class ReviewDataSyncProcessor(
         result.SummaryMetrics["verifiedBuyersMatched"] = verifiedMatched;
         result.SummaryMetrics["quarantinedSpamOrHidden"] = spamQuarantined;
         return result;
+
+        void AddDuplicate(int rowNumber, string? externalReviewId)
+        {
+            result.ItemsSkipped++;
+            result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import, "duplicate_customer_review",
+                $"Row {rowNumber}: this customer already has a review of this product, so the row was not imported. A customer can review a product once.",
+                rowNumber: rowNumber, entityKey: externalReviewId, field: "ExternalReviewId"));
+        }
+
+        void AddDeletedProduct(int rowNumber, string consequence) =>
+            result.Issues.Add(issueFactory.Create(run.Id, DataSyncIssueSeverity.Warning, DataSyncStage.Import, "unmatched_review_product",
+                $"Row {rowNumber}: the product was deleted during the import. {consequence}", rowNumber: rowNumber, field: "ProductHandle"));
+
+        void LeaveOut(MerchelloDbContext db, ProductReview review, DataSyncRunRecord record, bool isNew)
+        {
+            db.Entry(review).State = EntityState.Detached;
+            db.Entry(record).State = EntityState.Detached;
+            result.Records.Remove(record);
+            context.SharedRecords.Remove(record);
+            if (!isNew)
+            {
+                result.ItemsUpdated--;
+                return;
+            }
+
+            result.ItemsCreated--;
+            lookups.ExistingIds.Remove(review.Id);
+            rowsByReview.Remove(review.Id);
+            if (review.ExternalReviewId != null)
+            {
+                lookups.ExistingByExternalId.Remove(review.ExternalReviewId);
+            }
+        }
 
         // Downloads photos outside any database scope (SSRF-safe via IDataSyncMediaService)
         async Task<List<ReviewPhotoDescriptor>> ImportPhotosAsync(
@@ -484,7 +618,7 @@ public class ReviewDataSyncProcessor(
                                 photosLocalized++;
                             }
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
                         {
                             logger.LogWarning(ex, "Failed localizing review photo '{Url}' on row {Row}.", picUrl, row.RowNumber);
                             result.Issues.Add(issueFactory.Create(
@@ -886,6 +1020,53 @@ public class ReviewDataSyncProcessor(
             .ToDictionary(g => g.Key, g => g.Select(r => r.Row).ToList());
 
     /// <summary>
+    /// The rows of each new review that has several, by the key that the review gets.
+    /// </summary>
+    private static Dictionary<string, List<DataSyncMappedRow>> FindRepeatedNewReviews(IEnumerable<DataSyncMappedRow> rows, ReviewLookups lookups) =>
+        rows.Where(r => FindExistingReviewId(r, lookups) == null)
+            .Select(r => (Row: r, Key: GetNewReviewKey(r, lookups)))
+            .Where(r => r.Key != null)
+            .GroupBy(r => r.Key!, r => r.Row, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+    private static string? GetNewReviewKey(DataSyncMappedRow row, ReviewLookups lookups)
+    {
+        if (GetExternalReviewId(row) is { } externalId)
+        {
+            return externalId;
+        }
+
+        var body = ReviewPhotoService.SanitizePlainText(row.Get("Body") ?? row.Get("Title"), 5000);
+        return body.Length > 0 && row.GetInt("Rating") is { } rating && ResolveProduct(row, lookups).ProductRootId is { } rootId
+            ? BuildReviewKey(row, rootId, body, ReadAuthorName(row), rating)
+            : null;
+    }
+
+    /// <summary>
+    /// The next import of the file reads all rows of the review, so the first one must do that too.
+    /// </summary>
+    private static DataSyncMappedRow FillBlanksFrom(DataSyncMappedRow row, List<DataSyncMappedRow> rowsOfReview, IReadOnlyDictionary<string, string> targetToSourceMap)
+    {
+        var values = new Dictionary<string, string?>(row.RawRow.Values, StringComparer.OrdinalIgnoreCase);
+        foreach (var (column, value) in rowsOfReview.SelectMany(r => r.RawRow.Values).Where(v => !string.IsNullOrWhiteSpace(v.Value)))
+        {
+            if (string.IsNullOrWhiteSpace(values.GetValueOrDefault(column)))
+            {
+                values[column] = value;
+            }
+        }
+
+        return new DataSyncMappedRow(new DataSyncTableRow(row.RowNumber, values), targetToSourceMap);
+    }
+
+    private static bool HasOtherValues(List<DataSyncMappedRow> rows) => rows
+        .SelectMany(r => r.RawRow.Values)
+        .Where(v => !string.IsNullOrWhiteSpace(v.Value))
+        .GroupBy(v => v.Key, v => DataSyncCellComparer.Normalize(v.Value), StringComparer.OrdinalIgnoreCase)
+        .Any(g => g.Distinct().Count() > 1);
+
+    /// <summary>
     /// Exports write the review's own ID for reviews that were written in Merchello, so that ID finds the review again.
     /// </summary>
     private static Guid? FindExistingReviewId(DataSyncMappedRow row, ReviewLookups lookups)
@@ -968,19 +1149,27 @@ public class ReviewDataSyncProcessor(
         var exported = BuildExportRow(current);
         var changes = new DataSyncRowChanges(row, plan, review.Id, rowsOfReview);
         var (newStatus, hasUnclearStatus) = ReadStatus();
+        var reply = Text("MerchantReply", review.MerchantReply, 4000);
+        var hasReply = reply.IsChange ? reply.IsSet : review.MerchantReply != null;
+        var hasReplyDate = row.Get("MerchantReplyDateUtc") != null;
 
         var update = new ReviewRowUpdate
         {
             ReviewId = review.Id,
+            RowNumber = row.RowNumber,
             Rating = row.GetInt("Rating") is { } rating && rating is >= 1 and <= 5 && rating != review.Rating && !changes.IsContradicted("Rating", r => r.GetInt("Rating")) ? rating : null,
             AuthorName = Required("AuthorName", review.AuthorName, 200),
             Body = Required("Body", review.Body, 5000),
             Title = Text("Title", review.Title, 200),
             AuthorEmail = changes.Text("AuthorEmail", review.AuthorEmail, 320),
             ReviewerLocation = Text("ReviewerLocation", review.ReviewerLocation, 150),
-            VariantSummary = Text("VariantSummary", review.VariantSummary, 300),
-            MerchantReply = Text("MerchantReply", review.MerchantReply, 4000),
-            MerchantReplyDateUtc = changes.Date("MerchantReplyDateUtc", review.MerchantReplyDateUtc),
+            // A new review gets its variant from the SKU when the cell is blank, so a blank cell does not remove that again
+            VariantSummary = row.Get("VariantSummary") == null && DataSyncCellComparer.SameText(ResolveProduct(row, lookups).VariantName, review.VariantSummary)
+                ? default
+                : Text("VariantSummary", review.VariantSummary, 300),
+            MerchantReply = reply,
+            // A reply always has a date, which goes with the reply
+            MerchantReplyDateUtc = hasReply == hasReplyDate ? changes.Date("MerchantReplyDateUtc", review.MerchantReplyDateUtc) : default,
             DateReviewedUtc = row.Get("DateReviewedUtc") == null ? null : changes.Date("DateReviewedUtc", review.DateReviewedUtc).Value,
             Status = newStatus,
             HasUnclearStatus = hasUnclearStatus,
@@ -1407,6 +1596,7 @@ public class ReviewDataSyncProcessor(
     private sealed record ReviewRowUpdate
     {
         public required Guid ReviewId { get; init; }
+        public required int RowNumber { get; init; }
         public Guid? ProductRootId { get; init; }
         public Guid? ProductId { get; init; }
         public string? UnknownProduct { get; init; }
@@ -1435,6 +1625,23 @@ public class ReviewDataSyncProcessor(
             Title.IsChange || AuthorEmail.IsChange || ReviewerLocation.IsChange || VariantSummary.IsChange ||
             MerchantReply.IsChange || MerchantReplyDateUtc.IsChange || DateReviewedUtc.HasValue || Status.HasValue ||
             IsVerifiedBuyer.HasValue || PhotosJson != null || ClearPhotos;
+
+        /// <summary>
+        /// Without the product, customer and order that were deleted since the file was read.
+        /// </summary>
+        public ReviewRowUpdate WithLinks(ReviewLinks links)
+        {
+            var invoiceId = links.KeepInvoice(InvoiceId);
+            var hasProduct = ProductRootId is not { } productRootId || links.HasProduct(productRootId);
+            return this with
+            {
+                ProductRootId = hasProduct ? ProductRootId : null,
+                ProductId = hasProduct ? ProductId : null,
+                CustomerId = links.KeepCustomer(CustomerId),
+                InvoiceId = invoiceId,
+                OrderId = invoiceId == null ? null : OrderId
+            };
+        }
 
         public void ApplyTo(ProductReview review)
         {

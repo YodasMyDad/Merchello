@@ -199,7 +199,7 @@ public class ShippingDataSyncProcessor(
                         .ThenBy(o => o.Id)
                         .ToListAsync(ct);
 
-                    var existingLookup = new ShippingOptionLookup(existingOptions, incomingCountByWarehouseAndName);
+                    var existingLookup = new ShippingOptionLookup(existingOptions, optionGroups, incomingCountByWarehouseAndName);
                     var destinationsByWarehouse = new Dictionary<Guid, HashSet<(string CountryCode, string? RegionCode)>>();
                     var runRecords = new List<DataSyncRunRecord>();
                     var warnedCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -385,7 +385,7 @@ public class ShippingDataSyncProcessor(
                             context.SharedRecords.Add(rec);
                             anyPersistedChanges = true;
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
                         {
                             logger.LogError(ex, "Shipping option import failed for '{OptionName}'", optionName);
                             result.Issues.Add(issueFactory.Create(
@@ -847,7 +847,7 @@ public class ShippingDataSyncProcessor(
             scope.Complete();
         }
 
-        var lookup = new ShippingOptionLookup(existingOptions, groups
+        var lookup = new ShippingOptionLookup(existingOptions, groups, groups
             .GroupBy(g => (g.WarehouseId, g.OptionName.ToUpperInvariant()))
             .ToDictionary(g => g.Key, g => g.Count()));
         var reader = new ShippingOptionImportReader(currencyService, storeCurrency, plan);
@@ -1090,8 +1090,15 @@ public class ShippingDataSyncProcessor(
         private readonly Dictionary<(Guid WarehouseId, string Name), int> _incomingCounts;
         private readonly HashSet<Guid> _taken = [];
 
-        public ShippingOptionLookup(List<ShippingOption> options, Dictionary<(Guid WarehouseId, string Name), int> incomingCounts)
+        // A row with an unknown key must not take the option that another row names
+        private readonly HashSet<Guid> _named;
+
+        public ShippingOptionLookup(
+            List<ShippingOption> options,
+            List<ShippingOptionImportGroup> groups,
+            Dictionary<(Guid WarehouseId, string Name), int> incomingCounts)
         {
+            _named = groups.Select(g => Guid.TryParse(g.OptionKey, out var id) ? id : (Guid?)null).OfType<Guid>().ToHashSet();
             _byId = options.ToDictionary(o => (o.WarehouseId, o.Id));
             _byName = options
                 .Where(o => !string.IsNullOrWhiteSpace(o.Name))
@@ -1124,7 +1131,7 @@ public class ShippingDataSyncProcessor(
             }
 
             var nameKey = (group.WarehouseId, group.OptionName.Trim().ToUpperInvariant());
-            var available = _byName[nameKey].Where(c => !_taken.Contains(c.Id)).ToList();
+            var available = _byName[nameKey].Where(c => !_taken.Contains(c.Id) && !_named.Contains(c.Id)).ToList();
             if (available.Count == 0)
             {
                 return null;

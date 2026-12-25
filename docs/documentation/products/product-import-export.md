@@ -93,6 +93,10 @@ An import compares each cell with what an export would write today. A cell that 
 
 **When two records fit.** A row that fits two records equally well is an error, never a guess. This covers warehouses, shipments, tax groups, product types, collections, price lists and reviews with the same name or content. Give them different names, or map the location in the import options. Names that differ only in capitals count as the same name.
 
+**Order lines whose SKU or title fits several products** are imported without a link to a product, with a warning, because linking the wrong one would spoil its sales figures.
+
+**One review per customer and product.** A row that would give a customer a second review of the same product is skipped with a warning. Rows of a new review with the same ID make one review: the first row counts, and the others fill in what it leaves blank.
+
 **Rows that repeat a value.** Some cells are about the whole record and are in each of its rows, such as the delivery days in the tiers of a shipping option. Change them in all of its rows. When the rows of a customer, review, variant or existing shipping option have different values, the value stays as it is, with a warning that names the rows and the column. Blank cells do not count. Two rows of a Merchello export with different stock for the same variant and warehouse are both an error. In a file from another system, the last of them is used, with a warning in the preview. A row without a figure, such as a Shopify location with `not stocked`, never replaces the figure of another row.
 
 **Importing a file again.** A second import of the same file gives the same result as the first one, also when you edited it.
@@ -130,11 +134,13 @@ An import compares each cell with what an export would write today. A cell that 
 
 - **`Status` and `Published`:** the export writes `Published` = `false` for a draft or archived product. To sell such a product again, change `Status` to `active` and `Published` to `true`. With only `Status` changed, it becomes active but nobody can buy it, and a warning says so.
 - Options and values are never removed by an import. A corrected name or value renames the existing one, and a new value adds the variants in the file.
+- A **new product** gets every combination of its option values, but only the combinations that have a row in the file are put on sale.
 - A **new option** has to rebuild the product's variants. This only happens in the full mode after you tick the box, and never while stock is reserved. The variants keep their data when their SKU is in the file, but price list entries, feed settings and shipping settings of the old variants are lost. The box counts them as removed variants.
 - Deleting rows from a Merchello export changes nothing. When a **third-party** file with option columns leaves out existing variants, the full mode makes them unavailable after you tick the box.
 - To remove a picture with a Merchello export, blank its `Image Src`, keep its `Image Position`, and tick the box. A blank `Image Position` leaves the picture where it is.
 - **Merchello Extended CSV** also has the add-on options (`Merchello:AddonOptionsJson`), the option types (`Merchello:OptionTypeMapJson`) and the extended data (`Merchello:RootExtendedDataJson`) of each product. An import adds what is new in these cells and changes what is different. It never removes an add-on option, a value or a key that the cell leaves out: do that in the backoffice. A cell that is not valid JSON is an error, and that part of the product stays as it is.
 - **Extended files of version 2.14.2 or earlier** hold a guessed type for each option and the same default type for each add-on of a product sync export. The import does not use these, so a text add-on stays a text add-on. It also does not use the `Status` of a product sync file from those versions unless you edit it, because that column was the state of a variant.
+- **The cost of a bundle** is calculated from its components. An edited `Cost per item` of such a bundle is not used, with a warning.
 - Weights in `Variant Grams` are always in grams. As in Shopify, `Variant Weight Unit` only says how the weight is shown.
 
 ### Orders: Status and Payments
@@ -152,7 +158,9 @@ An import compares each cell with what an export would write today. A cell that 
 - **Only money in the file is recorded.** `Merchello:AmountPaid` holds what was paid. An import never adds a payment because of a status alone when the order already has payments.
 - **Exports of earlier versions** do not have `Merchello:OrderStatus` and `Merchello:AmountPaid`. A partially paid order that is new in the store is then imported without a payment, and a partially refunded one as paid in full, both with a warning and a staff note. Export the orders again to keep the real amounts. The files of version 2.14.2 also do not say if a paid order was on hold: as a new order it becomes Ready to Fulfill with a warning, so check it before you send it.
 - **Shopify orders with a refund and an `Outstanding Balance`:** Shopify does not say if the refund is part of the balance. The import records the total minus the balance as paid, and warns you to check it.
-- **Several shipments:** a parcel is matched by its ID, its tracking number, and then its items. When it is not clear which shipment a row changes, the order is skipped with an error.
+- **An amount that cannot be read** in `Merchello:AmountPaid` is an error on that order. It is never read as "nothing paid".
+- **An old file can move an order forward again.** If you set a shipped order back to an earlier status in the backoffice and then import a file from before that, the order becomes shipped again. Export again first.
+- **Several shipments:** a parcel is matched by its ID, its tracking number, its items, and then its tracking URL, which several parcels can share. When it is not clear which shipment a row changes, the order is skipped with an error.
 
 ### Staged Migration Cutovers & Order Re-Sync
 
@@ -254,13 +262,14 @@ if (sessionResult.Success && sessionResult.ResultObject is { } session)
 - **SSRF Protection:** Both `ShopifyAdminApiSourceAdapter` and product/review media image re-hosting validate external URLs with `UrlSecurityValidator.TryValidatePublicHttpUrl` (no loopback, private RFC 1918 ranges, `.local`/`.internal`, or `3xx` redirects).
 - **Retention & Workers:** `DataSyncWorkerJob` processes queued runs with `HostedServiceRuntimeGate`, and `DataSyncCleanupJob` purges expired sessions and files automatically. Export, error report and redirect files are kept for `ArtifactRetentionDays` (30 by default); the run itself stays in **Run History** for `RunRetentionDays`.
 - **Interrupted runs:** One import runs at a time; the next one shows *Waiting for another import to finish.* If a server stops during an import, the run is marked **Failed** at once when the site stops normally, or after `StaleRunTimeoutMinutes` (10 by default) when the server crashed. The next import then starts by itself. An interrupted run is never restarted automatically. Its message says how many items were processed. Those changes are saved: import the file again to add the rest, or revert the run to remove what it created. After a crash, the last few seconds of work may be missing from the numbers and from the revert. A server that was only paused checks before each batch whether its run was ended meanwhile, and then stops.
+- **Cancelling** works from every server. The import stops before its next batch. What it saved until then stays, and you can revert it. If the server that ran the import is gone, the run ends as **Cancelled** after about 2 minutes.
 - **Mapping presets** keep column names only, never values from the file.
 - **Erased customers:** Erasing or deleting a customer also deletes the DataSync files that hold them. An import that starts at the same moment checks its file first. Reverting an import does not delete files. See [GDPR & Privacy](../customers/gdpr-and-privacy.md#import-and-export-files).
 
 ??? info "Legacy `ProductSync` Compatibility (`/umbraco/api/v1/product-sync/*`)"
     Merchello's v1.x product-only `ProductSyncApiController` (`/umbraco/api/v1/product-sync/*`) and `IProductSyncService` remain available for backwards compatibility with existing automation scripts, but all new integrations, UI workflows, multi-entity migrations, Shopify API pulls, and rollback support use **Universal DataSync** (`/umbraco/api/v1/data-sync/*` and `IDataSyncService`).
 
-    Its imports follow the same rules, with one difference: there is no step to confirm what is lost, so **nothing is ever cleared or removed**. A missing column, a blank cell and a picture that is not in the file change nothing. The run then has a `values_kept` warning that counts what was kept. To end a sale, write `0` as `Variant Compare At Price`; a blank cell leaves the product on sale. Variants that are not in the file stay on sale too, so switch them off in the backoffice. A new option for an existing product is an error, and an unknown tax code keeps the product's tax group. Its exports write the product's own `Status` (`active`, `draft` or `archived`), and `Published` is `TRUE` only for an active product with a variant that can be bought.
+    Its imports follow the same rules, with one difference: there is no step to confirm what is lost, so **nothing is ever cleared or removed**. A missing column, a blank cell and a picture that is not in the file change nothing. The run then has a `values_kept` warning that counts what was kept. To end a sale, write `0` as `Variant Compare At Price`; a blank cell leaves the product on sale. Variants that are not in the file stay on sale too, so switch them off in the backoffice. A new option for an existing product is an error, and an unknown tax code keeps the product's tax group. Its exports write the product's own `Status` (`active`, `draft` or `archived`), and `Published` is `TRUE` only for an active product with a variant that can be bought. A product without a URL is exported with a handle made from its name, so that importing the file changes that product and does not make a new one. If another product has the same handle or name, it is left out of the file with a `product_without_handle` warning: give it a URL and export again.
 
 ## Related Guides
 

@@ -48,6 +48,21 @@ public class UrlRedirectPathHelperTests
         error.ShouldNotBeNullOrWhiteSpace();
     }
 
+    /// <summary>
+    /// Guard: this was right already. The order attribution middleware had the mistake that this would catch.
+    /// </summary>
+    [Theory]
+    [InlineData("/umbraco-hoodie")]
+    [InlineData("/merchello-mug")]
+    [InlineData("/checkout-counter")]
+    [InlineData("/discount-shoes")]
+    [InlineData("/sitemap-products-poster")]
+    public void TryNormalizeSourcePath_PathThatOnlyStartsLikeAReservedOne_Accepts(string raw)
+    {
+        UrlRedirectPathHelper.TryNormalizeSourcePath(raw, out var path, out _).ShouldBeTrue();
+        path.ShouldBe(raw);
+    }
+
     [Fact]
     public void TryNormalizeSourcePath_OverMaxLength_Rejects()
     {

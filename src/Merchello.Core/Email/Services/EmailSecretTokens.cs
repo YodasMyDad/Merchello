@@ -20,7 +20,7 @@ internal static partial class EmailSecretTokens
         // Gift cards
         "pin", "pinHash", "physicalCardNumber",
         // Sign-in, consent, reviews and unsubscribe
-        "token", "tokenHash", "activationToken", "activationUrl", "confirmationToken", "confirmationUrl",
+        "token", "tokenHash", "reminderTokenHash", "activationToken", "activationUrl", "confirmationToken", "confirmationUrl",
         "resetToken", "resetUrl", "submitUrl", "unsubscribeUrl", "unsubscribeLink",
         // Downloads, saved baskets and payments
         "downloadUrl", "downloadLinks", "recoveryLink", "paymentLinkToken", "paymentLinkUrl", "paymentLinkLandingUrl",

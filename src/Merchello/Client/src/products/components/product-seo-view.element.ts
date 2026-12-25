@@ -583,9 +583,9 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     const data = value.result;
     this._importResult = data;
     this._showAllImportErrors = false;
-    this.#notificationContext?.peek(data.errorCount > 0 ? "warning" : "positive", {
+    this.#notificationContext?.peek(data.errorCount > 0 || data.notProcessedCount > 0 ? "warning" : "positive", {
       data: {
-        headline: localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished"),
+        headline: this._csvImportHeadline(data),
         message: localizeTerm(
           this,
           "merchelloSeo_csvImportSummary",
@@ -599,6 +599,12 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     });
     this._redirectPage = 1;
     await this._loadRedirects();
+  }
+
+  private _csvImportHeadline(result: UrlRedirectCsvImportResultDto): string {
+    return result.notProcessedCount > 0
+      ? localizeTerm(this, "merchelloSeo_csvImportStoppedHeadline", "CSV import stopped")
+      : localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished");
   }
 
   private _clearHistoryFilters(): void {
@@ -1152,9 +1158,9 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
             const hasMoreReturned = !this._showAllImportErrors && this._importResult.errors.length > 10;
             const isServerTruncated = this._importResult.errorCount > this._importResult.errors.length;
             return html`
-              <div class="import-result-banner ${this._importResult.errorCount > 0 ? "has-errors" : ""}" role="status">
+              <div class="import-result-banner ${this._importResult.errorCount > 0 || this._importResult.notProcessedCount > 0 ? "has-errors" : ""}" role="status">
                 <div class="import-result-header">
-                  <strong>${localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished")}</strong>
+                  <strong>${this._csvImportHeadline(this._importResult)}</strong>
                   <uui-button
                     compact
                     look="default"
@@ -1177,6 +1183,16 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                     this._importResult.errorCount,
                   )}
                 </p>
+                ${this._importResult.notProcessedCount > 0
+                  ? html`<p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSeo_csvImportStoppedMessage",
+                        "%0% rows were not imported. The redirects counted here are saved. Import the same file again to finish.",
+                        this._importResult.notProcessedCount,
+                      )}
+                    </p>`
+                  : nothing}
                 ${visibleErrors.length > 0
                   ? html`
                       <ul class="import-errors">

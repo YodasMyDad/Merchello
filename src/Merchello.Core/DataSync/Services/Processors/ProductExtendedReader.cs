@@ -110,7 +110,7 @@ internal static class ProductExtendedReader
                 var option = options.FirstOrDefault(o => o.IsVariant && string.Equals(o.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (option == null || string.IsNullOrEmpty(alias) || alias == option.OptionTypeAlias ||
                     // The older product sync wrote a guess for an option without a type
-                    ((option.Id == null ? isOldFile : string.IsNullOrWhiteSpace(option.OptionTypeAlias)) &&
+                    ((isOldFile || (option.Id != null && string.IsNullOrWhiteSpace(option.OptionTypeAlias))) &&
                      (alias == ProductExportCells.GuessedOptionType(option.Name) || alias == ProductDataSyncProcessor.InferOptionTypeAlias(option.Name))))
                 {
                     continue;

@@ -1711,6 +1711,7 @@ public class CustomerService(
                     invitation.CustomerEmail = anonEmail;
                     invitation.CustomerName = "Anonymous";
                     invitation.TokenHash = $"erased-{invitation.Id:N}";
+                    invitation.ReminderTokenHash = null;
                     invitation.LastError = null;
                     if (invitation.Status is ReviewInvitationStatus.Scheduled or ReviewInvitationStatus.Sent)
                     {

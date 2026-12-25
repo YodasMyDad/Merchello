@@ -1,7 +1,12 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.ProductSync.Models;
 using Merchello.Tests.DataSync;
+using Merchello.Tests.ProductSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Shouldly;
 using Xunit;
 
@@ -50,5 +55,54 @@ public class SqlServerDataSyncClaimTests
         started.ShouldBe(0, "the other server is running an import");
         await using var db = services.CreateDbContext();
         (await db.DataSyncRuns.SingleAsync(r => r.Id == first)).Status.ShouldBe(DataSyncRunStatus.Queued);
+    }
+
+    /// <summary>
+    /// A server that reads the queue while another one changes it can end in a deadlock (1205). That needs bad luck, so this
+    /// looks at the order of the commands instead.
+    /// </summary>
+    [SqlServerFact]
+    public async Task TheClaim_TakesItsLockBeforeItReadsTheQueue()
+    {
+        using var services = new SqlServerServiceTestFixture();
+        var commands = new CommandRecorder();
+        var scopeProvider = InterceptedScopeProviderFactory.Create(services, commands);
+        var server = DataSyncTestServices.CreateServer(services, new FakeDataSyncProcessor(), scopeProvider: scopeProvider);
+        await DataSyncTestServices.QueueImportAsync(server, Csv);
+
+        (await server.TryProcessNextQueuedRunAsync()).ShouldBeTrue();
+        await new ProductSyncTestRunner(services, scopeProvider).ExportAsync(ProductSyncProfile.ShopifyStrict);
+
+        commands.TextsBefore("merchello:datasync-claim").ShouldBeEmpty();
+        commands.TextsBefore("merchello:productsync-claim").ShouldBeEmpty();
+    }
+
+    private sealed class CommandRecorder : DbCommandInterceptor
+    {
+        private readonly ConcurrentQueue<(DbTransaction? Transaction, string Text)> _commands = [];
+
+        /// <summary>The commands that ran in the same transaction before the one with this text.</summary>
+        public List<string> TextsBefore(string text)
+        {
+            var commands = _commands.ToList();
+            var index = commands.FindIndex(c => c.Text.Contains(text));
+            index.ShouldBeGreaterThanOrEqualTo(0);
+            commands[index].Transaction.ShouldNotBeNull();
+            return [.. commands.Take(index).Where(c => c.Transaction == commands[index].Transaction).Select(c => c.Text)];
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            _commands.Enqueue((command.Transaction, command.CommandText));
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            _commands.Enqueue((command.Transaction, command.CommandText));
+            return ValueTask.FromResult(result);
+        }
     }
 }

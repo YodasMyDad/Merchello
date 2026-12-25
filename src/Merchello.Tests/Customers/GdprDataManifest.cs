@@ -44,7 +44,7 @@ internal static class GdprDataManifest
         ["merchelloProtocolSessions"] = "StateJson",
         ["merchelloReturnLineItems"] = "CustomerComments",
         ["merchelloReturns"] = "CancellationReason CustomerNotes ExtendedData RejectionReason StaffNotes",
-        ["merchelloReviewInvitations"] = "CustomerEmail CustomerName LastError TokenHash",
+        ["merchelloReviewInvitations"] = "CustomerEmail CustomerName LastError ReminderTokenHash TokenHash",
         ["merchelloSavedPaymentMethods"] = "BillingEmail BillingName ConsentIpAddress DisplayLabel ExtendedData ProviderCustomerId ProviderMethodId",
         ["merchelloShipments"] = "Address ExtendedData LineItems PickedUpBy",
         ["merchelloSubscriptions"] = "CancellationReason ExtendedData ProviderCustomerId ShippingAddress",

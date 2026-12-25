@@ -15,6 +15,7 @@ namespace Merchello.Core.DataSync.Services.Processors;
 internal sealed class ProductImportReader(ProductImportSettings settings)
 {
     private const string DefaultCondition = "new";
+    private const int StoredDecimals = 4; // Of a cost in the database
     private static readonly HashSet<string> UntrackedMarkers = new(["none", "untracked", "not tracked", "off", "false", "no"], StringComparer.OrdinalIgnoreCase);
 
     private DataSyncImportOptionsDto Options => settings.Options;
@@ -119,7 +120,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
                 $"'{update.Group.Handle}' keeps its condition, because \"{condition.Value}\" is not new, used or refurbished.",
                 Product(update, "GoogleCondition").Row.RowNumber, "GoogleCondition"));
         }
-        else if (condition.IsChange)
+        else if (condition.IsChange && !string.Equals(condition.Value?.Trim(), root.ShoppingFeedCondition, StringComparison.OrdinalIgnoreCase))
         {
             update.Edit().ShoppingFeedCondition = condition.Value ?? DefaultCondition;
         }
@@ -533,10 +534,20 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             update.Edit().HsCode = hsCode.Value ?? string.Empty;
         }
 
-        var cost = changes.Number("CostPerItem", variant.CostOfGoods > 0m ? variant.CostOfGoods : null, exportedDecimals: 2);
-        if (cost.IsChange && (cost.Value ?? 0m) != variant.CostOfGoods)
+        if (!HasCalculatedCost(variant))
         {
-            update.Edit().CostOfGoods = cost.Value ?? 0m;
+            var cost = changes.Number("CostPerItem", variant.CostOfGoods > 0m ? variant.CostOfGoods : null, exportedDecimals: 2);
+            var newCost = Math.Round(cost.Value ?? 0m, StoredDecimals, MidpointRounding.AwayFromZero);
+            if (cost.IsChange && newCost != variant.CostOfGoods)
+            {
+                update.Edit().CostOfGoods = newCost;
+            }
+        }
+        else if (row.GetDecimal("CostPerItem") is { } cell && Math.Round(cell, 2) != Math.Round(variant.CostOfGoods, 2))
+        {
+            product.Problems.Add(new ProductImportProblem("bundle_cost_calculated",
+                $"{Label(variant)}: the cost of this bundle is the sum of its parts, so the cost in the file was not used. Change the cost of the parts instead.",
+                row.RowNumber, "CostPerItem"));
         }
 
         ReadPrice(update, changes, product);
@@ -546,6 +557,14 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         ReadMarketPrices(product, update);
         return update;
     }
+
+    /// <summary>
+    /// The stored cost follows the parts (see BundleCostRollup). Writing the cell would only last until a part changes.
+    /// </summary>
+    private static bool HasCalculatedCost(Product variant) =>
+        variant.IsBundle &&
+        variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+        variant.BundleComponents.Any(c => !c.IsOptional && c.Quantity > 0);
 
     private void ReadPrice(ProductVariantUpdate update, DataSyncRowChanges changes, ProductUpdate product)
     {

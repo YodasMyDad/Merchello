@@ -61,6 +61,14 @@ public class SqlServerMigrationTests(SqlServerFixture fixture)
         await SellingPlanUpgrade.ShouldKeepEverythingAsync(database.CreateDbContext);
     }
 
+    [SqlServerFact]
+    public async Task ReviewInvitations_StayAsTheyWere()
+    {
+        using var database = new SqlServerTestDatabase(migrate: false);
+
+        await ReviewReminderUpgrade.ShouldKeepEverythingAsync(database.CreateDbContext);
+    }
+
     /// <summary>SQL Server stores <c>[A] = 0</c> as <c>([A]=(0))</c>.</summary>
     private static string Normalize(string? filter) => (filter ?? string.Empty)
         .Replace("(", string.Empty)

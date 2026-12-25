@@ -5902,6 +5902,10 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime?>("ReminderSentAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ReminderTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("ScheduledForUtc")
                         .HasColumnType("TEXT");
 
@@ -5927,6 +5931,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReminderTokenHash")
+                        .HasDatabaseName("IX_merchelloReviewInvitations_ReminderTokenHash");
 
                     b.HasIndex("StoreId");
 

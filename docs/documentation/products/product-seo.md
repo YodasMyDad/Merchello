@@ -93,6 +93,7 @@ sourcePath,targetPath,statusCode,culture
   - **Status code:** `statusCode`, `status`, `code`, `httpstatus` *(defaults to `301` when omitted)*
   - **Culture:** `culture`, `language`, `locale`
 - Toggle **Overwrite existing redirects** to update matching `(sourcePath, culture)` rules instead of skipping duplicates.
+- Rows are saved in batches of 500, so that the shop can go on saving orders during a large import. If the import stops halfway, the message says how many rows were not processed. The batches before that are saved. Import the same file again to add the rest: rows that are already there are skipped, or updated when **Overwrite existing redirects** is on.
 - In multi-store setups, redirects and effective URL-change resolution badges (`Pending` vs `Redirect Active`) are strictly isolated per store. Select a specific store in the Backoffice top bar before creating, activating, importing, editing, dismissing, or deleting redirects.
 
 ---

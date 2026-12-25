@@ -5907,6 +5907,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime?>("ReminderSentAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ReminderTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<DateTime>("ScheduledForUtc")
                         .HasColumnType("datetime2");
 
@@ -5932,6 +5936,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReminderTokenHash")
+                        .HasDatabaseName("IX_merchelloReviewInvitations_ReminderTokenHash");
 
                     b.HasIndex("StoreId");
 

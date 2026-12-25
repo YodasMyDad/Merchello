@@ -302,6 +302,27 @@ public class CustomerImportSafetyTests : IClassFixture<ServiceTestFixture>
             .ShouldBe(["True Unit 5/Acme/0222", "False Unit 2/Acme/0333"]);
     }
 
+    [Theory]
+    [InlineData("777")]
+    [InlineData("1df9ae56-f5f2-4426-8f7f-664d922553a2")]
+    public async Task AnUnknownIdOnRowsOfTwoCustomers_IsIgnored_SoASecondImportDoesNotMixThem(string id)
+    {
+        await SeedAsync();
+        var csv = $"Customer ID,First Name,Last Name,Email,Phone\n{id},Plain,Buyer,plain@example.com,111\n{id},Other,Person,other-person@example.com,\n";
+        var old = await CustomerAsync("plain@example.com");
+
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv);
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Customers, csv);
+
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        (await CustomerAsync("plain@example.com")).Id.ShouldBe(old.Id);
+        var other = await CustomerAsync("other-person@example.com");
+        other.FirstName.ShouldBe("Other");
+        other.LastName.ShouldBe("Person");
+        other.Phone.ShouldBeNull();
+    }
+
     [Fact]
     public async Task ASecondLine_IsFilledInWhenTheOnlyAddressHasNone()
     {

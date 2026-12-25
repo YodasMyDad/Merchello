@@ -28,8 +28,9 @@ internal static class DataSyncTestServices
         ServiceTestFixture fixture,
         IDataSyncEntityProcessor processor,
         IDataSyncQueueSignal? queueSignal = null,
-        TimeSpan? heartbeatInterval = null) => new(
-        fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+        TimeSpan? heartbeatInterval = null,
+        IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null) => new(
+        scopeProvider ?? fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
         fixture.GetService<IDataSyncArtifactService>(),
         fixture.GetService<IDataSyncCsvEngine>(),
         fixture.GetService<IDataSyncValidator>(),

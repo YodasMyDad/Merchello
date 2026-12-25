@@ -53,9 +53,9 @@ public class CustomerAddressMatchingTests(ServiceTestFixture fixture) : IClassFi
     private static IEnumerable<string> FindProblems(
         List<CustomerAddress> before, List<CustomerAddress> first, List<CustomerAddress> third, Dictionary<string, string> row)
     {
-        if (third.Count != first.Count)
+        if (Show(third) != Show(first))
         {
-            yield return "A repeated import adds addresses";
+            yield return "A repeated import changes addresses";
         }
 
         var hasLine = row.TryGetValue(SecondLine, out var line);

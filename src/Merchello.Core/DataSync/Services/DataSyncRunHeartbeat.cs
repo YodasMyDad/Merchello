@@ -56,18 +56,23 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
     public bool IsLost { get; private set; }
 
     /// <summary>
-    /// Call this before each batch. Throws when the run is no longer this server's to continue. Only the stored status
-    /// says that: if it cannot be read now, the import goes on, and the next batch asks again.
+    /// Call this before each batch. Throws when the run was cancelled or is no longer this server's to continue. Only the
+    /// stored run says that: if it cannot be read now, the import goes on, and the next batch asks again.
     /// </summary>
     [CrossStoreQuery("Reads the status of the run that this server is busy with.")]
     public async Task EnsureStillRunningAsync(CancellationToken ct)
     {
         bool isRunning;
+        bool isCancelRequested;
         try
         {
             using var scope = _scopeProvider.CreateScope();
-            isRunning = await scope.ExecuteWithContextAsync(db =>
-                db.DataSyncRuns.AnyAsync(r => r.Id == _runId && r.Status == DataSyncRunStatus.Running, ct));
+            var state = await scope.ExecuteWithContextAsync(db => db.DataSyncRuns
+                .Where(r => r.Id == _runId && r.Status == DataSyncRunStatus.Running)
+                .Select(r => new { r.CancelRequested })
+                .FirstOrDefaultAsync(ct));
+            isRunning = state != null;
+            isCancelRequested = state?.CancelRequested == true;
             scope.Complete();
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -79,6 +84,13 @@ internal sealed class DataSyncRunHeartbeat : IAsyncDisposable
         if (!isRunning)
         {
             await StopLostRunAsync();
+            throw new OperationCanceledException(_run.Token);
+        }
+
+        if (isCancelRequested)
+        {
+            // The request may have been made on another server, or here before the run could be cancelled directly
+            await _run.CancelAsync();
             throw new OperationCanceledException(_run.Token);
         }
     }

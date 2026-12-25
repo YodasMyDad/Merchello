@@ -45,6 +45,8 @@ public sealed class MerchelloUSyncLifecycleHandler(
         "Merchello's store configuration was not imported, because Merchello's database tables were not ready. " +
         "Look for a failed Merchello migration in the Umbraco log.";
 
+    private const string WaitingForDatabase = " Merchello tries the migration again for an hour, and handles the files when it succeeds.";
+
     /// <summary>The name of uSync's start-up run in Umbraco's list of long-running operations.</summary>
     private const string StartupOperationType = "uSync:Startup";
 
@@ -229,10 +231,13 @@ public sealed class MerchelloUSyncLifecycleHandler(
         var isFirstBoot = startupImport.HasFlag(MerchelloUSyncStartupImport.FirstBoot);
         if (!IsDatabaseReady)
         {
+            // StartupRecoveryJob repeats the start-up pass when the tables exist, and that pass takes the request again
+            _importStatus.RequestStartupImport(startupImport);
             if (isWanted || isFirstBoot)
             {
-                logger.LogError(DatabaseNotReadyError);
-                _importStatus.SetImported([new MerchelloUSyncFileResult { FileName = ResultGroup, Error = DatabaseNotReadyError }]);
+                const string error = DatabaseNotReadyError + WaitingForDatabase;
+                logger.LogError(error);
+                _importStatus.SetImported([new MerchelloUSyncFileResult { FileName = ResultGroup, Error = error }]);
             }
 
             return [CreateResult(false, ResultGroup, ChangeType.ImportFail, DatabaseNotReadyError)];

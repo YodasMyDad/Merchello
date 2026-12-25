@@ -96,14 +96,15 @@ public class StartupRecoveryJob(
 
     /// <summary>
     /// Runs Merchello's own handlers of <see cref="UmbracoApplicationStartedNotification"/> in their registered order. That
-    /// is the pass that Merchello already uses to repeat steps: each handler skips a step that is done.
+    /// is the pass that Merchello already uses to repeat steps: each handler skips a step that is done. Merchello.uSync is a
+    /// package of its own, so it is found by name: it imports the files that uSync's start-up import had to leave out.
     /// </summary>
     private async Task RunStartupStepsAsync(CancellationToken cancellationToken)
     {
         await using var scope = serviceScopeFactory.CreateAsyncScope();
         var steps = scope.ServiceProvider
             .GetServices<INotificationAsyncHandler<UmbracoApplicationStartedNotification>>()
-            .Where(x => x.GetType().Assembly.GetName().Name is "Merchello" or "Merchello.Core");
+            .Where(x => x.GetType().Assembly.GetName().Name is "Merchello" or "Merchello.Core" or "Merchello.uSync");
 
         foreach (var step in steps)
         {

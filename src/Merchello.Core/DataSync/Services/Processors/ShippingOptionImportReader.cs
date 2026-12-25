@@ -73,7 +73,7 @@ internal sealed class ShippingOptionImportReader(
             {
                 // A file without the column cannot list the entry
                 var canBeListed = (hasRateTypes || entry.RateType == "flat") && (hasRegions || entry.RegionCode == null);
-                if (canBeListed && plan.TryRemove(entry.IsExclusion ? DataSyncRemovalKind.ExcludedRegion : DataSyncRemovalKind.Rate, existing.Id, entry.Content, entry.Id))
+                if (canBeListed && !IsBaseCostOfListedTier(entry) && plan.TryRemove(entry.IsExclusion ? DataSyncRemovalKind.ExcludedRegion : DataSyncRemovalKind.Rate, existing.Id, entry.Content, entry.Id))
                 {
                     unlisted.Add(entry.Source);
                 }
@@ -81,6 +81,20 @@ internal sealed class ShippingOptionImportReader(
 
             return unlisted;
         }
+
+        // An earlier import of this file added it (see AddBaseCosts)
+        bool IsBaseCostOfListedTier(ShippingRateEntry entry) =>
+            entry is { RateType: "flat", Rate: 0m } &&
+            !HasFixedCost() &&
+            entries.Any(t => t.RateType == "weight_tier" && matcher.IsListed(t) && t.CountryCode == entry.CountryCode && t.RegionCode == entry.RegionCode) &&
+            !entries.Any(e => !e.IsExclusion && matcher.IsListed(e) && IsOtherCost(e.RateType, e.CountryCode, e.RegionCode, entry)) &&
+            !rateRows.Any(r => r.Get("CountryCode") is { } country && IsOtherCost(ShippingRateMatcher.RateType(r), country, r.Get("RegionCode"), entry));
+
+        bool IsOtherCost(string? rateType, string country, string? region, ShippingRateEntry baseCost) =>
+            rateType is not (null or "exclude" or "weight_tier") &&
+            Covers(country, region, rateType == "flat", baseCost.CountryCode, baseCost.RegionCode);
+
+        bool HasFixedCost() => existing?.FixedCost != null || optionRows.Any(r => r.GetDecimal("FixedCost") is >= 0m);
 
         void ReadRate(DataSyncMappedRow row)
         {
@@ -130,7 +144,7 @@ internal sealed class ShippingOptionImportReader(
             // An earlier import of the file may have rounded the rate
             var isSameRate = match != null &&
                              (DataSyncCellComparer.SameNumber(rate, match.Rate, RateDecimals) ||
-                              (rate.HasValue && !IsPercentage() && currencyService.Round(rate.Value, storeCurrency) == match.Rate));
+                              (rate.HasValue && Rounded(rate.Value) == match.Rate));
             var (min, max) = ReadLimits();
 
             switch (rateType)
@@ -164,9 +178,7 @@ internal sealed class ShippingOptionImportReader(
                         MinOrderTotal = min,
                         MaxOrderTotal = max,
                         RateMode = tierMode,
-                        Rate = tierMode == ShippingPriceTierRateMode.PercentageOfSubtotal
-                            ? Math.Round(rate!.Value, RateDecimals, MidpointRounding.AwayFromZero)
-                            : NewRate(),
+                        Rate = NewRate(),
                         IncludeTaxInThreshold = includeTax,
                         CreateDate = current?.CreateDate ?? DateTime.UtcNow,
                         UpdateDate = DateTime.UtcNow
@@ -246,7 +258,11 @@ internal sealed class ShippingOptionImportReader(
             }
 
             // An export may have rounded the rate, and then the exact one stays
-            decimal NewRate() => isSameRate ? match!.Rate!.Value : currencyService.Round(rate!.Value, storeCurrency);
+            decimal NewRate() => isSameRate ? match!.Rate!.Value : Rounded(rate!.Value);
+
+            decimal Rounded(decimal value) => IsPercentage()
+                ? Math.Round(value, RateDecimals, MidpointRounding.AwayFromZero)
+                : currencyService.Round(value, storeCurrency);
 
             bool IsPercentage() => rateType == "price_tier" &&
                 (rateMode == null
@@ -297,26 +313,25 @@ internal sealed class ShippingOptionImportReader(
         // tier gets a base cost of 0.00, unless another rate already covers the place.
         void AddBaseCosts()
         {
-            var hasFixedCost = existing?.FixedCost != null || optionRows.Any(r => r.GetDecimal("FixedCost") is >= 0m);
             foreach (var tier in weightTiers.Added)
             {
                 var (country, region) = (tier.CountryCode, tier.RegionCode);
-                var isCovered = hasFixedCost ||
-                    costs.Result.Any(c => Covers(c.CountryCode, c.RegionCode, true)) ||
-                    priceTiers.Result.Any(t => Covers(t.CountryCode, t.RegionCode, false)) ||
-                    quantityTiers.Result.Any(t => Covers(t.CountryCode, t.RegionCode, false));
+                var isCovered = HasFixedCost() ||
+                    costs.Result.Any(c => Covers(c.CountryCode, c.RegionCode, true, country, region)) ||
+                    priceTiers.Result.Any(t => Covers(t.CountryCode, t.RegionCode, false, country, region)) ||
+                    quantityTiers.Result.Any(t => Covers(t.CountryCode, t.RegionCode, false, country, region));
                 if (!isCovered)
                 {
                     costs.Set(null, new ShippingCost { ShippingOptionId = existing?.Id ?? Guid.Empty, CountryCode = country, RegionCode = region, Cost = 0m }, (country, region));
                 }
-
-                bool Covers(string? c, string? r, bool includeWider)
-                {
-                    var (otherCountry, otherRegion) = (ShippingDataSyncProcessor.NormalizeCountry(c), ShippingDataSyncProcessor.NormalizeRegion(r));
-                    return (otherCountry == country && (otherRegion == region || (includeWider && otherRegion == null))) ||
-                           (includeWider && otherCountry == "*" && otherRegion == null);
-                }
             }
+        }
+
+        static bool Covers(string? c, string? r, bool includeWider, string country, string? region)
+        {
+            var (otherCountry, otherRegion) = (ShippingDataSyncProcessor.NormalizeCountry(c), ShippingDataSyncProcessor.NormalizeRegion(r));
+            return (otherCountry == country && (otherRegion == region || (includeWider && otherRegion == null))) ||
+                   (includeWider && otherCountry == "*" && otherRegion == null);
         }
 
         var isNextDay = Pick("IsNextDay", r => r.GetBool("IsNextDay"))?.GetBool("IsNextDay");

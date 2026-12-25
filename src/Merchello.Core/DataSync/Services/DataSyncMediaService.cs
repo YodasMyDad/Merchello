@@ -36,6 +36,20 @@ public partial class DataSyncMediaService(
     private const string FolderMediaTypeAlias = "Folder";
     private const string RootProductsFolderName = "Products";
 
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif" };
+
+    private static readonly string[] TemporaryParameterPrefixes = ["x-amz-", "x-goog-", "utm_"];
+
+    private static readonly HashSet<string> TemporaryParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "expires", "signature", "key-pair-id", "policy", "awsaccesskeyid", "googleaccessid"
+    };
+
+    private static readonly HashSet<string> AzureSignatureParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sig", "sv", "ss", "srt", "sp", "st", "se", "spr", "sr", "sip", "si", "skoid", "sktid", "skt", "ske", "sks", "skv"
+    };
+
     private readonly DataSyncSettings _settings = options.Value;
 
     [GeneratedRegex(@"<img\b([^>]*?)\bsrc\s*=\s*([""'])(?<url>https?://cdn\.shopify\.com/[^""']+)\2([^>]*?)>", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
@@ -78,7 +92,7 @@ public partial class DataSyncMediaService(
         }
 
         var dedupeMediaName = BuildDeterministicMediaName(safeUri);
-        var existingMedia = FindExistingChildMediaByName(parameters.ParentMediaId, dedupeMediaName);
+        var existingMedia = FindExistingChildMedia(parameters.ParentMediaId, dedupeMediaName, GetEarlierMediaName(safeUri));
         if (existingMedia != null)
         {
             parameters.SessionCache[normalizedUrl] = existingMedia.Key;
@@ -316,27 +330,33 @@ public partial class DataSyncMediaService(
         return created.Id;
     }
 
-    private IMedia? FindExistingChildMediaByName(int parentMediaId, string mediaName)
+    private IMedia? FindExistingChildMedia(int parentMediaId, string mediaName, string? earlierMediaName)
     {
         const int pageSize = 500;
         long total;
         var pageIndex = 0L;
+        IMedia? earlierMedia = null;
 
         do
         {
             var children = mediaService.GetPagedChildren(parentMediaId, pageIndex, pageSize, out total);
-            var match = children.FirstOrDefault(m =>
-                m.ContentType.Alias == ImageMediaTypeAlias &&
-                string.Equals(m.Name, mediaName, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
+            foreach (var media in children.Where(m => m.ContentType.Alias == ImageMediaTypeAlias))
             {
-                return match;
+                if (string.Equals(media.Name, mediaName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return media;
+                }
+
+                if (earlierMediaName != null && string.Equals(media.Name, earlierMediaName, StringComparison.OrdinalIgnoreCase))
+                {
+                    earlierMedia ??= media;
+                }
             }
 
             pageIndex++;
         } while (pageIndex * pageSize < total);
 
-        return null;
+        return earlierMedia;
     }
 
     /// <summary>
@@ -352,11 +372,41 @@ public partial class DataSyncMediaService(
             return false;
         }
 
-        var name = BuildDeterministicMediaName(uri);
-        return Path.GetFileNameWithoutExtension(mediaUrl.Split('?')[0]).EndsWith(name[name.LastIndexOf('-')..], StringComparison.OrdinalIgnoreCase);
+        var fileName = Path.GetFileNameWithoutExtension(mediaUrl.Split('?')[0]);
+        return HasHashOf(BuildDeterministicMediaName(uri)) || HasHashOf(GetEarlierMediaName(uri));
+
+        bool HasHashOf(string? name) =>
+            name != null && fileName.EndsWith(name[name.LastIndexOf('-')..], StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The name differs for each picture, also when only the query tells them apart (<c>image.php?id=1</c>). Signatures and
+    /// tracking values do not count: they change with every export.
+    /// </summary>
     internal static string BuildDeterministicMediaName(Uri uri)
+    {
+        var parameters = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        var isAzureSignature = parameters.Any(p => GetParameterName(p).Equals("sig", StringComparison.OrdinalIgnoreCase));
+        var query = string.Join('&', parameters.Where(p => !IsTemporaryParameter(GetParameterName(p), isAzureSignature)));
+        return BuildMediaName(uri, $"{uri.Host.ToLowerInvariant()}{uri.AbsolutePath}{(query.Length > 0 ? $"?{query}" : string.Empty)}");
+    }
+
+    /// <summary>
+    /// The name that earlier releases gave this picture, or <c>null</c> when they gave other pictures the same one.
+    /// </summary>
+    private static string? GetEarlierMediaName(Uri uri) =>
+        string.IsNullOrEmpty(uri.Query) || ImageExtensions.Contains(Path.GetExtension(uri.AbsolutePath))
+            ? BuildMediaName(uri, uri.AbsolutePath.ToLowerInvariant())
+            : null;
+
+    private static string GetParameterName(string parameter) => parameter.Split('=', 2)[0];
+
+    private static bool IsTemporaryParameter(string name, bool isAzureSignature) =>
+        TemporaryParameterPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+        TemporaryParameters.Contains(name) ||
+        (isAzureSignature && AzureSignatureParameters.Contains(name));
+
+    private static string BuildMediaName(Uri uri, string identity)
     {
         var rawFileName = Path.GetFileNameWithoutExtension(Uri.UnescapeDataString(uri.AbsolutePath));
         var safeStem = UnsafeFileNameCharsRegex().Replace(rawFileName ?? string.Empty, "-").Trim('-', '.');
@@ -370,7 +420,7 @@ public partial class DataSyncMediaService(
             safeStem = "image";
         }
 
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.AbsolutePath.ToLowerInvariant())))[..8].ToLowerInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..8].ToLowerInvariant();
         return $"{safeStem}-{hash}";
     }
 

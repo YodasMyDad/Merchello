@@ -1,3 +1,4 @@
+using Merchello.Core.Data;
 using Merchello.Core.ProductSync.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -69,7 +70,7 @@ public class ProductSyncWorkerJob(
         {
             logger.LogDebug("Database not ready yet, skipping product sync startup recovery.");
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
         {
             return;
         }
@@ -105,7 +106,7 @@ public class ProductSyncWorkerJob(
             {
                 logger.LogDebug("Database not ready yet, skipping product sync worker cycle.");
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
             {
                 break;
             }

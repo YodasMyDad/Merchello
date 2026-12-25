@@ -159,6 +159,75 @@ public class InventoryImportSafetyTests : IClassFixture<ServiceTestFixture>
         (await StockAsync(second)).Stock.ShouldBe(37);
     }
 
+    /// <summary>
+    /// A row was copied, and the copy lost the ID of its variant, so only the other one can be compared with the stock at export.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARowThatRepeatsAnEditedRow_DoesNotChangeTheStockAgain(bool isCopyFirst)
+    {
+        var productId = await SeedStockAsync("COPIED", stock: 7, reserved: 1);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Inventory));
+        var row = rows.ShouldHaveSingleItem();
+        row["On hand"] = "10";
+        rows.Insert(isCopyFirst ? 0 : 1, new Dictionary<string, string>(row) { ["Merchello Variant ID"] = Guid.NewGuid().ToString() });
+        var csv = CsvTestEditor.Write(headers, rows);
+
+        await _runner.ImportAsync(DataSyncEntityType.Inventory, csv);
+        (await StockAsync(productId)).Stock.ShouldBe(10);
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Inventory, csv);
+
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// Two rows for the same stock, and each has a figure that the other leaves blank. Neither may be ignored. The stock at
+    /// export is 10 with 4 reserved.
+    /// </summary>
+    [Theory]
+    [InlineData("10", "", "10", "3", 7)] // Only the second row has the edited "Available"
+    [InlineData("", "6", "12", "6", 12)] // Only the second row has the edited "On hand"
+    [InlineData("10", "3", "10", "", 7)]
+    [InlineData("12", "6", "", "6", 12)]
+    public async Task AnEditedFigureThatOnlyOneOfTwoRowsHas_IsSaved(string onHand1, string available1, string onHand2, string available2, int expected)
+    {
+        var productId = await SeedStockAsync("TWO-ROWS", stock: 10, reserved: 4);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Inventory));
+        var first = rows.ShouldHaveSingleItem();
+        var second = new Dictionary<string, string>(first);
+        (first["On hand"], first["Available"], second["On hand"], second["Available"]) = (onHand1, available1, onHand2, available2);
+        var csv = CsvTestEditor.Write(headers, [first, second]);
+
+        for (var i = 0; i < 2; i++)
+        {
+            await _runner.ImportAsync(DataSyncEntityType.Inventory, csv);
+            (await StockAsync(productId)).Stock.ShouldBe(expected);
+        }
+    }
+
+    [Fact]
+    public async Task ARowOfOurExportWithoutFiguresAndWarehouse_StillChangesTheVariant()
+    {
+        var productId = await SeedStockAsync("NO-FIGURE", stock: 7, reserved: 1);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Inventory));
+        var row = rows.ShouldHaveSingleItem();
+        foreach (var column in new[] { "On hand", "Available", "Tracked", "Location", "Merchello Warehouse ID" })
+        {
+            row.ContainsKey(column).ShouldBeTrue(column);
+            row[column] = "";
+        }
+
+        row["HS Code"] = "6217.10";
+        var run = await _runner.ImportAsync(DataSyncEntityType.Inventory, CsvTestEditor.Write(headers, rows));
+
+        run.Status.ShouldBe(DataSyncRunStatus.Completed);
+        (await StockAsync(productId)).Stock.ShouldBe(7);
+        using var db = _fixture.CreateDbContext();
+        (await db.Products.AsNoTracking().SingleAsync(p => p.Id == productId)).HsCode.ShouldBe("6217.10");
+    }
+
     [Fact]
     public async Task TrackingIsOnlyChangedByTheTrackedColumn()
     {

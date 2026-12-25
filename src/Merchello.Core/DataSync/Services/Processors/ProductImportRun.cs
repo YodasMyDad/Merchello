@@ -27,6 +27,25 @@ internal sealed class ProductImportRun
     /// </summary>
     public Dictionary<Guid, List<UpsertPriceListEntryDto>> MarketPrices { get; } = [];
 
+    /// <summary>
+    /// Variants that could not get their new SKU yet, because a product that is imported later may still have it.
+    /// </summary>
+    public List<(string Handle, ProductRoot Root, ProductVariantUpdate Update)> VariantsWaitingForSku { get; } = [];
+
+    /// <summary>
+    /// The products that had each SKU before the import.
+    /// </summary>
+    public required ILookup<string, Guid> SkuOwners { get; init; }
+
+    /// <summary>
+    /// New products and new variants with a SKU that another product had. They are made after the last product, because
+    /// that product can give the SKU up.
+    /// </summary>
+    public List<(string Handle, int RowNumber, Func<Task<(int LocalizedImages, int VariantsSynced)>> Save)> WaitingForSku { get; } = [];
+
+    public bool HasSkuOfAnotherProduct(IEnumerable<DataSyncMappedRow> rows, Guid? productRootId) =>
+        rows.Select(r => r.Get("VariantSku")).OfType<string>().Any(sku => SkuOwners[sku.Trim()].Any(id => id != productRootId));
+
     public void AddMarketPrice(ProductMarketPriceUpdate price)
     {
         if (!MarketPrices.TryGetValue(price.PriceListId, out var entries))

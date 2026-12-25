@@ -20,6 +20,7 @@ using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Strings;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
+using Xunit;
 
 namespace Merchello.Tests.ProductSync;
 
@@ -27,7 +28,7 @@ namespace Merchello.Tests.ProductSync;
 /// Runs the exports and imports of the product sync on the real product services. Files stay in memory and every picture
 /// download fails, so <see cref="Downloads"/> shows what an import tried to fetch.
 /// </summary>
-internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture)
+internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture, IEFCoreScopeProvider<MerchelloDbContext>? scopeProvider = null)
 {
     // An address instead of a name, because the import looks the host of every picture up
     public const string WebsiteUrl = "https://93.184.216.34";
@@ -73,11 +74,25 @@ internal sealed class ProductSyncTestRunner(ServiceTestFixture fixture)
         return (run!, issues.Items.Where(i => i.Code is not ("status_ignored" or "missing_title")).ToList());
     }
 
+    /// <summary>
+    /// Imports the file on a site that stops while it is busy.
+    /// </summary>
+    public async Task ImportUntilStoppedAsync(string csv, CancellationToken siteStopping)
+    {
+        fixture.DbContext.ChangeTracker.Clear();
+        var service = CreateService();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+        var start = await service.StartImportAsync(
+            stream, "products.csv", new StartProductImportDto { Profile = ProductSyncProfile.ShopifyStrict, ContinueOnImageFailure = true }, "user", "User");
+        start.Success.ShouldBeTrue(string.Join("; ", start.Messages.Select(m => m.Message)));
+        (await Record.ExceptionAsync(() => service.TryProcessNextQueuedRunAsync(siteStopping))).ShouldNotBeNull();
+    }
+
     private ProductSyncService CreateService()
     {
         var settings = Options.Create(new ProductSyncSettings { MediaImportRootFolderName = "", MaxValidationIssuesReturned = 1000 });
         return new ProductSyncService(
-            fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            scopeProvider ?? fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
             new ShopifyCsvMapper(),
             new ShopifyCsvImportValidator(),
             CreateArtifactService(),

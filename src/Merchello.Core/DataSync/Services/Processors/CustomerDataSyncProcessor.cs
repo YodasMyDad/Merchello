@@ -55,6 +55,7 @@ public class CustomerDataSyncProcessor(
         var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
 
         var lookups = await LoadLookupsAsync(isRestrictedStoreScope, ct);
+        FindSharedIds(mappedRows, lookups, truncateEnabled);
         var rowsByCustomer = GroupByCustomer(mappedRows, lookups, opts, truncateEnabled);
         var createdIds = new HashSet<Guid>();
         // Another row of the file may belong to a customer that this import just created, who has nothing to lose
@@ -547,6 +548,7 @@ public class CustomerDataSyncProcessor(
 
         // The addresses that the row has told about. Another one of the row is never about the same address.
         var known = new List<CustomerAddress>();
+        var isOwnAddressIncomplete = false;
         if (HasAddress(row) && FindAddress(row, existingAddresses) is { } found)
         {
             known.Add(found);
@@ -555,6 +557,7 @@ public class CustomerDataSyncProcessor(
         {
             if (!isNewCustomer && !IsCompleteAddress(addr1, city, zip, countryCode))
             {
+                isOwnAddressIncomplete = true;
                 incomplete++;
             }
             else
@@ -652,6 +655,18 @@ public class CustomerDataSyncProcessor(
             {
                 // Ignore malformed optional additional addresses JSON
             }
+        }
+
+        // The JSON column can hold the address that the row's own cells leave incomplete. The cells then complete it now,
+        // and not only when the file is imported again.
+        if (isOwnAddressIncomplete && FindAddress(row, existingAddresses) is { } own)
+        {
+            incomplete--;
+            own.Company = company ?? own.Company;
+            own.AddressTwo = addr2 ?? own.AddressTwo;
+            own.CountyState = provinceCode ?? own.CountyState;
+            own.CountyStateCode = provinceCode ?? own.CountyStateCode;
+            own.Phone = addrPhone ?? own.Phone;
         }
 
         return (created, incomplete);
@@ -772,6 +787,7 @@ public class CustomerDataSyncProcessor(
         var isRestrictedStoreScope = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, cancellationToken);
         var lookups = await LoadLookupsAsync(isRestrictedStoreScope, cancellationToken);
         var rows = parameters.Document.Rows.Select(r => new DataSyncMappedRow(r, parameters.TargetToSourceMap)).ToList();
+        FindSharedIds(rows, lookups, truncateEnabled);
         var rowsByCustomer = GroupByCustomer(rows, lookups, options, truncateEnabled);
         var createdEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ignoredEmails = 0;
@@ -875,6 +891,7 @@ public class CustomerDataSyncProcessor(
     private static CustomerMatch FindExisting(DataSyncMappedRow row, CustomerLookups lookups, DataSyncImportOptionsDto options, bool truncateEnabled)
     {
         var externalId = CleanLeadingApostrophe(row.Get("ExternalId"));
+        externalId = externalId != null && lookups.SharedIds.Contains(externalId) ? null : externalId;
         var email = NormalizeEmail(row.Get("Email"), truncateEnabled);
         if (externalId != null && lookups.ExternalIdToCustomerId.TryGetValue(externalId, out var byExternalId))
         {
@@ -902,6 +919,23 @@ public class CustomerDataSyncProcessor(
 
         var found = email != null && lookups.EmailToCustomerId.TryGetValue(email, out var byEmail) ? byEmail : (Guid?)null;
         return new CustomerMatch(found, externalId, false, email) { IsUnclear = found == null && IsUnclear(row, lookups) };
+    }
+
+    /// <summary>
+    /// Finds IDs that the shop does not know and that the file gives to rows with different email addresses, one of which
+    /// belongs to a customer. Such an ID says nothing: if a new customer got it, the next import would take the rows of the
+    /// existing customer for that new one.
+    /// </summary>
+    private static void FindSharedIds(IEnumerable<DataSyncMappedRow> rows, CustomerLookups lookups, bool truncateEnabled)
+    {
+        var emailsById = rows
+            .Select(r => (Id: CleanLeadingApostrophe(r.Get("ExternalId")), Email: NormalizeEmail(r.Get("Email"), truncateEnabled)))
+            .Where(r => r.Id != null && r.Email != null && !lookups.ExternalIdToCustomerId.ContainsKey(r.Id) &&
+                        !(Guid.TryParse(r.Id, out var ownId) && (lookups.CustomerIds.Contains(ownId) || lookups.ErasedCustomerIds.Contains(ownId))))
+            .GroupBy(r => r.Id!, r => r.Email!, StringComparer.OrdinalIgnoreCase);
+        lookups.SharedIds.UnionWith(emailsById
+            .Where(g => g.Distinct().Skip(1).Any() && g.Any(lookups.EmailToCustomerId.ContainsKey))
+            .Select(g => g.Key));
     }
 
     /// <summary>
@@ -1174,7 +1208,10 @@ public class CustomerDataSyncProcessor(
         HashSet<Guid> CurrentStoreCustomerIds,
         HashSet<Guid> OtherStoreCustomerIds,
         HashSet<string> Names,
-        HashSet<string> Phones);
+        HashSet<string> Phones)
+    {
+        public HashSet<string> SharedIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 
     private sealed record CustomerMatch(Guid? CustomerId, string? ExternalId, bool IsErased, string? Email)
     {

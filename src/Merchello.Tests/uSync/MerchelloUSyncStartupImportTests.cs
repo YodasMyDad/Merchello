@@ -1,12 +1,15 @@
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.ConfigSync.Services;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Handlers;
+using Merchello.Core.Data.Interfaces;
 using Merchello.Core.HealthChecks;
 using Merchello.Core.Returns.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Upgrade.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Testing.Builders;
 using Merchello.Tests.ConfigSync;
@@ -24,6 +27,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Configuration.Models;
+using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Services;
@@ -327,6 +332,90 @@ public sealed class MerchelloUSyncStartupImportTests : IClassFixture<ServiceTest
 
         VerifyLogged(LogLevel.Error, times: isSettingOn ? 1 : 0);
         _services.GetRequiredService<MerchelloUSyncImportStatus>().LastFailures.Count.ShouldBe(isSettingOn ? 1 : 0);
+    }
+
+    /// <summary>
+    /// The migration fails in both start-up passes, and <see cref="StartupRecoveryJob"/> makes the tables later. The files
+    /// must be imported then, and once: a second import would overwrite what somebody changed in the meantime.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Start_WithoutDatabaseTables_ImportsWhenARepeatedMigrationSucceeds(bool isFirstBoot, bool isSettingOn)
+    {
+        SetFirstBoot(isFirstBoot);
+        _options.ImportAtStartup = isSettingOn;
+        await StartSiteAsync(isMigrated: false);
+        (await GetStoreAsync()).ShouldBeNull();
+        (await RunHealthCheckAsync()).Summary.ShouldContain("tries the migration again");
+
+        await RunRecoveryJobAsync(failures: 2);
+
+        (await GetStoreAsync())!.StoreKey.ShouldBe("uk");
+        (await RunHealthCheckAsync()).Status.ShouldBe(HealthCheckStatus.Success);
+
+        await AddChangeInBackofficeAsync();
+        await CreateHandler().HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+
+        (await GetStoreAsync())!.DisplayName.ShouldBe(ChangedInBackoffice);
+    }
+
+    [Fact]
+    public async Task Start_WithoutDatabaseTables_StillLeavesTheSettingsOfAShopAlone_WhenARepeatedMigrationSucceeds()
+    {
+        await AddChangedStoreAsync();
+        await StartSiteAsync(isMigrated: false);
+
+        await RunRecoveryJobAsync(failures: 1);
+
+        (await GetStoreAsync())!.DisplayName.ShouldBe(ChangedInBackoffice);
+        VerifyLogged(LogLevel.Warning, "were not imported at start-up");
+        VerifyNoErrorLogged();
+    }
+
+    /// <summary>Runs the real job, with a migration step that fails first.</summary>
+    private async Task RunRecoveryJobAsync(int failures)
+    {
+        var migration = new Mock<IMerchelloMigrationProvider>();
+        migration.SetupGet(x => x.ProviderName).Returns("Microsoft.Data.Sqlite");
+        migration.Setup(x => x.GetAppliedMigrationsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        migration.Setup(x => x.MigrateAsync(It.IsAny<CancellationToken>())).Returns(() => failures-- > 0
+            ? Task.FromException(new InvalidOperationException("The database cannot be used yet."))
+            : Task.CompletedTask);
+        var connectionStrings = new Mock<IOptionsMonitor<ConnectionStrings>>();
+        connectionStrings.SetupGet(x => x.CurrentValue).Returns(new ConnectionStrings { ProviderName = "Microsoft.Data.Sqlite" });
+        var runtimeState = new Mock<IRuntimeState>();
+        runtimeState.SetupGet(x => x.Level).Returns(global::Umbraco.Cms.Core.RuntimeLevel.Run);
+        await using var services = new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
+            .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
+            .AddSingleton(migration.Object)
+            .AddSingleton(connectionStrings.Object)
+            .AddSingleton(runtimeState.Object)
+            .AddSingleton(new Mock<IUpgradeStateStore>().Object)
+            .AddSingleton<IMerchelloStartupState>(_startupState)
+            .AddTransient<INotificationAsyncHandler<UmbracoApplicationStartedNotification>, RunMerchMigration>()
+            .AddTransient<INotificationAsyncHandler<UmbracoApplicationStartedNotification>>(_ => CreateHandler())
+            .BuildServiceProvider();
+        using var job = new StartupRecoveryJob(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            runtimeState.Object,
+            _startupState,
+            new SeedDataInstallationState(),
+            NullLogger<StartupRecoveryJob>.Instance)
+        {
+            Delay = (_, _) => Task.CompletedTask
+        };
+        await job.StartAsync(CancellationToken.None);
+        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30));
+        _startupState.MigrationCompleted.ShouldBeTrue();
+    }
+
+    private async Task AddChangeInBackofficeAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        (await db.MerchelloStores.SingleAsync()).DisplayName = ChangedInBackoffice;
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Sends the notifications of a start in the order of Umbraco and uSync, each to a new handler as Umbraco does.</summary>

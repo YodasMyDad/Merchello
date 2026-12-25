@@ -160,7 +160,7 @@ To import the files at every start, turn on both settings:
 !!! warning "The files then overwrite Backoffice changes"
     With both settings on, the files win at every start: a setting that someone changed in the Backoffice goes back to the value in the file.
 
-Merchello imports just after start-up, when its database tables exist. Nobody sees uSync's result list then, so files that are refused appear in the Umbraco log and in the health check.
+Merchello imports just after start-up, when its database tables exist. If its migration failed, it handles the files after a later attempt that succeeds (it tries for an hour). Nobody sees uSync's result list then, so files that are refused appear in the Umbraco log and in the health check.
 
 !!! note "Several stores on an empty site"
     An import does not create stores, except the first store of an empty site. With several store files, that is the file whose name comes first in the alphabet: `de.json` before `uk.json`. **That store becomes the default store.** The other files are refused, because their stores do not exist yet.

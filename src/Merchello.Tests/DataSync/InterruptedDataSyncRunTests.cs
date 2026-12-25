@@ -259,6 +259,77 @@ public class InterruptedDataSyncRunTests
         run.ErrorMessage!.ShouldStartWith("The import was interrupted because the site was stopped or restarted. At least 1 of 3 were processed (1 created,");
     }
 
+    [Fact]
+    public async Task Cancel_IsSeenBeforeTheNextBatch_AlsoWithoutAHeartbeat()
+    {
+        var runId = Guid.Empty;
+        var batches = 0;
+        var other = DataSyncTestServices.CreateServer(_fixture, new FakeDataSyncProcessor());
+        var server = DataSyncTestServices.CreateServer(_fixture, new FakeDataSyncProcessor(async context =>
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                batches++;
+                await context.ReportProgressAsync!(new DataSyncProgressUpdate { RunId = runId, ProcessedItems = i, TotalItems = 3 }, context.CancellationToken);
+                if (i == 1)
+                {
+                    (await other.CancelRunAsync(runId)).Success.ShouldBeTrue();
+                }
+            }
+
+            return new DataSyncProcessingResult();
+        }), heartbeatInterval: TimeSpan.FromHours(1));
+        runId = await DataSyncTestServices.QueueImportAsync(server, Csv);
+
+        await server.TryProcessNextQueuedRunAsync();
+
+        batches.ShouldBe(2, "the batch that was busy when it was cancelled is the last one");
+        var run = await GetAsync(runId);
+        run.Status.ShouldBe(DataSyncRunStatus.Cancelled);
+        run.StageMessage!.ShouldBe(
+            "Cancelled by user. What was imported until then is saved. Import the file again to add the rest, " +
+            "or revert this run to remove what it created.");
+    }
+
+    [Theory]
+    [InlineData(1, DataSyncRunStatus.Running)]
+    [InlineData(3, DataSyncRunStatus.Cancelled)]
+    public async Task CancelOfAnImportWhoseServerIsGone_EndsItWithinMinutes(int lastSignMinutesAgo, DataSyncRunStatus expected)
+    {
+        var server = DataSyncTestServices.CreateServer(_fixture, new FakeDataSyncProcessor());
+        var run = await AddRunningAsync(startedHoursAgo: 1, lastSignMinutesAgo);
+        (await server.CancelRunAsync(run)).Success.ShouldBeTrue();
+
+        await server.TryProcessNextQueuedRunAsync();
+
+        var ended = await GetAsync(run);
+        ended.Status.ShouldBe(expected);
+        if (expected == DataSyncRunStatus.Cancelled)
+        {
+            ended.StageMessage!.ShouldStartWith("Cancelled by user.");
+            ended.ErrorMessage.ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public async Task SiteStopsAfterACancel_TheImportEndsAsCancelled()
+    {
+        using var siteStopping = new CancellationTokenSource();
+        var other = DataSyncTestServices.CreateServer(_fixture, new FakeDataSyncProcessor());
+        var server = DataSyncTestServices.CreateServer(_fixture, new FakeDataSyncProcessor(async context =>
+        {
+            (await other.CancelRunAsync(context.Run.Id)).Success.ShouldBeTrue();
+            await siteStopping.CancelAsync();
+            context.CancellationToken.ThrowIfCancellationRequested();
+            return new DataSyncProcessingResult();
+        }), heartbeatInterval: TimeSpan.FromHours(1));
+        var runId = await DataSyncTestServices.QueueImportAsync(server, Csv);
+
+        await server.TryProcessNextQueuedRunAsync(siteStopping.Token);
+
+        (await GetAsync(runId)).Status.ShouldBe(DataSyncRunStatus.Cancelled);
+    }
+
     /// <summary>
     /// A control for the usual order of events. It also passes without the lock that a claim takes on SQL Server:
     /// SqlServerDataSyncClaimTests proves that one.

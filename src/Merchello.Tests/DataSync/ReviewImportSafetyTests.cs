@@ -276,6 +276,121 @@ public class ReviewImportSafetyTests : IClassFixture<ServiceTestFixture>
         before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
     }
 
+    [Fact]
+    public async Task ASecondReviewOfOneProductByOneCustomer_IsReported_AndTheOtherRowsAreImported()
+    {
+        await SeedReviewsAsync();
+        const string csv =
+            "product_handle,rating,body,reviewer_name,reviewer_email,external_review_id\n" +
+            "shop/red-boot,5,Again,Anna,buyer@example.com,x1\n" +
+            "shop/red-boot,4,Someone else,Kim,kim@example.com,x2\n";
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+        run.Status.ShouldBe(DataSyncRunStatus.CompletedWithErrors, run.ErrorMessage);
+        (run.ItemsCreated, run.ItemsSkipped).ShouldBe((1, 1));
+        await using var db = _fixture.CreateDbContext();
+        var issue = await db.DataSyncIssues.AsNoTracking().SingleAsync(i => i.RunId == run.Id && i.Code == "duplicate_customer_review");
+        issue.Message.ShouldBe("Row 2: this customer already has a review of this product, so the row was not imported. A customer can review a product once.");
+        (await db.ProductReviews.AnyAsync(r => r.ExternalReviewId == "x2")).ShouldBeTrue();
+
+        (await _runner.ImportAsync(DataSyncEntityType.Reviews, csv)).ItemsCreated.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task TwoReviewsOfOneProductByOneCustomerInTheFile_TheFirstIsImported()
+    {
+        await SeedReviewsAsync();
+        var builder = _fixture.CreateDataBuilder();
+        builder.CreateCustomer("new@example.com");
+        await builder.SaveChangesAsync();
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews,
+            "product_handle,rating,body,reviewer_name,reviewer_email,external_review_id\n" +
+            "shop/red-boot,5,One,Sam,new@example.com,y1\nshop/red-boot,1,Two,Sam,new@example.com,y2\n");
+
+        run.Status.ShouldBe(DataSyncRunStatus.CompletedWithErrors, run.ErrorMessage);
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductReviews.AsNoTracking().Where(r => r.AuthorName == "Sam").ToListAsync()).ShouldHaveSingleItem().Body.ShouldBe("One");
+    }
+
+    [Fact]
+    public async Task RowsWithTheSameNewId_AreOneReview()
+    {
+        await SeedReviewsAsync();
+        const string csv =
+            "product_handle,rating,title,body,reviewer_name,reply,external_review_id\n" +
+            "shop/red-boot,5,,Fine,Kim,,y1\nshop/red-boot,2,A title,Fine,Kim,Thanks,y1\n";
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+        (run.ItemsCreated, run.ItemsSkipped).ShouldBe((1, 1));
+        await using var db = _fixture.CreateDbContext();
+        var review = await db.ProductReviews.AsNoTracking().SingleAsync(r => r.ExternalReviewId == "y1");
+        (review.Rating, review.Title, review.MerchantReply).ShouldBe((5, "A title", "Thanks"));
+        (await db.DataSyncIssues.AsNoTracking().SingleAsync(i => i.RunId == run.Id)).Message
+            .ShouldBe("Rows 2, 3 are about the same review, so it was imported once. Where the rows are different, the first one was used.");
+
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// Saving a part of the row would let the next import of the file save the rest.
+    /// </summary>
+    [Fact]
+    public async Task ARowThatWouldGiveACustomerASecondReview_ChangesNothing()
+    {
+        var orphan = (await SeedReviewsAsync()).Single(r => r.AuthorName == "Orphan author");
+        var csv = await _runner.ExportAsync(DataSyncEntityType.Reviews);
+        foreach (var (column, value) in new[] { ("product_handle", "shop/red-boot"), ("reviewer_email", "buyer@example.com"), ("body", "Moved") })
+        {
+            csv = CsvTestEditor.Edit(csv, "external_review_id", orphan.Id.ToString("N"), column, value);
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var run = await _runner.ImportAsync(DataSyncEntityType.Reviews, csv);
+
+            (run.ItemsUpdated, run.ItemsSkipped, run.WarningCount).ShouldBe((5, 1, 1));
+            before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        }
+    }
+
+    /// <summary>
+    /// The import fills in the variant of the SKU and the date of a reply. Blank cells must not remove them the next time.
+    /// </summary>
+    [Fact]
+    public async Task WhatTheFirstImportFilledIn_IsNotClearedByTheSecond()
+    {
+        await SeedReviewsAsync();
+        string sku;
+        await using (var db = _fixture.CreateDbContext())
+        {
+            sku = (await db.Products.AsNoTracking().FirstAsync(p => p.Name == "Red Boot 41")).Sku!;
+        }
+
+        var csv = "product_handle,product_sku,variant,rating,body,reviewer_name,reply,reply_date,external_review_id\n" +
+                  $"shop/red-boot,{sku},,5,Fine,Kim,Thanks,,z1\n";
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv, clearBlankValues: true);
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var review = await db.ProductReviews.AsNoTracking().SingleAsync(r => r.ExternalReviewId == "z1");
+            review.VariantSummary.ShouldBe("Red Boot 41");
+            review.MerchantReplyDateUtc.ShouldNotBeNull();
+        }
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Reviews, csv);
+        DataSyncTestRunner.Losses(preview).ShouldBeEmpty();
+        await _runner.ImportAsync(DataSyncEntityType.Reviews, csv, clearBlankValues: true);
+
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
     internal async Task<List<ProductReview>> SeedReviewsAsync()
     {
         var builder = _fixture.CreateDataBuilder();

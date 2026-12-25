@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Merchello.Authorization.Services.Interfaces;
+using Merchello.Controllers;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
@@ -10,8 +12,11 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Tests.DataSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Security;
 using Xunit;
 
 namespace Merchello.Tests.Customers;
@@ -187,6 +192,27 @@ public class CustomerDataSyncErasureTests
         }
 
         (await _sync.GetRunAsync(runId))!.StageMessage.ShouldBe("Done");
+    }
+
+    [Fact]
+    public async Task RefusedDownload_SaysWhy()
+    {
+        await CreateCustomerAsync();
+        var uncheckedRun = await AddRunAsync(DataSyncRunStatus.Completed, await CreateFileAsync($"Email\n{LookAlikeEmail}\n"));
+        await SetMarksAsync(uncheckedRun, new EphemeralDataProtectionProvider());
+        var file = await CreateFileAsync("Email\nsomeone@example.com\n");
+        var deleted = await AddRunAsync(DataSyncRunStatus.Completed, file);
+        File.Delete(file);
+        var permissions = new Mock<IMerchelloCurrentUserPermissionService>();
+        permissions.Setup(x => x.HasPermission(It.IsAny<string>())).Returns(true);
+        var controller = new DataSyncApiController(_sync, Mock.Of<IBackOfficeSecurityAccessor>(), permissions.Object);
+
+        (await DownloadAsync(uncheckedRun)).ShouldStartWith("A file of this run cannot be downloaded now, because this server could not check it");
+        (await DownloadAsync(deleted)).ShouldStartWith("This file is not available.");
+        (await DownloadAsync(Guid.NewGuid())).ShouldBe("Run not found.");
+
+        async Task<string> DownloadAsync(Guid runId) =>
+            (await controller.DownloadRunArtifact(runId, "export")).ShouldBeOfType<NotFoundObjectResult>().Value.ShouldBeOfType<string>();
     }
 
     private async Task SetMarksAsync(Guid runId, IDataProtectionProvider keys)

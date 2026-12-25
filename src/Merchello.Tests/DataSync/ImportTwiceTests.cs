@@ -62,7 +62,7 @@ public class ImportTwiceTests(ServiceTestFixture fixture) : IClassFixture<Servic
     {
         await EditEveryColumnAsync(
             () => SeedAsync(DataSyncEntityType.Products),
-            async () => CsvTestEditor.WithoutRows(await new ProductSyncTestRunner(fixture).ExportAsync(profile), "Handle", ""),
+            () => new ProductSyncTestRunner(fixture).ExportAsync(profile),
             csv => new ProductSyncTestRunner(fixture).ImportAsync(csv, profile),
             NameColumn(DataSyncEntityType.Products));
     }
@@ -86,7 +86,7 @@ public class ImportTwiceTests(ServiceTestFixture fixture) : IClassFixture<Servic
     {
         await ImportIntoAnotherShopAsync(
             DataSyncEntityType.Products,
-            async () => CsvTestEditor.WithoutRows(await new ProductSyncTestRunner(fixture).ExportAsync(profile), "Handle", ""),
+            () => new ProductSyncTestRunner(fixture).ExportAsync(profile),
             csv => new ProductSyncTestRunner(fixture).ImportAsync(csv, profile));
     }
 

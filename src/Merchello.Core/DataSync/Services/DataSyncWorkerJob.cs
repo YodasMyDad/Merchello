@@ -1,3 +1,4 @@
+using Merchello.Core.Data;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -77,7 +78,7 @@ public class DataSyncWorkerJob(
             {
                 logger.LogDebug("Database not ready yet, skipping data sync worker cycle.");
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, stoppingToken))
             {
                 break;
             }

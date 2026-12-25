@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Settings.Models;
@@ -184,6 +185,77 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
         await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
 
         (await OptionAsync(option.Id)).FixedCost.ShouldBe(5m);
+    }
+
+    /// <summary>
+    /// A weight tier needs a base cost, so the import adds one of 0. The file never lists it.
+    /// </summary>
+    [Fact]
+    public async Task TheBaseCostThatTheImportAdded_IsNotRemovedByTheNextOne()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        builder.CreateWarehouse("Main");
+        await builder.SaveChangesAsync();
+        const string csv = "Shipping Option,Warehouse / Location,Country Code,State / Province Code,Rate Type,Rate,Currency,Min Weight (kg),Max Weight (kg)\n" +
+                           "Parcel,Main,GB,,weight_tier,4.00,USD,0,2\n";
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
+        Guid id;
+        await using (var db = _fixture.CreateDbContext())
+        {
+            id = (await db.ShippingOptions.AsNoTracking().SingleAsync()).Id;
+        }
+
+        (await OptionAsync(id)).ShippingCosts.ShouldHaveSingleItem().Cost.ShouldBe(0m);
+
+        DataSyncTestRunner.Losses(await _runner.PreviewAsync(DataSyncEntityType.Shipping, csv)).ShouldBeEmpty();
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
+        (await OptionAsync(id)).ShippingCosts.ShouldHaveSingleItem().Cost.ShouldBe(0m);
+
+        // Free shipping that another rate replaces is still removed
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv + "Parcel,Main,*,,flat,9.00,USD,,\n", clearBlankValues: true);
+        (await OptionAsync(id)).ShippingCosts.ShouldHaveSingleItem().Cost.ShouldBe(9m);
+    }
+
+    /// <summary>
+    /// The key can be from another shop. The row then makes an option of its own, also when it comes first.
+    /// </summary>
+    [Fact]
+    public async Task ARowWithAnUnknownKey_NeverTakesTheOptionThatAnotherRowNames()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var option = builder.CreateShippingOption("Parcel", builder.CreateWarehouse("Main"));
+        option.FixedCost = null;
+        option.SetShippingWeightTiers(
+        [
+            new ShippingWeightTier { CountryCode = "GB", MinWeightKg = 0m, MaxWeightKg = 2m, Surcharge = 1.5m },
+            new ShippingWeightTier { CountryCode = "GB", MinWeightKg = 2m, Surcharge = 2.5m }
+        ]);
+        await builder.SaveChangesAsync();
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Shipping));
+        rows[0]["Option Key"] = Guid.NewGuid().ToString();
+        var csv = CsvTestEditor.Write(headers, rows);
+
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
+
+        (await OptionAsync(option.Id)).WeightTiers.ShouldHaveSingleItem().Surcharge.ShouldBe(decimal.Parse(rows[1]["Rate"], CultureInfo.InvariantCulture));
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv, clearBlankValues: true);
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task APercentageWithMoreDecimalsThanAreStored_IsSavedOnce()
+    {
+        await SeedAsync();
+        var csv = (await _runner.ExportAsync(DataSyncEntityType.Shipping)).Replace("12.3456", "16.913472");
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv);
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        await _runner.ImportAsync(DataSyncEntityType.Shipping, csv);
+
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        await using var db = _fixture.CreateDbContext();
+        (await db.ShippingOptions.AsNoTracking().SingleAsync(o => o.Name == "Price")).PriceTiers.ShouldContain(t => t.Rate == 16.9135m);
     }
 
     [Fact]

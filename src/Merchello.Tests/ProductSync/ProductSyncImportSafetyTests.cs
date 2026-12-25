@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Tests.DataSync;
+using Merchello.Tests.DataSync.Release2142;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
@@ -333,6 +334,242 @@ public class ProductSyncImportSafetyTests : IClassFixture<ServiceTestFixture>
         issues.ShouldNotContain(i => i.Code == "values_kept");
     }
 
+    [Theory]
+    [InlineData(ProductSyncProfile.ShopifyStrict)]
+    [InlineData(ProductSyncProfile.MerchelloExtended)]
+    public async Task AProductWithoutAUrl_IsExportedWithItsName_AndFoundAgain(ProductSyncProfile profile)
+    {
+        var (rootId, _) = await SeedShirtAsync(configure: root => root.RootUrl = null);
+        var csv = await _runner.ExportAsync(profile);
+        CsvTestEditor.Cell(csv, "Variant SKU", "RED-S", "Handle").ShouldBe("Shirt");
+
+        var (run, issues) = await _runner.ImportAsync(CsvTestEditor.Edit(csv, "Variant SKU", "RED-S", "Variant Price", "12"), profile);
+
+        issues.ShouldBeEmpty(Describe(issues));
+        run.Status.ShouldBe(ProductSyncRunStatus.Completed);
+        await using var db = _fixture.CreateDbContext();
+        var root = await db.RootProducts.AsNoTracking().Include(r => r.Products).SingleAsync();
+        root.Id.ShouldBe(rootId);
+        root.Products.Single(p => p.Sku == "RED-S").Price.ShouldBe(12m);
+    }
+
+    /// <summary>
+    /// The file still has the old name as the handle, which must not become a URL the next time.
+    /// </summary>
+    [Fact]
+    public async Task ANewNameForAProductWithoutAUrl_CountsOnce()
+    {
+        await SeedShirtAsync(configure: root => root.RootUrl = null);
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict), "Title", "Shirt", "Title", "Blouse");
+
+        await ImportTwiceAsync(csv, ProductSyncProfile.ShopifyStrict);
+
+        await using var db = _fixture.CreateDbContext();
+        var root = await db.RootProducts.AsNoTracking().SingleAsync();
+        (root.RootName, root.RootUrl).ShouldBe(("Blouse", null));
+    }
+
+    [Fact]
+    public async Task ASkuThatMovesToAnEarlierProduct_IsMovedAtOnce()
+    {
+        Product? cap = null;
+        await SeedShirtAsync(builder =>
+        {
+            var root = builder.CreateProductRoot("Cap");
+            root.RootUrl = "cap";
+            cap = builder.CreateProduct("Cap", root, 5m);
+            cap.Sku = "CAP";
+        });
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict));
+        rows.Single(r => r["Variant SKU"] == "RED-S")["Variant SKU"] = "RED-XS";
+        rows.Single(r => r["Variant SKU"] == "CAP")["Variant SKU"] = "RED-S";
+
+        await ImportTwiceAsync(CsvTestEditor.Write(headers, [.. rows.OrderBy(r => r["Handle"] == "cap" ? 0 : 1)]), ProductSyncProfile.ShopifyStrict);
+
+        await using var db = _fixture.CreateDbContext();
+        (await db.Products.AsNoTracking().SingleAsync(p => p.Id == cap!.Id)).Sku.ShouldBe("RED-S");
+        (await db.Products.AsNoTracking().CountAsync(p => p.Sku == "RED-XS")).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5)]
+    public async Task SkusThatAllMoveUpOne_AreMovedAtOnce(int length)
+    {
+        await SeedItemsAsync(length);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict));
+        rows = [.. rows.OrderBy(r => r["Variant SKU"], StringComparer.Ordinal)];
+        foreach (var i in Enumerable.Range(1, length))
+        {
+            rows[i - 1]["Variant SKU"] = $"S-{i + 1}";
+        }
+
+        await ImportTwiceAsync(CsvTestEditor.Write(headers, rows), ProductSyncProfile.ShopifyStrict);
+
+        (await SkusByNameAsync()).ShouldBe(Enumerable.Range(1, length).Select(i => $"Item {i} S-{i + 1}"));
+    }
+
+    [Fact]
+    public async Task ThreeProductsThatPassTheirSkusOnInARing_KeepThem_AndAreReported()
+    {
+        await SeedItemsAsync(3);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict));
+        foreach (var row in rows)
+        {
+            row["Variant SKU"] = row["Variant SKU"] switch { "S-1" => "S-2", "S-2" => "S-3", _ => "S-1" };
+        }
+
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var (_, issues) = await _runner.ImportAsync(CsvTestEditor.Write(headers, rows), ProductSyncProfile.ShopifyStrict);
+
+        issues.Select(i => i.Code).ShouldBe(Enumerable.Repeat("update_variant_failed", 3));
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// "Another" is new. Its SKU is of "Item 1", which gets another one further on, also when that one has to wait itself.
+    /// </summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public async Task ANewProduct_WithASkuThatAnotherRowFrees_IsImportedAtOnce(int items, bool isNewFirst)
+    {
+        await SeedItemsAsync(items);
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict));
+        rows = [.. rows.OrderBy(r => r["Variant SKU"], StringComparer.Ordinal)];
+        var added = rows[0].ToDictionary(c => c.Key, c => c.Value);
+        (added["Handle"], added["Title"], added["Variant Price"]) = ("another", "Another", "7.00");
+        foreach (var i in Enumerable.Range(1, items))
+        {
+            rows[i - 1]["Variant SKU"] = $"S-{i + 1}";
+        }
+
+        await ImportTwiceAsync(CsvTestEditor.Write(headers, isNewFirst ? [added, .. rows] : [.. rows, added]), ProductSyncProfile.ShopifyStrict);
+
+        (await SkusByNameAsync()).ShouldBe(["Another S-1", .. Enumerable.Range(1, items).Select(i => $"Item {i} S-{i + 1}")]);
+    }
+
+    private async Task SeedItemsAsync(int count)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("Standard", 20m);
+        var type = builder.CreateProductType("Items", "items");
+        foreach (var i in Enumerable.Range(1, count))
+        {
+            var root = builder.CreateProductRoot($"Item {i}", taxGroup, type);
+            root.RootUrl = $"item-{i}";
+            builder.CreateProduct($"Item {i}", root, 5m).Sku = $"S-{i}";
+        }
+
+        await builder.SaveChangesAsync();
+    }
+
+    private async Task<List<string>> SkusByNameAsync()
+    {
+        await using var db = _fixture.CreateDbContext();
+        return await db.Products.AsNoTracking().OrderBy(p => p.Name).Select(p => p.Name + " " + p.Sku).ToListAsync();
+    }
+
+    /// <summary>
+    /// Release 2.14.2 wrote a guess for an option without a type. Guards that a second import does not take the guess over;
+    /// it did not before either.
+    /// </summary>
+    [Fact]
+    public async Task ANewProductFromAnOldFile_KeepsItsOptionTypesWhenTheFileIsImportedAgain()
+    {
+        await SeedShirtAsync(configure: root => root.ProductOptions.First().Name = "Finish");
+        var csv = await Release2142ProductSync.ExportAsync(_fixture, extended: true, _ => null);
+        _fixture.ResetDatabase();
+        _fixture.CreateDataBuilder().CreateTaxGroup("Standard", 20m);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        await ImportTwiceAsync(csv, ProductSyncProfile.MerchelloExtended, isComplete: false);
+    }
+
+    private async Task ImportTwiceAsync(string csv, ProductSyncProfile profile, bool isComplete = true)
+    {
+        var (_, issues) = await _runner.ImportAsync(csv, profile);
+        if (isComplete)
+        {
+            issues.ShouldBeEmpty(Describe(issues));
+        }
+
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(csv, profile);
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task ProductsWithoutAUrlThatShareTheirName_AreLeftOutOfTheExport_AndReported()
+    {
+        await SeedShirtAsync(builder =>
+        {
+            foreach (var _ in Enumerable.Range(0, 2))
+            {
+                var twin = builder.CreateProductRoot("Twin");
+                twin.RootUrl = null;
+                builder.CreateProduct("Twin", twin, 5m);
+            }
+        });
+
+        var csv = await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict);
+
+        csv.ShouldContain("RED-S");
+        csv.ShouldNotContain("Twin");
+        await using var db = _fixture.CreateDbContext();
+        var issues = await db.ProductSyncIssues.AsNoTracking().Where(i => i.Code == "product_without_handle").ToListAsync();
+        issues.Count.ShouldBe(2);
+        issues[0].Message.ShouldBe("Product 'Twin' was not exported. It has no URL, and its name does not tell it apart from another product. Give it a URL and export again.");
+        (await _runner.ImportAsync(csv)).Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ANewProduct_DoesNotSellCombinationsThatHaveNoRow()
+    {
+        await ImportShopifyAsync(string.Join("\r\n", Shirt.Split("\r\n").Take(3)) + "\r\n");
+
+        await using var db = _fixture.CreateDbContext();
+        var variants = await db.Products.AsNoTracking().ToListAsync();
+        variants.Count.ShouldBe(4);
+        variants.Where(v => v.AvailableForPurchase && v.CanPurchase).Select(v => v.Sku).ShouldBe(["RED-S", "RED-M", "BLUE-S"], ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// The cost of a bundle that is sent as its parts follows from the parts. Another cell would be stored now and be
+    /// overwritten at the next change, so the same file could give two results.
+    /// </summary>
+    [Fact]
+    public async Task TheCostOfABundleThatFollowsItsParts_IsNotImported_AndTold()
+    {
+        await SeedShirtAsync(builder =>
+        {
+            var part = builder.CreateProduct("Part", builder.CreateProductRoot("Part"), 5m);
+            part.Sku = "PART";
+            part.CostOfGoods = 3m;
+            var root = builder.CreateProductRoot("Set");
+            root.RootUrl = "set";
+            var set = builder.CreateProduct("Set", root, 20m);
+            set.Sku = "SET";
+            set.IsBundle = true;
+            set.BundleFulfilmentMode = BundleFulfilmentMode.ExplodeComponents;
+            set.CostOfGoods = 6m;
+            set.BundleComponents = [new ProductBundleComponent { ComponentProduct = part, Quantity = 2 }];
+        });
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict), "Variant SKU", "SET", "Cost per item", "9");
+
+        for (var i = 0; i < 2; i++)
+        {
+            var (_, issues) = await _runner.ImportAsync(csv);
+
+            issues.ShouldHaveSingleItem().Code.ShouldBe("bundle_cost_calculated");
+            await using var db = _fixture.CreateDbContext();
+            (await db.Products.AsNoTracking().SingleAsync(p => p.Sku == "SET")).CostOfGoods.ShouldBe(6m);
+        }
+    }
+
     private async Task ImportShopifyAsync(string rows)
     {
         _fixture.CreateDataBuilder().CreateTaxGroup("Standard", 20m);
@@ -344,8 +581,7 @@ public class ProductSyncImportSafetyTests : IClassFixture<ServiceTestFixture>
     private async Task<string> ExportAwkwardCatalogAsync(ProductSyncProfile profile)
     {
         await new ProductImportSafetyTests(_fixture).SeedAwkwardCatalogAsync();
-        // A product without a URL has no handle, and the import refuses such a file
-        return CsvTestEditor.WithoutRows(await _runner.ExportAsync(profile), "Handle", "");
+        return await _runner.ExportAsync(profile);
     }
 
     private async Task<(Guid RootId, List<Guid> VariantIds)> SeedShirtAsync(Action<TestDataBuilder>? seedMore = null, Action<ProductRoot>? configure = null)

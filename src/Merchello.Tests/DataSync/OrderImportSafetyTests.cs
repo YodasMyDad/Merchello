@@ -77,6 +77,66 @@ public class OrderImportSafetyTests : IClassFixture<ServiceTestFixture>
         (await db.Payments.AsNoTracking().Where(p => p.CurrencyCode == "EUR").ToListAsync()).ShouldHaveSingleItem().Amount.ShouldBe(40m);
     }
 
+    [Theory]
+    [InlineData("ten")]
+    [InlineData("4O.00")]
+    public async Task AnAmountPaidThatIsNotANumber_IsAnError_AndChangesNothing(string cell)
+    {
+        await SeedAsync();
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Orders), "Name", "#1002", "Merchello:AmountPaid", cell);
+        csv = CsvTestEditor.Edit(csv, "Name", "#1002", "Financial Status", "paid");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var preview = await _runner.PreviewAsync(DataSyncEntityType.Orders, csv);
+        var run = await _runner.ImportAsync(DataSyncEntityType.Orders, csv);
+
+        const string message = "the value in the column 'Merchello:AmountPaid' is not a number";
+        preview.DryRunPreview!.Warnings.ShouldContain(w => w.Contains(message));
+        await using var db = _fixture.CreateDbContext();
+        var issue = await db.DataSyncIssues.AsNoTracking().SingleAsync(i => i.RunId == run.Id && i.Code == "order_paid_amount_invalid");
+        issue.Message.ShouldStartWith($"Order '#1002': {message}");
+        issue.RawValue.ShouldBe(cell);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// Two products with one SKU, two with one name. A guess would give the line the cost and the tax group of the wrong one.
+    /// </summary>
+    [Fact]
+    public async Task ALineThatFitsSeveralProducts_IsNotLinked_AndReported()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        builder.CreateWarehouse("Main");
+        foreach (var (root, name, sku) in new[]
+                 { ("Boot", "Brown", "SAME"), ("Shoe", "Black", "SAME"), ("Cap", "Cap", "CAP-1"), ("Cap", "Cap", "CAP-2"), ("Belt", "Belt", "BELT") })
+        {
+            builder.CreateProduct(name, builder.CreateProductRoot(root), 10m).Sku = sku;
+        }
+
+        await builder.SaveChangesAsync();
+        const string csv =
+            "Name,Email,Financial Status,Fulfillment Status,Currency,Total,Lineitem quantity,Lineitem name,Lineitem price,Lineitem sku\n" +
+            "#1,a@example.com,paid,unfulfilled,GBP,50,1,Old name,10,SAME\n" +
+            "#1,a@example.com,,,,,1,Shoe - Black,10,SAME\n" +
+            "#1,a@example.com,,,,,1,Cap,10,\n" +
+            "#1,a@example.com,,,,,1,Cap,10,CAP-2\n" +
+            "#1,a@example.com,,,,,1,Belt,10,BELT\n";
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Orders, csv);
+
+        run.ItemsCreated.ShouldBe(1);
+        await using var db = _fixture.CreateDbContext();
+        var skus = await db.Products.AsNoTracking().ToDictionaryAsync(p => p.Id, p => $"{p.Name} {p.Sku}");
+        var lines = await db.LineItems.AsNoTracking().Where(l => l.LineItemType == LineItemType.Product).ToListAsync();
+        lines.Select(l => $"{l.Name} = {(l.ProductId is { } id ? skus[id] : "none")}").ShouldBe(
+            ["Old name = none", "Shoe - Black = Black SAME", "Cap = none", "Cap = Cap CAP-2", "Belt = Belt BELT"], ignoreOrder: true);
+        (await db.DataSyncIssues.AsNoTracking().Where(i => i.RunId == run.Id && i.Code == "order_product_ambiguous").Select(i => i.Message).ToListAsync()).ShouldBe(
+        [
+            "Several products have the SKU 'SAME', so 1 order line(s) were imported without a link to a product.",
+            "Several products have the title 'Cap', so 1 order line(s) were imported without a link to a product."
+        ], ignoreOrder: true);
+    }
+
     internal async Task<int> SeedAsync()
     {
         var builder = _fixture.CreateDataBuilder();

@@ -202,6 +202,7 @@ public class ProductDataSyncProcessor(
             ProductTypes = productTypes,
             Collections = collections,
             TaxGroups = taxGroups,
+            SkuOwners = index.Products.SelectMany(p => p.Skus.Select(sku => (Sku: sku, p.Id))).ToLookup(x => x.Sku, x => x.Id, StringComparer.OrdinalIgnoreCase),
             TaxGroupByName = taxGroups
                 .Where(t => !string.IsNullOrWhiteSpace(t.Name))
                 .GroupBy(t => t.Name!, StringComparer.OrdinalIgnoreCase)
@@ -231,6 +232,10 @@ public class ProductDataSyncProcessor(
                     result.ItemsSkipped++;
                     AddIssue(run, handle, problem);
                 }
+                else if (match.RootId == null && run.HasSkuOfAnotherProduct(group.Rows, null))
+                {
+                    run.WaitingForSku.Add((handle, group.Rows[0].RowNumber, () => CreateProductAsync(run, handle, group.Rows, ct)));
+                }
                 else if (match.RootId == null || root != null)
                 {
                     var (localizedImages, variantsSynced) = root == null
@@ -244,7 +249,7 @@ public class ProductDataSyncProcessor(
                     result.ItemsSkipped++;
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, ct))
             {
                 throw;
             }
@@ -285,6 +290,27 @@ public class ProductDataSyncProcessor(
             }
         }
 
+        // The new products and variants can need a SKU that a waiting variant gives up, and the other way round
+        await SaveWaitingVariantsAsync(canWait: run.WaitingForSku.Count > 0);
+        foreach (var (handle, rowNumber, save) in run.WaitingForSku)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var (localizedImages, variantsSynced) = await save();
+                localizedBodyImagesTotal += localizedImages;
+                variantsSyncedTotal += variantsSynced;
+            }
+            catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
+            {
+                logger.LogError(ex, "DataSync product import failed for handle '{Handle}'", handle);
+                AddIssue(run, handle, new ProductImportProblem("product_import_exception",
+                    $"Failed to import product '{handle}': {ex.Message}", rowNumber, IsError: true));
+            }
+        }
+
+        await SaveWaitingVariantsAsync(canWait: false);
+
         var marketPriceEntriesSynced = 0;
         if (priceListService != null)
         {
@@ -317,6 +343,27 @@ public class ProductDataSyncProcessor(
         result.SummaryMetrics["RedirectsGenerated"] = result.RedirectRows.Count;
         result.SummaryMetrics["MarketPriceListEntriesSynced"] = marketPriceEntriesSynced;
         return result;
+
+        async Task SaveWaitingVariantsAsync(bool canWait)
+        {
+            var waiting = SkuMoveOrder.Sort(run.VariantsWaitingForSku, w => w.Update.Variant.Sku, w => w.Update.Fields?.Sku);
+            run.VariantsWaitingForSku.Clear();
+            foreach (var (handle, root, variant) in waiting)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    variantsSyncedTotal += await SyncVariantAsync(run, handle, root, variant, canWait, ct) ? 1 : 0;
+                }
+                catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, ct))
+                {
+                    logger.LogError(ex, "DataSync product import failed for a variant of '{Handle}'", handle);
+                    context.Plan.SetNotSaved(variant.Variant.Id);
+                    AddIssue(run, handle, new ProductImportProblem("product_import_exception",
+                        $"Failed to import a variant of '{handle}': {ex.Message}", variant.Row.RowNumber, "VariantSku", IsError: true));
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -436,6 +483,8 @@ public class ProductDataSyncProcessor(
             .AsNoTracking()
             .Include(r => r.Products)
                 .ThenInclude(p => p.ProductWarehouses)
+            .Include(r => r.Products)
+                .ThenInclude(p => p.BundleComponents)
             .Include(r => r.ProductType)
             .Include(r => r.Collections)
             .Include(r => r.ProductRootTags)
@@ -757,37 +806,18 @@ public class ProductDataSyncProcessor(
         var syncedCount = 0;
         foreach (var variant in update.Variants)
         {
-            if (variant.HasVariantChanges && !await UpdateVariantAsync(run, handle, root, variant, ct))
-            {
-                context.Plan.SetNotSaved(variant.Variant.Id);
-                continue;
-            }
-
-            syncedCount++;
-            foreach (var price in variant.MarketPrices)
-            {
-                run.AddMarketPrice(price);
-            }
+            syncedCount += await SyncVariantAsync(run, handle, root, variant, canWait: true, ct) ? 1 : 0;
         }
 
-        if (update.NewVariantRows.Count > 0)
+        // Variants that replace others are filled in at once, because only this step still knows the old ones
+        if (update.NewVariantRows.Count > 0 && !update.RebuildsVariants &&
+            (run.HasSkuOfAnotherProduct(update.NewVariantRows, root.Id) || run.VariantsWaitingForSku.Any(w => w.Root.Id == root.Id)))
         {
-            var existingIds = root.Products.Select(p => p.Id).ToHashSet();
-            var current = (await LoadRootsAsync([root.Id], ct)).GetValueOrDefault(root.Id);
-            if (current != null)
-            {
-                syncedCount += await WriteNewVariantsAsync(
-                    run,
-                    current,
-                    handle,
-                    update.NewVariantRows,
-                    current.Products.Where(p => update.RebuildsVariants || !existingIds.Contains(p.Id)).ToList(),
-                    replacedVariants: update.RebuildsVariants ? root.Products.ToList() : [],
-                    isNewProduct: false,
-                    update.NewVariantsAreAvailable,
-                    update.TaxRatePercent,
-                    ct);
-            }
+            run.WaitingForSku.Add((handle, update.NewVariantRows[0].RowNumber, async () => (0, await SaveNewVariantsAsync())));
+        }
+        else if (update.NewVariantRows.Count > 0)
+        {
+            syncedCount += await SaveNewVariantsAsync();
         }
 
         if (!update.RebuildsVariants)
@@ -810,6 +840,25 @@ public class ProductDataSyncProcessor(
             : root.RootUrl ?? DataSyncHelpers.BuildTargetProductUrl(handle, context.Options);
         AddRedirect(run, handle, finalUrl);
         return (localizedCount, syncedCount);
+
+        async Task<int> SaveNewVariantsAsync()
+        {
+            var existingIds = root.Products.Select(p => p.Id).ToHashSet();
+            var current = (await LoadRootsAsync([root.Id], ct)).GetValueOrDefault(root.Id);
+            return current == null
+                ? 0
+                : await WriteNewVariantsAsync(
+                    run,
+                    current,
+                    handle,
+                    update.NewVariantRows,
+                    current.Products.Where(p => update.RebuildsVariants || !existingIds.Contains(p.Id)).ToList(),
+                    replacedVariants: update.RebuildsVariants ? root.Products.ToList() : [],
+                    isNewProduct: false,
+                    update.NewVariantsAreAvailable,
+                    update.TaxRatePercent,
+                    ct);
+        }
     }
 
     private async Task<int> UpdateRootAsync(ProductImportRun run, ProductUpdate update, CancellationToken ct)
@@ -976,7 +1025,28 @@ public class ProductDataSyncProcessor(
             SessionCache = run.MediaCache
         }, ct);
 
-    private async Task<bool> UpdateVariantAsync(ProductImportRun run, string handle, ProductRoot root, ProductVariantUpdate update, CancellationToken ct)
+    /// <param name="canWait">Tries again after the last product when the variant gets another SKU and cannot be saved now.</param>
+    private async Task<bool> SyncVariantAsync(ProductImportRun run, string handle, ProductRoot root, ProductVariantUpdate update, bool canWait, CancellationToken ct)
+    {
+        if (update.HasVariantChanges && !await UpdateVariantAsync(run, handle, root, update, canWait, ct))
+        {
+            if (!canWait || !run.VariantsWaitingForSku.Any(w => ReferenceEquals(w.Update, update)))
+            {
+                run.Context.Plan.SetNotSaved(update.Variant.Id);
+            }
+
+            return false;
+        }
+
+        foreach (var price in update.MarketPrices)
+        {
+            run.AddMarketPrice(price);
+        }
+
+        return true;
+    }
+
+    private async Task<bool> UpdateVariantAsync(ProductImportRun run, string handle, ProductRoot root, ProductVariantUpdate update, bool canWait, CancellationToken ct)
     {
         var variant = update.Variant;
         var rowNumber = update.Row.RowNumber;
@@ -1018,6 +1088,12 @@ public class ProductDataSyncProcessor(
             }
 
             var conflict = updateRes.Messages.OfType<StockConflictMessage>().FirstOrDefault()?.Conflict;
+            if (conflict == null && canWait && fields.Sku != null)
+            {
+                run.VariantsWaitingForSku.Add((handle, root, update));
+                return false;
+            }
+
             if (conflict == null || stock == null || attempt >= MaxStockWriteAttempts)
             {
                 AddIssue(run, handle, new ProductImportProblem("update_variant_failed",

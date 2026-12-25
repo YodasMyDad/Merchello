@@ -36,10 +36,13 @@ internal static class OrderShipmentMatcher
             (e, s) => Same(e.TrackingNumber, s.TrackingNumber),
             (e, s) => ReferenceEquals(e, entries[0]) && Same(firstNumber, s.TrackingNumber) && !HasOtherExternalId(e, s),
             (e, s) => HasSameContent(e, s) && !HasOtherExternalId(e, s),
-            (e, s) => IsUntracked(e, s) && string.IsNullOrWhiteSpace(e.TrackingNumber) && Same(e.TrackingUrl, s.TrackingUrl),
-            (e, s) => IsUntracked(e, s) && e.Items.Count > 0 && HasSameItems(e, s),
+            (e, s) => HasSameUrl(e, s) && HasListedItems(e, s),
+            HasListedItems,
+            HasSameUrl,
             (e, s) => IsUntracked(e, s) && CanContain(s, e)
         ];
+
+        // Parcels can share a tracking page, so what is in the parcel says more than its address
         const int firstWeakStep = 5;
         foreach (var (isMatch, step) in steps.Select((s, index) => (s, index)))
         {
@@ -124,6 +127,12 @@ internal static class OrderShipmentMatcher
 
     private static bool HasSameItems(DataSyncFulfillmentEntry entry, Shipment shipment) =>
         entry.Items.Select(i => ItemKey(i.Sku, i.Name, i.Quantity)).Order(StringComparer.Ordinal).SequenceEqual(ItemKeys(shipment));
+
+    private static bool HasListedItems(DataSyncFulfillmentEntry entry, Shipment shipment) =>
+        IsUntracked(entry, shipment) && entry.Items.Count > 0 && HasSameItems(entry, shipment);
+
+    private static bool HasSameUrl(DataSyncFulfillmentEntry entry, Shipment shipment) =>
+        IsUntracked(entry, shipment) && string.IsNullOrWhiteSpace(entry.TrackingNumber) && Same(entry.TrackingUrl, shipment.TrackingUrl);
 
     private static bool IsUntracked(DataSyncFulfillmentEntry entry, Shipment shipment) =>
         string.IsNullOrWhiteSpace(shipment.TrackingNumber) && !HasOtherExternalId(entry, shipment);

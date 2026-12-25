@@ -295,12 +295,175 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    /// <summary>
+    /// The product that gives a SKU up can come after the one that gets it.
+    /// </summary>
+    [Fact]
+    public async Task ASkuThatMovesToAnEarlierProduct_IsMovedAtOnce()
+    {
+        var (_, first) = await SeedProductAsync("MOVE-1");
+        var (_, second) = await SeedProductAsync("MOVE-2");
+        var csv = await ExportWithSkusAsync(("MOVE-1", "MOVE-2"), ("MOVE-2", "MOVE-3"));
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+        (await IssuesAsync(run.Id)).Select(i => i.Message).ShouldBeEmpty();
+        ((await VariantAsync(first)).Sku, (await VariantAsync(second)).Sku).ShouldBe(("MOVE-2", "MOVE-3"));
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(5)]
+    public async Task SkusThatAllMoveUpOne_AreMovedAtOnce(int length)
+    {
+        List<Guid> variants = [];
+        foreach (var i in Enumerable.Range(1, length))
+        {
+            variants.Add((await SeedProductAsync($"UP-{i}")).VariantId);
+        }
+
+        var csv = await ExportWithSkusAsync([.. Enumerable.Range(1, length).Select(i => ($"UP-{i}", $"UP-{i + 1}"))]);
+
+        await ImportTwiceWithoutIssuesAsync(csv);
+
+        foreach (var i in Enumerable.Range(1, length))
+        {
+            (await VariantAsync(variants[i - 1])).Sku.ShouldBe($"UP-{i + 1}");
+        }
+    }
+
+    [Fact]
+    public async Task ANewProduct_WithASkuThatALaterRowFrees_IsImportedAtOnce()
+    {
+        var (_, existing) = await SeedProductAsync("FREED");
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Products));
+        var added = rows.Single().ToDictionary(c => c.Key, c => c.Key.StartsWith("Merchello") ? "" : c.Value);
+        (added["Handle"], added["Title"], added["Variant Price"]) = ("another", "Another", "7.00");
+        rows.Single()["Variant SKU"] = "MOVED";
+
+        await ImportTwiceWithoutIssuesAsync(CsvTestEditor.Write(headers, [added, .. rows]));
+
+        (await VariantAsync(existing)).Sku.ShouldBe("MOVED");
+        await using var db = _fixture.CreateDbContext();
+        var created = await db.Products.AsNoTracking().SingleAsync(p => p.Sku == "FREED");
+        (created.Name, created.Price, created.AvailableForPurchase).ShouldBe(("Another", 7m, true));
+    }
+
+    /// <summary>
+    /// The new product gets the SKU of the first one, which waits itself for the SKU of the last one.
+    /// </summary>
+    [Fact]
+    public async Task ANewProduct_AtTheEndOfAChain_IsImportedAtOnce()
+    {
+        await SeedProductAsync("LINK-1");
+        await SeedProductAsync("LINK-2");
+        var (headers, rows) = CsvTestEditor.Read(await ExportWithSkusAsync(("LINK-1", "LINK-2"), ("LINK-2", "LINK-3")));
+        var added = rows[0].ToDictionary(c => c.Key, c => c.Key.StartsWith("Merchello") ? "" : c.Value);
+        (added["Handle"], added["Title"], added["Variant SKU"]) = ("another", "Another", "LINK-1");
+
+        await ImportTwiceWithoutIssuesAsync(CsvTestEditor.Write(headers, [added, .. rows]));
+
+        await using var db = _fixture.CreateDbContext();
+        (await db.Products.AsNoTracking().OrderBy(p => p.Sku).Select(p => p.Name).ToListAsync()).ShouldBe(["Another", "Widget LINK-1", "Widget LINK-2"]);
+    }
+
+    [Fact]
+    public async Task ANewProduct_WithASkuThatStaysTaken_IsReported()
+    {
+        await SeedProductAsync("TAKEN");
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, "Handle,Title,Variant SKU,Variant Price\nanother,Another,TAKEN,7\n");
+
+        (await IssuesAsync(run.Id)).ShouldHaveSingleItem().Code.ShouldBe("create_product_failed");
+        run.ItemsCreated.ShouldBe(0);
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    private async Task ImportTwiceWithoutIssuesAsync(string csv)
+    {
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+        (await IssuesAsync(run.Id)).Select(i => i.Message).ShouldBeEmpty();
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+        await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    [Fact]
+    public async Task ThreeProductsThatPassTheirSkusOnInARing_KeepThem_AndAreReported()
+    {
+        foreach (var sku in new[] { "RING-1", "RING-2", "RING-3" })
+        {
+            await SeedProductAsync(sku);
+        }
+
+        var csv = await ExportWithSkusAsync(("RING-1", "RING-2"), ("RING-2", "RING-3"), ("RING-3", "RING-1"));
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+        (await IssuesAsync(run.Id)).Select(i => i.Code).ShouldBe(Enumerable.Repeat("update_variant_failed", 3));
+        before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
+    /// <summary>
+    /// Guards the second try of a waiting SKU: it must end, and it must not save one half of a swap. Earlier releases
+    /// refused a swap as well.
+    /// </summary>
+    [Fact]
+    public async Task TwoProductsThatSwapTheirSkus_KeepThem_AndAreReported()
+    {
+        await SeedProductAsync("SWAP-1");
+        await SeedProductAsync("SWAP-2");
+        var csv = await ExportWithSkusAsync(("SWAP-1", "SWAP-2"), ("SWAP-2", "SWAP-1"));
+        var before = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+            (await IssuesAsync(run.Id)).Select(issue => issue.Code).ShouldBe(["update_variant_failed", "update_variant_failed"]);
+            before.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+        }
+    }
+
+    private async Task<string> ExportWithSkusAsync(params (string Old, string New)[] skus)
+    {
+        var (headers, rows) = CsvTestEditor.Read(await _runner.ExportAsync(DataSyncEntityType.Products));
+        var edited = skus.Select(s => rows.Single(r => r["Variant SKU"] == s.Old)).ToList();
+        foreach (var (row, sku) in edited.Zip(skus))
+        {
+            row["Variant SKU"] = sku.New;
+        }
+
+        return CsvTestEditor.Write(headers, edited);
+    }
+
+    [Theory]
+    [InlineData("Google Shopping / Condition", "USED")]
+    [InlineData("Cost per item", "2.123456")]
+    public async Task ACellThatIsStoredInAnotherForm_IsSavedOnce(string column, string value)
+    {
+        await SeedProductAsync("FORM");
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Products), "Variant SKU", "FORM", column, value);
+        await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+        var once = await DatabaseSnapshot.CaptureAsync(_fixture);
+
+        await _runner.ImportAsync(DataSyncEntityType.Products, csv);
+
+        once.ShouldEqual(await DatabaseSnapshot.CaptureAsync(_fixture));
+    }
+
     [Theory]
     [InlineData("Variant Taxable", "false", 0, null)]
     [InlineData("Variant Tax Code", "Zero", 0, "product_tax_unclear")] // "Variant Taxable" is still true
     [InlineData("Variant Tax Code", "Reduced", 5, null)]
     [InlineData("Google Shopping / Condition", "used", 20, null)]
     [InlineData("Google Shopping / Condition", "shiny", 20, "product_condition_unknown")]
+    [InlineData("Google Shopping / Condition", "USED", 20, null)]
     public async Task AnEditedTaxOrConditionCell_CountsOnce(string column, string value, int expectedRate, string? expectedCode)
     {
         var (rootId, _) = await SeedProductAsync("TAXED");
@@ -317,7 +480,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
             await using var db = _fixture.CreateDbContext();
             var root = await db.RootProducts.AsNoTracking().Include(r => r.TaxGroup).SingleAsync(r => r.Id == rootId);
             root.TaxGroup!.TaxPercentage.ShouldBe(expectedRate);
-            root.ShoppingFeedCondition.ShouldBe(value == "used" ? "used" : "new");
+            root.ShoppingFeedCondition.ShouldBe(value is "used" or "USED" ? "used" : "new");
             (await IssuesAsync(run.Id)).Select(issue => issue.Code).ShouldBe(expectedCode == null ? [] : [expectedCode]);
         }
     }

@@ -446,8 +446,7 @@ public class ReviewService(
                 // 1. Check signed invitation token
                 if (hasInvitationToken && invitationTokenHash != null)
                 {
-                    var invitation = await db.ReviewInvitations
-                        .FirstOrDefaultAsync(i => i.TokenHash == invitationTokenHash, cancellationToken);
+                    var invitation = await FindInvitationForUpdateAsync(db, invitationTokenHash, cancellationToken);
 
                     if (invitation == null)
                     {
@@ -792,7 +791,7 @@ public class ReviewService(
         {
             var invitation = await db.ReviewInvitations
                 .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
+                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash || i.ReminderTokenHash == tokenHash, cancellationToken);
 
             if (invitation == null)
             {
@@ -844,8 +843,7 @@ public class ReviewService(
         using var scope = efCoreScopeProvider.CreateScope();
         var updated = await scope.ExecuteWriteWithContextAsync(async db =>
         {
-            var invitation = await db.ReviewInvitations
-                .FirstOrDefaultAsync(i => i.TokenHash == tokenHash, cancellationToken);
+            var invitation = await FindInvitationForUpdateAsync(db, tokenHash, cancellationToken);
 
             if (invitation == null)
             {
@@ -859,6 +857,29 @@ public class ReviewService(
         scope.Complete();
 
         return updated;
+    }
+
+    /// <summary>
+    /// Finds an invitation by the link of its first e-mail or of its reminder. The two links lead to one row,
+    /// so the row is locked before it is read.
+    /// </summary>
+    private static async Task<ReviewInvitation?> FindInvitationForUpdateAsync(
+        MerchelloDbContext db,
+        string tokenHash,
+        CancellationToken ct)
+    {
+        var id = await db.ReviewInvitations
+            .AsNoTracking()
+            .Where(i => i.TokenHash == tokenHash || i.ReminderTokenHash == tokenHash)
+            .Select(i => (Guid?)i.Id)
+            .FirstOrDefaultAsync(ct);
+        if (id == null)
+        {
+            return null;
+        }
+
+        await SqlServerRowLock.AcquireAsync<ReviewInvitation>(db, id.Value, ct);
+        return await db.ReviewInvitations.FirstOrDefaultAsync(i => i.Id == id, ct);
     }
 
     public async Task<ReviewAdminPageDto> QueryReviewsAsync(
@@ -1521,7 +1542,7 @@ public class ReviewService(
             : net > 0m && (reversed == 0m ? net >= invoice.Total : net < paid);
     }
 
-    private static bool IsCustomerReviewUniqueConstraintViolation(DbUpdateException ex)
+    internal static bool IsCustomerReviewUniqueConstraintViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
         return message.Contains("IX_merchelloProductReviews_ProductRootId_CustomerId_Global", StringComparison.OrdinalIgnoreCase) ||

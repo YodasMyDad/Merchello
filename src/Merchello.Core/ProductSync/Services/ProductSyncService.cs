@@ -508,6 +508,14 @@ public partial class ProductSyncService(
         {
             claimedRunId = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                // As in DataSyncService: on SQL Server, two servers must not each start another import
+                if (!db.Database.IsSqlite())
+                {
+                    await db.Database.ExecuteSqlRawAsync(
+                        "EXEC sp_getapplock @Resource = 'merchello:productsync-claim', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",
+                        cancellationToken);
+                }
+
                 var queuedRuns = await db.ProductSyncRuns
                     .AsNoTracking()
                     .Where(x => x.Status == ProductSyncRunStatus.Queued)
@@ -602,7 +610,7 @@ public partial class ProductSyncService(
                     cancellationToken);
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
         {
             logger.LogWarning("Product sync run {RunId} was cancelled during shutdown; transitioning to Failed.", run.Id);
             var issue = issueFactory.Create(
@@ -819,8 +827,7 @@ public partial class ProductSyncService(
     {
         var issues = new List<ProductSyncIssue>();
         var itemsProcessed = 0;
-        var itemsSucceeded = 0;
-        var itemsFailed = 0;
+        var succeededHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var importOptions = DeserializeImportOptions(run.OptionsJson);
 
@@ -864,7 +871,7 @@ public partial class ProductSyncService(
 
             var rowsByHandle = document.Rows
                 .Where(x => !string.IsNullOrWhiteSpace(Normalize(x[ShopifyCsvSchema.Handle])))
-                .GroupBy(x => Normalize(x[ShopifyCsvSchema.Handle])!, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(x => DataSyncCellEscaping.Unescape(Normalize(x[ShopifyCsvSchema.Handle])!), StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var state = await LoadImportStateAsync(run, importOptions, rowsByHandle.Select(x => x.Key), issues, cancellationToken);
@@ -886,33 +893,78 @@ public partial class ProductSyncService(
 
                     if (imported)
                     {
-                        itemsSucceeded++;
-                    }
-                    else
-                    {
-                        itemsFailed++;
+                        succeededHandles.Add(handle);
                     }
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
                 {
                     throw;
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "Import failed for handle {Handle} in run {RunId}.", handle, run.Id);
-                    itemsFailed++;
-                    issues.Add(issueFactory.Create(
-                        run.Id,
-                        ProductSyncIssueSeverity.Error,
-                        ProductSyncStage.Import,
-                        "handle_import_failed",
-                        ex.Message,
-                        handle: handle));
+                    AddUnexpectedFailure(handle, ex);
+                }
+            }
+
+            // The new products can need a SKU that a waiting variant gives up, and the other way round
+            await SaveWaitingVariantsAsync(state, canWait: state.HandlesWaitingForSku.Count > 0);
+            foreach (var (handle, rows) in state.HandlesWaitingForSku.ToList())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (await ImportHandleAsync(state, handle, rows, cancellationToken, canWait: false))
+                    {
+                        succeededHandles.Add(handle);
+                    }
+                }
+                catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, cancellationToken))
+                {
+                    AddUnexpectedFailure(handle, ex);
+                }
+            }
+
+            await SaveWaitingVariantsAsync(state, canWait: false);
+        }
+
+        var itemsSucceeded = succeededHandles.Count;
+        var itemsFailed = itemsProcessed - itemsSucceeded;
+
+        return (itemsFailed == 0, itemsFailed == 0 ? null : "One or more handles failed to import.", itemsProcessed, itemsSucceeded, itemsFailed, issues);
+
+        async Task SaveWaitingVariantsAsync(ImportState state, bool canWait)
+        {
+            var waiting = SkuMoveOrder.Sort(state.VariantsWaitingForSku, w => w.Variant.Sku, w => w.Fields.Sku);
+            state.VariantsWaitingForSku.Clear();
+            foreach (var (handle, rootId, variant, fields, rowNumber) in waiting)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!await SaveVariantAsync(state, handle, rootId, variant, fields, rowNumber, cancellationToken, canWait))
+                    {
+                        succeededHandles.Remove(handle);
+                    }
+                }
+                catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, cancellationToken))
+                {
+                    succeededHandles.Remove(handle);
+                    AddUnexpectedFailure(handle, ex);
                 }
             }
         }
 
-        return (itemsFailed == 0, itemsFailed == 0 ? null : "One or more handles failed to import.", itemsProcessed, itemsSucceeded, itemsFailed, issues);
+        void AddUnexpectedFailure(string handle, Exception ex)
+        {
+            logger.LogError(ex, "Import failed for handle {Handle} in run {RunId}.", handle, run.Id);
+            issues.Add(issueFactory.Create(
+                run.Id,
+                ProductSyncIssueSeverity.Error,
+                ProductSyncStage.Import,
+                "handle_import_failed",
+                ex.Message,
+                handle: handle));
+        }
     }
 
     private async Task<ImportState> LoadImportStateAsync(
@@ -943,6 +995,8 @@ public partial class ProductSyncService(
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
             NameTies = new ProductNameTies(taxGroups.Select(x => x.Name), productTypes.Select(x => x.Name), []),
             AllowedProductRootIds = await ResolveAllowedProductRootIdsAsync(run.StoreId, cancellationToken),
+            ProductsWithoutUrl = (await LoadProductsWithoutUrlAsync(allowedRootIds: null, cancellationToken))
+                .ToLookup(x => x.Handle, x => (x.Id, x.Name), StringComparer.OrdinalIgnoreCase),
             ReaderSettings = new ProductImportSettings
             {
                 // There is no step where a person confirms what a file clears, so nothing is ever cleared or removed. The
@@ -995,9 +1049,10 @@ public partial class ProductSyncService(
         ImportState state,
         string handle,
         List<DataSyncMappedRow> rows,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool canWait = true)
     {
-        var (isResolved, existingRootId, isMatchedBySku) = await FindExistingRootAsync(state, handle, rows, cancellationToken);
+        var (isResolved, existingRootId, isMatchedBySku) = await FindExistingRootAsync(state, handle, rows, canWait, cancellationToken);
         if (!isResolved)
         {
             return false;
@@ -1021,14 +1076,25 @@ public partial class ProductSyncService(
             : await CreateProductAsync(state, handle, rows, cancellationToken);
     }
 
+    /// <param name="canWait">Tries again after the last product when the SKU is of a product that the file can give another one.</param>
     private async Task<(bool IsResolved, Guid? RootId, bool IsMatchedBySku)> FindExistingRootAsync(
         ImportState state,
         string handle,
         List<DataSyncMappedRow> rows,
+        bool canWait,
         CancellationToken cancellationToken)
     {
         var allowedRootIds = state.AllowedProductRootIds;
         var handleRootIds = await FindRootIdsByHandleAsync(handle, cancellationToken);
+        if (handleRootIds.Count == 0)
+        {
+            var titles = rows.Select(x => x.Get("Title")).OfType<string>().ToList();
+            handleRootIds = state.ProductsWithoutUrl[handle.Trim()]
+                .Where(x => titles.Count == 0 || titles.Any(title => DataSyncCellComparer.SameText(title, x.Name)))
+                .Select(x => x.Id)
+                .ToList();
+        }
+
         var ownRootIds = handleRootIds.Where(id => allowedRootIds?.Contains(id) != false).ToList();
         if (ownRootIds.Count == 0 && handleRootIds.Count > 0)
         {
@@ -1040,7 +1106,7 @@ public partial class ProductSyncService(
         if (ownRootIds.Count > 1)
         {
             AddIssue(state, handle, ProductSyncIssueSeverity.Error, ProductSyncStage.Matching, "ambiguous_handle_match",
-                $"{ownRootIds.Count} products have the URL '{handle}', so the file does not say which one it means. Give each its own URL and import the file again.");
+                $"{ownRootIds.Count} products have the handle '{handle}', so the file does not say which one it means. Give each its own URL and import the file again.");
             return default;
         }
 
@@ -1058,6 +1124,12 @@ public partial class ProductSyncService(
             return (true, ownRootIds[0], false);
         }
 
+        if (canWait && await HasProductOfTheFileAsync(state, skuMatchedRootIds, cancellationToken))
+        {
+            state.HandlesWaitingForSku.Add((handle, rows));
+            return default;
+        }
+
         if (skuMatchedRootIds.Count > 1)
         {
             AddIssue(state, handle, ProductSyncIssueSeverity.Error, ProductSyncStage.Matching, "ambiguous_sku_match",
@@ -1066,6 +1138,23 @@ public partial class ProductSyncService(
         }
 
         return skuMatchedRootIds.Count == 1 ? (true, skuMatchedRootIds[0], true) : (true, null, false);
+    }
+
+    /// <summary>
+    /// True when one of the products has rows of its own in the file.
+    /// </summary>
+    private async Task<bool> HasProductOfTheFileAsync(ImportState state, List<Guid> rootIds, CancellationToken cancellationToken)
+    {
+        foreach (var rootId in rootIds)
+        {
+            if (state.ImportedRootIds.Contains(rootId) ||
+                (await LoadRootAsync(rootId, cancellationToken) is { } root && state.Handles.Contains(ExportHandle(root))))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1121,8 +1210,16 @@ public partial class ProductSyncService(
             }
         }
 
+        // The file still has the old name in the Handle column
+        if (update.Fields?.RootName != null && string.IsNullOrWhiteSpace(root.RootUrl) &&
+            !root.ExtendedData.ContainsKey(ProductExportCells.ShopifyHandleKey) &&
+            string.Equals(ExportHandle(root), handle, StringComparison.OrdinalIgnoreCase))
+        {
+            update.ExtendedData[ProductExportCells.ShopifyHandleKey] = handle;
+        }
+
         // DataSync writes the last part of the URL, or the name of a product without one. That is no new URL.
-        if (isMatchedBySku && !string.Equals(root.RootUrl, handle, StringComparison.OrdinalIgnoreCase) &&
+        if (isMatchedBySku && !string.Equals(ExportHandle(root), handle, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(ProductExportCells.Handle(root).Trim(), handle, StringComparison.OrdinalIgnoreCase))
         {
             update.Edit().RootUrl = handle;
@@ -1372,7 +1469,7 @@ public partial class ProductSyncService(
         }
 
         var isComplete = await WriteNewVariantsAsync(
-            state, handle, root, rows, variantRows, newVariants: null, variantImages, title,
+            state, handle, root, rows, variantRows, [.. root.Products], variantImages, title,
             row => row.GetBool("Published") ?? publishedDefault, cancellationToken);
 
         extendedData[ProductExportCells.ShopifyHandleKey] = handle;
@@ -1389,7 +1486,7 @@ public partial class ProductSyncService(
     /// <summary>
     /// Fills in variants that the import just made.
     /// </summary>
-    /// <param name="newVariants">The new variants of a product that already existed. One without a row is taken off sale.</param>
+    /// <param name="newVariants">The variants that the options of the file made. One without a row is taken off sale.</param>
     /// <param name="fallbackTitle">The name of a variant without options, or null to keep the names of the variants.</param>
     private async Task<bool> WriteNewVariantsAsync(
         ImportState state,
@@ -1397,7 +1494,7 @@ public partial class ProductSyncService(
         ProductRoot root,
         List<DataSyncMappedRow> rows,
         List<DataSyncMappedRow> variantRows,
-        List<Product>? newVariants,
+        List<Product> newVariants,
         Dictionary<int, List<Guid>> images,
         string? fallbackTitle,
         Func<DataSyncMappedRow, bool> isAvailable,
@@ -1436,7 +1533,7 @@ public partial class ProductSyncService(
             isComplete &= await SaveVariantAsync(state, handle, root.Id, variant, fields, row.RowNumber, cancellationToken);
         }
 
-        foreach (var variant in newVariants?.Where(x => !matches.Values.Any(m => m.Id == x.Id)) ?? [])
+        foreach (var variant in newVariants.Where(x => !matches.Values.Any(m => m.Id == x.Id)))
         {
             var fields = new UpdateVariantDto { AvailableForPurchase = false, CanPurchase = false };
             isComplete &= await SaveVariantAsync(state, handle, root.Id, variant, fields, rows[0].RowNumber, cancellationToken);
@@ -1452,9 +1549,16 @@ public partial class ProductSyncService(
         Product variant,
         UpdateVariantDto fields,
         int rowNumber,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool canWait = true)
     {
         var result = await productService.UpdateVariant(rootId, variant.Id, fields, cancellationToken);
+        if (!result.Success && canWait && fields.Sku != null)
+        {
+            state.VariantsWaitingForSku.Add((handle, rootId, variant, fields, rowNumber));
+            return true;
+        }
+
         return result.Success ||
                AddFailure(state, handle, "update_variant_failed", result.Messages, "Unknown variant update error.", rowNumber, variant.Sku, ShopifyCsvSchema.VariantSku);
     }
@@ -1624,8 +1728,24 @@ public partial class ProductSyncService(
         public required Dictionary<string, TaxGroup> TaxGroupByName { get; init; }
         public required ProductNameTies NameTies { get; init; }
         public required HashSet<Guid>? AllowedProductRootIds { get; init; }
+
+        /// <summary>
+        /// Products that have no URL, by the handle that the export writes for them.
+        /// </summary>
+        public required ILookup<string, (Guid Id, string? Name)> ProductsWithoutUrl { get; init; }
+
         public required ProductImportSettings ReaderSettings { get; init; }
         public HashSet<Guid> ImportedRootIds { get; } = [];
+
+        /// <summary>
+        /// Variants that could not get their new SKU yet, because a product that is imported later may still have it.
+        /// </summary>
+        public List<(string Handle, Guid RootId, Product Variant, UpdateVariantDto Fields, int RowNumber)> VariantsWaitingForSku { get; } = [];
+
+        /// <summary>
+        /// Handles without a product of their own that have a SKU of another product in the file. That product can give it up.
+        /// </summary>
+        public List<(string Handle, List<DataSyncMappedRow> Rows)> HandlesWaitingForSku { get; } = [];
         public Dictionary<MediaFolderKey, int> MediaFolderCache { get; } = [];
 
         /// <summary>
@@ -1669,6 +1789,11 @@ public partial class ProductSyncService(
         catch (Exception ex)
         {
             await artifactService.DeleteIfExistsAsync(outputFilePath, CancellationToken.None);
+            if (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
+            {
+                throw;
+            }
+
             issues.Add(issueFactory.Create(
                 run.Id,
                 ProductSyncIssueSeverity.Error,
@@ -1697,6 +1822,7 @@ public partial class ProductSyncService(
             yield break;
         }
 
+        var withoutOwnHandle = await FindProductsWithoutOwnHandleAsync(allowedProductRootIds, cancellationToken);
         var batchSize = Math.Max(1, ExportBatchSize);
         var exportImageCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var nextRowNumber = 2;
@@ -1756,6 +1882,17 @@ public partial class ProductSyncService(
                 counters[0]++;
 
                 List<ProductSyncCsvRow>? rootRows = null;
+                if (withoutOwnHandle.Contains(root.Id))
+                {
+                    issues.Add(issueFactory.Create(
+                        run.Id,
+                        ProductSyncIssueSeverity.Warning,
+                        ProductSyncStage.Export,
+                        "product_without_handle",
+                        $"Product '{root.RootName}' was not exported. It has no URL, and its name does not tell it apart from another product. Give it a URL and export again."));
+                    continue;
+                }
+
                 try
                 {
                     var variants = root.Products
@@ -1801,7 +1938,7 @@ public partial class ProductSyncService(
                             g => g.First().OptionTypeAlias!,
                             StringComparer.OrdinalIgnoreCase);
 
-                    var handle = Normalize(root.RootUrl) ?? string.Empty;
+                    var handle = ExportHandle(root);
                     var rootImageUrls = root.RootImages
                         .Select(img => ResolveImageReference(img, exportImageCache, storeWebsiteUrl))
                         .Where(url => !string.IsNullOrWhiteSpace(url))
@@ -1885,7 +2022,7 @@ public partial class ProductSyncService(
 
                     counters[1]++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!DatabaseCancellation.IsCausedBy(ex, cancellationToken))
                 {
                     logger.LogError(ex, "Export failed for product root {ProductRootId}", root.Id);
                     counters[2]++;
@@ -2005,6 +2142,61 @@ public partial class ProductSyncService(
         scope.Complete();
 
         return rootIds;
+    }
+
+    /// <summary>
+    /// The handle that the export writes: the whole URL, or else the handle that the product was imported with, or its name.
+    /// </summary>
+    private static string ExportHandle(ProductRoot root) =>
+        Normalize(root.RootUrl) ??
+        ProductExportCells.Handle(ProductExportCells.GetExtendedString(root.ExtendedData, ProductExportCells.ShopifyHandleKey), null, root.RootName).Trim();
+
+    /// <summary>
+    /// The products without a URL. The export writes the handle they were imported with, or their name.
+    /// </summary>
+    private async Task<List<(Guid Id, string? Name, string Handle)>> LoadProductsWithoutUrlAsync(
+        HashSet<Guid>? allowedRootIds,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var products = await scope.ExecuteWithContextAsync(async db =>
+            await db.RootProducts
+                .AsNoTracking()
+                .Where(x => x.RootUrl == null || x.RootUrl.Trim() == string.Empty)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        return products
+            .Where(x => allowedRootIds?.Contains(x.Id) != false)
+            .Select(x => (x.Id, x.RootName, ExportHandle(x)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The products without a URL whose handle another product of the file has too, or that have no name either.
+    /// </summary>
+    private async Task<HashSet<Guid>> FindProductsWithoutOwnHandleAsync(HashSet<Guid>? allowedRootIds, CancellationToken cancellationToken)
+    {
+        var products = await LoadProductsWithoutUrlAsync(allowedRootIds, cancellationToken);
+        var takenHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { string.Empty };
+        foreach (var handles in products.Select(x => x.Handle.ToLowerInvariant()).Distinct().Chunk(500))
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var urls = await scope.ExecuteWithContextAsync(async db =>
+                await db.RootProducts
+                    .AsNoTracking()
+                    .Where(x => x.RootUrl != null && handles.Contains(x.RootUrl.ToLower()))
+                    .Select(x => x.RootUrl!)
+                    .ToListAsync(cancellationToken));
+            scope.Complete();
+            takenHandles.UnionWith(urls);
+        }
+
+        return products
+            .GroupBy(x => x.Handle, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1 || takenHandles.Contains(g.Key))
+            .SelectMany(g => g.Select(x => x.Id))
+            .ToHashSet();
     }
 
     private async Task<List<Guid>> FindRootIdsBySkusAsync(List<string> skus, CancellationToken cancellationToken)
@@ -2354,7 +2546,7 @@ public partial class ProductSyncService(
             cache[imageUrl] = media.Key;
             return media.Key;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (DatabaseCancellation.IsCausedBy(ex, cancellationToken))
         {
             throw;
         }
