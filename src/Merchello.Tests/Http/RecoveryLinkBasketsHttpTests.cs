@@ -26,13 +26,9 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
-using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Security;
-using Umbraco.Cms.Core.Services;
-using Umbraco.Cms.Core.Strings;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
-using UmbracoConstants = Umbraco.Cms.Core.Constants;
 
 namespace Merchello.Tests.Http;
 
@@ -782,31 +778,9 @@ public class RecoveryLinkBasketsHttpTests
         return Regex.Match(form.Groups[1].Value, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"").Groups[1].Value;
     }
 
-    /// <summary>Umbraco answers every page with "no published content" until the site has a page.</summary>
-    private async Task PublishHomePageAsync()
-    {
-        await using var scope = _site.Services.CreateAsyncScope();
-        var contentService = scope.ServiceProvider.GetRequiredService<IContentService>();
-        if (contentService.GetRootContent().Any(x => x.Published))
-        {
-            return;
-        }
-
-        var contentType = new ContentType(scope.ServiceProvider.GetRequiredService<IShortStringHelper>(), -1)
-        {
-            Alias = "testHomePage",
-            Name = "Test home page",
-            AllowedAsRoot = true
-        };
-        await scope.ServiceProvider.GetRequiredService<IContentTypeService>().CreateAsync(contentType, UmbracoConstants.Security.SuperUserKey);
-        var home = contentService.Create("Home", -1, contentType.Alias);
-        contentService.Save(home);
-        contentService.Publish(home, ["*"]).Success.ShouldBeTrue();
-    }
-
     private async Task SeedAsync(bool hasCustomer, AbandonedCheckoutStatus status = AbandonedCheckoutStatus.Abandoned)
     {
-        await PublishHomePageAsync();
+        await _site.PublishHomePageAsync();
         Basket basket = null!;
         await _site.SeedAsync(data =>
         {

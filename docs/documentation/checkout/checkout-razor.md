@@ -38,6 +38,9 @@ Set **Custom Script URL** in **Merchello → Configuration → Store Settings �
 !!! warning "Custom Script URL Host Allowlist"
     For XSS and supply-chain protection, `_Layout.cshtml` only emits `<script src="...">` when `CustomScriptUrl` is a **root-relative path** (e.g. `/js/checkout-analytics.js`, rejecting `//` and `/\`) or an **`https://` URL on an allowlisted host** (the current request host, `Store.WebsiteUrl`'s host, or a hostname registered to the active store under **Merchello → Stores → Domains & Routing**). Arbitrary third-party CDN URLs (such as `https://www.googletagmanager.com/...`) are **silently suppressed**—host a small same-origin script at `/js/checkout-analytics.js` to bridge events to `dataLayer` or your tag manager.
 
+!!! warning "Pages with a token in their address load no tracking"
+    A basket reminder link, an unsubscribe link, a marketing confirmation link and the page after an external payment have a token in their address that still works. `_Layout.cshtml` loads neither `analytics.js` nor your custom script there (`Model.HasTokenInAddress`), because tracking tools store the full page address. If you have your own `_Layout.cshtml`, put the same condition around your scripts. The confirmation page still loads both.
+
 ```javascript
 // wwwroot/js/checkout-analytics.js
 window.MerchelloCheckout.on('checkout:purchase', (data) => {
@@ -148,7 +151,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     |-------|------------|
     | **Core** | `Step`, `Settings` (`CheckoutSettings`), `Store` (`StoreSettings`), `Basket?`, `Session?` |
     | **Hydration & Mode** | `InitialState` (`CheckoutStateDto?`), `IsSimpleMode`, `IsDigitalOnly`, `IsSinglePageCheckout` |
-    | **Multi-Store & Localization** | `StoreKey`, `StoreHomeUrl`, `CheckoutBaseUrl`, `LayoutViewName`, `Culture`, `LocalizedStrings` |
+    | **Multi-Store & Localization** | `StoreKey`, `StoreHomeUrl`, `CheckoutBaseUrl`, `LayoutViewName`, `HasTokenInAddress`, `Culture`, `LocalizedStrings` |
     | **Location & Shipping** | `BillingCountries`, `ShippingCountries`, `ShippingGroups`, `DefaultCountryCode`, `DefaultStateCode` |
     | **Display Currency** | `DisplayCurrencyCode`, `DisplayCurrencySymbol`, `ExchangeRate`, `CurrencyDecimalPlaces`, `DisplayTotal`, `DisplaySubTotal`, `DisplayShipping`, `DisplayTax`, `DisplayDiscount` |
     | **Tax-Inclusive** | `DisplayPricesIncTax`, `TaxInclusiveDisplaySubTotal`, `FormattedTaxInclusiveDisplaySubTotal`, `TaxInclusiveDisplayDiscount`, `TaxIncludedMessage` |

@@ -941,19 +941,13 @@ public partial class CheckoutService(
 
             basket.DateUpdated = DateTime.UtcNow;
             var basketId = basket.Id;
-            var isSaved = false;
             try
             {
-                // Its payment can have settled meanwhile. A paid basket must not come back.
-                isSaved = await SaveBasketAsync(basket, db => db.Baskets.AnyAsync(b => b.Id == basketId, cancellationToken), cancellationToken);
+                await SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
             }
             catch (DbUpdateConcurrencyException ex)
             {
-                logger.LogWarning(ex, "Basket {BasketId} was modified concurrently during GetBasket refresh; reloading latest state.", basketId);
-            }
-
-            if (!isSaved)
-            {
+                logger.LogWarning(ex, "Basket {BasketId} was changed or paid during GetBasket refresh; reloading latest state.", basketId);
                 basket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
                 if (basket == null && new[] { userBasket, anonBasket }.FirstOrDefault(b => b != null && b.Id != basketId) is { } otherBasket)
                 {
@@ -1765,15 +1759,12 @@ public partial class CheckoutService(
                         if (isNewBasket)
                         {
                             basket.StoreId ??= storeContext?.GetStampStoreId();
-                            basket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                            db.Baskets.Add(basket);
-                        }
-                        else
-                        {
-                            db.Baskets.Update(basket);
-                            basket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                            await AddNewBasketAsync(db, basket, cancellationToken);
+                            return true;
                         }
 
+                        db.Baskets.Update(basket);
+                        basket.ConcurrencyStamp = Guid.NewGuid().ToString();
                         await db.SaveChangesAsync(cancellationToken);
                         return true;
                     });
@@ -2165,6 +2156,7 @@ public partial class CheckoutService(
 
                 if (basket == null)
                 {
+                    httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey); // Paid meanwhile
                     return;
                 }
 
@@ -2423,6 +2415,7 @@ public partial class CheckoutService(
 
                 if (basket == null)
                 {
+                    httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey); // Paid meanwhile
                     return;
                 }
 
@@ -3154,6 +3147,7 @@ public partial class CheckoutService(
             {
                 Basket? updatedBasket = null;
                 var basketCreated = false;
+                var isGone = false;
                 var isOtherCurrency = false;
 
                 try
@@ -3170,10 +3164,13 @@ public partial class CheckoutService(
                                 updatedBasket.Currency = parameters.CurrencyCode;
                                 updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
                                 updatedBasket.DateUpdated = DateTime.UtcNow;
-                                updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                                db.Baskets.Add(updatedBasket);
-                                await db.SaveChangesAsync(cancellationToken);
-                                basketCreated = true;
+                                isGone = IsStored(updatedBasket);
+                                if (!isGone)
+                                {
+                                    await AddNewBasketAsync(db, updatedBasket, cancellationToken);
+                                    basketCreated = true;
+                                }
+
                                 return true;
                             }
 
@@ -3191,6 +3188,13 @@ public partial class CheckoutService(
                             return true;
                         });
                         scope.Complete();
+                    }
+
+                    if (isGone)
+                    {
+                        // Paid meanwhile. The caller's own check for a paid order gives the shopper the answer.
+                        httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey);
+                        return parameters.Basket;
                     }
 
                     if (updatedBasket != null)
@@ -4294,9 +4298,7 @@ public partial class CheckoutService(
                     }
                     else
                     {
-                        basket.ConcurrencyStamp = Guid.NewGuid().ToString();
-                        db.Baskets.Add(basket);
-                        await db.SaveChangesAsync(cancellationToken);
+                        await AddNewBasketAsync(db, basket, cancellationToken);
                         basketCreated = true;
                     }
                     return true;
@@ -4324,6 +4326,32 @@ public partial class CheckoutService(
             // Evict stale per-request cached basket so callers that catch and reload read fresh DB state
             httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey);
             logger.LogWarning(ex, "Basket {BasketId} was modified concurrently in SaveBasketAsync.", basket.Id);
+            throw;
+        }
+    }
+
+    private static bool IsStored(Basket basket) => !string.IsNullOrEmpty(basket.ConcurrencyStamp);
+
+    /// <summary>
+    /// The only way a basket is added. One that was stored before is gone because it was paid, merged or cleared, and must
+    /// not come back: the shopper could order it twice.
+    /// </summary>
+    private static async Task AddNewBasketAsync(MerchelloDbContext db, Basket basket, CancellationToken cancellationToken)
+    {
+        if (IsStored(basket))
+        {
+            throw new DbUpdateConcurrencyException($"Basket {basket.Id} does not exist any more.");
+        }
+
+        basket.ConcurrencyStamp = Guid.NewGuid().ToString();
+        db.Baskets.Add(basket);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            basket.ConcurrencyStamp = string.Empty; // Still a new one when it is saved again
             throw;
         }
     }

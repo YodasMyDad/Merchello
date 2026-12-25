@@ -47,6 +47,7 @@ using Merchello.Core.Tax.Services.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
@@ -1193,7 +1194,7 @@ public partial class CheckoutExpressPaymentService(
                     ClearPaymentMethodSelection = true
                 }, cancellationToken);
                 basket.DateUpdated = DateTime.UtcNow;
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+                await SaveUnlessPaidAsync(basket, cancellationToken);
             }
 
             // Guard against concurrent double-submissions where an earlier request already settled this basket
@@ -2582,6 +2583,24 @@ public partial class CheckoutExpressPaymentService(
         }
     }
 
+    /// <summary>
+    /// Saves the basket before a payment. One that was paid meanwhile is gone: the caller then answers with its paid order.
+    /// </summary>
+    private async Task SaveUnlessPaidAsync(Basket basket, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken) == null)
+            {
+                throw;
+            }
+        }
+    }
+
     private async Task<CheckoutApiResult> CreateWidgetOrderLockedAsync(
         string providerAlias,
         CreateWidgetOrderDto request,
@@ -2746,7 +2765,7 @@ public partial class CheckoutExpressPaymentService(
                 }
 
                 basket.DateUpdated = DateTime.UtcNow;
-                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
+                await SaveUnlessPaidAsync(basket, cancellationToken);
             }
 
             var existingSettledWidget = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);

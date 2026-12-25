@@ -31,6 +31,7 @@ using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Media;
@@ -469,8 +470,18 @@ public class StorefrontApiController(
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
-        var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
-            ?? basket?.Errors.FirstOrDefault();
+        if (basket == null)
+        {
+            return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
+                false,
+                "This basket is no longer there. It may have been paid already.",
+                basket,
+                storeCurrencySymbol,
+                displayContext));
+        }
+
+        var basketError = basket.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)
+            ?? basket.Errors.FirstOrDefault();
         if (basketError != null)
         {
             return BadRequest(storefrontDtoMapper.MapBasketOperationResult(
@@ -810,10 +821,23 @@ public class StorefrontApiController(
                 normalizedCountry,
                 ct);
 
-            await checkoutService.SaveBasketAsync(new SaveBasketParameters
+            try
             {
-                Basket = activeBasket
-            }, ct);
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters
+                {
+                    Basket = activeBasket
+                }, ct);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                if (await checkoutService.GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = activeBasket.Id }, ct) != null)
+                {
+                    throw;
+                }
+
+                // Paid meanwhile. The country is chosen, there is only no basket for it any more.
+                return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));
+            }
 
             // Retry any pending shareable discount link now that the shopper's shipping country/market is updated.
             if (pendingDiscountCodeService != null)

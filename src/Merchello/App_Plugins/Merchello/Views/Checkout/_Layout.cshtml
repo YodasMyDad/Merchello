@@ -234,8 +234,11 @@
         </div>
     </footer>
 
-    <!-- Merchello Checkout Analytics (event emitter with helper methods) -->
-    <script src="/App_Plugins/Merchello/js/checkout/analytics.js?v=@assetVersion"></script>
+    @if (!Model.HasTokenInAddress)
+    {
+        <!-- Merchello Checkout Analytics (event emitter with helper methods) -->
+        <script src="/App_Plugins/Merchello/js/checkout/analytics.js?v=@assetVersion"></script>
+    }
 
     <!-- Checkout data for external analytics scripts -->
     @if (Model.Basket != null)
@@ -279,7 +282,7 @@
         </script>
     }
 
-    @if (!string.IsNullOrWhiteSpace(settings.CustomScriptUrl))
+    @if (!Model.HasTokenInAddress && !string.IsNullOrWhiteSpace(settings.CustomScriptUrl))
     {
         var customScript = settings.CustomScriptUrl.Trim();
         var hasControlChars = customScript.Contains('\r') || customScript.Contains('\n');

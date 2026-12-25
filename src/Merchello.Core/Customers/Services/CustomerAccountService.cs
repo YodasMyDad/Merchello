@@ -363,6 +363,19 @@ public class CustomerAccountService(
         Guid invoiceId,
         CancellationToken ct = default)
     {
+        try
+        {
+            return await ReorderOnceAsync(customerId, invoiceId, ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The basket was changed or paid meanwhile: use what is there now, or a new one
+            return await ReorderOnceAsync(customerId, invoiceId, ct);
+        }
+    }
+
+    private async Task<CustomerReorderResultDto> ReorderOnceAsync(Guid customerId, Guid invoiceId, CancellationToken ct)
+    {
         if (checkoutService == null || productService == null)
         {
             return new CustomerReorderResultDto

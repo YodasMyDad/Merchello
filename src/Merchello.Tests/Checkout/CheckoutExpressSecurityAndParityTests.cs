@@ -1888,6 +1888,52 @@ public partial class CheckoutExpressSecurityAndParityTests : IClassFixture<Servi
     }
 
     [Fact]
+    public async Task ExpressCheckout_BasketIsPaidWhileItStarts_AnswersWithThatOrder()
+    {
+        var provider = new Mock<IPaymentProvider>();
+        provider.SetupGet(x => x.Metadata).Returns(new PaymentProviderMetadata { Alias = "stripe", DisplayName = "Stripe" });
+        provider.Setup(x => x.GetAvailablePaymentMethods()).Returns(
+        [
+            new PaymentMethodDefinition { Alias = "applepay", DisplayName = "Apple Pay", IntegrationType = PaymentIntegrationType.Widget, IsExpressCheckout = true }
+        ]);
+        _fixture.PaymentProviderManagerMock.Setup(x => x.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(
+                provider.Object, new PaymentProviderSetting { ProviderAlias = "stripe", DisplayName = "Stripe", IsEnabled = true }));
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-PAID", 40m);
+        await PersistBasketAndSessionAsync(basket, session);
+        var data = _fixture.CreateDataBuilder();
+        var paidInvoice = data.CreateInvoiceWithOrders(1, 1, 40m);
+        paidInvoice.BasketId = basket.Id;
+        data.CreatePayment(paidInvoice);
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var attribution = new Mock<IOrderAttributionService>(); // Runs just before the basket is saved
+        attribution.Setup(x => x.ApplyToBasket(It.IsAny<Basket>())).Callback(() => _fixture.DbContext.Baskets.ExecuteDelete());
+        var checkout = ActivatorUtilities.CreateInstance<CheckoutService>(_fixture.GetService<IServiceProvider>(), attribution.Object);
+
+        var result = await CreateExpressService(checkoutService: checkout).ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "pi_paid_meanwhile",
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+
+        attribution.Verify(x => x.ApplyToBasket(It.IsAny<Basket>()), Times.AtLeastOnce);
+        var answer = result.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        answer.Success.ShouldBeTrue(answer.ErrorMessage);
+        answer.InvoiceId.ShouldBe(paidInvoice.Id);
+        provider.Verify(x => x.ProcessExpressCheckoutAsync(It.IsAny<ExpressCheckoutRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await _fixture.DbContext.Baskets.CountAsync()).ShouldBe(0, "the paid basket came back");
+    }
+
+    [Fact]
     public async Task ExpressCheckout_WhenSessionInPickupMode_RejectsQuoteAndProcessWithLocalPickupNotSupported()
     {
         var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-PICKUP", 45m);

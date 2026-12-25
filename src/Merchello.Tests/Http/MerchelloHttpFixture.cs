@@ -14,6 +14,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Serilog;
+using Shouldly;
 using Umbraco.Cms.Api.Management.Controllers;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.DependencyInjection;
@@ -203,6 +204,28 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
         });
         scope.Complete();
     });
+
+    /// <summary>Umbraco answers every page with "no published content" until the site has a page.</summary>
+    public async Task PublishHomePageAsync()
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var contentService = scope.ServiceProvider.GetRequiredService<IContentService>();
+        if (contentService.GetRootContent().Any(x => x.Published))
+        {
+            return;
+        }
+
+        var contentType = new ContentType(scope.ServiceProvider.GetRequiredService<IShortStringHelper>(), -1)
+        {
+            Alias = "testHomePage",
+            Name = "Test home page",
+            AllowedAsRoot = true
+        };
+        await scope.ServiceProvider.GetRequiredService<IContentTypeService>().CreateAsync(contentType, UmbracoConstants.Security.SuperUserKey);
+        var home = contentService.Create("Home", -1, contentType.Alias);
+        contentService.Save(home);
+        contentService.Publish(home, ["*"]).Success.ShouldBeTrue();
+    }
 
     public async Task DisposeAsync()
     {

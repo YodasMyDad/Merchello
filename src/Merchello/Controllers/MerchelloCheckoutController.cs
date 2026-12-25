@@ -410,9 +410,11 @@ public class MerchelloCheckoutController(
             Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
             Response.Headers["Pragma"] = "no-cache";
             Response.Headers["Expires"] = "0";
+            Response.Headers["Referrer-Policy"] = "no-referrer"; // Stripe adds the client secret of the payment to the address
             var (retCulture, retStrings) = await ResolveLocalizationAsync(null, ct);
             return View(ResolveCheckoutViewName("Checkout/Return"), new CheckoutViewModel(checkoutPage.Step, checkoutSettings, merchelloSettings.Store)
             {
+                HasTokenInAddress = true,
                 Culture = retCulture,
                 LocalizedStrings = retStrings,
                 StoreKey = ActiveStoreKey,

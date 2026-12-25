@@ -286,4 +286,10 @@ public class CheckoutViewModel
     /// automatically upgraded to "Checkout/{storeKey}/_Layout" when a store-specific override exists).
     /// </summary>
     public string LayoutViewName { get; init; } = "Checkout/_Layout";
+
+    /// <summary>
+    /// Whether the address of this page holds a token that still works. Tracking scripts send the page address on, and
+    /// whoever reads their reports could use the link. So the layout loads no analytics and no custom script then.
+    /// </summary>
+    public virtual bool HasTokenInAddress { get; init; }
 }
