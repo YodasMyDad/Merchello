@@ -122,7 +122,7 @@ public interface ICheckoutSessionService
 
     /// <summary>
     /// Remembers that a payment of a quote was refused and named this total. It counts as shown for the payments that
-    /// arrive after that, see <see cref="CheckoutSession.QuoteTotalRefusedAtUtc"/>.
+    /// arrive a moment after that, see <see cref="CheckoutSession.QuoteTotalReadFromUtc"/>.
     /// </summary>
     /// <param name="basketId">The basket of the session.</param>
     /// <param name="total">The total that the refusal names.</param>

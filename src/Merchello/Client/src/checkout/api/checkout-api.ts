@@ -178,6 +178,8 @@ export interface ExpressProcessPayload {
   paymentToken: string;
   customerData: ExpressCustomerData;
   providerData?: Record<string, unknown>;
+  approvedTotal?: number;
+  approvedCurrency?: string;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
   acceptsMarketing?: boolean;
@@ -192,6 +194,8 @@ export interface ExpressProcessResponse {
   errorMessageKey?: string | null;
   /** The total for the address in the wallet, when the shopper had not seen it. */
   formattedTotal?: string | null;
+  total?: number | null;
+  currency?: string | null;
   message?: string;
 }
 

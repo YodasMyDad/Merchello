@@ -61,4 +61,10 @@ public class RecordPaymentFailureParameters
     /// Unique webhook event ID.
     /// </summary>
     public string? WebhookEventId { get; init; }
+
+    /// <summary>
+    /// Optional time at which the payment failed. The shopper can try a payment in the browser again, and older news must not
+    /// end the new try.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; init; }
 }

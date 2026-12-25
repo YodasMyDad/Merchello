@@ -205,4 +205,10 @@ public class ProcessPaymentRequest
     /// Optional itemized order lines for gateways that require line-level payloads when authorizing/placing orders (e.g., Klarna).
     /// </summary>
     public IReadOnlyList<PaymentRequestLineItem>? OrderLines { get; set; }
+
+    /// <summary>
+    /// Set by the provider when the gateway did not accept the idempotency key, so it cannot recognise a repeated request.
+    /// Staff then get a note on the order.
+    /// </summary>
+    internal bool WasSentWithoutKey { get; set; }
 }

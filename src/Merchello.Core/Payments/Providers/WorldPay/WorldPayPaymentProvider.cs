@@ -1512,7 +1512,8 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                     ErrorMessage = call.ErrorMessage,
                     ErrorCode = call.ErrorCode,
                     IsTransientFailure = call.IsOutcomeUnknown,
-                    IsDefinitive = call.IsDefinitive
+                    IsDefinitive = call.IsDefinitive,
+                    GatewayReference = transactionReference
                 };
             }
 
@@ -1529,6 +1530,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 Success = true,
                 Status = isAuthorized ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
                 TransactionId = ResolveTransactionId(payment, invoiceId),
+                GatewayReference = transactionReference,
                 Amount = chargedAmount
             };
         }

@@ -62,7 +62,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 ### 2. Quote, Create Intent / Widget Order & Validate
 
 - **`POST /express/quote`:** Non-mutating multi-warehouse shipping and tax quote when the shopper changes shipping address inside the wallet sheet.
-- **`POST /express-payment-intent`:** Creates a Stripe or PayPal express intent (`{ "providerAlias", "methodAlias", "amount": null, "currency": null, "returnUrl": null, "cancelUrl": null }`; optional `amount`/`currency` default to basket, optional absolute `returnUrl`/`cancelUrl` override defaults for SPAs).
+- **`POST /express-payment-intent`:** Creates a Stripe or PayPal express intent. Send `amount` and `currency` as the wallet shows them: the server works out the amount to charge itself, and refuses when that is more. Optional absolute `returnUrl`/`cancelUrl` override the defaults for SPAs. For Stripe, also send `customerData` (same shape as in step 3), `selectedShippingKey`, and `acceptsMarketing`. See [Stripe wallets](#stripe-wallets-in-a-custom-page).
 - **`POST /{providerAlias}/create-order`:** Creates an external widget order (e.g. PayPal Buttons, Shop Pay), honours optional SPA `returnUrl`/`cancelUrl`, returns `orderId` and `invoiceId`.
 - **`POST /{providerAlias}/capture-order`:** Captures an approved widget order (`invoiceId` optional—resolves from active checkout session; supports `idempotencyKey`), returns `CaptureWidgetOrderResultDto` including `hasPostPurchaseOffers`, `isPending`, `requiresAction`, and `status` (`unconfirmed` when the outcome is unknown and the customer may have been charged).
 - **`POST /paypal/patch-order`:** Re-quotes shipping and tax server-side and patches the session-bound active PayPal Express v2 order during `onShippingAddressChange` / `onShippingOptionsChange` (rejects cross-session `orderId` tampering with `403`).
@@ -73,7 +73,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 ```json
 // Request (ExpressCheckoutRequestDto)
 {
-  "providerAlias": "stripe", "methodAlias": "applepay", "paymentToken": "pi_...",
+  "providerAlias": "braintree", "methodAlias": "applepay", "paymentToken": "<nonce from the wallet>",
   "customerData": {
     "email": "customer@example.com", "phone": "+447700900000", "fullName": "Jane Smith",
     "shippingAddress": {
@@ -83,6 +83,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
     "billingAddress": null
   },
   "providerData": null,
+  "approvedTotal": 99.99, "approvedCurrency": "GBP",
   "acceptedTerms": true,
   "acceptedRecurringBilling": null,
   "acceptsMarketing": null
@@ -98,6 +99,25 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 
 `ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping. Pass `"acceptedTerms": true` when **Order Terms** (`CheckboxRequired`) is enabled, and `"acceptedRecurringBilling": true` when recurring billing authorization is required. Optional `acceptsMarketing` (`bool?`) preserves existing session/customer marketing consent when omitted (`null`) and applies explicit opt-in or opt-out when supplied.
 
+### Never Charge More Than the Wallet Showed
+
+The basket can change while the wallet is open, for example in another tab. Always send `approvedTotal` and `approvedCurrency`: the last total that the wallet showed. When the order costs more, nothing is charged and the answer is `success: false` with `errorMessageKey: "checkout.totalChangedPayAgain"` and the new total in `formattedTotal`, `total`, and `currency`. Show the message, and put `total` in the wallet before the shopper opens it again (for Stripe with `elements.update({ amount })`). Then send what the wallet shows. Never send a total that the wallet did not show. Without `approvedTotal` the server cannot compare, and charges the current total.
+
+Do not work out the amount for a wallet yourself. An order is converted to the shopper's currency line by line, so its total can differ by some cents from the converted basket total, and a wallet that shows less is refused. Use `amount` from `GET /express-config` when the wallet opens, and `total` from `POST /express/quote` when the address or delivery option changes. After a refusal, a quote for the same address can still be lower than `total`, because Apple Pay only gives the street, which can change the tax, once the shopper approves. Show the higher of the two until the basket changes.
+
+When the answer has `errorCode: "PAYMENT_UNCONFIRMED"`, the shopper may have been charged. Show `errorMessage` and do not offer to pay again.
+
+### Stripe Wallets in a Custom Page
+
+Stripe takes the money in the browser. With `customerData` the order exists before that, so the payment is recorded even when the browser closes right after it:
+
+1. In the `confirm` event of the Express Checkout Element, call `elements.submit()`, then `POST /express-payment-intent` with `customerData`. The answer has `clientSecret`, `paymentIntentId`, `invoiceId`, `amount`, and `currency`. When `amount` is less than the wallet showed, call `elements.update({ amount })` first (in minor units).
+2. Call `stripe.confirmPayment` with `return_url` set to `/checkout/return?invoiceId={invoiceId}&provider=stripe`.
+3. When Stripe does not redirect by itself, go to the same URL. The return page records the payment and shows the confirmation. An SPA calls `GET /api/merchello/checkout/return` instead.
+
+!!! warning "Pages that leave out `customerData`"
+    They still work: `POST /express` with the `pi_...` ID makes the order after the payment. But if the browser closes before that call, the shopper has paid and there is no order. Send `customerData` instead.
+
 ### Express Adapter Scripts
 
 Compiled from `src/Merchello/Client/src/checkout/adapters/` via `npm run build:checkout` into standalone IIFE bundles ([Checkout Asset Pipeline](../advanced/checkout-asset-pipeline.md)), registering onto `window.MerchelloExpressAdapters`:
@@ -107,7 +127,7 @@ Compiled from `src/Merchello/Client/src/checkout/adapters/` via `npm run build:c
 - `/App_Plugins/Merchello/js/checkout/adapters/braintree-express-adapter.js`
 - `/App_Plugins/Merchello/js/checkout/adapters/worldpay-express-adapter.js`
 
-Each adapter lazily loads its provider SDK, detects wallet support, queries `POST /api/merchello/checkout/express/quote` on address changes, and submits to `/api/merchello/checkout/express` (or `/{provider}/capture-order`). In split-origin SPAs, set `window.MerchelloPayment = { apiBaseUrl: "https://api.example.com", ... }`—all adapter `fetch()` calls send `credentials: "include"` and prefix relative `/api/merchello/*` paths with `apiBaseUrl`.
+Each adapter lazily loads its provider SDK, detects wallet support, queries `POST /api/merchello/checkout/express/quote` on address changes, and submits to `/api/merchello/checkout/express` (or `/{provider}/capture-order`). The Stripe adapter makes the order with `/express-payment-intent` and finishes on the return page. In split-origin SPAs, set `window.MerchelloPayment = { apiBaseUrl: "https://api.example.com", ... }`—all adapter `fetch()` calls send `credentials: "include"` and prefix relative `/api/merchello/*` paths with `apiBaseUrl`.
 
 ## Next Steps
 

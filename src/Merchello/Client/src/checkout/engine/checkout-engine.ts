@@ -32,7 +32,9 @@ import type {
   ChargeResult,
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressProcessOptions,
   ExpressProcessResult,
+  ExpressRefusal,
   IMerchelloPaymentAdapter,
   PaymentAddressContext,
   PaymentCustomerContext,
@@ -42,6 +44,7 @@ import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.j
 import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
 import { PaymentRefusedError } from "./payment-refused-error.js";
 import { UnconfirmedPaymentError } from "./unconfirmed-payment-error.js";
+import { WalletTotals } from "./wallet-totals.js";
 import { getChargeOutcome, runCharge } from "../utils/charge-result.js";
 import {
   formatCurrency,
@@ -290,6 +293,7 @@ export class CheckoutEngine extends EventTarget {
   private _lastUpsellCountryCode = "";
   private _lastUpsellCurrency = "";
   private _expressError: string | null = null;
+  private readonly _walletTotals = new WalletTotals();
   private _isExpressProcessing = false;
   private _isExpressRequestInFlight = false;
   private _isDisposed = false;
@@ -553,6 +557,7 @@ export class CheckoutEngine extends EventTarget {
     const publicApi = ensureCheckoutPublicApi();
     publicApi.engine = this;
 
+    this._rememberWalletTotal(dto);
     this._lastUpsellCountryCode = shippingAddress.countryCode.toUpperCase();
     this._lastUpsellCurrency = (dto.basket.displayCurrencyCode || dto.basket.currency || "").toUpperCase();
   }
@@ -4913,14 +4918,14 @@ export class CheckoutEngine extends EventTarget {
         return engine._state.expressConfig;
       },
       quoteExpressCheckout: (request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto> =>
-        engine._api.quoteExpressCheckout(request),
+        engine._quoteExpressCheckout(request),
       processExpressCheckout: (
         providerAlias: string,
         methodAlias: string,
         paymentToken: string,
         customerData: ExpressCustomerData,
         providerData?: Record<string, unknown>,
-        options?: { deferRedirect?: boolean },
+        options?: ExpressProcessOptions,
       ): Promise<ExpressProcessResult> =>
         engine._processExpressCheckout(providerAlias, methodAlias, paymentToken, customerData, providerData, options),
       getFormAddressFallback: () => ({
@@ -4934,6 +4939,11 @@ export class CheckoutEngine extends EventTarget {
       setError: (message: string | null) => {
         engine._setExpressError(message);
       },
+      get acceptsMarketing(): boolean | undefined {
+        return engine._getExpressMarketingChoice();
+      },
+      saveBeforeOrder: () => engine._saveBeforeExpressOrder(),
+      showNewTotal: (refusal: ExpressRefusal) => engine._showNewWalletTotal(refusal),
     };
   }
 
@@ -5146,6 +5156,7 @@ export class CheckoutEngine extends EventTarget {
       if (!hasDtoGiftCards) {
         await this.refreshAppliedGiftCards();
       }
+      this._rememberWalletTotal(dto);
       this._syncExpressConfigAmounts();
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
@@ -5258,13 +5269,45 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  /** Never change the basket under the charge. The wallet may have taken the money already, so nothing is refused here. */
+  private _saveBeforeExpressOrder(): Promise<void> {
+    return this._orderNotesDirty
+      ? this._saveOrderNotes((write) => this._enqueuePaymentWrite(write)).then(() => this._basketWriteQueue)
+      : this._basketWriteQueue;
+  }
+
+  private _getExpressMarketingChoice(): boolean | undefined {
+    return this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing ? this._state.acceptsMarketing : undefined;
+  }
+
+  /** When the server did not charge a wallet because the order costs more than it showed, returns the message for that. */
+  private async _showNewWalletTotal(refusal: ExpressRefusal): Promise<string | null> {
+    if (refusal.errorMessageKey !== TOTAL_CHANGED_KEY) {
+      return null;
+    }
+    const message = this._getTotalChangedMessage(refusal.formattedTotal);
+    await this._reloadOrderChangedElsewhere();
+    this._walletTotals.refuse(refusal, this._getPageTotal());
+    this._syncExpressConfigAmounts();
+    return message;
+  }
+
+  private async _quoteExpressCheckout(request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto> {
+    return this._walletTotals.correct(request, await this._api.quoteExpressCheckout(request), this._getPageTotal());
+  }
+
+  /** What the page asks the shopper to pay. */
+  private _getPageTotal(): number {
+    return this._state.appliedGiftCards.length > 0 ? this._state.remainingBalanceDue : this._state.basket.displayTotal;
+  }
+
   private async _processExpressCheckout(
     providerAlias: string,
     methodAlias: string,
     paymentToken: string,
     customerData: ExpressCustomerData,
     providerData?: Record<string, unknown>,
-    options?: { deferRedirect?: boolean },
+    options?: ExpressProcessOptions,
   ): Promise<ExpressProcessResult> {
     if (this._isSubmittingOrRedirecting() || this._isExpressRequestInFlight) {
       return { success: false, stale: true };
@@ -5283,22 +5326,21 @@ export class CheckoutEngine extends EventTarget {
     });
 
     try {
-      if (this._orderNotesDirty) {
-        await this._saveOrderNotes((write) => this._enqueuePaymentWrite(write));
-      }
-      // Never change the basket under the charge. The wallet may have taken the money already, so nothing is refused here.
-      await this._basketWriteQueue;
+      await this._saveBeforeExpressOrder();
       const expressPayload: ExpressProcessPayload = {
         providerAlias,
         methodAlias,
         paymentToken,
         customerData,
         providerData,
+        approvedTotal: options?.approvedTotal,
+        approvedCurrency: options?.approvedCurrency,
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       };
-      if (this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing) {
-        expressPayload.acceptsMarketing = this._state.acceptsMarketing;
+      const acceptsMarketing = this._getExpressMarketingChoice();
+      if (acceptsMarketing !== undefined) {
+        expressPayload.acceptsMarketing = acceptsMarketing;
       }
 
       const result = await this._api.processExpressCheckout(expressPayload);
@@ -5324,14 +5366,11 @@ export class CheckoutEngine extends EventTarget {
         };
       }
 
-      let errorMessage =
+      const errorMessage =
+        (await this._showNewWalletTotal(result)) ||
         result.errorMessage ||
         result.message ||
         this.t("checkout.expressPaymentFailed", "Express payment failed. Please try again.");
-      if (result.errorMessageKey === TOTAL_CHANGED_KEY) {
-        errorMessage = this._getTotalChangedMessage(result.formattedTotal);
-        await this._reloadOrderChangedElsewhere();
-      }
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };
@@ -5626,6 +5665,33 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  private _rememberWalletTotal(dto: Pick<CheckoutStateDto, "expressConfig" | "basket">): void {
+    if (dto.expressConfig && dto.basket?.displayTotal === this._state.basket.displayTotal) {
+      this._walletTotals.remember(dto.expressConfig, this._getPageTotal());
+    }
+  }
+
+  /** Most answers only hold the basket. Asks what the server charges when that is not always the total of the page. */
+  private async _loadWalletTotal(basket: CheckoutBasketDto, currency: string): Promise<void> {
+    const pageTotal = this._getPageTotal();
+    if (
+      ((basket.exchangeRate ?? 1) === 1 && !basket.displayPaymentFee) ||
+      !this._state.expressConfig?.methods?.length ||
+      !this._walletTotals.mustAsk(pageTotal, currency)
+    ) {
+      return;
+    }
+    try {
+      const config = await this._api.getExpressConfig();
+      if (!this._isDisposed && this._getPageTotal() === pageTotal) {
+        this._walletTotals.remember(config, pageTotal);
+        this._syncExpressConfigAmounts();
+      }
+    } catch {
+      // The server refuses a wallet that shows too little, and then says the right total
+    }
+  }
+
   private _syncExpressConfigAmounts(): void {
     const express = this._state.expressConfig;
     const basket: CheckoutBasketDto = this._state.basket;
@@ -5638,9 +5704,8 @@ export class CheckoutEngine extends EventTarget {
       nextCurrency,
       this._state.currencyDecimalPlaces ?? express.decimalPlaces ?? 2,
     );
-    const amount = this._state.appliedGiftCards.length > 0
-      ? this._state.remainingBalanceDue
-      : basket.displayTotal;
+    const amount = this._walletTotals.get(this._getPageTotal(), nextCurrency);
+    void this._loadWalletTotal(basket, nextCurrency);
 
     const updatedMethods = (express.methods ?? []).map((method) => {
       if (!method.sdkConfig) {

@@ -231,12 +231,13 @@ internal sealed class CheckoutPaymentTestDriver
         return result.ResultObject.ShouldNotBeNull();
     }
 
-    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(string providerAlias = "stripe", decimal? quoteTotalShown = null)
+    internal async Task<PaymentSessionResultDto> OpenPaymentFormAsync(
+        string providerAlias = "stripe", string methodAlias = "cards", decimal? quoteTotalShown = null)
     {
         var result = await _orchestration.InitiatePaymentAsync(new InitiatePaymentDto
         {
             ProviderAlias = providerAlias,
-            MethodAlias = "cards",
+            MethodAlias = methodAlias,
             ReturnUrl = "/checkout/return",
             CancelUrl = "/checkout/cancel",
             QuoteTotalShown = quoteTotalShown
@@ -261,13 +262,13 @@ internal sealed class CheckoutPaymentTestDriver
             MethodAlias = methodAlias
         });
 
-    internal async Task<ProcessPaymentResultDto> SubmitConfirmedPaymentAsync(Guid invoiceId, string token)
+    internal async Task<ProcessPaymentResultDto> SubmitConfirmedPaymentAsync(Guid invoiceId, string token, string methodAlias = "cards")
     {
         var result = await _orchestration.ProcessPaymentAsync(new ProcessPaymentDto
         {
             InvoiceId = invoiceId,
             ProviderAlias = "stripe",
-            MethodAlias = "cards",
+            MethodAlias = methodAlias,
             PaymentMethodToken = token
         });
         _fixture.DbContext.ChangeTracker.Clear();

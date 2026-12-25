@@ -41,17 +41,27 @@ internal static class CheckoutInvoicePricingParityHelper
     }
 
     /// <summary>
-    /// The unpaid invoice of the basket, unless the basket is a quote and the invoice is not what this browser is about to
-    /// pay. Another browser that has the same quote open can have made it, for its own address.
+    /// The unpaid invoice of the basket, unless it is not what this browser is about to pay. Another browser that has the
+    /// same basket or quote open can have made it, for its own address.
     /// </summary>
-    internal static Invoice? ForThisBuyer(Invoice? invoice, Basket basket, CheckoutSession session) =>
-        invoice == null ||
-        !QuotedBasket.IsQuote(basket) ||
-        (ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket, session) == null &&
-         QuoteBuyer.AreSame(invoice.BillingAddress, session.BillingAddress) &&
-         QuoteBuyer.AreSame(invoice.ShippingAddress, session.ShippingAddress))
-            ? invoice
-            : null;
+    internal static Invoice? ForThisBuyer(Invoice? invoice, Basket basket, CheckoutSession session)
+    {
+        if (invoice == null)
+        {
+            return null;
+        }
+
+        var isForThisBuyer = QuotedBasket.IsQuote(basket)
+            ? ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket, session) == null &&
+              QuoteBuyer.AreSame(invoice.BillingAddress, session.BillingAddress) &&
+              QuoteBuyer.AreSame(invoice.ShippingAddress, session.ShippingAddress)
+            : IsEntered(session.BillingAddress, invoice.BillingAddress) &&
+              IsEntered(session.ShippingAddress, invoice.ShippingAddress);
+        return isForThisBuyer ? invoice : null;
+
+        // An expired session has no address, and a digital order needs no delivery address
+        static bool IsEntered(Address entered, Address used) => !QuoteBuyer.HasContent(entered) || QuoteBuyer.AreSame(entered, used);
+    }
 
     /// <summary>
     /// Defense-in-depth parity guard for ANY basket-backed checkout invoice (including invoices stamped

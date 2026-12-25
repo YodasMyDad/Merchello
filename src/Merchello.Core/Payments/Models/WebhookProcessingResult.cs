@@ -43,6 +43,11 @@ public class WebhookProcessingResult
     public string? IdempotencyKey { get; set; }
 
     /// <summary>
+    /// When the event happened at the gateway, if it says so. Events can arrive late and in another order.
+    /// </summary>
+    public DateTime? OccurredAtUtc { get; set; }
+
+    /// <summary>
     /// Invoice ID if this webhook is related to an invoice.
     /// </summary>
     public Guid? InvoiceId

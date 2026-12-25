@@ -814,6 +814,54 @@ public class BraintreePaymentProviderTests
     }
 
     [Fact]
+    public async Task HandleLocalPaymentCompleted_KeysNotAllowedForTheAccount_IsSentWithoutKey()
+    {
+        var invoiceId = Guid.NewGuid();
+        var xml = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <notification>
+                <kind>local_payment_completed</kind>
+                <timestamp type="datetime">2026-01-01T00:00:00Z</timestamp>
+                <subject>
+                    <local-payment>
+                        <payment-id>PAYID-LP-1</payment-id>
+                        <order-id>{invoiceId}</order-id>
+                        <amount>42.50</amount>
+                        <currency-iso-code>EUR</currency-iso-code>
+                        <payment-method-nonce>lp-nonce</payment-method-nonce>
+                    </local-payment>
+                </subject>
+            </notification>
+            """;
+        var xmlDoc = new XmlDocument();
+        xmlDoc.LoadXml(xml);
+        var errors = new ValidationErrors();
+        errors.AddError("transaction", new ValidationError("api_request_key", "915231", "Not allowed"));
+        var sale = new Mock<Transaction>();
+        sale.SetupGet(t => t.Id).Returns("bt_lp");
+        sale.SetupGet(t => t.Amount).Returns(42.50m);
+        List<string?> keys = [];
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .ReturnsAsync((TransactionRequest request) =>
+            {
+                keys.Add(request.ApiRequestKey);
+                return request.ApiRequestKey == null ? new ResultImpl<Transaction>(sale.Object) : new ResultImpl<Transaction>(errors);
+            });
+        var gatewayMock = new Mock<IBraintreeGateway>();
+        gatewayMock.SetupGet(g => g.Transaction).Returns(txGatewayMock.Object);
+        _provider.SetGatewayForTesting(gatewayMock.Object);
+
+        var result = await _provider.ProcessBraintreeNotificationAsync(
+            new WebhookNotification(new NodeWrapper(xmlDoc.DocumentElement!), gatewayMock.Object),
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(xml)));
+
+        result.TransactionId.ShouldBe("bt_lp", result.ErrorMessage);
+        keys.ShouldBe(["PAYID-LP-1", null]);
+    }
+
+    [Fact]
     public async Task HandleLocalPaymentCompleted_WithoutTransaction_ExecutesSaleWithPaymentIdApiRequestKey()
     {
         var invoiceId = Guid.NewGuid();
@@ -1004,6 +1052,7 @@ public class BraintreePaymentProviderTests
     [Theory]
     [InlineData("915232", true)] // Key already used by an attempt with another nonce
     [InlineData("915233", true)] // Earlier attempt with this key still in flight
+    [InlineData("915235", true)] // Braintree could not look the key up
     [InlineData("91508", false)] // Any other validation error: nothing was charged
     public async Task Sale_ValidationErrors_AreTransientOnlyForAnUnresolvedApiRequestKey(string errorCode, bool expectedTransient)
     {
@@ -1018,6 +1067,39 @@ public class BraintreePaymentProviderTests
         (await _provider.ProcessPaymentAsync(CreateProcessRequest())).IsTransientFailure.ShouldBe(expectedTransient);
         (await _provider.ProcessExpressCheckoutAsync(CreateExpressRequest())).IsTransientFailure.ShouldBe(expectedTransient);
         (await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest())).IsTransientFailure.ShouldBe(expectedTransient);
+    }
+
+    /// <summary>
+    /// An account that may not use keys refuses the sale because of the key. A nonce works once, so it can be sent without.
+    /// </summary>
+    [Fact]
+    public async Task Sale_KeysNotAllowedForTheAccount_IsSentWithoutKey_ButNeverForASavedCard()
+    {
+        var errors = new ValidationErrors();
+        errors.AddError("transaction", new ValidationError("api_request_key", "915231", "Not allowed"));
+        var sale = new Mock<Transaction>();
+        sale.SetupGet(t => t.Id).Returns("bt_tx");
+        sale.SetupGet(t => t.Amount).Returns(20m);
+        sale.SetupGet(t => t.Status).Returns(TransactionStatus.SUBMITTED_FOR_SETTLEMENT);
+        List<string?> keys = [];
+        var txGatewayMock = new Mock<ITransactionGateway>();
+        txGatewayMock
+            .Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .ReturnsAsync((TransactionRequest request) =>
+            {
+                keys.Add(request.ApiRequestKey);
+                return request.ApiRequestKey == null ? new ResultImpl<Transaction>(sale.Object) : new ResultImpl<Transaction>(errors);
+            });
+        SetTransactionGateway(txGatewayMock);
+        var express = CreateExpressRequest();
+        express.ProviderData = new Dictionary<string, string> { ["idempotencyKey"] = "key_1" };
+
+        (await _provider.ProcessExpressCheckoutAsync(express)).TransactionId.ShouldBe("bt_tx");
+        keys.ShouldBe(["key_1", null]);
+        express.WasSentWithoutKey.ShouldBeTrue();
+
+        (await _provider.ChargeVaultedMethodAsync(CreateVaultedRequest("key_2"))).Success.ShouldBeFalse();
+        keys.ShouldBe(["key_1", null, "key_2"]);
     }
 
     /// <summary>Braintree charged in another currency. Only when that is undone has the shopper paid nothing.</summary>
@@ -1221,12 +1303,13 @@ public class BraintreePaymentProviderTests
         CustomerData = new ExpressCheckoutCustomerData { Email = "shopper@example.com", FullName = "Test Shopper" }
     };
 
-    private static ChargeVaultedMethodRequest CreateVaultedRequest() => new()
+    private static ChargeVaultedMethodRequest CreateVaultedRequest(string? idempotencyKey = null) => new()
     {
         InvoiceId = Guid.NewGuid(),
         CustomerId = Guid.NewGuid(),
         ProviderMethodId = "vault_token",
         Amount = 20m,
-        CurrencyCode = "USD"
+        CurrencyCode = "USD",
+        IdempotencyKey = idempotencyKey
     };
 }

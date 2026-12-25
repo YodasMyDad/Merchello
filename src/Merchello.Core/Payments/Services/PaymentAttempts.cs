@@ -92,13 +92,14 @@ internal static class PaymentAttempts
         invoices.SelectMany(Read).Where(a => a.KeepsItsKey && !a.IsServerKey).Select(a => a.Key).Distinct().ToList();
 
     /// <summary>
-    /// Payments the shopper can still complete in the browser, next to the one with this key.
+    /// Payments the shopper can still complete in the browser, next to the one with this key. Also after a decline: the
+    /// same payment can be tried again, and the news of the first try can arrive while the second one runs.
     /// </summary>
     internal static List<PaymentAttempt> GetOpenInBrowser(IEnumerable<Invoice> invoices, string key) =>
         invoices
             .SelectMany(Read)
             .Where(a => a.Key != key &&
-                        a is { State: PaymentAttemptState.NeedsAction, IsOpenInBrowser: true } &&
+                        a is { State: PaymentAttemptState.NeedsAction or PaymentAttemptState.Failed, IsOpenInBrowser: true } &&
                         !string.IsNullOrWhiteSpace(a.TransactionId))
             .ToList();
 
@@ -165,6 +166,15 @@ internal static class PaymentAttempts
         IEnumerable<Payment> GetRefunds(Guid paymentId) =>
             payments.Where(p => p.PaymentSuccess && p.ParentPaymentId == paymentId && IsRefund(p));
     }
+
+    /// <summary>
+    /// Whether the shopper may be paying again in the browser with a payment that was declined before. Only a decline from
+    /// after the last time the browser was allowed to pay is about that try. When the time is not known, it is still open.
+    /// </summary>
+    internal static bool IsTriedAgain(Invoice invoice, DateTime? failedUtc, string? key, params string?[] references) =>
+        Read(invoice).Any(a => a is { State: PaymentAttemptState.NeedsAction, IsOpenInBrowser: true } &&
+                               (a.Key == key || references.Any(a.IsNamed)) &&
+                               !(failedUtc > a.SentUtc));
 
     /// <summary>
     /// The gateway reported that an attempt failed. A payment that has arrived can only be refunded.

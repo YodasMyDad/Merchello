@@ -8,12 +8,14 @@ import type {
 import type {
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressRefusal,
   IMerchelloExpressAdapter,
   IMerchelloPaymentAdapter,
   PaymentHostApi,
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
+  describeExpressRefusal,
   fetchWithTimeout,
   getCustomerContext,
   getVaultSettings,
@@ -224,6 +226,7 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
 async function createExpressOrder(
   method: ExpressCheckoutMethodDto,
   config: ExpressCheckoutConfigDto,
+  checkout?: ExpressHostApi,
 ): Promise<string> {
   await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const consentCtx = getCustomerContext();
@@ -240,15 +243,14 @@ async function createExpressOrder(
     }),
   });
 
-  const parsed = await parseJsonResponse<{
+  const parsed = await parseJsonResponse<ExpressRefusal & {
     orderId?: string;
     paymentIntentId?: string;
-    errorMessage?: string;
   }>(response, `Failed to create PayPal order (${response.status}).`);
   // Backend returns paymentIntentId (and/or orderId) for PayPal express intents
   const orderId = parsed.data?.orderId || parsed.data?.paymentIntentId;
   if (!parsed.ok || !orderId) {
-    throw new Error(parsed.errorMessage || parsed.data?.errorMessage || "Failed to create PayPal order.");
+    throw new Error(await describeExpressRefusal(parsed, "Failed to create PayPal order.", checkout));
   }
   return orderId;
 }
@@ -532,7 +534,7 @@ async function renderExpressButton(
           checkout.error = null;
         }
         try {
-          const orderId = await createExpressOrder(method, config);
+          const orderId = await createExpressOrder(method, config, checkout);
           activeOrderId = orderId;
           return orderId;
         } catch (error) {
@@ -625,6 +627,7 @@ async function renderExpressButton(
           const purchaseUnits = (orderDetails.purchase_units ?? []) as Record<string, unknown>[];
           const shipping = (purchaseUnits[0]?.shipping ?? {}) as Record<string, unknown>;
           const customerData = extractPayPalCustomerData(payer, shipping);
+          const approved = purchaseUnits[0]?.amount as { value?: string; currency_code?: string } | undefined;
 
           if (checkout) {
             const result = await checkout.processExpressCheckout(
@@ -637,6 +640,9 @@ async function renderExpressButton(
                 facilitatorAccessToken: data.facilitatorAccessToken ?? "",
                 selectedShippingKey: selectedShippingKey ?? "",
               },
+              approved?.value
+                ? { approvedTotal: Number(approved.value), approvedCurrency: approved.currency_code }
+                : undefined,
             );
             if (!result?.success) {
               checkout.error = result?.errorMessage || "PayPal checkout failed. Please try again.";

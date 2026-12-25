@@ -329,14 +329,26 @@ public class CheckoutSessionService(
         }
     }
 
+    /// <summary>
+    /// Nobody reads a new total and presses Pay again faster than this.
+    /// </summary>
+    private static readonly TimeSpan ReadingTime = TimeSpan.FromSeconds(1);
+
     /// <inheritdoc />
     public async Task SaveQuoteTotalShownAsync(Guid basketId, decimal total, CancellationToken ct = default)
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
+        var now = DateTime.UtcNow;
         if (checkoutSession.QuoteTotalShown != total)
         {
             checkoutSession.QuoteTotalShown = total;
-            checkoutSession.QuoteTotalRefusedAtUtc = null;
+            checkoutSession.QuoteTotalReadFromUtc = null;
+            await SaveSessionAsync(basketId, checkoutSession, ct);
+        }
+        else if (checkoutSession.QuoteTotalReadFromUtc > now)
+        {
+            // The page shows it now. A payment that arrived before still waits for its refusal.
+            checkoutSession.QuoteTotalReadFromUtc = now;
             await SaveSessionAsync(basketId, checkoutSession, ct);
         }
     }
@@ -345,9 +357,14 @@ public class CheckoutSessionService(
     public async Task SaveQuoteTotalInWalletAsync(Guid basketId, decimal total, string destination, CancellationToken ct = default)
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
+        var now = DateTime.UtcNow;
         if (checkoutSession.QuoteTotalInWallet != total || checkoutSession.QuoteWalletDestination != destination)
         {
-            checkoutSession.QuoteWalletRefusedAtUtc = null;
+            checkoutSession.QuoteWalletReadFromUtc = null;
+        }
+        else if (checkoutSession.QuoteWalletReadFromUtc > now)
+        {
+            checkoutSession.QuoteWalletReadFromUtc = now;
         }
 
         checkoutSession.QuoteTotalInWallet = total;
@@ -371,19 +388,19 @@ public class CheckoutSessionService(
         Guid basketId, decimal total, string? walletDestination, CancellationToken ct = default)
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
-        var now = DateTime.UtcNow;
+        var readFrom = DateTime.UtcNow + ReadingTime;
 
         // The second request of one press keeps the time of the first answer: the buyer may have pressed again since
         if (walletDestination != null)
         {
             var isNamed = checkoutSession.QuoteTotalInWallet == total && checkoutSession.QuoteWalletDestination == walletDestination;
-            checkoutSession.QuoteWalletRefusedAtUtc = isNamed ? checkoutSession.QuoteWalletRefusedAtUtc ?? now : now;
+            checkoutSession.QuoteWalletReadFromUtc = isNamed ? checkoutSession.QuoteWalletReadFromUtc ?? readFrom : readFrom;
             checkoutSession.QuoteTotalInWallet = total;
             checkoutSession.QuoteWalletDestination = walletDestination;
         }
         else
         {
-            checkoutSession.QuoteTotalRefusedAtUtc = checkoutSession.QuoteTotalShown == total ? checkoutSession.QuoteTotalRefusedAtUtc ?? now : now;
+            checkoutSession.QuoteTotalReadFromUtc = checkoutSession.QuoteTotalShown == total ? checkoutSession.QuoteTotalReadFromUtc ?? readFrom : readFrom;
             checkoutSession.QuoteTotalShown = total;
             checkoutSession.IsQuotePageShown = true;
         }
@@ -622,10 +639,10 @@ public class CheckoutSessionService(
         SelectedPaymentProviderAlias = source.SelectedPaymentProviderAlias,
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
         QuoteTotalShown = source.QuoteTotalShown,
-        QuoteTotalRefusedAtUtc = source.QuoteTotalRefusedAtUtc,
+        QuoteTotalReadFromUtc = source.QuoteTotalReadFromUtc,
         QuoteTotalInWallet = source.QuoteTotalInWallet,
         QuoteWalletDestination = source.QuoteWalletDestination,
-        QuoteWalletRefusedAtUtc = source.QuoteWalletRefusedAtUtc,
+        QuoteWalletReadFromUtc = source.QuoteWalletReadFromUtc,
         IsQuotePageShown = source.IsQuotePageShown,
         ActiveExpressOrderId = source.ActiveExpressOrderId,
         ActiveExpressOrderProvider = source.ActiveExpressOrderProvider,

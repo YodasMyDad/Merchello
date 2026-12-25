@@ -103,8 +103,11 @@ internal sealed partial class PaymentAttemptLedger(
     /// <summary>
     /// Saves what the gateway answered.
     /// </summary>
+    /// <param name="claim">The attempt.</param>
+    /// <param name="answer">What the provider made of the gateway's answer.</param>
+    /// <param name="wasSentWithoutKey">The gateway did not accept the idempotency key.</param>
     /// <returns>What the answer really says. See <see cref="PaymentAttempts.Interpret"/>.</returns>
-    internal async Task<PaymentResult> FinishAsync(PaymentAttemptClaim claim, PaymentResult answer)
+    internal async Task<PaymentResult> FinishAsync(PaymentAttemptClaim claim, PaymentResult answer, bool wasSentWithoutKey = false)
     {
         if (claim.Attempt is not { } started)
         {
@@ -129,10 +132,20 @@ internal sealed partial class PaymentAttemptLedger(
                     answer = PaymentResult.TransientFailure(answer.ErrorMessage ?? "The payment could not be looked up.", answer.ErrorCode);
                 }
 
+                if (wasSentWithoutKey)
+                {
+                    AddNote(
+                        invoice,
+                        $"{started.ProviderAlias} does not accept idempotency keys for your account, so it cannot recognise a repeated payment. " +
+                        $"Check in {started.ProviderAlias} that this order was charged only once, and ask {started.ProviderAlias} to allow these keys.",
+                        nowUtc);
+                }
+
                 var interpreted = PaymentAttempts.Interpret(claim.Before, now, answer);
                 if (interpreted is { Success: true, SkipPaymentRecording: false, Status: PaymentResultStatus.Completed or PaymentResultStatus.Authorized })
                 {
-                    return interpreted; // Saved together with the payment
+                    await db.SaveChangesAsync();
+                    return interpreted; // The payment itself is saved by the caller
                 }
 
                 var next = PaymentAttempts.Apply(
@@ -441,11 +454,12 @@ internal sealed partial class PaymentAttemptLedger(
             Key = key,
             ProviderAlias = request.ProviderAlias,
             GatewayInvoiceId = before?.GatewayInvoiceId ?? invoice.Id,
-            State = PaymentAttemptState.Sent,
+            State = request.IsConfirmedInBrowser ? PaymentAttemptState.NeedsAction : PaymentAttemptState.Sent,
+            IsOpenInBrowser = request.IsConfirmedInBrowser,
             StartedUtc = before is { State: PaymentAttemptState.Failed } ? nowUtc : before?.StartedUtc ?? nowUtc,
             SentUtc = nowUtc,
             GatewayReference = before?.GatewayReference,
-            TransactionId = before?.TransactionId,
+            TransactionId = before?.TransactionId ?? (request.IsConfirmedInBrowser ? request.References.FirstOrDefault() : null),
             UnclearAnswers = before is { MayBeCharged: true } ? before.UnclearAnswers : 0,
             RefusedRetries = before is { MayBeCharged: true } ? before.RefusedRetries : 0,
             IsServerKey = !request.IsClientKey,
@@ -464,7 +478,7 @@ internal sealed partial class PaymentAttemptLedger(
         }
 
         PaymentAttempts.Save(invoice, attempt);
-        var startsTheWait = !request.IsExtraCharge && !invoice.IsCancelled && !InFlightPayment.IsMarked(invoice);
+        var startsTheWait = request is { IsExtraCharge: false, IsConfirmedInBrowser: false } && !invoice.IsCancelled && !InFlightPayment.IsMarked(invoice);
         if (startsTheWait)
         {
             InFlightPayment.Mark(invoice, request.ProviderAlias, GetReference(attempt), nowUtc);
@@ -499,6 +513,12 @@ internal sealed partial class PaymentAttemptLedger(
         if (before is { State: PaymentAttemptState.Sent } && nowUtc - before.SentUtc < SentTimeout)
         {
             return NotSent("Payment is already being processed. Please wait.");
+        }
+
+        // The browser cannot confirm a payment twice, so it needs a new one
+        if (request.IsConfirmedInBrowser && before is { MayBeCharged: true } or { State: PaymentAttemptState.Paid })
+        {
+            return NotSent(LatePaymentHandler.GetPaymentHold(invoices, nowUtc)?.Message ?? "This payment was already made.");
         }
 
         // Paid and still payable means that the money was given back, or was not enough
@@ -569,12 +589,17 @@ internal sealed partial class PaymentAttemptLedger(
             var invoices = await LatePaymentHandler.LoadEachAsync(db.Invoices.Where(i => !i.IsDeleted), invoiceIds, CancellationToken.None);
             foreach (var invoice in invoices)
             {
-                if (PaymentAttempts.Find(invoice, attempt.Key) is not { State: PaymentAttemptState.NeedsAction } current)
+                if (PaymentAttempts.Find(invoice, attempt.Key) is not
+                    { State: PaymentAttemptState.NeedsAction or PaymentAttemptState.Failed, IsOpenInBrowser: true } current)
                 {
                     continue;
                 }
 
-                PaymentAttempts.Save(invoice, current with { State = isClosed ? PaymentAttemptState.Failed : PaymentAttemptState.Unknown });
+                PaymentAttempts.Save(invoice, current with
+                {
+                    State = isClosed ? PaymentAttemptState.Failed : PaymentAttemptState.Unknown,
+                    IsOpenInBrowser = false
+                });
                 if (!isClosed)
                 {
                     // It was completed at the same moment, or the gateway could not be reached
@@ -640,7 +665,7 @@ internal sealed partial class PaymentAttemptLedger(
         {
             PaymentAttemptState.Unknown =>
                 $"A payment attempt via {provider} ended without a confirmed outcome. The customer may have been charged: check {provider} " +
-                (reference == null ? string.Empty : $"for reference {reference} ") +
+                (reference == null ? $"for order {attempt.GatewayInvoiceId} " : $"for reference {reference} ") +
                 "before taking another payment.",
             PaymentAttemptState.Unsettled =>
                 $"The customer tried to pay again with other details, and {provider} did not say what became of the first payment. Checkout takes no other payment for this order until you settle it. " +

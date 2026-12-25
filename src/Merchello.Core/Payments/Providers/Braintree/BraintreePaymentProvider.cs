@@ -826,7 +826,7 @@ public partial class BraintreePaymentProvider(
             }
 
             saleSent = true;
-            var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+            var result = await SendSaleAsync(_gateway, transactionRequest, () => request.WasSentWithoutKey = true);
 
             if (IsSaleOutcomeUnknown(result))
             {
@@ -1148,7 +1148,7 @@ public partial class BraintreePaymentProvider(
             }
 
             saleSent = true;
-            var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+            var result = await SendSaleAsync(_gateway, transactionRequest, () => request.WasSentWithoutKey = true);
 
             if (IsSaleOutcomeUnknown(result))
             {
@@ -2037,7 +2037,7 @@ public partial class BraintreePaymentProvider(
                 saleRequest.MerchantAccountId = resolvedMerchantAccountId;
             }
 
-            var saleResult = await _gateway.Transaction.SaleAsync(saleRequest);
+            var saleResult = await SendSaleAsync(_gateway, saleRequest);
             if (saleResult.IsSuccess() && saleResult.Target != null && !string.IsNullOrWhiteSpace(saleResult.Target.Id))
             {
                 var settledTx = saleResult.Target;
@@ -2909,7 +2909,7 @@ public partial class BraintreePaymentProvider(
             }
 
             saleSent = true;
-            var result = await _gateway.Transaction.SaleAsync(transactionRequest);
+            var result = await SendSaleAsync(_gateway, transactionRequest);
 
             if (IsSaleOutcomeUnknown(result))
             {
@@ -3100,13 +3100,14 @@ public partial class BraintreePaymentProvider(
 
     /// <summary>
     /// Whether a sale response leaves the outcome open: a success without a transaction, or an ApiRequestKey that
-    /// belongs to an earlier attempt which is still in flight (915233) or was sent with another nonce (915232).
+    /// belongs to an earlier attempt which is still in flight (915233) or was sent with another nonce (915232), or that
+    /// Braintree could not look up (915235).
     /// See: https://developer.paypal.com/braintree/graphql/integration_guides/idempotency/
     /// </summary>
     private static bool IsSaleOutcomeUnknown(Result<Transaction> result) =>
         result.IsSuccess()
             ? string.IsNullOrWhiteSpace(result.Target?.Id)
-            : result.Errors?.DeepAll().Any(e => (int)e.Code is 915232 or 915233) == true;
+            : result.Errors?.DeepAll().Any(e => (int)e.Code is 915232 or 915233 or 915235) == true;
 
     private static string FormatBraintreeErrors(ValidationErrors? errors, string? fallbackMessage)
     {

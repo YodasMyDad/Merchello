@@ -51,12 +51,12 @@ internal static class QuoteTotalGuard
         var isShownByWallet = isWallet &&
                               payable.Total <= session?.QuoteTotalInWallet &&
                               session.QuoteWalletDestination == GetDestination(payable) &&
-                              ArrivedAfter(session.QuoteWalletRefusedAtUtc);
+                              ArrivedAfter(session.QuoteWalletReadFromUtc);
         var isShownByPage = !isWallet && totalOnPage is { } sent
             ? payable.Total == sent
             : isPageKnown &&
               (isWallet ? payable.Total <= session?.QuoteTotalShown : payable.Total == session?.QuoteTotalShown) &&
-              ArrivedAfter(session.QuoteTotalRefusedAtUtc);
+              ArrivedAfter(session.QuoteTotalReadFromUtc);
         if (isShownByWallet || isShownByPage)
         {
             return null;
@@ -64,12 +64,15 @@ internal static class QuoteTotalGuard
 
         await checkoutSessionService.SaveQuoteTotalRefusedAsync(
             basket.Id, payable.Total, isWallet ? GetDestination(payable) : null, cancellationToken);
-        return $"Your order total is now {FormatTotal(basket, currencyService)}. You haven't been charged. Please check it, then press Pay again.";
+        return CreateMessage(FormatTotal(basket, currencyService));
 
         // The second request of a double click was on its way before the buyer could read the refusal of the first
-        bool ArrivedAfter(DateTime? refusedAtUtc) =>
-            refusedAtUtc == null || checkoutSessionService.PaymentArrivedAtUtc is not { } arrived || arrived >= refusedAtUtc;
+        bool ArrivedAfter(DateTime? readFromUtc) =>
+            readFromUtc == null || checkoutSessionService.PaymentArrivedAtUtc is not { } arrived || arrived >= readFromUtc;
     }
+
+    internal static string CreateMessage(string? formattedTotal) =>
+        $"Your order total is now {formattedTotal}. You haven't been charged. Please check it, then press Pay again.";
 
     /// <summary>
     /// Remembers the total that this browser's express wallet gets.

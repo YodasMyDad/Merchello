@@ -1569,8 +1569,10 @@ public partial class StripePaymentProvider(
             // Otherwise, it might be a payment method token that needs confirmation
             if (paymentIntentId.StartsWith("pi_", StringComparison.Ordinal))
             {
+                // The charge says whether the money was given back since
                 var paymentIntent = await paymentIntentService.GetAsync(
                     paymentIntentId,
+                    new PaymentIntentGetOptions { Expand = ["latest_charge"] },
                     cancellationToken: cancellationToken);
 
                 // Validate currency and amount against the checkout request
@@ -2946,6 +2948,7 @@ public partial class StripePaymentProvider(
             result.IdempotencyKey = metadata.GetValueOrDefault(IdempotencyKeyMetadataKey);
         }
 
+        result.OccurredAtUtc = stripeEvent.Created;
         return result;
     }
 

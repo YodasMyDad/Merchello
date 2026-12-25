@@ -669,7 +669,7 @@ describe("Payment Provider Deep Audit Frontend Regressions", () => {
         vi.fn().mockResolvedValue({
           ok: true,
           status: 200,
-          json: async () => ({ clientSecret: "pi_sec_1", paymentIntentId: "pi_ret_1" }),
+          json: async () => ({ clientSecret: "pi_sec_1", paymentIntentId: "pi_ret_1", invoiceId: "inv_1" }),
         }),
       );
 
@@ -712,7 +712,7 @@ describe("Payment Provider Deep Audit Frontend Regressions", () => {
       expect(confirmPaymentMock).toHaveBeenCalledWith(
         expect.objectContaining({
           confirmParams: {
-            return_url: `${window.location.origin}/shop/checkout/return?provider=stripe`,
+            return_url: `${window.location.origin}/shop/checkout/return?invoiceId=inv_1&provider=stripe`,
           },
         }),
       );

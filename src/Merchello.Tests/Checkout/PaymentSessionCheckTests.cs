@@ -2,6 +2,7 @@ using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Tests.TestInfrastructure;
@@ -58,6 +59,34 @@ public class PaymentSessionCheckTests(ServiceTestFixture fixture) : IClassFixtur
         await _shopper.CaptureAddressAsync(postcode: "SW1A 2AA", street: "3 High Street");
         (await _shopper.CheckAsync(session)).IsCurrent.ShouldBeFalse();
         (await _shopper.LoadAsync(session.InvoiceId!.Value)).ShippingAddress.AddressOne.ShouldBe("2 High Street");
+    }
+
+    /// <summary>
+    /// A second browser of the same member has the basket open with another street. Its session is not in the database.
+    /// </summary>
+    [Fact]
+    public async Task AnotherBrowserMadeTheInvoiceForAnotherStreet_ThisOneGetsItsOwn()
+    {
+        await _shopper.StartCheckoutAsync();
+        var first = await _shopper.OpenPaymentFormAsync();
+        (await _shopper.OpenPaymentFormAsync()).InvoiceId.ShouldBe(first.InvoiceId);
+
+        var session = await _shopper.Sessions.GetSessionAsync(_shopper.BasketId);
+        var address = QuoteBuyer.Copy(session.BillingAddress);
+        address.AddressOne = "9 Other Street";
+        await _shopper.Sessions.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = _shopper.BasketId,
+            Billing = address,
+            Shipping = address,
+            SameAsBilling = true
+        });
+        var second = await _shopper.OpenPaymentFormAsync();
+
+        second.Success.ShouldBeTrue(second.ErrorMessage);
+        second.InvoiceId.ShouldNotBe(first.InvoiceId);
+        var invoice = await _shopper.LoadAsync(second.InvoiceId!.Value);
+        (invoice.BillingAddress.AddressOne, invoice.ShippingAddress.AddressOne).ShouldBe(("9 Other Street", "9 Other Street"));
     }
 
     /// <summary>

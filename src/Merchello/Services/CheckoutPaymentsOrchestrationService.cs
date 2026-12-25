@@ -2096,8 +2096,32 @@ public class CheckoutPaymentsOrchestrationService(
                 cancellationToken);
         }
 
+        if (isCurrent && await RefuseInBrowserAsync(invoice.Id, request, cancellationToken) is { } refusal)
+        {
+            var hold = await FindPaymentHoldAsync(basket.Id, cancellationToken);
+            return new CheckPaymentSessionResultDto
+            {
+                ErrorMessage = hold?.Message ?? refusal.ErrorMessage,
+                ErrorMessageKey = hold?.MessageKey
+            };
+        }
+
         return new CheckPaymentSessionResultDto { IsCurrent = isCurrent };
     }
+
+    /// <summary>
+    /// The browser confirms a Stripe payment itself, right after this check. Another tab may do the same, so only the
+    /// payment that was checked last can still be confirmed.
+    /// </summary>
+    private async Task<PaymentResult?> RefuseInBrowserAsync(
+        Guid invoiceId,
+        CheckPaymentSessionDto request,
+        CancellationToken cancellationToken) =>
+        string.Equals(request.ProviderAlias, Core.Constants.PaymentProviders.Aliases.Stripe, StringComparison.OrdinalIgnoreCase) &&
+        IsPaymentIntentToken(request.SessionId) &&
+        (paymentService as PaymentService)?.Attempts is { } attempts
+            ? await attempts.AllowInBrowserAsync(invoiceId, request.ProviderAlias, request.SessionId!, cancellationToken)
+            : null;
 
     /// <summary>
     /// The HTTP session can expire or start again in another browser, but the basket keeps its addresses in the database.

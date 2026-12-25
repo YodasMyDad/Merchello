@@ -81,6 +81,14 @@ public interface ICheckoutInvoiceService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sends the notifications of a paid order that were held back until it was paid, once.
+    /// </summary>
+    /// <returns>
+    /// False when they could not be sent. Then the next call tries again. True also when there was nothing to send.
+    /// </returns>
+    Task<bool> TryPublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Clears the in-flight payment because the shopper abandoned it, so they can check out again.
     /// </summary>
     Task AbandonPaymentAsync(Guid invoiceId, CancellationToken cancellationToken = default);

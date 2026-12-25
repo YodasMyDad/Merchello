@@ -1,4 +1,5 @@
 import type {
+  ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
   ExpressQuoteResponseDto,
   ProcessPaymentResultDto,
@@ -7,6 +8,8 @@ import type {
   ExpressCustomerAddress,
   ExpressCustomerData,
   ExpressHostApi,
+  ExpressProcessOptions,
+  ExpressRefusal,
   ChargeResult,
   ChargeTracking,
   PaymentCustomerContext,
@@ -365,6 +368,24 @@ export async function requestExpressQuote(
   }
 
   return parsed.data;
+}
+
+/** What the wallet shows, in the currency it was opened with. */
+export function getShownTotal(
+  config: ExpressCheckoutConfigDto,
+  total: number = config.amount,
+): Pick<ExpressProcessOptions, "approvedTotal" | "approvedCurrency"> {
+  return { approvedTotal: total, approvedCurrency: config.currency };
+}
+
+/** Why the server made no payment for the wallet. When the order costs more now, the page shows the new total too. */
+export async function describeExpressRefusal(
+  parsed: ParsedJsonResponse<ExpressRefusal>,
+  fallbackError: string,
+  checkout?: ExpressHostApi,
+): Promise<string> {
+  const newTotal = parsed.data ? await checkout?.showNewTotal?.(parsed.data) : null;
+  return newTotal || parsed.errorMessage || parsed.data?.errorMessage || fallbackError;
 }
 
 export function getVaultSettings(): VaultSettings {

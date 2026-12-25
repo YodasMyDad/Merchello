@@ -241,6 +241,34 @@ public class QuoteManyBrowsersHttpTests(MerchelloHttpFixture site, ITestOutputHe
             (await _shop.GetStateAsync(browser)).GetProperty("basket").GetProperty("quoteTotal").GetDecimal();
     }
 
+    /// <summary>
+    /// A shop's own page does not send its total. The second click of a double click can follow just after the refusal, and
+    /// nobody has read the new total by then.
+    /// </summary>
+    [Fact]
+    public async Task SecondClickJustAfterTheRefusal_PaysNothing_AndALaterPressPays()
+    {
+        using var browser = site.CreateStorefrontClient();
+        var quote = await _shop.CreateQuoteAsync();
+        await _shop.OpenLinkAsync(browser, quote);
+        await _shop.DeliverToAsync(browser, _shop.CreateWelshAddress());
+        await _shop.ChooseShippingAsync(browser);
+        await _shop.GetStateAsync(browser);
+        await _shop.ChangeTaxRateAsync("WLS", 13m);
+
+        var first = await _shop.TryPayAsync(browser);
+        var second = await _shop.TryPayAsync(browser);
+
+        first.Body.ShouldContain(TotalChanged);
+        second.Body.ShouldContain(TotalChanged);
+        (await _shop.GetOrdersAsync()).ShouldBeEmpty();
+        await Task.Delay(TimeSpan.FromSeconds(1.2));
+        var paid = await _shop.TryPayAsync(browser);
+        paid.Status.ShouldBe(HttpStatusCode.OK, paid.Body);
+        first.Json.GetProperty("errorMessage").GetString()!.ShouldContain(
+            (await _shop.GetInvoiceAsync(paid.Json)).Total.ToString("N2", CultureInfo.InvariantCulture));
+    }
+
     /// <summary>Two people press Pay at once, on one basket or on two, and staff may save the draft at that moment.</summary>
     [Theory]
     [InlineData(false, false)]

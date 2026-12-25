@@ -8655,7 +8655,11 @@ public class InvoiceService(
     }
 
     /// <inheritdoc />
-    public async Task PublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+    public Task PublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default) =>
+        TryPublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> TryPublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default)
     {
         // Post-payment deferred notifications must complete even if the caller's HTTP request
         // disconnects after payment commit.
@@ -8666,6 +8670,7 @@ public class InvoiceService(
         // BEFORE publishing notifications so concurrent return-URL and webhook calls on any node
         // cannot double-send emails or webhooks.
         var claimed = false;
+        var isNothingToSend = false;
         using (var claimScope = efCoreScopeProvider.CreateScope())
         {
             claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
@@ -8677,11 +8682,13 @@ public class InvoiceService(
                         .FirstOrDefaultAsync(i => i.Id == invoiceId, postCommitCt);
                     if (inv == null || inv.IsDeleted || inv.IsCancelled)
                     {
+                        isNothingToSend = true;
                         return false;
                     }
 
                     if (inv.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished))
                     {
+                        isNothingToSend = true;
                         return false;
                     }
 
@@ -8715,7 +8722,7 @@ public class InvoiceService(
         if (!claimed)
         {
             logger.LogDebug("Deferred notifications already published or invoice unavailable for {InvoiceId}, skipping", invoiceId);
-            return;
+            return isNothingToSend;
         }
 
         try
@@ -8726,7 +8733,7 @@ public class InvoiceService(
             {
                 logger.LogWarning("Cannot publish deferred notifications: invoice {InvoiceId} not found. Clearing publish claim for retry.", invoiceId);
                 await RollbackDeferredNotificationsClaimAsync(invoiceId, postCommitCt);
-                return;
+                return false;
             }
 
             await notificationPublisher.PublishAsync(new InvoiceSavedNotification(invoice), postCommitCt);
@@ -8779,6 +8786,7 @@ public class InvoiceService(
             logger.LogInformation(
                 "Deferred notifications published for invoice {InvoiceId} after payment confirmation",
                 invoiceId);
+            return true;
         }
         catch (Exception ex)
         {
@@ -8787,6 +8795,7 @@ public class InvoiceService(
                 "Error publishing deferred notifications for invoice {InvoiceId}. Clearing publish claim for retry.",
                 invoiceId);
             await RollbackDeferredNotificationsClaimAsync(invoiceId, postCommitCt);
+            return false;
         }
     }
 

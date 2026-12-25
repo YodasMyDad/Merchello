@@ -216,7 +216,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
    - **DirectForm (`30`; Purchase Order):** `POST /pay` (fetches `session.formFields`, no invoice created yet) → `POST /process-direct-payment`.
    - **Saved Payment Method:** Single call `POST /process-saved-payment` with `{ savedPaymentMethodId, idempotencyKey }` (no prior `/pay` needed).
    - **Free / `$0` Trial Orders:** Single call `POST /complete-free-order` when the payable balance due today is zero (e.g. 100% discount, gift card/store credit coverage, or `$0` upfront trial).
-   - **Express Wallets:** `GET /express-config` → `POST /express/quote` → optional `POST /express-payment-intent` → `POST /express`.
+   - **Express Wallets:** `GET /express-config` → `POST /express/quote` → `POST /express` with `approvedTotal`. Stripe: `POST /express-payment-intent` with `customerData` → confirm → `GET /return`. See [Express Checkout](../checkout/express-checkout.md#headless-custom-storefront-integration).
 5. **Post-purchase, confirmation & guest order tracking:** Every payment completion DTO includes `hasPostPurchaseOffers`:
    - If `true`, route to `/checkout/post-purchase/{invoiceId}` and call `/api/merchello/checkout/post-purchase/{invoiceId}[/preview|/add|/skip]`.
    - On confirmation, call `GET /api/merchello/checkout/confirmation/{invoiceId}` (`Cache-Control: no-store`; requires signed `Merchello.ConfirmationToken` cookie or authenticated owning member, else `403`).

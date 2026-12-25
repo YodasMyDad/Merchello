@@ -151,6 +151,22 @@ export interface ExpressProcessResult {
   errorMessage?: string;
 }
 
+export interface ExpressProcessOptions {
+  deferRedirect?: boolean;
+  /** The total the wallet showed when the shopper approved it. The server does not charge more than the shopper approved. */
+  approvedTotal?: number;
+  approvedCurrency?: string;
+}
+
+export interface ExpressRefusal {
+  errorMessage?: string | null;
+  errorMessageKey?: string | null;
+  /** The new total, when the order costs more than the wallet showed. */
+  formattedTotal?: string | null;
+  total?: number | null;
+  currency?: string | null;
+}
+
 export interface ExpressHostApi {
   isProcessing: boolean;
   error: string | null;
@@ -162,11 +178,17 @@ export interface ExpressHostApi {
     paymentToken: string,
     customerData: ExpressCustomerData,
     providerData?: Record<string, unknown>,
-    options?: { deferRedirect?: boolean },
+    options?: ExpressProcessOptions,
   ): Promise<ExpressProcessResult>;
   quoteExpressCheckout(request: ExpressQuoteRequestDto): Promise<ExpressQuoteResponseDto>;
   getFormAddressFallback?(): { email: string; shippingAddress: AddressDto | null; billingAddress: AddressDto | null };
   setError?(message: string | null): void;
+  /** The shopper's own choice about marketing, when there is one. */
+  readonly acceptsMarketing?: boolean;
+  /** For a wallet that pays in the browser: saves what the page still holds before the order is made. */
+  saveBeforeOrder?(): Promise<void>;
+  /** When the order costs more than the wallet showed, shows it as it is now and returns the message for the shopper. */
+  showNewTotal?(refusal: ExpressRefusal): Promise<string | null>;
 }
 
 export interface ExpressAdapterLayoutUpdate {

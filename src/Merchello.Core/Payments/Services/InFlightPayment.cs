@@ -132,14 +132,23 @@ internal static class InFlightPayment
     /// <param name="transactionId">The gateway's reference of the payment that failed.</param>
     /// <param name="nowUtc">The current time.</param>
     /// <param name="attemptKey">The key of the payment that failed, when the gateway sent it back.</param>
+    /// <param name="isPaymentEnded">The payment was cancelled, so nobody can try it again.</param>
+    /// <param name="failedUtc">When it failed, if the gateway said so.</param>
     /// <returns>True when the invoice changed.</returns>
     internal static bool RecordFailure(
         Invoice invoice,
         string? providerAlias,
         string? transactionId,
         DateTime nowUtc,
-        string? attemptKey = null)
+        string? attemptKey = null,
+        bool isPaymentEnded = false,
+        DateTime? failedUtc = null)
     {
+        if (!isPaymentEnded && PaymentAttempts.IsTriedAgain(invoice, failedUtc, attemptKey, transactionId))
+        {
+            return false;
+        }
+
         var isKnown = PaymentAttempts.MarkFailed(invoice, attemptKey, transactionId);
         if (!isKnown && !string.IsNullOrWhiteSpace(transactionId) && PaymentAttempts.HasUnnamed(invoice, providerAlias))
         {

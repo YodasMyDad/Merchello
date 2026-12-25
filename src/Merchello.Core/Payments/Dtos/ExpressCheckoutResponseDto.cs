@@ -26,6 +26,16 @@ public class ExpressCheckoutResponseDto
     public string? FormattedTotal { get; set; }
 
     /// <summary>
+    /// The amount of <see cref="FormattedTotal"/>. Show it in the wallet before the shopper pays again.
+    /// </summary>
+    public decimal? Total { get; set; }
+
+    /// <summary>
+    /// The currency (ISO 4217) of <see cref="Total"/>.
+    /// </summary>
+    public string? Currency { get; set; }
+
+    /// <summary>
     /// Error code from the provider (if any).
     /// </summary>
     public string? ErrorCode { get; set; }

@@ -527,7 +527,7 @@ public class PaymentService(
                 message => PaymentResult.TransientFailure(message),
                 logger,
                 $"Payment for invoice {request.InvoiceId} via {request.ProviderAlias}");
-            var paymentResult = await Attempts.FinishAsync(claim, answer);
+            var paymentResult = await Attempts.FinishAsync(claim, answer, providerRequest.WasSentWithoutKey);
             claim = null;
 
             if (paymentResult is { Success: false, IsTransientFailure: true })
@@ -5062,7 +5062,9 @@ public class PaymentService(
                                 parameters.ProviderAlias,
                                 string.IsNullOrWhiteSpace(parameters.GatewayReference) ? parameters.TransactionId : parameters.GatewayReference,
                                 DateTime.UtcNow,
-                                PaymentAttempts.GetKey(parameters.IdempotencyKey));
+                                PaymentAttempts.GetKey(parameters.IdempotencyKey),
+                                isPaymentEnded: parameters.IsCancelled,
+                                failedUtc: parameters.OccurredAtUtc);
 
                             if (invoiceModified)
                             {

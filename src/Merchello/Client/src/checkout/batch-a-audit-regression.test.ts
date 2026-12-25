@@ -237,7 +237,7 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("FE-01: real Stripe Express adapter through real engine.createExpressHost() posts /api/merchello/checkout/express and handles failures cleanly", async () => {
+  it("FE-01: real Stripe Express adapter through real engine.createExpressHost() makes the order before it charges and handles failures cleanly", async () => {
     const handlers: Record<string, (evt: Record<string, unknown>) => Promise<void> | void> = {};
     const confirmPaymentMock = vi.fn().mockResolvedValue({
       paymentIntent: { id: "pi_real_express_1", status: "succeeded" },
@@ -268,7 +268,7 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
       assign: assignMock,
     } as unknown as Location);
 
-    const postedExpressBodies: Array<Record<string, unknown>> = [];
+    const postedIntentBodies: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/merchello/checkout/express/quote")) {
@@ -289,18 +289,12 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
         });
       }
       if (url.endsWith("/api/merchello/checkout/express-payment-intent")) {
+        postedIntentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
         return createJsonResponse({
           success: true,
           clientSecret: "pi_real_express_1_secret",
           paymentIntentId: "pi_real_express_1",
-        });
-      }
-      if (url.endsWith("/api/merchello/checkout/express")) {
-        postedExpressBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-        return createJsonResponse({
-          success: true,
           invoiceId: "inv-stripe-express-1",
-          redirectUrl: "/checkout/confirmation/inv-stripe-express-1",
         });
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
@@ -333,7 +327,7 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
     document.body.appendChild(container);
     await stripeExpressAdapter.render(container, method, config, realHost);
 
-    // 1. Happy path: adapter sets host.isProcessing = true, confirms Stripe PaymentIntent, and POST /express MUST reach server
+    // 1. Happy path: adapter sets host.isProcessing = true, the order exists before Stripe confirms, and the return page finishes it
     await handlers["confirm"]?.({
       expressPaymentType: "apple_pay",
       billingDetails: { email: "buyer@example.com", name: "Jane Doe" },
@@ -349,19 +343,19 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
       },
     });
 
-    expect(postedExpressBodies.length).toBe(1);
-    expect(postedExpressBodies[0]?.providerAlias).toBe("stripe");
-    expect(postedExpressBodies[0]?.paymentToken).toBe("pi_real_express_1");
-    expect(engine.state.phase).toBe("redirecting");
-    expect(assignMock).toHaveBeenCalledWith("/checkout/confirmation/inv-stripe-express-1");
+    expect(postedIntentBodies.length).toBe(1);
+    expect(postedIntentBodies[0]?.providerAlias).toBe("stripe");
+    expect(postedIntentBodies[0]?.customerData).toMatchObject({ email: "buyer@example.com" });
+    expect(realHost.isProcessing).toBe(true);
+    expect(assignMock).toHaveBeenCalledWith(
+      "/checkout/return?invoiceId=inv-stripe-express-1&provider=stripe&payment_intent=pi_real_express_1",
+    );
 
-    // 2. Failure path: server rejects /express after confirmPayment already succeeded -> resets isProcessing and warns to contact support
+    // 2. Failure path: the server cannot make the order -> nothing is charged, and the shopper can try again
     await stripeExpressAdapter.teardownAll?.();
     const engine2 = createEngine(createPayload(), new CheckoutApiClient(), new PaymentHost());
     const realHost2 = engine2.createExpressHost();
-    confirmPaymentMock.mockResolvedValueOnce({
-      paymentIntent: { id: "pi_real_express_fail", status: "succeeded" },
-    });
+    confirmPaymentMock.mockClear();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -384,17 +378,7 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
           });
         }
         if (url.endsWith("/api/merchello/checkout/express-payment-intent")) {
-          return createJsonResponse({
-            success: true,
-            clientSecret: "pi_real_express_fail_secret",
-            paymentIntentId: "pi_real_express_fail",
-          });
-        }
-        if (url.endsWith("/api/merchello/checkout/express")) {
-          return createJsonResponse({
-            success: false,
-            errorMessage: "Item out of stock.",
-          });
+          return createJsonResponse({ success: false, errorMessage: "Item out of stock." }, 400);
         }
         throw new Error(`Unexpected fetch URL: ${url}`);
       }),
@@ -421,10 +405,9 @@ describe("Batch A Audit Regressions (FE-01, FE-05, FE-08)", () => {
 
     expect(realHost2.isProcessing).toBe(false);
     expect(engine2.isBusy).toBe(false);
-    expect(realHost2.error).toContain("Item out of stock.");
-    expect(realHost2.error).toContain("pi_real_express_fail");
-    expect(realHost2.error).toMatch(/contact support/i);
-    expect(engine2.state.generalError).toContain("pi_real_express_fail");
+    expect(realHost2.error).toBe("Item out of stock.");
+    expect(engine2.state.generalError).toBe("Item out of stock.");
+    expect(confirmPaymentMock).not.toHaveBeenCalled();
   });
 
   it("FE-01: real PayPal Express adapter through real engine.createExpressHost() posts /api/merchello/checkout/express and resets isProcessing on failure", async () => {

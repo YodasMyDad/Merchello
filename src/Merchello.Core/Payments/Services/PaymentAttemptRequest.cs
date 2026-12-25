@@ -21,6 +21,12 @@ internal sealed record PaymentAttemptRequest
     /// <summary>A charge on top of an order that is already paid. It is not stopped by other payments and stops none.</summary>
     public bool IsExtraCharge { get; init; }
 
+    /// <summary>
+    /// The shopper's browser is about to confirm this payment at the gateway without the server. The first of
+    /// <see cref="References"/> is its gateway ID.
+    /// </summary>
+    public bool IsConfirmedInBrowser { get; init; }
+
     /// <summary>The gateway IDs this request names, to find an attempt that was made with another key.</summary>
     public IReadOnlyList<string?> References { get; init; } = [];
 }

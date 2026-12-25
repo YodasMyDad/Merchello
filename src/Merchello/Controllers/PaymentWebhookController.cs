@@ -398,6 +398,8 @@ public class PaymentWebhookController(
                 cancellationToken,
                 [.. result.FallbackOriginalTransactionIds ?? [], result.TransactionId ?? string.Empty]);
 
+    private const string DeferredNotificationsError = "The payment is recorded, but the notifications of the order could not be sent.";
+
     private async Task<(string? Error, bool CrossStoreRejected)> HandleWebhookEventAsync(
         string providerAlias,
         IPaymentProvider provider,
@@ -658,9 +660,10 @@ public class PaymentWebhookController(
                                     result.Amount.Value,
                                     result.IsAuthorizedOnly,
                                     paymentResult.ResultObject,
-                                    postSettlementCt))
+                                    postSettlementCt) &&
+                                !await TryPublishDeferredNotificationsAsync(targetInvoiceId.Value, postSettlementCt))
                             {
-                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
+                                return (DeferredNotificationsError, false);
                             }
 
                             logger.LogInformation(
@@ -746,9 +749,10 @@ public class PaymentWebhookController(
                                     result.Amount.Value,
                                     result.IsAuthorizedOnly,
                                     backfillResult.ResultObject ?? existingPayment,
-                                    postSettlementCt))
+                                    postSettlementCt) &&
+                                !await TryPublishDeferredNotificationsAsync(existingPayment.InvoiceId, postSettlementCt))
                             {
-                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                                return (DeferredNotificationsError, false);
                             }
                         }
                     }
@@ -768,9 +772,10 @@ public class PaymentWebhookController(
                                     result.Amount.Value,
                                     result.IsAuthorizedOnly,
                                     existingPayment,
-                                    CancellationToken.None))
+                                    CancellationToken.None) &&
+                                !await TryPublishDeferredNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None))
                             {
-                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                                return (DeferredNotificationsError, false);
                             }
                         }
                     }
@@ -845,7 +850,8 @@ public class PaymentWebhookController(
                             Amount = result.Amount,
                             CurrencyCode = result.CurrencyCode,
                             Reason = result.Reason,
-                            WebhookEventId = webhookEventId
+                            WebhookEventId = webhookEventId,
+                            OccurredAtUtc = result.OccurredAtUtc
                         },
                         CancellationToken.None);
 
@@ -1413,6 +1419,21 @@ public class PaymentWebhookController(
         {
             logger.LogError(ex, "Failed to redeem the gift card share of invoice {InvoiceId}.", invoiceId);
         }
+    }
+
+    /// <summary>
+    /// The payment is saved, so the shopper sees a paid order. But without this the shop never hears about it, and nothing
+    /// else tries again. The gateway sends an event that failed once more, and then only this step is left.
+    /// </summary>
+    private async Task<bool> TryPublishDeferredNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+        {
+            return await checkoutInvoiceService.TryPublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+        }
+
+        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, cancellationToken);
+        return true;
     }
 
     private async Task<bool> ShouldPublishDeferredNotificationsAsync(

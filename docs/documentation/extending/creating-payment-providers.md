@@ -227,7 +227,8 @@ To keep `IPaymentProvider` 100% non-breaking for third-party providers, advanced
 
 - **Changing `Metadata.Alias` post-deployment:** Orphans `ProviderConfiguration`, `Payment`, `SavedPaymentMethod`, and webhook routes.
 - **Ignoring `Configuration.IsTestMode`:** Always switch endpoints or validate key prefixes so staging never hits live gateways.
-- **Charging display amounts / dropping `IdempotencyKey`:** Charge `request.Amount`/`Currency` and forward `IdempotencyKey`.
+- **Charging display amounts / dropping `IdempotencyKey`:** Charge `request.Amount`/`Currency` and forward `IdempotencyKey`. In `ProcessExpressCheckoutAsync` the key is `request.ProviderData["idempotencyKey"]`: Merchello sets it, and it stays the same for the same payment.
+- **An express payment without a clear answer:** Return `ExpressCheckoutResult.TransientFailure`, and set `GatewayReference` to what staff can search for at the gateway. Never put a wallet token in it.
 - **Per-request mutable fields:** Instances are cached across concurrent requests by `PaymentProviderManager`; keep only thread-safe config/clients initialized in `ConfigureAsync()`.
 
 ## Reference Implementations & Contracts

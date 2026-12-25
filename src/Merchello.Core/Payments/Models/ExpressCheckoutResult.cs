@@ -42,6 +42,12 @@ public class ExpressCheckoutResult
     public string? TransactionId { get; set; }
 
     /// <summary>
+    /// Optional reference the gateway uses for this payment, when that is not <see cref="TransactionId"/>. Set it also when
+    /// the outcome could not be confirmed, so that staff can look the payment up.
+    /// </summary>
+    public string? GatewayReference { get; set; }
+
+    /// <summary>
     /// The amount that was charged.
     /// </summary>
     public decimal Amount { get; set; }

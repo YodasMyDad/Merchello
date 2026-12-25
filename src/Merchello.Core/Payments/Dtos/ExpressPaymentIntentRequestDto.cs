@@ -16,14 +16,27 @@ public class ExpressPaymentIntentRequestDto
     public string? MethodAlias { get; set; }
 
     /// <summary>
-    /// Optional amount override (otherwise uses basket total).
+    /// The total the wallet shows, in <see cref="Currency"/>. The server works out the amount to charge itself, and refuses
+    /// when that is more.
     /// </summary>
     public decimal? Amount { get; set; }
 
     /// <summary>
-    /// Optional currency override (otherwise uses basket currency).
+    /// The currency (ISO 4217) of <see cref="Amount"/>.
     /// </summary>
     public string? Currency { get; set; }
+
+    /// <summary>
+    /// What the shopper entered in the wallet. With it the order exists before the wallet takes the money, so the payment is
+    /// recorded also when the browser closes right after it. Then confirm the payment with the return URL
+    /// <c>/checkout/return?invoiceId={InvoiceId}&amp;provider={ProviderAlias}</c>, and send the shopper there afterwards.
+    /// </summary>
+    public ExpressCheckoutCustomerDataDto? CustomerData { get; set; }
+
+    /// <summary>
+    /// Optional explicit marketing consent. Null preserves any existing preference.
+    /// </summary>
+    public bool? AcceptsMarketing { get; set; }
 
     /// <summary>
     /// Optional selected shipping option key from express wallet shipping selection.
