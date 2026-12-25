@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Encodings.Web;
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -37,12 +38,16 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Tax.Providers;
+using Merchello.Core.Tax.Providers.BuiltIn;
+using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Email.Services;
+using Merchello.Tests.DraftOrders;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -286,6 +291,263 @@ public class PostPurchasePriceTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    /// <summary>
+    /// The store has a tax provider that takes 10%, and tax groups of 20%. While the provider is down only an estimate is
+    /// known. The order is refused with an estimate, so nothing is charged and the shopper can try again. The item costs
+    /// 12.00. The provider works out the tax of the complete order, so it goes from 40.00 + 20% to 52.00 + 10%.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TaxProviderIsDown_NothingIsCharged_UntilItAnswers(bool isBackAfterACharge)
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        var provider = UseTaxProvider(isDown: true);
+        OnCharge(() => provider.IsDown = !isBackAfterACharge);
+
+        var summary = await PreviewAsync(scenario);
+        var refused = await AddAsync(scenario);
+
+        (summary!.IsAvailable, summary.CanRetry).ShouldBe((false, true));
+        summary.UnavailableReason!.ShouldContain("try again");
+        refused.ErrorMessage.ShouldBe(summary.UnavailableReason);
+        _charges.ShouldBeEmpty();
+        var invoice = await GetInvoiceAsync(scenario);
+        (invoice.Total, invoice.Payments!.Sum(p => p.Amount), invoice.Orders!.Sum(o => o.LineItems!.Count)).ShouldBe((48m, 48m, 1));
+
+        provider.IsDown = false;
+        summary = await PreviewAsync(scenario);
+        OnCharge(() => { });
+        var added = await AddAsync(scenario);
+
+        added.Data!.Success.ShouldBeTrue(added.ErrorMessage);
+        _charges.ShouldBe([summary!.Total]);
+        invoice = await GetInvoiceAsync(scenario);
+        (invoice.Total, invoice.Payments!.Sum(p => p.Amount), invoice.Orders!.Sum(o => o.LineItems!.Count)).ShouldBe((57.2m, 57.2m, 2));
+    }
+
+    /// <summary>
+    /// The card is charged with the right tax, and then the provider gives no answer or another one. The item is not added
+    /// for another amount than was paid. The order waits for staff, who read what happened.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "9.20", "down")]
+    [InlineData(15, "9.20", "59.80")]
+    public async Task TaxChangesDuringTheCharge_StaffAreTold_AndTheOrderWaits(int? newRate, string paid, string reason)
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        var provider = UseTaxProvider(isDown: false);
+        OnCharge(() => (provider.IsDown, provider.Rates) = (newRate == null, [newRate ?? 10m]));
+
+        var added = await AddAsync(scenario);
+
+        added.ErrorMessage!.ShouldContain("contact support");
+        _charges.ShouldBe([9.2m]);
+        var invoice = await GetInvoiceAsync(scenario);
+        (invoice.Total, invoice.Payments!.Sum(p => p.Amount), invoice.Orders!.Single().LineItems!.Count).ShouldBe((48m, 57.2m, 1));
+        invoice.Orders!.Single().Status.ShouldBe(OrderStatus.OnHold);
+        PostPurchaseInvoiceState.NeedsReview(invoice.ExtendedData).ShouldBeTrue();
+        var note = invoice.Notes.Single(n => n.Description!.StartsWith("A post-purchase payment of"));
+        note.VisibleToCustomer.ShouldBeFalse();
+        note.Description!.ShouldContain(paid);
+        note.Description!.ShouldContain(reason);
+        note.Description!.ShouldContain(TransactionId);
+        note.Description!.ShouldContain("refund");
+        (await Service().IsPostPurchaseWindowValidAsync(scenario.InvoiceId)).ShouldBeFalse("a second charge");
+    }
+
+    /// <summary>
+    /// An exempt buyer pays no tax, but the provider keeps the sale and must know its new amounts. So the offer is refused
+    /// before the charge, and staff cannot change the order either.
+    /// </summary>
+    [Fact]
+    public async Task ExemptBuyer_TaxProviderIsDown_NothingIsCharged_UntilItAnswers()
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        await MakeTaxExemptAsync(scenario);
+        var provider = UseTaxProvider(isDown: true);
+
+        (await PreviewAsync(scenario))!.CanRetry.ShouldBeTrue();
+        (await AddAsync(scenario)).ErrorMessage!.ShouldContain("try again");
+        (await EditByStaffAsync(scenario)).Success.ShouldBeFalse();
+        _charges.ShouldBeEmpty();
+
+        provider.IsDown = false;
+        var added = await AddAsync(scenario);
+
+        added.Data!.Success.ShouldBeTrue(added.ErrorMessage);
+        provider.Calls.ShouldAllBe(c => c.Request.IsTaxExempt);
+        var invoice = await GetInvoiceAsync(scenario);
+        (invoice.Tax, invoice.Total, invoice.Payments!.Sum(p => p.Amount), invoice.Orders!.Sum(o => o.LineItems!.Count)).ShouldBe((0m, 52m, 52m, 2));
+    }
+
+    /// <summary>Staff add gift wrap after the offer has read the order and before it works out the amount.</summary>
+    [Fact]
+    public async Task StaffChangeTheOrderMeanwhile_TheirChangeIsNotCharged()
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        var shown = (await PreviewAsync(scenario))!.Total;
+        var savedMethod = (await _savedMethods.Object.GetPaymentMethodAsync(scenario.SavedMethodId))!;
+        var isEdited = false;
+        _savedMethods.Setup(x => x.GetPaymentMethodAsync(scenario.SavedMethodId, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (!isEdited) (await EditByStaffAsync(scenario)).Success.ShouldBeTrue();
+                isEdited = true;
+                return savedMethod;
+            });
+
+        var refused = await AddAsync(scenario);
+
+        refused.ErrorMessage!.ShouldContain("not been charged");
+        _charges.ShouldBeEmpty();
+
+        var added = await AddAsync(scenario);
+
+        added.Data!.Success.ShouldBeTrue(added.ErrorMessage);
+        _charges.ShouldBe([shown]);
+    }
+
+    /// <summary>The price changes while the offer is open. More than the page showed is never charged, less is.</summary>
+    [Theory]
+    [InlineData(15, true, null)]
+    [InlineData(10, true, "12")]
+    [InlineData(12, true, "14.40")]
+    [InlineData(15, false, "18")]
+    public async Task PriceChangesAfterTheTotalWasShown_NeverChargesMore(int newPrice, bool isTotalSent, string? charged)
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        var shown = (await PreviewAsync(scenario))!.Total;
+        await _fixture.DbContext.Products.Where(p => p.Id == scenario.ProductId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.Price, (decimal)newPrice));
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var added = await AddAsync(scenario, shownTotal: isTotalSent ? shown : null);
+
+        decimal[] expected = charged == null ? [] : [decimal.Parse(charged, System.Globalization.CultureInfo.InvariantCulture)];
+        _charges.ShouldBe(expected);
+        if (charged != null)
+        {
+            added.Data!.Success.ShouldBeTrue(added.ErrorMessage);
+            return;
+        }
+
+        added.ErrorMessage.ShouldBe("The total has changed. You have not been charged.");
+        (await Service().IsPostPurchaseWindowValidAsync(scenario.InvoiceId)).ShouldBeTrue();
+        (await AddAsync(scenario, shownTotal: (await PreviewAsync(scenario))!.Total)).Data!.Success.ShouldBeTrue();
+        _charges.ShouldBe([18m]);
+    }
+
+    /// <summary>
+    /// The built-in providers without settings: a request that needs them fails, and nothing leaves this computer. An exempt
+    /// buyer with a certificate is reported to them, so the offer needs their answer too.
+    /// </summary>
+    [Theory]
+    [InlineData("avalara")]
+    [InlineData("stripe")]
+    public async Task ExemptBuyerWithACertificate_BuiltInProviderIsDown_NothingIsCharged(string alias)
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        await MakeTaxExemptAsync(scenario);
+        await UpdateExtendedDataAsync(scenario, d => d[Constants.ExtendedDataKeys.TaxExemptionNumber] = "CERT-123");
+        ITaxProvider provider = alias == "avalara"
+            ? new AvalaraTaxProvider()
+            : new StripeTaxProvider(_fixture.GetService<ICurrencyService>());
+        _fixture.TaxProviderManagerMock.Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(provider, null, null));
+
+        var added = await AddAsync(scenario);
+
+        _charges.ShouldBeEmpty();
+        added.ErrorMessage!.ShouldContain("try again");
+    }
+
+    /// <summary>
+    /// The first request took the payment and added the item, but the window stayed open. The gateway gives the same payment
+    /// again. The original order can have the same product: only an item that is newer than the payment counts.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SamePaymentAgain_TheItemIsAddedOnce(bool isAddedByTheFirst)
+    {
+        _chargeOutcome = PaymentResult.Completed(TransactionId, 0m);
+        var scenario = await CreateScenarioAsync();
+        var rules = _fixture.GetService<IUpsellService>();
+        await _fixture.DbContext.UpsellRules.ExecuteUpdateAsync(x => x.SetProperty(r => r.SuppressIfInCart, false));
+        await rules.DeactivateAsync(scenario.UpsellRuleId);
+        await rules.ActivateAsync(scenario.UpsellRuleId);
+        var window = (await GetInvoiceAsync(scenario)).ExtendedData.Where(x => x.Key.StartsWith("PostPurchase")).ToList();
+        var itemsBefore = 0;
+        if (isAddedByTheFirst)
+        {
+            (await AddAsync(scenario)).Data!.Success.ShouldBeTrue();
+            await UpdateExtendedDataAsync(scenario, d => window.ForEach(x => d[x.Key] = x.Value));
+        }
+        else
+        {
+            // The order already has the product, and a webhook saved the payment before the item was added
+            _fixture.DbContext.LineItems.Add(new LineItem
+            {
+                Id = Guid.NewGuid(), OrderId = scenario.OrderId, ProductId = scenario.ProductId, Name = "Free sample", Sku = "FREE",
+                Quantity = 1, Amount = 0m, LineItemType = LineItemType.Product, DateCreated = DateTime.UtcNow.AddMinutes(-1)
+            });
+            await _fixture.DbContext.SaveChangesAsync();
+            itemsBefore = 1;
+            var amount = (await PreviewAsync(scenario))!.Total;
+            (await _paymentService.RecordPaymentAsync(new RecordPaymentParameters
+            {
+                InvoiceId = scenario.InvoiceId, ProviderAlias = "stripe", TransactionId = TransactionId, Amount = amount,
+                Description = "Post-purchase upsell"
+            })).Success.ShouldBeTrue();
+        }
+
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var again = await AddAsync(scenario);
+
+        again.Data!.Success.ShouldBeTrue(again.ErrorMessage);
+        var invoice = await GetInvoiceAsync(scenario);
+        invoice.Orders!.SelectMany(o => o.LineItems!).Where(l => l.ProductId == scenario.ProductId).Sum(l => l.Quantity).ShouldBe(itemsBefore + 1);
+        invoice.Payments!.Sum(p => p.Amount).ShouldBe(invoice.Total);
+        invoice.Orders!.ShouldAllBe(o => o.Status == OrderStatus.ReadyToFulfill);
+        invoice.ExtendedData.Keys.ShouldNotContain(k => k.StartsWith("PostPurchase"));
+    }
+
+    private Task<Core.Shared.OperationResult<EditInvoiceResultDto>> EditByStaffAsync(Scenario scenario) =>
+        _fixture.GetService<IInvoiceEditService>().EditInvoiceAsync(new EditInvoiceParameters
+        {
+            InvoiceId = scenario.InvoiceId,
+            Request = new EditInvoiceDto { CustomItems = [new AddCustomItemDto { Name = "Gift wrap", Sku = "WRAP", Price = 5m, IsPhysicalProduct = false }] },
+            AuthorName = "Staff"
+        });
+
+    private JurisdictionTaxProvider UseTaxProvider(bool isDown)
+    {
+        var provider = new JurisdictionTaxProvider { Rates = [10m], IsDown = isDown };
+        _fixture.TaxProviderManagerMock.Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(provider, null, null));
+        return provider;
+    }
+
+    private void OnCharge(Action during) =>
+        _savedMethods.Setup(x => x.ChargeAsync(It.IsAny<ChargeSavedMethodParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChargeSavedMethodParameters p, CancellationToken _) =>
+            {
+                _charges.Add(p.Amount!.Value);
+                during();
+                return new CrudResult<PaymentResult> { ResultObject = _chargeOutcome };
+            });
+
+    private Task<PostPurchasePreviewDto?> PreviewAsync(Scenario scenario) => Service().PreviewAddToOrderAsync(
+        new PreviewPostPurchaseParameters { InvoiceId = scenario.InvoiceId, ProductId = scenario.ProductId, Quantity = 1 });
+
     private async Task MakeTaxExemptAsync(Scenario scenario)
     {
         var db = _fixture.DbContext;
@@ -496,7 +758,7 @@ public class PostPurchasePriceTests : IClassFixture<ServiceTestFixture>
         return WebUtility.HtmlDecode(writer.ToString());
     }
 
-    private async Task<Core.Shared.OperationResult<PostPurchaseResultDto>> AddAsync(Scenario scenario, PostPurchaseUpsellService? service = null, OrderAddonDto? addon = null)
+    private async Task<Core.Shared.OperationResult<PostPurchaseResultDto>> AddAsync(Scenario scenario, PostPurchaseUpsellService? service = null, OrderAddonDto? addon = null, decimal? shownTotal = null)
     {
         var result = await (service ?? Service()).AddToOrderAsync(new AddPostPurchaseUpsellParameters
         {
@@ -505,7 +767,8 @@ public class PostPurchasePriceTests : IClassFixture<ServiceTestFixture>
             UpsellRuleId = scenario.UpsellRuleId,
             SavedPaymentMethodId = scenario.SavedMethodId,
             Quantity = 1,
-            Addons = addon == null ? null : [addon]
+            Addons = addon == null ? null : [addon],
+            ShownTotal = shownTotal
         });
         _fixture.DbContext.ChangeTracker.Clear();
         return result;

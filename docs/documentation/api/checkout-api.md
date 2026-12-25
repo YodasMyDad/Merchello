@@ -173,8 +173,8 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 | Method | Route | Contract |
 | --- | --- | --- |
 | `GET` | `/{invoiceId}` | `PostPurchaseUpsellsDto` (`invoiceId`, `invoiceNumber`, `suggestions[]`, `savedPaymentMethod`, `timeRemainingSeconds`, `windowExpired`; `403`/`404`) |
-| `POST` | `/{invoiceId}/preview` | Preview price/tax/shipping without charging (`{ productId, quantity, addons[] }` → `PostPurchasePreviewDto`; `403`/`404`) |
-| `POST` | `/{invoiceId}/add` | Charge saved method (`{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons[] }` → `PostPurchaseResultDto`; `400`/`403`). `409` with `isPending: true` means the payment is still processing: show `errorMessage`, don't retry, and stop offering items ([details](../upsells/upsells-overview.md#payments-that-are-still-processing)). **Always pass a unique `idempotencyKey` per click.** |
+| `POST` | `/{invoiceId}/preview` | Preview price/tax/shipping without charging (`{ productId, quantity, addons[] }` → `PostPurchasePreviewDto`; `403`/`404`). `isAvailable: false` with `canRetry: true` means the tax can't be worked out right now, because the tax provider doesn't answer: show `unavailableReason` and let the shopper try the preview again. `/add` charges nothing until then. |
+| `POST` | `/{invoiceId}/add` | Charge saved method (`{ productId, quantity, upsellRuleId, savedPaymentMethodId, idempotencyKey, addons[], shownTotal }` → `PostPurchaseResultDto`; `400`/`403`). Send the preview's `total` as `shownTotal`: when the item costs more by now, nothing is charged and `400` tells the shopper. Then preview again and show the new total. `409` with `isPending: true` means the payment is still processing: show `errorMessage`, don't retry, and stop offering items ([details](../upsells/upsells-overview.md#payments-that-are-still-processing)). **Always pass a unique `idempotencyKey` per click.** |
 | `POST` | `/{invoiceId}/skip` | Skip offers and immediately release the post-purchase hold; other holds on the order stay (`204 No Content`; `400`/`403`). |
 
 ---

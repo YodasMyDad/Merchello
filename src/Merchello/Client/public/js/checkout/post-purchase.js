@@ -485,6 +485,7 @@
         let variantSelect = null;
         let latestPreview = null;
         let previewRequestId = 0;
+        let isLoadingTotal = false;
 
         const status = document.createElement('div');
         status.className = 'text-sm text-gray-600';
@@ -502,7 +503,7 @@
         button.disabled = !product.availableForPurchase;
         applyElementStyle(button, getElementStyle(surfaceStyle, 'button'));
 
-        const refreshPreview = async (targetProductId) => {
+        const refreshPreview = async (targetProductId, isRequested = false) => {
             if (!targetProductId || !product.availableForPurchase) {
                 latestPreview = null;
                 breakdownEl.classList.add('hidden');
@@ -529,6 +530,11 @@
                 latestPreview = null;
                 breakdownEl.classList.add('hidden');
                 breakdownEl.replaceChildren();
+                if (isRequested) {
+                    showUnavailable(preview.data?.unavailableReason || preview.error, targetProductId);
+                } else {
+                    setStatus(status, '', 'info', statusStyle);
+                }
                 toggleButtonState(button, product, selectedVariantId, null);
                 return;
             }
@@ -537,12 +543,38 @@
             renderPreviewBreakdown(breakdownEl, preview.data);
 
             if (!preview.data.isAvailable) {
-                setStatus(status, preview.data.unavailableReason || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.'), 'error', statusStyle);
+                showUnavailable(preview.data.unavailableReason, isRequested ? targetProductId : null);
             } else if (button.dataset.added !== 'true') {
-                setStatus(status, '', 'info', statusStyle);
+                setStatus(
+                    status,
+                    isRequested && preview.data.formattedTotal
+                        ? `${t('checkout.postPurchaseTotalToCharge', 'Total to charge')}: ${preview.data.formattedTotal}`
+                        : '',
+                    'info',
+                    statusStyle);
             }
 
+            const hadFocus = document.activeElement === button;
             toggleButtonState(button, product, selectedVariantId, latestPreview);
+            if (hadFocus && button.disabled) {
+                // The button is off now: go on from the reason, not from the top of the page
+                status.tabIndex = -1;
+                status.focus();
+            }
+        };
+
+        // Reports a failure only when the shopper asked for the total
+        const showUnavailable = (message, requestedProductId) => {
+            const reason = message || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.');
+            setStatus(status, reason, 'error', statusStyle);
+            if (requestedProductId) {
+                emitEvent('checkout:post_purchase_error', {
+                    invoice_id: invoiceId,
+                    error_type: 'preview_failed',
+                    product_id: requestedProductId,
+                    message: reason
+                });
+            }
         };
 
         if (product.hasVariants && Array.isArray(product.variants) && product.variants.length > 0) {
@@ -596,16 +628,36 @@
         card.appendChild(status);
 
         button.addEventListener('click', () => {
+            if (isAdding || isSkipping || isPaymentPending || button.dataset.added === 'true') return;
+
+            // A click never charges an amount that was not shown: show the total first. The button stays on, so it keeps the focus.
+            if (!latestPreview?.isAvailable) {
+                if (isLoadingTotal) return;
+                isLoadingTotal = true;
+                button.setAttribute('aria-disabled', 'true');
+                setStatus(status, t('checkout.postPurchaseCalculatingTotal', 'Calculating total...'), 'info', statusStyle);
+                void refreshPreview(selectedVariantId || product.productId, true).finally(() => {
+                    isLoadingTotal = false;
+                    button.removeAttribute('aria-disabled');
+                });
+                return;
+            }
+
             void handleAdd(
                 product,
                 upsellRuleId,
                 selectedVariantId,
-                () => latestPreview,
+                latestPreview,
                 button,
                 status,
                 statusStyle,
                 variantSelect,
-                breakdownEl);
+                () => {
+                    // The total can be another one by now: the next click shows it first
+                    latestPreview = null;
+                    breakdownEl.classList.add('hidden');
+                    breakdownEl.replaceChildren();
+                });
         });
         card.appendChild(button);
 
@@ -684,6 +736,12 @@
             return;
         }
 
+        if (previewData?.canRetry) {
+            button.disabled = false;
+            button.textContent = t('checkout.tryAgain', 'Try again');
+            return;
+        }
+
         if (previewData && previewData.isAvailable === false) {
             button.disabled = true;
             button.textContent = t('checkout.unavailable', 'Unavailable');
@@ -700,12 +758,12 @@
         product,
         upsellRuleId,
         selectedVariantId,
-        getCachedPreview,
+        previewData,
         button,
         statusEl,
         statusStyle,
         variantSelect,
-        breakdownEl
+        forgetTotal
     ) {
         if (isAdding || isSkipping || isPaymentPending || button.dataset.added === 'true') {
             return;
@@ -738,42 +796,15 @@
             displayLocation: 16
         }]);
 
+        const hadFocus = document.activeElement === button;
         isAdding = true;
         button.disabled = true;
         skipButton.disabled = true;
         if (variantSelect) variantSelect.disabled = true;
         button.textContent = t('checkout.adding', 'Adding...');
-        setStatus(statusEl, t('checkout.postPurchaseConfirmingTotal', 'Confirming total...'), 'info', statusStyle);
 
         let wasAdded = false;
-        let previewData = getCachedPreview ? getCachedPreview() : null;
         try {
-            if (!previewData) {
-                const preview = await postJson(
-                    `/api/merchello/checkout/post-purchase/${invoiceId}/preview`,
-                    { productId, quantity: 1 });
-
-                if (!preview.ok || !preview.data || !preview.data.isAvailable) {
-                    const reason = preview.data?.unavailableReason || preview.error || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.');
-                    setStatus(statusEl, reason, 'error', statusStyle);
-                    emitEvent('checkout:post_purchase_error', {
-                        invoice_id: invoiceId,
-                        error_type: 'preview_failed',
-                        product_id: productId,
-                        message: reason
-                    });
-                    toggleButtonState(button, product, selectedVariantId, preview.data || null);
-                    return;
-                }
-                previewData = preview.data;
-                renderPreviewBreakdown(breakdownEl, previewData);
-            } else if (!previewData.isAvailable) {
-                const reason = previewData.unavailableReason || t('checkout.postPurchaseUnableToAdd', 'Unable to add this item.');
-                setStatus(statusEl, reason, 'error', statusStyle);
-                toggleButtonState(button, product, selectedVariantId, previewData);
-                return;
-            }
-
             const amountLabel = previewData.formattedTotal || previewData.formattedSubTotal || '';
             setStatus(
                 statusEl,
@@ -791,7 +822,8 @@
                     productId,
                     quantity: 1,
                     upsellRuleId,
-                    savedPaymentMethodId: savedMethod.id
+                    savedPaymentMethodId: savedMethod.id,
+                    shownTotal: previewData.total
                 });
 
             // Not added yet, but not a failure either: the shopper must not pay for it again.
@@ -815,7 +847,9 @@
                     product_id: productId,
                     message
                 });
-                toggleButtonState(button, product, selectedVariantId, previewData);
+                forgetTotal();
+                toggleButtonState(button, product, selectedVariantId, null);
+                if (hadFocus && document.activeElement === document.body) button.focus();
                 return;
             }
 

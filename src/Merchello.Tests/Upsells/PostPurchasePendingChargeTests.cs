@@ -22,11 +22,13 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Tax.Providers;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
+using Merchello.Tests.DraftOrders;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -171,6 +173,25 @@ public class PostPurchasePendingChargeTests : IClassFixture<ServiceTestFixture>
         order.Status.ShouldBe(OrderStatus.OnHold);
         order.LineItems!.ShouldNotContain(li => li.ProductId == scenario.ProductId);
         invoice.Notes.ShouldContain(n => n.Description!.Contains("could not be added") && !n.VisibleToCustomer);
+    }
+
+    [Fact]
+    public async Task PaymentSettles_WhileTheTaxProviderIsDown_LeavesTheOrderHeldForStaff()
+    {
+        var scenario = await CreateScenarioAsync();
+        await AddAsync(scenario);
+        _fixture.TaxProviderManagerMock.Setup(x => x.GetActiveProviderAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredTaxProvider(new JurisdictionTaxProvider { IsDown = true }, null, null));
+
+        await SettleAsync(scenario);
+
+        var invoice = await GetInvoiceAsync(scenario);
+        invoice.Orders!.Single().Status.ShouldBe(OrderStatus.OnHold);
+        CountItems(invoice, scenario).ShouldBe(0);
+        invoice.ExtendedData.ShouldContainKey("PostPurchaseNeedsReview");
+        var note = invoice.Notes.Single(n => n.Description!.Contains("could not be added"));
+        note.VisibleToCustomer.ShouldBeFalse();
+        note.Description!.ShouldContain("tax is not known");
     }
 
     [Fact]

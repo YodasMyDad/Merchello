@@ -308,9 +308,9 @@ public class AvalaraTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        // Handle tax-exempt transactions first (skip API call for estimates or when no exemption certificate is present;
-        // authoritative SalesInvoice transactions with an exemption number/VAT ID are submitted for compliance audit).
-        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
+        // Tax-exempt without a certificate: no call. With an exemption number/VAT ID the sale is submitted for compliance audit,
+        // and the estimate asks too: it must fail when the sale would, before the shopper is charged.
+        if (request.IsTaxExempt && string.IsNullOrWhiteSpace(request.TaxExemptionNumber))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }

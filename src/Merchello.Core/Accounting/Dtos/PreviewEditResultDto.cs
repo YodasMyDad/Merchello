@@ -70,6 +70,12 @@ public class PreviewEditResultDto
     public decimal Tax { get; set; }
 
     /// <summary>
+    /// The store's tax provider gave no answer, so <see cref="Tax"/> is worked out from the store's own rates. The edit cannot
+    /// be saved until the provider answers, and the total can then be another one: never charge this total.
+    /// </summary>
+    public bool IsTaxEstimated { get; set; }
+
+    /// <summary>
     /// Whether <see cref="SubTotal"/> and <see cref="DiscountTotal"/> include tax. True as soon as one item's price does.
     /// </summary>
     public bool PricesIncludeTax { get; set; }

@@ -125,6 +125,7 @@ public class PostPurchaseUpsellController(
                 SavedPaymentMethodId = request.SavedPaymentMethodId,
                 IdempotencyKey = request.IdempotencyKey,
                 Addons = request.Addons,
+                ShownTotal = request.ShownTotal,
             }, ct);
 
         if (!result.Success)

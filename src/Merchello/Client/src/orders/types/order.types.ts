@@ -1645,6 +1645,8 @@ export interface PreviewEditResultDto {
   shippingTotal: number;
   /** Tax amount calculated on discounted amounts */
   tax: number;
+  /** The tax provider gave no answer: the edit cannot be saved until it does, and the total can then be another one. */
+  isTaxEstimated?: boolean;
   /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
   pricesIncludeTax?: boolean;
   /** Grand total (AdjustedSubTotal + Tax + ShippingTotal) */

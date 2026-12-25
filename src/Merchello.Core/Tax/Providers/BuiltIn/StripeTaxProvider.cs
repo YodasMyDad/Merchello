@@ -305,7 +305,8 @@ public class StripeTaxProvider(
         TaxCalculationRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.IsTaxExempt && (request.IsEstimate || string.IsNullOrWhiteSpace(request.TaxExemptionNumber)))
+        // With a certificate the estimate asks too: it must fail when the sale would, before the shopper is charged
+        if (request.IsTaxExempt && string.IsNullOrWhiteSpace(request.TaxExemptionNumber))
         {
             return TaxCalculationResult.ZeroTax(request.LineItems);
         }

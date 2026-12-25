@@ -1544,14 +1544,18 @@ public partial class InvoiceEditService(
                 : previewTaxableLineItems;
             var previewHomeShippingRate = ResolveEffectiveHomeShippingRate(
                 proposedLineItems, previewHomeRates, previewHomeTaxRate, previewPricesIncludeTax);
+            var previewProviderShippingBase = effectiveIsTaxExempt && !previewShippingPricesIncludeTax
+                ? 0m
+                : previewNetTaxableShipping;
             var previewProviderShippingAmount = previewStripHomeVatForExternalProvider &&
                                                 previewShippingPricesIncludeTax &&
                                                 previewHomeShippingRate > 0m &&
-                                                previewNetTaxableShipping > 0m
-                ? currencyService.Round(previewNetTaxableShipping / (1m + (previewHomeShippingRate / 100m)), currencyCode)
-                : previewNetTaxableShipping;
+                                                previewProviderShippingBase > 0m
+                ? currencyService.Round(previewProviderShippingBase / (1m + (previewHomeShippingRate / 100m)), currencyCode)
+                : previewProviderShippingBase;
             var previewTaxExtendedData = ExtractTaxProviderExtendedData(invoice);
-            var orchestrationResult = !effectiveIsTaxExempt && taxOrchestrationService != null
+            // Also for an exempt buyer, whose tax is 0 anyway: the save needs the provider's answer, because it records the sale there
+            var orchestrationResult = taxOrchestrationService != null
                 ? await taxOrchestrationService.CalculateAsync(
                     new TaxOrchestrationRequest
                     {
@@ -1561,7 +1565,7 @@ public partial class InvoiceEditService(
                         TaxCalculationSource = previewTaxSource,
                         CurrencyCode = currencyCode,
                         LineItems = previewProviderLineItems,
-                        RebuildLineItems = !proposedLineItems.HasMixedTaxBasis(previewPricesIncludeTax)
+                        RebuildLineItems = effectiveIsTaxExempt || !proposedLineItems.HasMixedTaxBasis(previewPricesIncludeTax)
                             ? null
                             : lineResults =>
                             {
@@ -1574,7 +1578,7 @@ public partial class InvoiceEditService(
                         ShippingAmount = previewProviderShippingAmount,
                         CustomerId = invoice.CustomerId,
                         CustomerEmail = invoice.BillingAddress?.Email,
-                        IsTaxExempt = false,
+                        IsTaxExempt = effectiveIsTaxExempt,
                         TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
                         TransactionDate = DateTime.UtcNow,
                         ReferenceNumber = invoice.InvoiceNumber,
@@ -1864,6 +1868,8 @@ public partial class InvoiceEditService(
                 ShownPaymentFee = charges.PaymentFee,
                 AdjustmentsAfterTax = adjustmentsAfterTax,
                 Tax = tax,
+                // Without an address the save works tax out in the same way, so that is no estimate
+                IsTaxEstimated = orchestrationResult is { UseCentralizedCalculation: true, IsEstimated: true, EstimationReason: "ProviderUnavailable" },
                 PricesIncludeTax = invoice.PricesIncludeTax,
                 Total = total,
                 TotalInStoreCurrency = !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
@@ -2943,6 +2949,14 @@ public partial class InvoiceEditService(
             {
                 return OperationResult<EditInvoiceResultDto>.Fail(recalcError);
             }
+
+            if (parameters.ExpectedTotal is { } expectedTotal && planInvoice.Total != expectedTotal)
+            {
+                return OperationResult<EditInvoiceResultDto>.Fail(
+                    $"The order would come to {currencyService.FormatAmount(planInvoice.Total, plannedEditCurrency)} " +
+                    $"instead of {currencyService.FormatAmount(expectedTotal, plannedEditCurrency)}.");
+            }
+
             ApplyPricingRateToStoreAmounts(planInvoice, planOrders);
 
             // Only remove DiscountUsage for discounts that no longer have ANY remaining line items on this invoice
