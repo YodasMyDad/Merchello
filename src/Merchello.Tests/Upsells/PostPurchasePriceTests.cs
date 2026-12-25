@@ -670,6 +670,23 @@ public class PostPurchasePriceTests : IClassFixture<ServiceTestFixture>
         summary.TaxRate.ShouldBe(8.88m);
     }
 
+    /// <summary>The offer page shows these amounts next to the product prices, which are written as "€15.00", not "15,00 €".</summary>
+    [Fact]
+    public async Task Summary_WritesAmountsLikeTheProductPrices()
+    {
+        var scenario = await CreateScenarioAsync();
+        await _fixture.DbContext.Invoices.ExecuteUpdateAsync(x => x
+            .SetProperty(i => i.CurrencyCode, "EUR")
+            .SetProperty(i => i.CurrencySymbol, "€")
+            .SetProperty(i => i.PricingExchangeRate, 0.8m));
+
+        var summary = await PreviewAsync(scenario);
+
+        summary!.Total.ShouldBe(18m);
+        (summary.FormattedUnitPrice, summary.FormattedTaxAmount, summary.FormattedTotal)
+            .ShouldBe(($"€{summary.UnitPrice:0.00}", $"€{summary.TaxAmount:0.00}", "€18.00"));
+    }
+
     /// <summary>A caller that gives no display context gets the prices of the product page, in the visitor's currency.</summary>
     [Fact]
     public async Task OfferOnAProduct_IsPricedLikeTheProductPage()

@@ -1073,8 +1073,14 @@
             }
 
             return { ok: true, data };
-        } catch (error) {
-            return { ok: false, error: error?.message || t('checkout.postPurchaseRequestFailed', 'Request failed.') };
+        } catch {
+            // The browser's own text ("Failed to fetch") says nothing to a shopper. The server never charges the same item twice.
+            return {
+                ok: false,
+                error: t(
+                    'checkout.postPurchaseConnectionLost',
+                    "We couldn't reach the shop. Please check your connection and try again. You won't be charged twice.")
+            };
         }
     }
 

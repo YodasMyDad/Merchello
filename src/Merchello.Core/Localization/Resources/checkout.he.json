@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "מחייב...",
   "checkout.postPurchaseAddedRedirect": "נוסף ({0}). מעביר אותך לאישור ההזמנה...",
   "checkout.postPurchaseRequestFailed": "הבקשה נכשלה.",
+  "checkout.postPurchaseConnectionLost": "לא הצלחנו להתחבר לחנות. נא לבדוק את החיבור ולנסות שוב. לא יתבצע חיוב כפול.",
   "checkout.postPurchasePaymentProcessing": "התשלום עבור הפריט הנוסף עדיין בעיבוד. נוסיף את הפריט להזמנה לאחר השלמת התשלום. נא לא לשלם שוב.",
   "cart.decreaseQuantityFor": "הפחת כמות עבור {0}",
   "cart.increaseQuantityFor": "הגדל כמות עבור {0}",

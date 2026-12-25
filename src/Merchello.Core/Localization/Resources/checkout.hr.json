@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Naplata u tijeku...",
   "checkout.postPurchaseAddedRedirect": "Dodano ({0}). Preusmjeravamo vas na potvrdu narudžbe...",
   "checkout.postPurchaseRequestFailed": "Zahtjev nije uspio.",
+  "checkout.postPurchaseConnectionLost": "Nismo mogli uspostaviti vezu s trgovinom. Provjerite internetsku vezu i pokušajte ponovno. Neće vam biti naplaćeno dva puta.",
   "checkout.postPurchasePaymentProcessing": "Plaćanje za vaš dodatni artikl još se obrađuje. Dodat ćemo artikl u vašu narudžbu kada plaćanje bude dovršeno. Molimo vas da ne plaćate ponovno.",
   "cart.decreaseQuantityFor": "Smanji količinu za {0}",
   "cart.increaseQuantityFor": "Povećaj količinu za {0}",

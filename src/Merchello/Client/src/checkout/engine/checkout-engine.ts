@@ -280,6 +280,8 @@ export class CheckoutEngine extends EventTarget {
   private _isWalletRecovering = false;
   /** True from the moment a card form is dropped until its empty replacement has been explained. */
   private _isCardFormReplaced = false;
+  /** The payment form still has to be loaded, but could not be: the next change of the order tries again. */
+  private _isFormReloadDue = false;
   private _paymentFormNotice = "";
   /** Why the last payment did not go through. It stays on screen when the payment form reloads. */
   private _paymentFailure: { message: string; explainsReload: boolean } | null = null;
@@ -2412,6 +2414,7 @@ export class CheckoutEngine extends EventTarget {
         ? response.basket.displayCurrencyCode || response.basket.currency
         : previousCurrency;
       if (
+        this._isFormReloadDue ||
         (wasZeroTotal && !this.isZeroTotalOrder) ||
         (response.basket &&
           (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency))
@@ -3425,6 +3428,7 @@ export class CheckoutEngine extends EventTarget {
       window.clearTimeout(this._paymentReinitTimer);
       this._paymentReinitTimer = null;
     }
+    this._isFormReloadDue = false;
     const requestId = ++this._paymentInitRequestId;
     let paymentDetailsKey = this._buildPaymentDetailsKey();
     this._patch({
@@ -3456,13 +3460,6 @@ export class CheckoutEngine extends EventTarget {
           window.clearTimeout(this._postalDebounceTimer);
           this._postalDebounceTimer = null;
           await this.recalculateShipping(true);
-          if (requestId === this._paymentInitRequestId && !this.canInitializePaymentForm(method)) {
-            this._patch({
-              phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
-              isPaymentFormInitializing: false,
-            });
-            return null;
-          }
           paymentDetailsKey = this._buildPaymentDetailsKey();
         }
       }
@@ -3471,6 +3468,11 @@ export class CheckoutEngine extends EventTarget {
       }
 
       if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
+        return null;
+      }
+      if (!this.canInitializePaymentForm(method)) {
+        this._isFormReloadDue = true; // A new quote can say that an item cannot be delivered
+        this._patch({ phase: "idle", isPaymentFormInitializing: false });
         return null;
       }
 
@@ -3521,6 +3523,7 @@ export class CheckoutEngine extends EventTarget {
             ? this.initializeSelectedPaymentForm(this._getTotalChangedMessage())
             : null;
         }
+        this._isFormReloadDue = true;
         this._patch({
           phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isPaymentFormInitializing: false,
@@ -3595,6 +3598,7 @@ export class CheckoutEngine extends EventTarget {
         error instanceof Error
           ? error.message
           : this.t("checkout.initializePaymentError", "Unable to initialize payment form.");
+      this._isFormReloadDue = true;
       this._patch({
         phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
         isPaymentFormInitializing: false,
@@ -5747,7 +5751,10 @@ export class CheckoutEngine extends EventTarget {
       void this._paymentHost.teardownCurrentAdapter();
     }
 
-    if ((!hadSession && !forceReinit) || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
+    // The form may not be able to load now, for example while an item cannot be delivered. Then the next change loads it:
+    // without this the old form stays on the page, and the first press on Pay is refused.
+    this._isFormReloadDue ||= hadSession || forceReinit;
+    if (!this._isFormReloadDue || !activeMethod || !this.canInitializePaymentForm(activeMethod)) {
       return;
     }
 
@@ -5766,6 +5773,7 @@ export class CheckoutEngine extends EventTarget {
     }, 300);
   }
 
+  /** Reads what else depends on the country and the currency: the offers, and the fee next to each payment method. */
   private async _refreshUpsellsIfNeeded(): Promise<void> {
     const country = this._state.shippingAddress.countryCode.toUpperCase();
     const currency = (this._state.basket.displayCurrencyCode || this._state.basket.currency || "").toUpperCase();
@@ -5783,7 +5791,7 @@ export class CheckoutEngine extends EventTarget {
           countryCode: country || undefined,
           regionCode: this._state.shippingAddress.regionCode || undefined,
           postalCode: this._state.shippingAddress.postalCode || undefined,
-          includePaymentOptions: false,
+          includePaymentOptions: true,
           includeUpsells: true,
         },
         controller.signal,
@@ -5793,6 +5801,13 @@ export class CheckoutEngine extends EventTarget {
       }
       this._lastUpsellCountryCode = country;
       this._lastUpsellCurrency = currency;
+      const fees = new Map((dto.paymentMethods ?? []).map((method) => [getPaymentMethodKey(method), method.formattedFeeLabel]));
+      this._patch({
+        paymentMethods: this._state.paymentMethods.map((method) => {
+          const key = getPaymentMethodKey(method);
+          return fees.has(key) ? { ...method, formattedFeeLabel: fees.get(key) } : method;
+        }),
+      });
       if (dto.upsells) {
         this._patch({
           upsells: {

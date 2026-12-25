@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "正在請款...",
   "checkout.postPurchaseAddedRedirect": "已加入（{0}）。正在帶您前往訂單確認頁面...",
   "checkout.postPurchaseRequestFailed": "要求失敗。",
+  "checkout.postPurchaseConnectionLost": "我們無法連線到商店。請檢查您的網路連線，然後再試一次。您不會被重複扣款。",
   "checkout.postPurchasePaymentProcessing": "您加購商品的付款仍在處理中。付款完成後，我們會將商品加入您的訂單。請勿重複付款。",
   "cart.decreaseQuantityFor": "減少 {0} 的數量",
   "cart.increaseQuantityFor": "增加 {0} 的數量",

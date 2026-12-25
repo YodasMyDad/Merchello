@@ -1031,6 +1031,89 @@ describe("payment gate", () => {
     expect(server.charges).toHaveLength(1);
   });
 
+  describe("after an item could not be delivered to the new address", () => {
+    beforeEach(async () => {
+      start(IntegrationType.HostedFields);
+      vi.mocked(api.initialize).mockImplementation(async (p) => {
+        server.postcode = p.postalCode ?? "";
+        const isBlocked = p.postalCode === "10115" && !server.log.includes("removed");
+        const current = basket(server.total);
+        return (isBlocked
+          ? { success: false, basket: { ...current, errors: [{ message: "Not to this address", isShippingError: true }] }, shippingGroups: [] }
+          : { success: true, basket: current, shippingGroups: [group(server.selection)] }) as never;
+      });
+      await engine.initializeSelectedPaymentForm();
+      isCardTyped = true;
+      await changePostcode("10115");
+      expect(engine.canInitializePaymentForm()).toBe(false);
+      expect(engine.state.paymentSession).toBeNull();
+    });
+
+    async function changePostcode(postcode: string): Promise<void> {
+      engine.updateAddressField("shipping", "postalCode", postcode);
+      await engine.captureCurrentAddresses();
+      await settle(700);
+    }
+
+    async function payWithTheFormOnThePage(): Promise<void> {
+      isCardTyped = true;
+      await engine.submitOrder();
+      expect(engine.state.paymentError).toBe("Declined"); // By the gateway, so the press was not refused before it
+      expect(server.charges).toEqual(["charge:inv-2:matches"]);
+    }
+
+    it("the first press on Pay works once that item is removed", async () => {
+      vi.spyOn(api, "removeLineItemFromBasket").mockImplementation(async () => {
+        server.log.push("removed");
+        return { success: true } as never;
+      });
+      await engine.removeBasketLineItem("li-2");
+      await settle(700);
+      await payWithTheFormOnThePage();
+    });
+
+    it("the first press on Pay works once the address is one it can be delivered to", async () => {
+      engine.updateAddressField("shipping", "postalCode", "78702");
+      await engine.recalculateShipping(); // The answer arrives without a blur, as after picking a country
+      await settle(700);
+      await payWithTheFormOnThePage();
+    });
+
+    it("the first press on Pay works when the server refused a form that was loading as the address changed", async () => {
+      engine.updateAddressField("shipping", "postalCode", "78702");
+      await engine.recalculateShipping();
+      vi.mocked(api.initiatePayment).mockResolvedValueOnce({ success: false, errorMessage: "An item cannot be delivered." } as never);
+      await engine.initializeSelectedPaymentForm();
+      expect(engine.state.paymentSession).toBeNull();
+
+      await engine.recalculateShipping(); // The next change, for example without that item
+      await settle(700);
+      await payWithTheFormOnThePage();
+    });
+
+    it("CONTROL: an order that changed in another tab is still not charged at the first press", async () => {
+      await changePostcode("78702");
+      server.total = 120;
+      isCardTyped = true;
+      await engine.submitOrder();
+      expect(server.charges).toEqual([]);
+    });
+  });
+
+  it("shows the fee of a payment method in the new currency after another country is chosen", async () => {
+    const method = { providerAlias: "gateway", methodAlias: "pay", displayName: "Pay", integrationType: IntegrationType.HostedFields, isExpressCheckout: false };
+    start(IntegrationType.HostedFields, { paymentMethods: [{ ...method, formattedFeeLabel: "+$1.50 fee" }] });
+    const inEuro = { ...basket(105), currency: "USD", displayCurrencyCode: "EUR", displayCurrencySymbol: "€" };
+    vi.mocked(api.initialize).mockResolvedValue({ success: true, basket: inEuro, shippingGroups: [group("so:std")] } as never);
+    vi.mocked(api.getState).mockImplementation(async (query) =>
+      (query?.includePaymentOptions ? { paymentMethods: [{ ...method, displayName: "", formattedFeeLabel: "+€1.35 fee" }] } : {}) as never);
+
+    engine.updateAddressField("shipping", "countryCode", "DE");
+    await settle(700);
+
+    expect(engine.state.paymentMethods).toEqual([{ ...method, formattedFeeLabel: "+€1.35 fee" }]);
+  });
+
   it("locks the page while a payment runs, keeps keyboard focus on it, and moves focus to the reason", async () => {
     start(IntegrationType.HostedFields);
     const page = await openPage();

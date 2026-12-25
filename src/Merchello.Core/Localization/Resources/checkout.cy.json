@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Yn codi tâl...",
   "checkout.postPurchaseAddedRedirect": "Ychwanegwyd ({0}). Yn mynd â chi at gadarnhad eich archeb...",
   "checkout.postPurchaseRequestFailed": "Methodd y cais.",
+  "checkout.postPurchaseConnectionLost": "Nid oedd modd i ni gyrraedd y siop. Gwiriwch eich cysylltiad a rhowch gynnig arall arni. Ni chodir tâl arnoch ddwywaith.",
   "checkout.postPurchasePaymentProcessing": "Mae'r taliad am eich eitem ychwanegol yn dal i gael ei brosesu. Byddwn yn ychwanegu'r eitem at eich archeb unwaith y bydd y taliad wedi'i gwblhau. Peidiwch â thalu eto.",
   "cart.decreaseQuantityFor": "Lleihau maint ar gyfer {0}",
   "cart.increaseQuantityFor": "Cynyddu maint ar gyfer {0}",

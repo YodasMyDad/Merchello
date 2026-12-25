@@ -16,6 +16,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
   let posts: string[];
   let addBody: Record<string, unknown> | null;
   let refusal: string | null;
+  let isOffline = false;
   let preview: Record<string, unknown> | null;
 
   beforeEach(() => {
@@ -23,6 +24,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
     posts = [];
     addBody = null;
     refusal = null;
+    isOffline = false;
     vi.stubGlobal("MerchelloCheckout", { emit: vi.fn() });
     document.body.innerHTML = `
       <div data-post-purchase data-invoice-id="inv-123" data-confirmation-url="#confirmation">
@@ -37,6 +39,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST" && url.startsWith(baseUrl)) posts.push(url.slice(baseUrl.length));
+      if (isOffline) throw new TypeError("Failed to fetch");
       if (url === baseUrl) {
         return json({
           timeRemainingSeconds: 600,
@@ -171,6 +174,31 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
 
     expect(button().disabled).toBe(true);
     expect(document.activeElement?.textContent).toBe("Out of stock");
+  });
+
+  it("says what to do when the shop cannot be reached, and the button works again", async () => {
+    preview = { isAvailable: true, total: 11.4, formattedTotal: "$11.40" };
+    // eslint-disable-next-line no-new-func
+    new Function(postPurchaseScript)();
+    await settle();
+    const button = content().querySelector("button")!;
+    for (const lost of ["/add", "/preview"]) {
+      isOffline = true;
+      button.click();
+      await settle();
+      expect(posts[posts.length - 1]).toBe(lost);
+      expect(content().textContent).toContain("We couldn't reach the shop.");
+      expect(content().textContent).not.toContain("Failed to fetch");
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute("aria-disabled")).toBeNull();
+    }
+
+    isOffline = false;
+    button.click(); // Shows the total again
+    await settle();
+    button.click();
+    await settle();
+    expect(content().textContent).toContain("Added ($11.40)");
   });
 
   it("keeps the button off for an item that stays unavailable", async () => {

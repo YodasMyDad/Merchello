@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Đang thanh toán...",
   "checkout.postPurchaseAddedRedirect": "Đã thêm ({0}). Đang chuyển đến xác nhận đơn hàng của bạn...",
   "checkout.postPurchaseRequestFailed": "Yêu cầu thất bại.",
+  "checkout.postPurchaseConnectionLost": "Chúng tôi không thể kết nối với cửa hàng. Vui lòng kiểm tra kết nối và thử lại. Bạn sẽ không bị trừ tiền hai lần.",
   "checkout.postPurchasePaymentProcessing": "Khoản thanh toán cho sản phẩm bổ sung của bạn vẫn đang được xử lý. Chúng tôi sẽ thêm sản phẩm vào đơn hàng khi thanh toán hoàn tất. Vui lòng không thanh toán lại.",
   "cart.decreaseQuantityFor": "Giảm số lượng cho {0}",
   "cart.increaseQuantityFor": "Tăng số lượng cho {0}",

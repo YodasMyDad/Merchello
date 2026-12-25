@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Zahlung wird eingezogen...",
   "checkout.postPurchaseAddedRedirect": "Hinzugefügt ({0}). Sie werden zu Ihrer Bestellbestätigung weitergeleitet...",
   "checkout.postPurchaseRequestFailed": "Anfrage fehlgeschlagen.",
+  "checkout.postPurchaseConnectionLost": "Wir konnten den Shop nicht erreichen. Bitte prüfen Sie Ihre Verbindung und versuchen Sie es erneut. Ihnen wird nichts doppelt berechnet.",
   "checkout.postPurchasePaymentProcessing": "Die Zahlung für Ihren zusätzlichen Artikel wird noch verarbeitet. Wir fügen den Artikel Ihrer Bestellung hinzu, sobald die Zahlung abgeschlossen ist. Bitte zahlen Sie nicht noch einmal.",
   "cart.decreaseQuantityFor": "Menge für {0} verringern",
   "cart.increaseQuantityFor": "Menge für {0} erhöhen",

@@ -311,17 +311,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                               ? html`
                                   <p class="flex items-start gap-2.5 text-sm text-gray-600">
                                     <span class="w-5 h-5 flex-shrink-0 text-gray-500 [&>svg]:w-5 [&>svg]:h-5">${noticeIcons.info}</span>
-                                    <span>
-                                      ${s.requiresShipping && s.billingSameAsShipping
-                                        ? this.engine.t(
-                                            "checkout.completeDetailsForPayment",
-                                            "Complete your contact email and delivery address above to load the secure payment form.",
-                                          )
-                                        : this.engine.t(
-                                            "checkout.completeAddressDetailsForPayment",
-                                            "Complete your contact email and address details above to load the secure payment form.",
-                                          )}
-                                    </span>
+                                    <span data-payment-details-prompt>${this._describeWhatPaymentNeeds()}</span>
                                   </p>
                                 `
                               : nothing}
@@ -637,6 +627,29 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         ${body}
       </label>
     `;
+  }
+
+  /** Why the payment form is not there yet. */
+  private _describeWhatPaymentNeeds(): string {
+    const engine = this.engine;
+    if (engine.hasStockErrors) {
+      return engine.t(
+        "checkout.outOfStockSubmitError",
+        "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
+      );
+    }
+    if (!engine.allItemsShippable) {
+      return engine.t("checkout.unshippableSubmitError", "One or more items cannot be shipped to your selected address.");
+    }
+    return engine.state.requiresShipping && engine.state.billingSameAsShipping
+      ? engine.t(
+          "checkout.completeDetailsForPayment",
+          "Complete your contact email and delivery address above to load the secure payment form.",
+        )
+      : engine.t(
+          "checkout.completeAddressDetailsForPayment",
+          "Complete your contact email and address details above to load the secure payment form.",
+        );
   }
 
   private _renderPaymentMethodRow(

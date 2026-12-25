@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Debiterar...",
   "checkout.postPurchaseAddedRedirect": "Tillagd ({0}). Tar dig till din orderbekräftelse...",
   "checkout.postPurchaseRequestFailed": "Begäran misslyckades.",
+  "checkout.postPurchaseConnectionLost": "Vi kunde inte nå butiken. Kontrollera din anslutning och försök igen. Du debiteras inte två gånger.",
   "checkout.postPurchasePaymentProcessing": "Betalningen för din extra vara behandlas fortfarande. Vi lägger till varan i din beställning när betalningen har gått igenom. Betala inte igen.",
   "cart.decreaseQuantityFor": "Minska antal för {0}",
   "cart.increaseQuantityFor": "Öka antal för {0}",

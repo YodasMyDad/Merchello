@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Addebito in corso...",
   "checkout.postPurchaseAddedRedirect": "Aggiunto ({0}). Reindirizzamento alla conferma dell'ordine...",
   "checkout.postPurchaseRequestFailed": "Richiesta non riuscita.",
+  "checkout.postPurchaseConnectionLost": "Non siamo riusciti a contattare il negozio. Controlla la connessione e riprova. Non ti verrà addebitato due volte.",
   "checkout.postPurchasePaymentProcessing": "Il pagamento dell'articolo aggiuntivo è ancora in elaborazione. Aggiungeremo l'articolo al tuo ordine non appena il pagamento sarà completato. Non pagare di nuovo.",
   "cart.decreaseQuantityFor": "Riduci quantità per {0}",
   "cart.increaseQuantityFor": "Aumenta quantità per {0}",

@@ -693,6 +693,25 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(el.querySelector(".checkout-choice--static")).toBeNull();
   });
 
+  it.each([
+    [{ isShippingError: true }, "cannot be shipped to your selected address"],
+    [{ isStockError: true }, "out of stock or unavailable"],
+    [null, "Complete your contact email and"],
+  ])("the payment box says why its form is not there yet (%o)", async (problem, expected) => {
+    const payload = makePayload({ isLoggedIn: false, savedPaymentMethods: [] });
+    if (problem) {
+      payload.state.basket.errors = [{ message: "Rug", isShippingError: false, isStockError: false, ...problem }];
+    } else {
+      payload.state.email = "";
+    }
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.querySelector("[data-payment-details-prompt]")?.textContent).toContain(expected);
+  });
+
   it("states a lone payment method instead of offering it as a radio, with its form panel still attached", async () => {
     const engine = new CheckoutEngine(
       makePayload({ isLoggedIn: false, savedPaymentMethods: [] }),

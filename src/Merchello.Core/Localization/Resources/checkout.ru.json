@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Выполняется списание...",
   "checkout.postPurchaseAddedRedirect": "Добавлено ({0}). Переход к подтверждению заказа...",
   "checkout.postPurchaseRequestFailed": "Ошибка запроса.",
+  "checkout.postPurchaseConnectionLost": "Не удалось связаться с магазином. Проверьте подключение и повторите попытку. Деньги не будут списаны дважды.",
   "checkout.postPurchasePaymentProcessing": "Оплата дополнительного товара ещё обрабатывается. Мы добавим товар в ваш заказ, как только платёж пройдёт. Пожалуйста, не оплачивайте повторно.",
   "cart.decreaseQuantityFor": "Уменьшить количество для {0}",
   "cart.increaseQuantityFor": "Увеличить количество для {0}",

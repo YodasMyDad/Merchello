@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "Opkræver...",
   "checkout.postPurchaseAddedRedirect": "Tilføjet ({0}). Sender dig videre til din ordrebekræftelse...",
   "checkout.postPurchaseRequestFailed": "Anmodningen mislykkedes.",
+  "checkout.postPurchaseConnectionLost": "Vi kunne ikke få forbindelse til butikken. Kontrollér din forbindelse, og prøv igen. Du bliver ikke opkrævet to gange.",
   "checkout.postPurchasePaymentProcessing": "Betalingen for din ekstra vare behandles stadig. Vi føjer varen til din ordre, når betalingen er gennemført. Du skal ikke betale igen.",
   "cart.decreaseQuantityFor": "Mindsk antal for {0}",
   "cart.increaseQuantityFor": "Forøg antal for {0}",

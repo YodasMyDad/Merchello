@@ -1139,6 +1139,7 @@
   "checkout.postPurchaseCharging": "A processar cobrança...",
   "checkout.postPurchaseAddedRedirect": "Adicionado ({0}). A levá-lo à confirmação da sua encomenda...",
   "checkout.postPurchaseRequestFailed": "O pedido falhou.",
+  "checkout.postPurchaseConnectionLost": "Não foi possível contactar a loja. Por favor, verifique a sua ligação e tente novamente. Não lhe será cobrado duas vezes.",
   "checkout.postPurchasePaymentProcessing": "O pagamento do seu artigo adicional ainda está a ser processado. Adicionaremos o artigo à sua encomenda assim que o pagamento for concluído. Não pague novamente.",
   "cart.decreaseQuantityFor": "Diminuir quantidade de {0}",
   "cart.increaseQuantityFor": "Aumentar quantidade de {0}",

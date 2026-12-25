@@ -977,7 +977,7 @@ describe("CheckoutEngine", () => {
       expect(getStateSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           countryCode: "GB",
-          includePaymentOptions: false,
+          includePaymentOptions: true,
           includeUpsells: true,
         }),
         expect.anything(),

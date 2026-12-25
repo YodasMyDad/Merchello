@@ -598,6 +598,26 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(el.shadowRoot?.querySelector(".drawer")).toBeNull();
   });
 
+  it.each([
+    [{ left: -28, right: 212 }, "translateX(36px)"], // The button is at the left of a phone
+    [{ left: 200, right: 440 }, "translateX(-58px)"], // Right-to-left languages open the other way
+    [{ left: 100, right: 340 }, ""],
+  ])("the country list stays on a screen of 390 pixels (%o)", async (place, transform) => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ countries: [{ code: "GB", name: "United Kingdom" }], current: { code: "GB", name: "United Kingdom" } }), { status: 200 })));
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(place as DOMRect);
+    const el = document.createElement("merchello-country-switcher") as MerchelloCountrySwitcherElement;
+    document.body.append(el);
+    await el.refresh();
+    await el.updateComplete;
+    el.shadowRoot!.querySelector<HTMLButtonElement>(".trigger")!.click();
+    await el.updateComplete;
+
+    expect(el.shadowRoot!.querySelector<HTMLElement>(".menu")!.style.transform).toBe(transform);
+    vi.restoreAllMocks();
+  });
+
   it("sibling merchello-country-switcher instances sync via originId and support keyboard navigation", async () => {
     let currentCountry = { code: "US", name: "United States" };
     let currentCurrency = { currencyCode: "USD", currencySymbol: "$", decimalPlaces: 2 };

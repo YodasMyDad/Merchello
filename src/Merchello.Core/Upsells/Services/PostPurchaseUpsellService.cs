@@ -638,12 +638,12 @@ public class PostPurchaseUpsellService(
                 effectiveSettings.StoreCurrencyCode),
             SubTotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, subTotalDelta, effectiveSettings.StoreCurrencyCode),
             TotalInStoreCurrency = ConvertPresentmentToStoreCurrency(invoice, totalDelta, effectiveSettings.StoreCurrencyCode),
-            FormattedUnitPrice = currencyService.FormatAmount(displayUnitPrice, invoice.CurrencyCode),
-            FormattedSubTotal = currencyService.FormatAmount(displaySubTotal, invoice.CurrencyCode),
-            FormattedDiscountDelta = currencyService.FormatAmount(discountDelta, invoice.CurrencyCode),
-            FormattedTaxAmount = currencyService.FormatAmount(taxDelta, invoice.CurrencyCode),
-            FormattedShippingDelta = currencyService.FormatAmount(displayShippingDelta, invoice.CurrencyCode),
-            FormattedTotal = currencyService.FormatAmount(totalDelta, invoice.CurrencyCode),
+            FormattedUnitPrice = FormatAsInOffer(displayUnitPrice, invoice.CurrencyCode),
+            FormattedSubTotal = FormatAsInOffer(displaySubTotal, invoice.CurrencyCode),
+            FormattedDiscountDelta = FormatAsInOffer(discountDelta, invoice.CurrencyCode),
+            FormattedTaxAmount = FormatAsInOffer(taxDelta, invoice.CurrencyCode),
+            FormattedShippingDelta = FormatAsInOffer(displayShippingDelta, invoice.CurrencyCode),
+            FormattedTotal = FormatAsInOffer(totalDelta, invoice.CurrencyCode),
             CurrencyCode = invoice.CurrencyCode,
             CurrencySymbol = invoice.CurrencySymbol,
             PriceIncludesTax = priceIncludesTax,
@@ -651,6 +651,13 @@ public class PostPurchaseUpsellService(
             TaxRate = taxRate,
             IsAvailable = true
         };
+    }
+
+    /// <summary>The offer page shows these amounts next to the product prices, which the upsell engine writes like the shop does.</summary>
+    private string FormatAsInOffer(decimal amount, string currencyCode)
+    {
+        var currency = currencyService.GetCurrency(currencyCode);
+        return currencyService.FormatWithSymbol(amount, currency.Symbol, currency.DecimalPlaces);
     }
 
     /// <summary>
@@ -1036,7 +1043,7 @@ public class PostPurchaseUpsellService(
             Success = true,
             PaymentTransactionId = transactionId,
             AmountCharged = recordedChargeAmount,
-            FormattedAmountCharged = currencyService.FormatAmount(recordedChargeAmount, invoice.CurrencyCode),
+            FormattedAmountCharged = FormatAsInOffer(recordedChargeAmount, invoice.CurrencyCode),
         };
     }
 
