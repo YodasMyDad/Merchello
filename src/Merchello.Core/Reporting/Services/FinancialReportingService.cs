@@ -147,6 +147,7 @@ public class FinancialReportingService(
                         && !p.Invoice.IsDeleted && !p.Invoice.IsCancelled
                         && p.DateCreated >= start && p.DateCreated <= end)
                     .Select(p => new DimRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Amount,
                         p.AmountInStoreCurrency,
@@ -169,6 +170,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsDeleted
                         && !r.Invoice.IsCancelled)
                     .Select(r => new DimCompletedReturnProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.RefundAmount,
                         r.RefundAmountInStoreCurrency,
@@ -183,6 +185,8 @@ public class FinancialReportingService(
                 {
                     return TaxLiabilityRawData.Empty;
                 }
+
+                (refundPayments, storeCreditReturns) = await KeepReturnedSalesAsync(db, refundPayments, storeCreditReturns, cancellationToken);
 
                 var periodInvoiceIds = periodInvoices.Select(i => i.Id).ToHashSet();
                 var priorRefundedIds = refundPayments.Select(r => r.InvoiceId)
@@ -559,6 +563,8 @@ public class FinancialReportingService(
                         && !rli.Return.Invoice.IsCancelled)
                     .Select(rli => new PerfReturnLineProjection(
                         rli.Id,
+                        rli.ReturnId,
+                        rli.Return!.InvoiceId,
                         rli.OriginalLineItemId,
                         rli.ProductId,
                         rli.Sku,
@@ -575,6 +581,9 @@ public class FinancialReportingService(
                         rli.Return.Invoice.StoreCurrencyCode,
                         rli.Return.Invoice.PricingExchangeRate))
                     .ToListAsync(cancellationToken);
+
+                var returnedSales = await ReturnedSales.LoadAsync(db, returnLines.Select(r => r.InvoiceId), cancellationToken);
+                returnLines = returnLines.ConvertAll(r => r with { RefundAmount = returnedSales.GetForReturn(r.ReturnId, r.RefundAmount, r.CurrencyCode) });
 
                 // Resolve original LineItem tax info so embedded tax can be backed out of tax-inclusive RMA RefundAmount
                 Dictionary<Guid, PerfOriginalLineTaxInfo> returnOriginalLineTax = [];
@@ -865,6 +874,7 @@ public class FinancialReportingService(
                         && !p.Invoice.IsDeleted && !p.Invoice.IsCancelled
                         && p.DateCreated >= start && p.DateCreated <= end)
                     .Select(p => new DimRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Amount,
                         p.AmountInStoreCurrency,
@@ -885,6 +895,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsDeleted
                         && !r.Invoice.IsCancelled)
                     .Select(r => new DimCompletedReturnProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.RefundAmount,
                         r.RefundAmountInStoreCurrency,
@@ -899,6 +910,8 @@ public class FinancialReportingService(
                 {
                     return DimensionalRawData.Empty;
                 }
+
+                (refunds, completedReturns) = await KeepReturnedSalesAsync(db, refunds, completedReturns, cancellationToken);
 
                 var periodInvoiceIdSet = invoices.Select(i => i.Id).ToHashSet();
                 var priorRefundedIds = refunds.Select(r => r.InvoiceId)
@@ -1618,7 +1631,7 @@ public class FinancialReportingService(
             reportingCurrency,
             cancellationToken);
 
-        // Scope 2: stream historical invoices, refund/chargeback payments, and store-credit RMAs into per-customer accumulators
+        // Scope 2: stream historical invoices into per-customer accumulators, then take off the refunds, chargebacks and store-credit RMAs
         // (avoids materializing the entire historical Invoices table into RAM)
         var customerRecords = new Dictionary<string, CustomerHistoryAccumulator>(StringComparer.OrdinalIgnoreCase);
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1678,7 +1691,7 @@ public class FinancialReportingService(
                 }
 
                 // Subtract successful refunds & lost chargebacks (attributed to the parent invoice's customer & month)
-                var refundStream = db.Payments
+                var refunds = await db.Payments
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
                     .Where(p => p.PaymentSuccess
@@ -1687,6 +1700,7 @@ public class FinancialReportingService(
                         && p.DateCreated <= end
                         && p.Invoice.DateCreated <= end)
                     .Select(p => new CohortRefundProjection(
+                        p.Id,
                         p.InvoiceId,
                         p.Invoice.CustomerId,
                         p.Invoice.BillingAddress.Email,
@@ -1696,15 +1710,10 @@ public class FinancialReportingService(
                         string.IsNullOrEmpty(p.Invoice.CurrencyCode) ? p.CurrencyCode : p.Invoice.CurrencyCode,
                         p.Invoice.StoreCurrencyCode,
                         p.Invoice.PricingExchangeRate))
-                    .AsAsyncEnumerable();
-
-                await foreach (var refund in refundStream.WithCancellation(cancellationToken))
-                {
-                    ApplyCohortRefundAdjustment(customerRecords, refund, fx, start, end, reportingCurrency);
-                }
+                    .ToListAsync(cancellationToken);
 
                 // Subtract completed store-credit RMA settlements without a Payment refund row
-                var storeCreditStream = db.Returns
+                var storeCredits = await db.Returns
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, r => r.StoreId)
                     .Where(r => r.Status == ReturnStatus.Completed
@@ -1717,6 +1726,7 @@ public class FinancialReportingService(
                         && !r.Invoice.IsCancelled
                         && r.Invoice.DateCreated <= end)
                     .Select(r => new CohortRefundProjection(
+                        r.Id,
                         r.InvoiceId,
                         r.Invoice!.CustomerId,
                         r.Invoice.BillingAddress.Email,
@@ -1726,14 +1736,17 @@ public class FinancialReportingService(
                         string.IsNullOrEmpty(r.CurrencyCode) ? r.Invoice.CurrencyCode : r.CurrencyCode,
                         r.Invoice.StoreCurrencyCode,
                         r.Invoice.PricingExchangeRate))
-                    .AsAsyncEnumerable();
+                    .ToListAsync(cancellationToken);
 
-                await foreach (var credit in storeCreditStream.WithCancellation(cancellationToken))
+                refunds.AddRange(storeCredits.Where(c => c.Amount > 0m));
+                var returnedSales = await ReturnedSales.LoadAsync(db, refunds.Select(r => r.InvoiceId), cancellationToken);
+                foreach (var refund in refunds)
                 {
-                    if (credit.Amount > 0m)
-                    {
-                        ApplyCohortRefundAdjustment(customerRecords, credit, fx, start, end, reportingCurrency);
-                    }
+                    var (amount, inStoreCurrency) = returnedSales.Get(refund.Id, refund.Amount, refund.AmountInStoreCurrency, refund.StoreCurrencyCode);
+                    ApplyCohortRefundAdjustment(
+                        customerRecords,
+                        refund with { Amount = amount, AmountInStoreCurrency = inStoreCurrency },
+                        fx, start, end, reportingCurrency);
                 }
 
                 return 0;
@@ -1744,6 +1757,32 @@ public class FinancialReportingService(
         var result = BuildCustomerCohortReport(customerRecords, start, end, maxCohortMonths, reportingCurrency);
         fx.LogSkipped(logger, "Customer LTV & cohort report");
         return result;
+    }
+
+    /// <summary>
+    /// The same refunds and store credits, with only the part that takes back a sale.
+    /// </summary>
+    private static async Task<(List<DimRefundProjection> Refunds, List<DimCompletedReturnProjection> Returns)> KeepReturnedSalesAsync(
+        MerchelloDbContext db,
+        List<DimRefundProjection> refunds,
+        List<DimCompletedReturnProjection> returns,
+        CancellationToken cancellationToken)
+    {
+        var returnedSales = await ReturnedSales.LoadAsync(
+            db,
+            refunds.Select(r => r.InvoiceId).Concat(returns.Where(r => r.IsStoreCreditWithoutPayment).Select(r => r.InvoiceId)),
+            cancellationToken);
+        return (
+            refunds.ConvertAll(r =>
+            {
+                var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.Amount, r.AmountInStoreCurrency, r.StoreCurrencyCode);
+                return r with { Amount = amount, AmountInStoreCurrency = inStoreCurrency };
+            }),
+            returns.ConvertAll(r =>
+            {
+                var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.RefundAmount, r.RefundAmountInStoreCurrency, r.StoreCurrencyCode);
+                return r with { RefundAmount = amount, RefundAmountInStoreCurrency = inStoreCurrency };
+            }));
     }
 
     // =========================================================================
@@ -4722,6 +4761,8 @@ public class FinancialReportingService(
 
     private sealed record PerfReturnLineProjection(
         Guid ReturnLineItemId,
+        Guid ReturnId,
+        Guid InvoiceId,
         Guid OriginalLineItemId,
         Guid? ProductId,
         string? Sku,
@@ -4847,6 +4888,7 @@ public class FinancialReportingService(
         string? ReferringSite = null);
 
     private sealed record DimRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal Amount,
         decimal? AmountInStoreCurrency,
@@ -4855,6 +4897,7 @@ public class FinancialReportingService(
         decimal? PricingExchangeRate);
 
     private sealed record DimCompletedReturnProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal RefundAmount,
         decimal? RefundAmountInStoreCurrency,
@@ -5015,6 +5058,7 @@ public class FinancialReportingService(
         decimal? PricingExchangeRate);
 
     private sealed record CohortRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         Guid CustomerId,
         string? Email,

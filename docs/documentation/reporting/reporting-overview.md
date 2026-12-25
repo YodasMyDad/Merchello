@@ -71,6 +71,9 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
 | `GrossProfit` | `NetSales - TotalCost` |
 | `GrossProfitMargin` | `(GrossProfit / NetSales) * 100` (`GrossProfitMarginChange` is percentage-point delta `pp`) |
 
+!!! note "Refunds of a lowered order"
+    When staff take something off a paid order, its sales and tax go down with the order total. Paying the difference back does not lower them again: only the part of the refunds above *amount paid minus order total* counts as a return. This also goes for an order that was paid twice. Example: an order of 120 is paid, staff lower it to 60 and refund 84. The reports show sales of 60 and a return of 24. Money above the order total is matched with refunds made on the order first, then with returns (RMA) and store credit, then with lost disputes, oldest first. All sales and tax reports, their exports, the customer value reports and the customer spend in lists and segments use this rule. The payment reconciliation report shows every refund in full, because it follows the money.
+
 ## Time Series Data
 
 Prefer the `-with-totals` endpoints. They return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`, `Granularity`) calculated server-side:

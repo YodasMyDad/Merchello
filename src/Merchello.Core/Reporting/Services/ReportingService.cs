@@ -735,6 +735,7 @@ public class ReportingService(
                         p.DateCreated >= start &&
                         p.DateCreated <= end)
             .Select(p => new BreakdownRefundProjection(
+                p.Id,
                 p.InvoiceId,
                 p.Amount,
                 p.AmountInStoreCurrency,
@@ -757,6 +758,7 @@ public class ReportingService(
                         !r.Invoice.IsDeleted &&
                         !r.Invoice.IsCancelled)
             .Select(r => new BreakdownCompletedReturnProjection(
+                r.Id,
                 r.InvoiceId,
                 r.RefundAmount,
                 r.RefundAmountInStoreCurrency,
@@ -768,6 +770,21 @@ public class ReportingService(
                 r.Invoice.Tax,
                 r.Invoice.Total))
             .ToListAsync(cancellationToken);
+
+        var returnedSales = await ReturnedSales.LoadAsync(
+            db,
+            refundPayments.Select(r => r.InvoiceId).Concat(completedReturns.Where(r => r.IsStoreCreditWithoutPayment).Select(r => r.InvoiceId)),
+            cancellationToken);
+        refundPayments = refundPayments.ConvertAll(r =>
+        {
+            var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.Amount, r.AmountInStoreCurrency, r.StoreCurrencyCode);
+            return r with { Amount = amount, AmountInStoreCurrency = inStoreCurrency };
+        });
+        completedReturns = completedReturns.ConvertAll(r =>
+        {
+            var (amount, inStoreCurrency) = returnedSales.Get(r.Id, r.RefundAmount, r.RefundAmountInStoreCurrency, r.StoreCurrencyCode);
+            return r with { RefundAmount = amount, RefundAmountInStoreCurrency = inStoreCurrency };
+        });
 
         if (invoices.Count == 0)
         {
@@ -1215,6 +1232,7 @@ public class ReportingService(
         decimal? ShippingCostInStoreCurrency);
 
     private sealed record BreakdownRefundProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal Amount,
         decimal? AmountInStoreCurrency,
@@ -1225,6 +1243,7 @@ public class ReportingService(
         decimal InvoiceTotal);
 
     private sealed record BreakdownCompletedReturnProjection(
+        Guid Id,
         Guid InvoiceId,
         decimal RefundAmount,
         decimal? RefundAmountInStoreCurrency,
