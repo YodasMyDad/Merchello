@@ -96,7 +96,7 @@ public class CheckoutMemberService(
         if (signInResult.Succeeded)
         {
             ClearFailedAttempts(email);
-            await EnsureMemberInGroupAsync(member);
+            await EnsureSignedInMemberInGroupAsync(member.Key);
             return new SignInResultDto { Success = true, MemberKey = member.Key };
         }
 
@@ -129,7 +129,7 @@ public class CheckoutMemberService(
 
             if (!signInResult.Succeeded) return null;
 
-            await EnsureMemberInGroupAsync(existingMember);
+            await EnsureSignedInMemberInGroupAsync(existingMember.Key);
             return existingMember.Key;
         }
 
@@ -261,6 +261,18 @@ public class CheckoutMemberService(
     {
         var member = await memberManager.FindByEmailAsync(email);
         return EmailAddressMatch.IsSame(member?.Email, email) ? member : null;
+    }
+
+    /// <summary>
+    /// A sign-in gives the member a new security stamp. Saving the member as they were read before it would put the old
+    /// stamp back, and the new session would count as one from before a password reset. So this reads them again.
+    /// </summary>
+    private async Task EnsureSignedInMemberInGroupAsync(Guid memberKey)
+    {
+        if (await memberManager.FindByIdAsync(memberKey.ToString()) is { } member)
+        {
+            await EnsureMemberInGroupAsync(member);
+        }
     }
 
     /// <summary>

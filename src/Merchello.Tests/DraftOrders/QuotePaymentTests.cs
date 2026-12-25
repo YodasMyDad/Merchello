@@ -159,6 +159,23 @@ public class QuotePaymentTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>Opens a quote of 100 and 10 for delivery, or of nothing, and fills in the address.</summary>
+    /// <summary>The buyer reads why, so it is no error of the shop.</summary>
+    [Theory]
+    [InlineData("card form")]
+    [InlineData("saved card")]
+    public async Task QuoteThatStaffChanged_IsRefused_WithoutAnErrorInTheLog(string way)
+    {
+        await OpenQuoteAsync();
+        await _fixture.DbContext.DraftOrders.ExecuteUpdateAsync(s => s.SetProperty(d => d.ShippingAmount, 12m).SetProperty(d => d.Total, 112m));
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var refused = await PayAsync(way);
+
+        refused.Message.ShouldBe(QuoteAvailability.ChangedMessage);
+        _shopper.Warnings.ShouldBeEmpty();
+        QuoteAvailability.IsProblem("Failed to create invoice").ShouldBeFalse("anything else is an error");
+    }
+
     private async Task<Basket> OpenQuoteAsync(bool isFree = false, bool isPageLoaded = true)
     {
         _card = await _savedCards.StartAsync();

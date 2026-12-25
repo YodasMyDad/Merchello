@@ -21,6 +21,7 @@ import type {
 } from "../types/checkout.types.js";
 import type { ExpressCustomerData } from "../types/payment-adapter.types.js";
 import { CHARGE_TIMEOUT_MS } from "../utils/charge-result.js";
+import { ConnectionLostError } from "./connection-lost-error.js";
 
 const CHECKOUT_BASE_URL = "/api/merchello/checkout";
 const STOREFRONT_BASE_URL = "/api/merchello/storefront";
@@ -368,6 +369,11 @@ export async function fetchWithTimeout(
 
   try {
     return await fetch(resolveApiUrl(url), requestInit);
+  } catch (error) {
+    if (externalSignal?.aborted) {
+      throw error; // The caller gave this request up itself
+    }
+    throw new ConnectionLostError(error);
   } finally {
     window.clearTimeout(timeoutId);
     if (externalSignal) {

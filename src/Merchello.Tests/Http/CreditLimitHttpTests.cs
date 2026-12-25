@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Umbraco.Cms.Core.Security;
@@ -84,6 +85,28 @@ public class CreditLimitHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
 
         warning.GetProperty("hasCreditLimit").GetBoolean().ShouldBeTrue();
         warning.GetProperty("creditLimitExceeded").GetBoolean().ShouldBe(isOfAnotherBasket);
+    }
+
+    /// <summary>
+    /// The first sign-in at the checkout puts the member in the group for customers. That must not make the new session look
+    /// like one from before a password reset.
+    /// </summary>
+    [Fact]
+    public async Task FirstSignIn_ThatAddsTheMemberToTheirGroup_KeepsItsProof()
+    {
+        const string group = "MerchelloCustomer";
+        await _requests.UseAsync<ICheckoutMemberService, Guid?>(members => members.GetOrEnsureMemberGroupAsync());
+        var member = await CreateTradeCustomerAsync(creditLimit: 80m);
+        (await GetGroupsAsync()).ShouldNotContain(group);
+
+        using var browser = await OpenCheckoutAsync(member);
+
+        (await GetGroupsAsync()).ShouldContain(group);
+        (await _shop.PostAsync(browser, "checkout/credit-check", new { email = member.Email }))
+            .GetProperty("hasCreditLimit").GetBoolean().ShouldBeTrue();
+
+        Task<IList<string>> GetGroupsAsync() => _requests.UseAsync<IMemberManager, IList<string>>(async members =>
+            await members.GetRolesAsync((await members.FindByEmailAsync(member.Email)).ShouldNotBeNull()));
     }
 
     private async Task<QuoteShop.Member> CreateTradeCustomerAsync(decimal creditLimit)

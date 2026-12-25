@@ -1002,7 +1002,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     const orderId = this._order.id;
     const modal = this.#modalManager.open(this, MERCHELLO_EDIT_ORDER_MODAL, {
-      data: { invoiceId: orderId },
+      data: { invoiceId: orderId, isRefundedInFull: getShippingWarningState(this._order).isRefundedInFull },
     });
 
     const result = await modal.onSubmit().catch(() => undefined);

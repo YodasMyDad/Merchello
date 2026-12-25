@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Paiement restant dû",
     "invoiceNotFullyPaid": "Cette facture n'est pas intégralement payée.",
     "orderRefundedInFull": "Cette commande a été intégralement remboursée",
+    "refundedOrderAddedItems": "Les articles ajoutés ici ne peuvent pas être facturés sur cette commande. Créez une nouvelle commande pour ceux-ci.",
     "shippingActionsAvailable": "Des actions d'expédition sont disponibles pour cette commande.",
     "canStillCreateShipments": "Vous pouvez toujours créer des expéditions.",
     "noOrderDataAvailable": "Aucune donnée de commande disponible",

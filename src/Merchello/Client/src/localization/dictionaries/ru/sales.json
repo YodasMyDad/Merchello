@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Ожидается оплата",
     "invoiceNotFullyPaid": "Этот счёт оплачен не полностью.",
     "orderRefundedInFull": "Средства за этот заказ возвращены полностью",
+    "refundedOrderAddedItems": "Товары, добавленные здесь, нельзя оплатить в рамках этого заказа. Создайте для них новый заказ.",
     "shippingActionsAvailable": "Для этого заказа доступны действия по отправке.",
     "canStillCreateShipments": "Вы всё ещё можете создавать отправления.",
     "noOrderDataAvailable": "Нет данных о заказе",

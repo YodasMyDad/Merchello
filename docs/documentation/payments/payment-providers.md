@@ -94,6 +94,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 - **Config:** `merchantId`*, `publicKey`*, `privateKey`*, `merchantAccountId` (opt), `merchantAccountIdsByCurrency` (opt; required for multi-currency, e.g. `USD:store_usd,GBP:store_gbp` or JSON map), `googleMerchantId` (opt; Google Pay & Wallet Console Merchant ID for production Google Pay), `captureMode` (opt: `automatic` default or `manual`), `requireThreeDSecure` (opt; enforces server-side 3DS2 on card nonces).
 - **Methods:** `cards` (`HostedFields` + 3DS 2.0); **Express `Widget`:** `paypal`, `applepay` (Apple developer setup), `googlepay`, `venmo` (`US` mobile); **EU `Widget`:** `ideal` (`NL`), `bancontact` (`BE`), `eps` (`AT`), `p24` (`PL`), always settled immediately. Only `cards` is offered for subscription baskets.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/braintree` (`bt_signature`/`bt_payload` form-encoded) — `TransactionSettled`, `TransactionSettlementDeclined`, `DisputeOpened`/`Accepted`/`AutoAccepted`/`Expired`/`Lost`/`Won`, `LocalPaymentCompleted`/`Reversed`/`Expired`, `RefundFailed`, and `Subscription*` events.
+- **Saved cards:** charging one needs a Braintree account that supports API request keys, because a repeated request could otherwise charge the card twice. If yours does not, Merchello refuses the charge. Ask Braintree to enable them.
 - **Sandbox:** `sandbox.braintreegateway.com`, test card `4111 1111 1111 1111`; link a PayPal sandbox account before enabling PayPal.
 
 ### WorldPay
@@ -105,6 +106,8 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 - **Methods:** `cards` (`HostedFields` + 3DS2; split-origin SPAs must set **Store Website URL** so `/api/merchello/checkout/worldpay/3ds-return` targets the SPA via `postMessage` and set `window.MerchelloPayment.apiBaseUrl`), `applepay` (Express `Widget`, direct Apple mTLS validation at `POST /api/merchello/checkout/worldpay/apple-pay-validate`), `googlepay` (Express `Widget`; express checkout has no 3D Secure step, so a wallet card that needs one is asked to pay by card instead).
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/worldpay` (`Event-Signature: {keyId}/SHA256/{hex}` + `eventDetails.type`) — `authorized`, `sentForSettlement`, `sentForRefund`, `refunded`, `cancelled`, `refused`, `error`, `expired`, `chargedBack`, `refundFailed`. If you set up the webhook before `error` and `expired` were added to this list, add them in the WorldPay dashboard.
 - **Lost answers:** when a connection drops during a payment, Merchello asks WorldPay what became of it. If WorldPay does not know yet, the webhook settles it. For a payment that Merchello only knows from the webhook, a capture, cancellation or refund needs a link that WorldPay gives on request. If there is none, nothing is changed and Merchello asks you to use the WorldPay dashboard.
+- **Payments from 2.14.2, 3.14.2, 4.14.1 or earlier** are captured, cancelled and refunded with WorldPay's Card Payments API, which took them. Keep it enabled for your account until those payments can no longer be refunded. The transaction ID of a newer payment starts with `api:`.
+- **Chargebacks:** `chargedBack` counts as a lost dispute. WorldPay sends no event when the money comes back.
 - **Cancelled for a mismatch:** the customer sees a decline and can pay again. With automatic capture, the order is not marked paid on `authorized` alone, because WorldPay can still cancel the payment. `sentForSettlement` marks it paid.
 - **Two payments for one order:** both are recorded, and the invoice gets a note to refund one.
 - **Sandbox:** Cards `4000 0000 0000 2701` (paid without a challenge; billing name `REFUSED` declines), `4000 0000 0000 2503` (3DS challenge, then paid), `4000 0000 0000 2370` (3DS challenge fails), `4000 0000 0000 2925` (3DS fails without a challenge).
@@ -121,6 +124,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 
 - **Config:** `shopDomain`* (`your-store.myshopify.com`), `shopId`*, `clientId`*, `storefrontAccessToken`*, `adminAccessToken` (opt; `read_orders`/`write_orders` required for gateway refunds & refund webhook order resolution), `webhookSecret` (opt; verifies `X-Shopify-Hmac-Sha256` and requires matching `X-Shopify-Shop-Domain` whenever `shopDomain` is configured), `apiVersion` (default `2026-10`).
 - **Methods:** `shoppay` (`Widget`, non-express). Shopify authorizes the payment after checkout submits it, so the order is confirmed by the `orders/paid` webhook. Shopify has no webhook for a payment that fails: the Shop Pay window tells the customer, and the invoice stays unpaid.
+- **Enter an `adminAccessToken`, even though it is optional.** Without it, Merchello cannot match an `orders/paid` webhook that arrives before Shopify's answer to the charge. One charge then gives two payments, and the order looks overpaid. Staff get a note on the order that these can be two charges, or one charge that was reported twice. Look in Shopify before you send or refund that order.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
 
 ## European & Regional Gateways
@@ -129,7 +133,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `mollie` · Mollie Payments API v2
 
 - **Config:** `apiKey`* (`test_*`/`live_*`, validated against Test Mode), `profileId` (opt; OAuth/Org tokens only—omitted automatically for standard `test_`/`live_` API keys), `webhookSigningSecret` (opt; Next-Gen `X-Mollie-Signature` HMAC-SHA256 with secret-rotation support—omit for Classic fetch-verified `id=tr_*`/`pl_*`), `captureMode` (`automatic` default, or `manual` applied to capturable methods).
-- **Methods (`Redirect`):** `mollie` (shown; all profile methods); hidden shortcuts: `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24`. Supports Auth & Capture, Void (`/release-authorization`), Full/Partial Refunds, Payment Links (`PATCH archived: true` fallback), and Chargeback dispute webhooks. iDEAL, Bancontact, EPS, and bank transfer only accept EUR; Przelewy24 accepts EUR and PLN.
+- **Methods (`Redirect`):** `mollie` (shown; all profile methods); hidden shortcuts: `creditcard`, `ideal`, `bancontact`, `klarna`, `banktransfer`, `eps`, `przelewy24`. Supports Auth & Capture, Void (`/release-authorization`), Full/Partial Refunds, Payment Links (`PATCH archived: true` fallback), and chargebacks: Mollie takes the money at once, so a chargeback counts as lost, and as won when Mollie reverses it. iDEAL, Bancontact, EPS, and bank transfer only accept EUR; Przelewy24 accepts EUR and PLN.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/mollie` (or `/{storeKey}`). Sandbox checkout offers click-to-test **Paid / Failed / Canceled**.
 
 ### TrueLayer
@@ -144,7 +148,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 **Alias:** `quickpay` · Quickpay API v10 (`Accept-Version: v10`, `?synchronized` capture/cancel/refund)
 
 - **Config:** `apiKey`* (API User Basic Auth), `privateKey`* (`QuickPay-Checksum-Sha256` verification), `autoCapture` (default `true`), `language` (default `en`), `paymentMethods` (opt CSV filter). Rejects `test_mode: true` transactions when running in Live Mode.
-- **Methods (`Redirect`):** `quickpay` (shown); hidden shortcuts: `creditcard`, `mobilepay`, `klarna`, `viabill`. Supports Auth & Capture, Void (`/cancel?synchronized`), Full/Partial Refunds, Payment Links (with `callback_url`), and Chargeback dispute callbacks. Klarna payments include the order's basket.
+- **Methods (`Redirect`):** `quickpay` (shown); hidden shortcuts: `creditcard`, `mobilepay`, `klarna`, `viabill`. Supports Auth & Capture, Void (`/cancel?synchronized`), Full/Partial Refunds, Payment Links (with `callback_url`), and dispute callbacks. Quickpay does not report how a dispute ends, so it stays open in Merchello: look in the Quickpay manager. Klarna payments include the order's basket.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/quickpay` (or `/{storeKey}`, passed automatically via `callback_url` on public HTTPS stores).
 
 ### Revolut

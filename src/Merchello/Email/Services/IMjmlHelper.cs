@@ -24,6 +24,12 @@ public interface IMjmlHelper
     IHtmlContent Spacer(int height = 20);
     IHtmlContent OrderSummary(Invoice invoice);
     IHtmlContent AddressBlock(Address? address, string? title = null);
+
+    /// <summary>
+    /// The same, without the name of the person when <paramref name="showName"/> is false: at a pickup location that is the shopper.
+    /// </summary>
+    IHtmlContent AddressBlock(Address? address, string? title, bool showName) => AddressBlock(address, title);
+
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null);
     IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol);
 

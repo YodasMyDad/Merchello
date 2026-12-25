@@ -173,7 +173,7 @@
   @if (invoice.ShippingAddress != null)
   {
   <mj-column>
-    @Html.Mjml().AddressBlock(invoice.ShippingAddress, isAllLocalPickup ? "Pickup Location" : "Shipping Address")
+    @Html.Mjml().AddressBlock(invoice.ShippingAddress, isAllLocalPickup ? "Pickup Location" : "Shipping Address", showName: !isAllLocalPickup)
   </mj-column>
   }
   @if (invoice.BillingAddress != null)

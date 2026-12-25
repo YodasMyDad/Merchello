@@ -3,10 +3,14 @@ using System.Net;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Shipping.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -94,6 +98,65 @@ public partial class ShippedEmailTemplateHttpTests(MerchelloHttpFixture site)
                 Faults(subject).ShouldBeEmpty(subject);
             }
         }
+    }
+
+    /// <summary>The address is that of the shop, so the name of the shopper has no place there.</summary>
+    [Theory]
+    [InlineData("OrderConfirmation.cshtml", Core.Constants.EmailTopics.InvoiceCreated)]
+    [InlineData("ShipmentPickedUp.cshtml", Core.Constants.EmailTopics.ShipmentPickedUp)]
+    public async Task PickupLocation_DoesNotNameTheShopper(string template, string topic)
+    {
+        await using var scope = site.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var notification = services.GetRequiredService<ISampleNotificationFactory>().CreateSampleNotification(topic).ShouldNotBeNull();
+        ChangeAll(notification, Data.FullPickup, []);
+        var shipment = (notification as ShipmentStatusChangedNotification)?.Shipment;
+        var shopper = (shipment?.Address ?? ((InvoiceSavedNotification)notification).Invoice.ShippingAddress).Name.ShouldNotBeNull();
+        if (shipment != null)
+        {
+            shipment.ShipmentType = ShipmentType.LocalPickup;
+        }
+
+        var html = await services.GetRequiredService<IEmailTemplateRenderer>().RenderAsync(template, CreateModel(notification, FullStore(), topic));
+        var ownCopy = services.GetRequiredService<ICustomEmailCopyRenderer>().Render(
+            new EmailConfiguration { Name = topic, Topic = topic, UseCustomCopy = true, BodyContent = "<p>Hello</p>", IncludeOrderSummary = true },
+            CreateModel(notification, FullStore(), topic),
+            notification.GetType(),
+            FullStore(),
+            new EmailThemeSettings()).Html;
+
+        topic.ShouldSatisfyAllConditions(() => AssertPickupAddress(html), () => AssertPickupAddress(ownCopy));
+
+        void AssertPickupAddress(string source)
+        {
+            var lines = VisibleText(source).Split('\n');
+            var heading = Array.FindIndex(lines, line => line.StartsWith("Pickup ", StringComparison.Ordinal) && line.Length < 20);
+            heading.ShouldBeGreaterThanOrEqualTo(0, VisibleText(source));
+            lines.Skip(heading + 1).Take(2).ShouldNotContain(shopper);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LowStock_NamesTheWarehouse(bool stillExists)
+    {
+        var name = $"Warehouse {Guid.NewGuid():N}";
+        var id = Guid.NewGuid();
+        if (stillExists)
+        {
+            await site.SeedAsync(data => id = data.CreateWarehouse(name, "GB").Id);
+        }
+
+        await using var scope = site.Services.CreateAsyncScope();
+        var html = await scope.ServiceProvider.GetRequiredService<IEmailTemplateRenderer>().RenderAsync(
+            "LowStockAlert.cshtml",
+            CreateModel(new LowStockNotification(Guid.NewGuid(), id, "Jacket", 3, 5), FullStore(), Core.Constants.EmailTopics.InventoryLowStock));
+
+        var text = VisibleText(html);
+        text.ShouldNotContain(id.ToString());
+        text.Contains(name).ShouldBe(stillExists, text);
+        text.Contains("Warehouse").ShouldBe(stillExists, text);
     }
 
     [Theory]

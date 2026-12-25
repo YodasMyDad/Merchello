@@ -124,7 +124,7 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 | Workspace | Service Account Group Permissions | Example Workflows |
 | --- | --- | --- |
 | **Store Operations** | `Orders.Read`, `Orders.Write`, `Orders.Fulfil`, `Customers.Read`, `Customers.Write` | Order review holds, VIP tagging, fulfilment retries, shipment alerts |
-| **Marketing & Growth** | `Orders.Read`, `Customers.Read`, `Customers.Write`, `Discounts.Read`, `Discounts.Write` | Abandoned checkout win-back coupons, segment promotion |
+| **Marketing & Growth** | `Orders.Read`, `Customers.Read`, `Customers.Write`, `Discounts.Read`, `Discounts.Write` | Abandoned checkout win-back coupons, segment promotion. Add `GiftCards.Manage` if a workflow issues gift cards |
 | **Inventory & Catalog** | `Catalog.Read`, `Catalog.Write`, `Reports.Read` | Low-stock alerts, stock adjustments, product feed rebuilds |
 | **Finance & Refunds** | `Orders.Read`, `Payments.Refund` + **Refund Cap** (e.g., `$50` cumulative/invoice) | Courtesy refunds up to cap *(requires `AllowFinancialMutations = true`)* |
 

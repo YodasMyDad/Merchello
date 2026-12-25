@@ -1928,6 +1928,16 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             </span>
           </div>
 
+          ${this.data?.isRefundedInFull ? html`
+            <div class="payment-impact-banner refunded" role="status">
+              <uui-icon name="icon-alert"></uui-icon>
+              <div class="payment-impact-content">
+                <strong>${localizeTerm(this, "merchelloOrders_orderRefundedInFull", "This order was refunded in full")}</strong>
+                <span>${localizeTerm(this, "merchelloOrders_refundedOrderAddedItems", "Items you add here cannot be charged on this order. Create a new order for them.")}</span>
+              </div>
+            </div>
+          ` : nothing}
+
           <!-- Payment Impact Banner (shown when invoice already has payments) -->
           ${amountPaid > 0 ? html`
             <div class="payment-impact-banner ${projectedCreditDue > 0 ? "credit-due" : projectedBalanceDue > 0 ? "balance-due" : "balanced"}" role="status">
@@ -2430,6 +2440,14 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       background: var(--merchello-color-warning-status-background, #8a6500);
       color: #fff;
       --uui-icon-color: #fff;
+    }
+
+    .payment-impact-banner.refunded {
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      --uui-icon-color: var(--merchello-color-warning-status-background, #8a6500);
     }
 
     .payment-impact-banner.balance-due {

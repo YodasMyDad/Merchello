@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Payment outstanding",
     "invoiceNotFullyPaid": "This invoice is not fully paid.",
     "orderRefundedInFull": "This order was refunded in full",
+    "refundedOrderAddedItems": "Items you add here cannot be charged on this order. Create a new order for them.",
     "shippingActionsAvailable": "Shipping actions are available for this order.",
     "canStillCreateShipments": "You can still create shipments.",
     "noOrderDataAvailable": "No order data available",

@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Neuhrazená platba",
     "invoiceNotFullyPaid": "Tato faktura není zcela uhrazena.",
     "orderRefundedInFull": "Tato objednávka byla plně refundována",
+    "refundedOrderAddedItems": "Položky, které zde přidáte, nelze v této objednávce účtovat. Vytvořte pro ně novou objednávku.",
     "shippingActionsAvailable": "Pro tuto objednávku jsou k dispozici akce odeslání.",
     "canStillCreateShipments": "Zásilky však můžete stále vytvářet.",
     "noOrderDataAvailable": "Nejsou k dispozici žádná data objednávky",

@@ -454,7 +454,7 @@ public class CustomEmailCopyRenderer(
             if (invoice.ShippingAddress != null)
             {
                 sb.AppendLine("  <mj-column>");
-                AppendAddressBlock(sb, isPickupInvoice ? "Pickup Location" : "Shipping Address", invoice.ShippingAddress);
+                AppendAddressBlock(sb, isPickupInvoice ? "Pickup Location" : "Shipping Address", invoice.ShippingAddress, showName: !isPickupInvoice);
                 sb.AppendLine("  </mj-column>");
             }
             if (invoice.BillingAddress != null)
@@ -521,7 +521,7 @@ public class CustomEmailCopyRenderer(
                 : "Delivery Address";
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column>");
-            AppendAddressBlock(sb, addressTitle, shipment.Address);
+            AppendAddressBlock(sb, addressTitle, shipment.Address, showName: !isPickupShipment);
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
         }
@@ -708,11 +708,11 @@ public class CustomEmailCopyRenderer(
         }
     }
 
-    private static void AppendAddressBlock(StringBuilder sb, string title, Address address)
+    private static void AppendAddressBlock(StringBuilder sb, string title, Address address, bool showName = true)
     {
         sb.AppendLine($"    <mj-text font-weight=\"bold\" padding-bottom=\"4px\">{HtmlEncode(title)}</mj-text>");
         var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(address.Name)) lines.Add(address.Name);
+        if (showName && !string.IsNullOrWhiteSpace(address.Name)) lines.Add(address.Name);
         if (!string.IsNullOrWhiteSpace(address.Company)) lines.Add(address.Company);
         if (!string.IsNullOrWhiteSpace(address.AddressOne)) lines.Add(address.AddressOne);
         if (!string.IsNullOrWhiteSpace(address.AddressTwo)) lines.Add(address.AddressTwo);

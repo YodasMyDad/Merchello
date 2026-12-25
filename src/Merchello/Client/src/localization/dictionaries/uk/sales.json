@@ -456,6 +456,7 @@
     "paymentOutstandingHeading": "Оплата не завершена",
     "invoiceNotFullyPaid": "Цей рахунок сплачено не повністю.",
     "orderRefundedInFull": "Кошти за це замовлення повернено повністю",
+    "refundedOrderAddedItems": "Позиції, додані тут, не можна оплатити в межах цього замовлення. Створіть для них нове замовлення.",
     "shippingActionsAvailable": "Дії доставки доступні для цього замовлення.",
     "canStillCreateShipments": "Ви все одно можете створювати відправлення.",
     "noOrderDataAvailable": "Немає даних про замовлення",

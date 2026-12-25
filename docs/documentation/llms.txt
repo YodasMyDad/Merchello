@@ -138,7 +138,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## Operations & Growth - Store Setup & Governance
 
 - [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, gross/net tax display, policies, branding, native Umbraco Store Settings subtree (6 child workspaces), Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
-- [Permissions & Roles (RBAC)](https://YodasMyDad.github.io/Merchello/store-configuration/permissions-and-rbac/): Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 20 capability permissions, store-currency refund caps, global resource authorization, M2M Admin API keys, rollout modes, and zero-breaking-change upgrades.
+- [Permissions & Roles (RBAC)](https://YodasMyDad.github.io/Merchello/store-configuration/permissions-and-rbac/): Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 22 capability permissions, store-currency refund caps, global resource authorization, M2M Admin API keys, rollout modes, and zero-breaking-change upgrades.
 - [Compliance Audit Trail](https://YodasMyDad.github.io/Merchello/store-configuration/audit-trail/): Track domain-wide commerce mutations across orders, payments, catalog, customers, webhooks, settings, and M2M API keys with Merchello's immutable multi-store Compliance Audit Trail and CSV/JSON/PDF exports.
 - [Countries & Regions](https://YodasMyDad.github.io/Merchello/store-configuration/countries-and-regions/): Query Merchello's built-in ISO country and subdivision catalog for checkout addresses, warehouse regions, shipping rates, and tax lookups.
 
@@ -167,7 +167,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 - [Extension Manager](https://YodasMyDad.github.io/Merchello/extending/extension-manager/): How Merchello discovers plugins with ExtensionManager, when to pass pluginAssemblies for .NET lazy loading, DI activation rules, and troubleshooting.
 - [Discount Rules, Adjusters & Adapters](https://YodasMyDad.github.io/Merchello/extending/discount-rules-and-adapters/): Extend Merchello's pricing and promotion pipeline with custom IDiscountRuleProvider rules, IPriceAdjuster / IAmountAdjuster hooks, and external IProductAdapter / IProductPricingResolver implementations.
-- [Notification System & Handlers](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 219-notification catalog.
+- [Notification System & Handlers](https://YodasMyDad.github.io/Merchello/notifications/notification-system/): Merchello's priority-ordered notification pipeline, custom async and sync handler registration, cancelable before-events, shared state, lifecycle sequences, and full 221-notification catalog.
 - [Actions System](https://YodasMyDad.github.io/Merchello/advanced/actions-system/): Add custom server-side, file-download, or Lit sidebar actions to Merchello backoffice entity dropdowns via IMerchelloAction and ExtensionManager.
 - [Backoffice UI Development](https://YodasMyDad.github.io/Merchello/backoffice/backoffice-overview/): Architecture and navigation overview of the Merchello backoffice for Umbraco 17 LTS, Umbraco 18, and Umbraco 19, covering Simple vs Advanced modes, Setup Wizard, cookie auth, 6 expandable sidebar subtrees (Orders, Analytics, Products, Store Settings, Providers, Developer), Global Search, Umbraco.AI, and RBAC.
 
@@ -197,18 +197,18 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## API & Architecture - Operations
 
 - [Health Checks](https://YodasMyDad.github.io/Merchello/health-checks/health-checks/): Run built-in Merchello configuration and catalog health checks to detect go-live readiness issues, missing warehouses, unpublished variants, and missing product media.
-- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 29 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
+- [Background Jobs](https://YodasMyDad.github.io/Merchello/background-jobs/background-jobs/): Inventory, schedules, clustered scheduling-node guards, configuration defaults, and monitoring behavior for all 32 Merchello hosted BackgroundService workers gated by HostedServiceRuntimeGate.
 - [Caching](https://YodasMyDad.github.io/Merchello/caching/caching/): Use Merchello's tag-based ICacheService cache-aside API and multi-server MerchelloCacheRefresher invalidation.
 
 ## API & Architecture - Architecture & Internals
 
-- [Solution & Repository Layout](https://YodasMyDad.github.io/Merchello/advanced/solution-layout/): Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 42 parity EF Core migrations, and Merchello web/client build outputs.
+- [Solution & Repository Layout](https://YodasMyDad.github.io/Merchello/advanced/solution-layout/): Contributor and architect map of the 15 Merchello solution projects (11 NuGet packages) across v17/main (2.x, .NET 10), v18/main (3.x, .NET 10), and v19/main (4.x, .NET 11), 49 Merchello.Core feature folders, 45 parity EF Core migrations, and Merchello web/client build outputs.
 - [Factories](https://YodasMyDad.github.io/Merchello/advanced/factories/): Reference for Merchello's 58 singleton domain entity factories (60 singleton factories including helpers) registered in MerchelloBuilderExtensions.Services.cs and MerchelloBuilderExtensions.Mcp.cs, plus web and custom factory guidelines.
 - [CrudResult Pattern](https://YodasMyDad.github.io/Merchello/advanced/crud-result-pattern/): How Merchello services return business validation errors and warnings without exceptions using CrudResult<T> and CrudResultExtensions.
 - [Entity Relationships](https://YodasMyDad.github.io/Merchello/advanced/entity-relationships/): Complete MerchelloDbContext entity map covering all 99 DbSets (101 database tables) across catalog, reviews, SEO, multi-store, pricing, localization, commerce, returns, subscriptions, DataSync, MCP, and platform security.
 - [Asset Pipeline](https://YodasMyDad.github.io/Merchello/advanced/checkout-asset-pipeline/): How Merchello builds and serves its backoffice bundle, self-hosted checkout-app.js, Tailwind CSS, storefront drop-in widgets, static checkout scripts, and 11 standalone IIFE payment adapters.
 - [Rate Limiting](https://YodasMyDad.github.io/Merchello/advanced/rate-limiting/): How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in, discount codes, gift cards, webhooks, and upsell tracking with ASP.NET Core Rate Limiter policies and IRateLimiter.
-- [Umbraco EF Core Notes](https://YodasMyDad.github.io/Merchello/advanced/umbraco-ef-core/): Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, SQLite projection limits, and JsonElement unwrapping.
+- [Umbraco EF Core Notes](https://YodasMyDad.github.io/Merchello/advanced/umbraco-ef-core/): Essential Umbraco EFCoreScope rules for Merchello, covering avoiding Task.WhenAll, nested transactions, and long-lived scopes, gating background jobs, READ_COMMITTED_SNAPSHOT on SQL Server, SQLite projection limits, and JsonElement unwrapping.
 
 ## API & Architecture - Roadmap
 

@@ -112,7 +112,7 @@ When the quote becomes an order, the sale is reported to the provider, whether y
 
 1. Open **Merchello → Sales → Orders → Draft Orders** and click **Create Draft Order**.
 2. Click **Pick Customer** to select an existing customer (automatically populating contact details, `TaxExempt` status, and saved billing/shipping addresses with quick-apply dropdowns) or enter guest contact details and full Billing/Shipping addresses with Country & Region dropdowns.
-3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable**, enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
+3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable** (choose a **Tax Group** for a taxable custom item: without one no tax is added, and you get a warning), enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
 4. Click **Download Quote PDF** to send a formal branded quote (including store logo, VAT/tax registration number, and footer notes), **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert & Mark Paid** directly.
 
 When you convert a quote, the order gets the **PO Number** you entered. When the buyer orders through the payment link, you find that number in a staff note on the order. The PO field of the order stays free for the number a buyer enters when they order on account.
