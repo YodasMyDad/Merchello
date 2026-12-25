@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -50,8 +51,8 @@ public class FulfilmentRetryJobStoreScopeTests
 
         var retried = new List<(Guid OrderId, Guid StoreId)>();
         var submissions = new Mock<IFulfilmentSubmissionService>();
-        submissions.Setup(x => x.RetryOrderAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .Callback<Guid, CancellationToken>((orderId, _) => retried.Add((orderId, storeContext.CurrentStoreId)))
+        submissions.Setup(x => x.RetryOrderAsync(It.IsAny<RetryFulfilmentOrderParameters>(), It.IsAny<CancellationToken>()))
+            .Callback<RetryFulfilmentOrderParameters, CancellationToken>((retry, _) => retried.Add((retry.OrderId, storeContext.CurrentStoreId)))
             .ReturnsAsync(new CrudResult<Order>());
         await using var services = new ServiceCollection()
             .AddSingleton(_fixture.GetService<IFulfilmentService>())

@@ -315,6 +315,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoicePaidByEditNotification, FulfilmentOrderSubmissionHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentHoldReleaseHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, FulfilmentCancellationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, FailedRefundFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentAutoShipmentHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmittedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();
         builder.AddNotificationAsyncHandler<Core.Fulfilment.Notifications.FulfilmentSubmissionAttemptFailedNotification, Core.Fulfilment.Handlers.FulfilmentTimelineHandler>();

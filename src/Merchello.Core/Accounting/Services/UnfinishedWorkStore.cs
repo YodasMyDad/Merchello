@@ -19,13 +19,15 @@ internal static class UnfinishedWorkStore
     /// <summary>
     /// Whether the invoice was cancelled, refunded or changed by staff since the work started. It is then left alone.
     /// </summary>
-    public static async Task<bool> IsLeftAloneAsync(MerchelloDbContext db, Invoice invoice, DateTime sinceUtc, CancellationToken ct) =>
+    /// <param name="ignoresRefunds">For work that has its own rule for refunds.</param>
+    public static async Task<bool> IsLeftAloneAsync(
+        MerchelloDbContext db, Invoice invoice, DateTime sinceUtc, CancellationToken ct, bool ignoresRefunds = false) =>
         invoice.IsCancelled ||
         invoice.IsDeleted ||
         // A shopper who takes an offer after paying is the author of a note as well
         invoice.Notes.Any(n => n.DateCreated >= sinceUtc && n.AuthorId is { } author && author != Guid.Empty && author != invoice.CustomerId) ||
-        await db.Payments.AnyAsync(
-            p => p.InvoiceId == invoice.Id && (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund), ct) ||
+        (!ignoresRefunds && await db.Payments.AnyAsync(
+            p => p.InvoiceId == invoice.Id && (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund), ct)) ||
         await db.Orders.AnyAsync(o => o.InvoiceId == invoice.Id && o.Status == OrderStatus.Cancelled, ct) ||
         await db.Customers.AnyAsync(c => c.Id == invoice.CustomerId && c.IsAnonymized, ct);
 

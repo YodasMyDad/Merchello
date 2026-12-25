@@ -72,7 +72,11 @@ public class FulfilmentOrderSubmissionHandler(
     private async Task<bool> TrySubmitOrdersAsync(Payment payment, CancellationToken ct)
     {
         var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(payment.InvoiceId, ct);
-        if (paymentStatus != InvoicePaymentStatus.Paid)
+        // A payment can also complete an order of which a part was paid back before.
+        var isComplete = paymentStatus == InvoicePaymentStatus.Paid ||
+                         (paymentStatus == InvoicePaymentStatus.PartiallyRefunded &&
+                          (await paymentService.GetInvoicePaymentStatusDetailsAsync(payment.InvoiceId, ct))?.BalanceDue <= 0m);
+        if (!isComplete)
         {
             logger.LogDebug(
                 "Skipping fulfilment auto-submission for invoice {InvoiceId}. Current payment status: {Status}.",
@@ -101,13 +105,13 @@ public class FulfilmentOrderSubmissionHandler(
                 continue;
             }
 
-            isDone &= await TrySubmitOrderAsync(order, ct);
+            isDone &= await TrySubmitOrderAsync(order, checksPayment: paymentStatus != InvoicePaymentStatus.Paid, ct);
         }
 
         return isDone;
     }
 
-    private async Task<bool> TrySubmitOrderAsync(Order order, CancellationToken ct)
+    private async Task<bool> TrySubmitOrderAsync(Order order, bool checksPayment, CancellationToken ct)
     {
         try
         {
@@ -116,7 +120,7 @@ public class FulfilmentOrderSubmissionHandler(
                 {
                     OrderId = order.Id,
                     Source = FulfilmentSubmissionSource.PaymentCreated,
-                    RequirePaidInvoice = false
+                    RequirePaidInvoice = checksPayment
                 },
                 ct);
 

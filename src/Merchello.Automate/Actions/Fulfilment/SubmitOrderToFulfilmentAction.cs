@@ -52,13 +52,15 @@ public sealed class SubmitOrderToFulfilmentAction(
             var submissionService = scope.ServiceProvider.GetRequiredService<IFulfilmentSubmissionService>();
 
             var result = isRetry
-                ? await submissionService.RetryOrderAsync(orderId, cancellationToken)
+                ? await submissionService.RetryOrderAsync(
+                    new RetryFulfilmentOrderParameters { OrderId = orderId, IsAutomatic = true }, cancellationToken)
                 : await submissionService.SubmitOrderAsync(
                     new SubmitFulfilmentOrderParameters
                     {
                         OrderId = orderId,
                         Source = FulfilmentSubmissionSource.ExplicitRelease,
-                        RequirePaidInvoice = settings.RequirePaidInvoice
+                        RequirePaidInvoice = settings.RequirePaidInvoice,
+                        IsAutomatic = true
                     },
                     cancellationToken);
 

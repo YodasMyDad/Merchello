@@ -376,6 +376,8 @@ public class MerchelloAutomatePhase1ActionsTests
         var output = routed.Result.OutputData.ShouldBeOfType<SubmitOrderToFulfilmentActionOutput>();
         output.Submitted.ShouldBeFalse();
         output.ErrorMessage.ShouldNotBeNull().ShouldContain("Invoice is not paid");
+        submissionService.Verify(s => s.SubmitOrderAsync(
+            It.Is<SubmitFulfilmentOrderParameters>(p => p.IsAutomatic), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

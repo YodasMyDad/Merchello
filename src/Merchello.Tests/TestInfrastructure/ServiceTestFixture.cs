@@ -416,6 +416,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<FulfilmentHoldReleaseHandler>(services);
         RegisterNotificationHandler<FulfilmentAutoShipmentHandler>(services);
         RegisterNotificationHandler<FulfilmentCancellationHandler>(services);
+        RegisterNotificationHandler<FailedRefundFulfilmentHandler>(services);
         RegisterNotificationHandler<AbandonedCheckoutConversionHandler>(services);
         RegisterNotificationHandler<UcpOrderWebhookHandler>(services);
         RegisterNotificationHandler<UcpOrderPlacedHandler>(services);

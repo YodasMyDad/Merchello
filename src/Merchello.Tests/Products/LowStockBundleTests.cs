@@ -99,6 +99,32 @@ public class LowStockBundleTests : IClassFixture<ServiceTestFixture>
         (warned.Contains((watched.Id, 1)), listed.Contains(watched.Id)).ShouldBe((true, true), $"{kind}: (warned, listed)");
     }
 
+    /// <summary>Checkout sells none of it, so its own stock record can stay low forever.</summary>
+    [Fact]
+    public async Task KitWithoutParts_DoesNotWarn()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var main = data.CreateWarehouse("Main", "GB");
+        var root = data.CreateProductRoot("Kit");
+        data.AddWarehouseToProductRoot(root, main);
+        var kit = data.CreateProduct("Kit", root, 10m);
+        kit.IsBundle = true;
+        kit.BundleFulfilmentMode = BundleFulfilmentMode.ExplodeComponents;
+        data.CreateProductWarehouse(kit, main, stock: 1);
+        await data.SaveChangesAsync();
+        await using var db = _fixture.CreateDbContext();
+        var loaded = await db.Products.AsNoTracking()
+            .Include(p => p.ProductWarehouses)
+            .Include(p => p.ProductRoot).ThenInclude(r => r.ProductRootWarehouses).ThenInclude(w => w.Warehouse)
+            .SingleAsync(p => p.Id == kit.Id);
+
+        (await _fixture.GetService<IWarehouseService>().SelectWarehouseForProduct(
+            new SelectWarehouseForProductParameters { Product = loaded, ShippingAddress = new Address { CountryCode = "GB" }, Quantity = 1 }))
+            .Warehouse.ShouldBeNull("checkout sells none of it");
+        (await _fixture.GetService<IWarehouseService>().GetLowStockProducts()).ShouldBeEmpty();
+        (await LowStockRule.IsWatchedAsync(db, kit.Id, main.Id, CancellationToken.None)).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task List_NeedsNoMoreQueriesForMoreBundles()
     {

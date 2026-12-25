@@ -178,6 +178,7 @@ public class FulfilmentService(
         Order? unclearOrder = null;
         Order? orderBeforeClaim = null;
         var isStoppedNow = false;
+        var hasShipment = false;
         var claimMissingOrder = false;
         var attemptId = Guid.NewGuid();
         using (var claimScope = efCoreScopeProvider.CreateScope())
@@ -199,11 +200,15 @@ public class FulfilmentService(
                 }
 
                 statusBeforeClaim = orderBeforeClaim.Status;
+                hasShipment = IsSendable(orderBeforeClaim) &&
+                              string.IsNullOrEmpty(orderBeforeClaim.FulfilmentProviderReference) &&
+                              await UnsentOrder.HasShipmentAsync(db, orderId, cancellationToken);
 
                 // An earlier attempt may have arrived. Sending again without a check could ship the order twice. A provider
                 // can only recognise what was sent to the same account.
                 var isRecognised = registeredProvider.Metadata.RecognisesRepeatedOrders &&
-                                   orderBeforeClaim.FulfilmentProviderConfigurationId == effectiveProviderConfig.Id;
+                                   orderBeforeClaim.FulfilmentProviderConfigurationId == effectiveProviderConfig.Id &&
+                                   !hasShipment;
                 if (!parameters.IsConfirmedNotReceived &&
                     !isRecognised &&
                     IsSendable(orderBeforeClaim) &&
@@ -221,6 +226,11 @@ public class FulfilmentService(
                     }
 
                     return true;
+                }
+
+                if (hasShipment && !parameters.AllowsExistingShipment)
+                {
+                    return false;
                 }
 
                 var claimedRows = await db.Orders
@@ -300,6 +310,14 @@ public class FulfilmentService(
                     unclearOrder, statusBeforeClaim, unclearOrder.Status, OrderStatusChangeSource.FulfilmentSubmission);
             }
 
+            return result;
+        }
+
+        if (hasShipment && !parameters.AllowsExistingShipment)
+        {
+            var providerName = registeredProvider.Metadata.DisplayName;
+            result.AddErrorMessage(
+                $"This order already has a shipment, so it was not sent to {providerName}: they get the whole order and could send the same goods again. Send the rest yourself, or cancel the shipment first if nothing has left yet.");
             return result;
         }
 
@@ -1890,14 +1908,22 @@ public class FulfilmentService(
                 .Where(o => o.FulfillmentType != ShipmentType.LocalPickup)
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
-                .Where(o => o.FulfilmentProviderConfigurationId != null)
                 .Where(o => o.Invoice != null && !o.Invoice.IsCancelled && !o.Invoice.IsDeleted)
                 .Where(o =>
-                    ((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
-                     !string.IsNullOrEmpty(o.FulfilmentErrorMessage)) ||
-                    (o.Status == OrderStatus.Processing &&
-                     string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
-                     o.DateUpdated <= staleCutoff))
+                    (o.FulfilmentProviderConfigurationId != null &&
+                     (((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
+                       !string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                       !db.Shipments.Any(s => s.OrderId == o.Id && s.Status != ShipmentStatus.Cancelled)) ||
+                      (o.Status == OrderStatus.Processing &&
+                       string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                       o.DateUpdated <= staleCutoff))) ||
+                    // Not sent because something failed before the provider was asked. Its record is checked below.
+                    (o.FulfilmentProviderConfigurationId == null &&
+                     (o.Status == OrderStatus.Pending ||
+                      o.Status == OrderStatus.ReadyToFulfill ||
+                      o.Status == OrderStatus.Processing) &&
+                     !string.IsNullOrEmpty(o.FulfilmentErrorMessage) &&
+                     !db.Shipments.Any(s => s.OrderId == o.Id && s.Status != ShipmentStatus.Cancelled)))
                 .AsNoTracking()
                 .ToListAsync(cancellationToken));
         scope.Complete();
@@ -1905,7 +1931,10 @@ public class FulfilmentService(
         // Filter by delay (done in memory as delay calculation depends on retry count).
         // Stale in-flight claims have already exceeded StaleSubmissionLease and are immediately eligible.
         // An order that may be at the provider already waits for a person.
-        return orders.Where(o => !UnclearSubmission.NeedsConfirmation(o)).Where(o =>
+        return orders.Where(o =>
+            !UnclearSubmission.NeedsConfirmation(o) &&
+            !UnsentOrder.IsStoppedByRefund(o) &&
+            (o.FulfilmentProviderConfigurationId.HasValue || UnsentOrder.IsForTheJob(o))).Where(o =>
         {
             if (IsStaleSubmissionClaim(o, staleCutoff))
             {

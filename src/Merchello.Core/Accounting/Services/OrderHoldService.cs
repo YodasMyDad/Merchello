@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -278,12 +279,13 @@ public class OrderHoldService(
         var details = OrderHoldState.GetDetails(order);
         var isDisputed = payments.Any(p => p.IsDisputed);
         var releaseStatus = OrderHoldState.GetReleaseStatus(order);
-        var paymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        var payment = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
         {
             Payments = payments,
             InvoiceTotal = invoice.Total,
             CurrencyCode = invoice.CurrencyCode
-        }).Status;
+        });
+        var paymentStatus = payment.Status;
 
         List<OrderHoldWarning> warnings = [];
         if (isDisputed)
@@ -326,6 +328,7 @@ public class OrderHoldService(
             Reason = details.Reason,
             ReleaseStatus = releaseStatus,
             IsPaid = paymentStatus == InvoicePaymentStatus.Paid,
+            IsSettled = PaymentForDelivery.IsSettled(payment, order, invoice.Total),
             Warnings = warnings
         };
     }

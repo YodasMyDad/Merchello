@@ -12,4 +12,10 @@ public class SendOrderToProviderParameters
     /// already be there is refused.
     /// </summary>
     public bool IsConfirmedNotReceived { get; init; }
+
+    /// <summary>
+    /// Set when staff release the order themselves. Without it, an order that already has a shipment is refused, because
+    /// the provider could send the same goods again.
+    /// </summary>
+    public bool AllowsExistingShipment { get; init; }
 }

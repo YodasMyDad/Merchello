@@ -53,7 +53,7 @@ internal static class LowStockRule
         return candidates
             .Where(c =>
                 soldInBundles.Contains((c.ProductId, c.WarehouseId)) ||
-                (c.IsLinked && !(c.IsExplodedBundle && partsByBundle.ContainsKey(c.ProductId))))
+                (c.IsLinked && !c.IsExplodedBundle))
             .Select(c => (c.ProductId, c.WarehouseId))
             .ToHashSet();
     }

@@ -321,13 +321,18 @@ public class MerchelloDbContext : DbContext
     }
 
     /// <summary>
-    /// Every route that sends an order (staff, the API, bulk actions, imports, automations, shipments) saves it here. Only
-    /// orders that go to a fulfilment provider need the mark.
+    /// Every route that sends or closes an order (staff, the API, bulk actions, imports, automations, shipments) saves it
+    /// here. Only orders that go to a fulfilment provider need the mark.
     /// </summary>
     private void MarkOrdersSeenBeforeSent()
     {
         foreach (var entry in ChangeTracker.Entries<Order>().Where(entry => entry.State == EntityState.Modified).ToList())
         {
+            if (entry.Entity.Status is OrderStatus.Cancelled or OrderStatus.Shipped or OrderStatus.Completed)
+            {
+                UnsentOrder.Close(entry.Entity);
+            }
+
             if (entry.Entity.Status is OrderStatus.Shipped or OrderStatus.Completed &&
                 (entry.Entity.FulfilmentProviderConfigurationId.HasValue ||
                  !string.IsNullOrEmpty(entry.Entity.FulfilmentProviderReference)))

@@ -291,7 +291,7 @@ internal static class GdprDataManifest
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),
         ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode Fulfilment:EveryAttemptRefused Fulfilment:SubmissionUnclear " +
          "Fulfilment:ExplodedBundleComponents Fulfilment:ProviderShipmentId Fulfilment:ProviderStatus Fulfilment:StatusAllocatedQuantities " +
-         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Fulfilment:SubmissionAttempt Merchello:UnallocatedLineItemIds",
+         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Fulfilment:SubmissionAttempt Fulfilment:NotSent Merchello:UnallocatedLineItemIds",
             "Delivery progress and the warehouse's references."),
         ("DataSync:ExternalFulfillmentId DataSync:HistoricalExchangeRate DataSync:LastSyncRunId DataSync:RunId DataSync:SourceShopCurrency",
             "Where an imported order came from. The import's own records are cleared."),

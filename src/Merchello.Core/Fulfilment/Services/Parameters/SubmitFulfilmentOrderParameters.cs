@@ -27,4 +27,11 @@ public class SubmitFulfilmentOrderParameters
     /// already be there is refused.
     /// </summary>
     public bool IsConfirmedNotReceived { get; init; }
+
+    /// <summary>
+    /// Set when nobody asked for it at this moment. An explicit release of an order that already has a shipment is then
+    /// refused, because the provider could send the same goods again. A paid order that was refunded in full since then
+    /// tells staff that it was not sent. They can still send both themselves.
+    /// </summary>
+    public bool IsAutomatic { get; init; }
 }

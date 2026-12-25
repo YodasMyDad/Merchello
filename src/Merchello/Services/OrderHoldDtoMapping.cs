@@ -30,7 +30,7 @@ internal static class OrderHoldDtoMapping
         Reason = hold.Reason,
         ReleaseStatus = hold.ReleaseStatus,
         ReleaseStatusLabel = hold.ReleaseStatus.ToLabel(),
-        SubmitsToFulfilmentProvider = hold is { IsPaid: true, ReleaseStatus: OrderStatus.ReadyToFulfill } &&
+        SubmitsToFulfilmentProvider = hold is { IsSettled: true, ReleaseStatus: OrderStatus.ReadyToFulfill } &&
                                       !string.IsNullOrWhiteSpace(order.FulfilmentProviderKey) &&
                                       order.SupplierDirectSubmissionTrigger != nameof(SupplierDirectSubmissionTrigger.ExplicitRelease),
         Warnings = hold.Warnings.Select(w => w.ToString()).ToList()

@@ -2,12 +2,14 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Handlers;
 using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Invoice;
@@ -17,6 +19,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Tests.Fulfilment.Providers;
 using Merchello.Tests.TestInfrastructure;
@@ -149,10 +152,10 @@ public class InterruptedPaidOrderTests
     }
 
     [Theory]
-    [InlineData("refunded")]
-    [InlineData("partly refunded")]
-    [InlineData("changed by staff")]
-    public async Task RefundedOrChangedInTheMeantime_IsLeftAlone_AndStaffAreTold(string change)
+    [InlineData("refunded", "Retry Fulfilment")]
+    [InlineData("partly refunded", "put the order on hold")]
+    [InlineData("changed by staff", "put the order on hold")]
+    public async Task RefundedOrChangedInTheMeantime_IsLeftAlone_AndStaffAreTold(string change, string howToSend)
     {
         var order = await CreateOrderAsync();
         await PayAsync(order, PaidBy.Gateway, isInterrupted: true);
@@ -163,10 +166,7 @@ public class InterruptedPaidOrderTests
         }
         else
         {
-            var payment = await _fixture.DbContext.Payments.AsNoTracking().SingleAsync(p => p.InvoiceId == order.InvoiceId);
-            var amount = change == "refunded" ? 40m : 5m;
-            _fixture.DbContext.Payments.Add(_fixture.GetService<PaymentFactory>().CreateRefund(
-                payment, amount, "Customer asked", $"refund-{Guid.NewGuid():N}", "GBP", "GBP", null, isPartialRefund: amount < 40m));
+            await RefundAsync(order, change == "refunded" ? 40m : 5m);
         }
 
         await _fixture.DbContext.SaveChangesAsync();
@@ -176,7 +176,174 @@ public class InterruptedPaidOrderTests
 
         _provider.SubmittedOrders.ShouldBeEmpty();
         (await HasMarkAsync(order)).ShouldBeFalse();
-        (await StaffNotesAsync(order)).Single().ShouldContain("put the order on hold");
+        (await StaffNotesAsync(order)).Single().ShouldContain(howToSend);
+        if (change == "refunded")
+        {
+            (await _fixture.GetService<IFulfilmentSubmissionService>().RetryOrderAsync(order.Id)).Success.ShouldBeTrue("the note says so");
+            _provider.SubmittedOrders.Count.ShouldBe(1);
+        }
+    }
+
+    /// <summary>20 of 40 paid, 5 paid back, and then the site stops at the last payment. The payment itself has the same rule.</summary>
+    [Theory]
+    [InlineData(25, 1)]
+    [InlineData(20, 0)]
+    public async Task LastPaymentAfterAPartialRefund_IsSentWhenNothingIsLeftToPay(int last, int expected)
+    {
+        var order = await CreateOrderAsync();
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: true, amount: 20m);
+        await RefundAsync(order, 5m);
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: true, amount: last);
+
+        await RunJobLaterAsync();
+        await RunJobLaterAsync();
+
+        _provider.SubmittedOrders.Count.ShouldBe(expected);
+        (await HasMarkAsync(order)).ShouldBeFalse();
+        (await StaffNotesAsync(order)).Count.ShouldBe(1 - expected);
+    }
+
+    /// <summary>What the note of a partly refunded order tells staff to do.</summary>
+    [Fact]
+    public async Task PartlyRefunded_StaffHoldTheOrderAndEndTheHold_ItIsSentOnce()
+    {
+        var order = await CreateOrderAsync();
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: true);
+        await RefundAsync(order, 5m);
+        await RunJobLaterAsync();
+        _provider.SubmittedOrders.ShouldBeEmpty();
+
+        await HoldAsync(order);
+        await EndHoldAsync(order);
+        await RunJobLaterAsync();
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+    }
+
+    /// <summary>An edit makes the order paid while it is on hold or waits for stock. It goes out once, when that ends.</summary>
+    [Theory]
+    [InlineData(Waiting.OnHold, false)]
+    [InlineData(Waiting.OnHold, true)]
+    [InlineData(Waiting.ForStock, false)]
+    [InlineData(Waiting.ForStock, true)]
+    public async Task PaidByAnEditWhileItWaits_IsSentOnceWhenTheWaitEnds(Waiting waiting, bool isInterrupted)
+    {
+        var order = await CreateOrderAsync();
+        var productId = await AddProductInStockAsync(order);
+        await (waiting == Waiting.OnHold ? HoldAsync(order) : ChangeAsync(order, waiting));
+        await PayAsync(order, PaidBy.Edit, isInterrupted);
+        await RunJobLaterAsync();
+        _provider.SubmittedOrders.ShouldBeEmpty();
+        (await HasMarkAsync(order)).ShouldBeFalse();
+
+        if (waiting == Waiting.OnHold)
+        {
+            await EndHoldAsync(order);
+        }
+        else
+        {
+            (await _fixture.GetService<IBackorderPromotionService>().PromoteAwaitingStockOrdersAsync(productId, order.WarehouseId)).ShouldBe(1);
+        }
+
+        await RunJobLaterAsync();
+        await RunRetryJobLaterAsync();
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+        (await StaffNotesAsync(order)).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// 40 of 50 paid and 5 paid back, and then an edit leaves 35. An edit starts nothing after a refund, so staff decide.
+    /// </summary>
+    [Fact]
+    public async Task EditAfterAPartialRefundLeavesNothingToPay_IsSentWhenStaffEndAHold()
+    {
+        var order = await CreateOrderAsync();
+        var removal = await AddUnpaidLineAsync(order, 35m);
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: false);
+        await RefundAsync(order, 5m);
+        (await EditAsync(order, removal)).ShouldBeTrue();
+        await RunJobLaterAsync();
+        _provider.SubmittedOrders.ShouldBeEmpty();
+
+        await HoldAsync(order);
+        await EndHoldAsync(order);
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+    }
+
+    /// <summary>The refund fails before or after the job has looked. The customer has paid, so the order goes out once.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullRefundFailsLater_TheOrderIsSentOnce(bool jobRanBefore)
+    {
+        var order = await CreateOrderAsync();
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: true);
+        var refund = await RefundAsync(order, 40m);
+        if (jobRanBefore)
+        {
+            await RunJobLaterAsync();
+            (await ReadAsync(order)).FulfilmentErrorMessage.ShouldNotBeNull().ShouldContain("refunded in full");
+            (await RunRetryJobLaterAsync()).ShouldBe(0);
+        }
+
+        (await _fixture.GetService<IPaymentService>().RecordWebhookRefundFailureAsync(new RecordWebhookRefundFailureParameters
+        {
+            ProviderAlias = refund.PaymentProviderAlias!, RefundTransactionId = refund.TransactionId!
+        })).Success.ShouldBeTrue();
+        (await StatusAsync(order)).ShouldBe(InvoicePaymentStatus.Paid);
+        for (var i = 0; i < 2; i++)
+        {
+            await RunJobLaterAsync();
+            await RunRetryJobLaterAsync();
+        }
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+        (await ReadAsync(order)).FulfilmentErrorMessage.ShouldBeNull();
+        (await HasMarkAsync(order)).ShouldBeFalse();
+    }
+
+    /// <summary>The database fails when the job sends the order. From then on the record on the order counts, not the mark.</summary>
+    [Theory]
+    [InlineData(PaidBy.Gateway)]
+    [InlineData(PaidBy.Edit)]
+    public async Task SendingFailsAndIsRecorded_OnlyTheRetryJobGoesOn_WithoutANote(PaidBy paidBy)
+    {
+        var order = await CreateOrderAsync();
+        await PayAsync(order, paidBy, isInterrupted: true);
+        var failure = new OrderDatabaseFailure();
+        var database = _fixture.CreateScopeProvider(failure);
+        var submissions = ActivatorUtilities.CreateInstance<FulfilmentSubmissionService>(
+            _fixture.ServiceProvider, database, ActivatorUtilities.CreateInstance<FulfilmentService>(_fixture.ServiceProvider, database));
+        failure.FailOrderUpdates();
+        await _site.LetTimePassAsync();
+        await _site.RunJobAsync(fulfilment: submissions);
+        failure.End();
+
+        (await HasMarkAsync(order)).ShouldBeFalse();
+        (await ReadAsync(order)).FulfilmentErrorMessage.ShouldNotBeNull().ShouldContain("was not sent");
+        await RunJobLaterAsync();
+        _provider.SubmittedOrders.ShouldBeEmpty("one job has the order, not two");
+        (await RunRetryJobLaterAsync()).ShouldBe(1);
+        (await RunRetryJobLaterAsync()).ShouldBe(0);
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+        (await StaffNotesAsync(order)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task TheJobAndStaffSendTheOrderAtTheSameMoment_ItIsSentOnce()
+    {
+        var order = await CreateOrderAsync();
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: true);
+        await _site.LetTimePassAsync();
+
+        await InterruptedSite.RunAtOnceAsync(RunJobAsync, () => _fixture.GetService<IFulfilmentSubmissionService>().SubmitOrderAsync(
+            new SubmitFulfilmentOrderParameters { OrderId = order.Id, Source = FulfilmentSubmissionSource.PaymentCreated }));
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+        (await HasMarkAsync(order)).ShouldBeFalse();
+        (await ReadAsync(order)).FulfilmentErrorMessage.ShouldBeNull();
     }
 
     [Fact]
@@ -243,6 +410,64 @@ public class InterruptedPaidOrderTests
         (await StaffNotesAsync(order)).Single().ShouldContain("several times");
     }
 
+    private async Task<Payment> RefundAsync(Order order, decimal amount)
+    {
+        var payment = await _fixture.DbContext.Payments.AsNoTracking().SingleAsync(p => p.InvoiceId == order.InvoiceId);
+        var refund = _fixture.GetService<PaymentFactory>().CreateRefund(
+            payment, amount, "Customer asked", $"refund-{Guid.NewGuid():N}", "GBP", "GBP", null, isPartialRefund: amount < payment.Amount);
+        _fixture.DbContext.Payments.Add(refund);
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        return refund;
+    }
+
+    private async Task<bool> EditAsync(Order order, EditInvoiceDto request) =>
+        (await ActivatorUtilities.CreateInstance<InvoiceEditService>(_fixture.ServiceProvider, _payments, _site, _site.ScopeProvider)
+            .EditInvoiceAsync(new EditInvoiceParameters
+            {
+                InvoiceId = order.InvoiceId, AuthorId = Guid.NewGuid(), AuthorName = "Staff", Request = request
+            })).Success;
+
+    private async Task HoldAsync(Order order) =>
+        (await _fixture.GetService<IOrderHoldService>().PlaceAsync(
+            new PlaceOrderHoldParameters { OrderId = order.Id, Reason = "Staff look at it" })).Success.ShouldBeTrue();
+
+    private async Task EndHoldAsync(Order order)
+    {
+        var holds = _fixture.GetService<IOrderHoldService>();
+        var hold = (await holds.GetHoldsAsync(order.InvoiceId)).Single();
+        (await holds.ReleaseAsync(new ReleaseOrderHoldParameters
+        {
+            OrderId = order.Id, HoldVersion = hold.Version, AcknowledgedWarnings = [.. hold.Warnings], Reason = "Staff looked at it"
+        })).Success.ShouldBeTrue();
+    }
+
+    private async Task<Guid> AddProductInStockAsync(Order order)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var product = data.CreateProduct("Belt", data.CreateProductRoot("Belt"), 40m);
+        data.CreateProductWarehouse(product, await _fixture.DbContext.Warehouses.SingleAsync(w => w.Id == order.WarehouseId), stock: 5);
+        (await _fixture.DbContext.LineItems.SingleAsync(l => l.OrderId == order.Id)).ProductId = product.Id;
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        return product.Id;
+    }
+
+    /// <summary>What the retry job of fulfilment does after its waiting time. Returns the number of orders it took.</summary>
+    private async Task<int> RunRetryJobLaterAsync()
+    {
+        var then = DateTime.UtcNow.AddDays(-1);
+        await _fixture.DbContext.Orders.ExecuteUpdateAsync(s => s.SetProperty(o => o.DateUpdated, then));
+        var orders = await _fixture.GetService<IFulfilmentService>().GetOrdersReadyForRetryAsync();
+        foreach (var order in orders)
+        {
+            await _fixture.GetService<IFulfilmentSubmissionService>().RetryOrderAsync(
+                new RetryFulfilmentOrderParameters { OrderId = order.Id, IsAutomatic = true });
+        }
+
+        return orders.Count;
+    }
+
     private async Task PayAsync(Order order, PaidBy paidBy, bool isInterrupted, decimal amount = 40m, IPaymentService? status = null)
     {
         var isCapture = paidBy is PaidBy.CaptureReportedByGateway or PaidBy.CaptureByStaff;
@@ -283,8 +508,7 @@ public class InterruptedPaidOrderTests
                 new RecordManualPaymentParameters { InvoiceId = order.InvoiceId, Amount = amount, PaymentMethod = "Cash" })).Success,
             PaidBy.StaffForSeveral => (await _payments.BatchMarkAsPaidAsync(
                 new BatchMarkAsPaidParameters { InvoiceIds = [order.InvoiceId], PaymentMethod = "Cash" })).Success,
-            PaidBy.Edit => (await ActivatorUtilities.CreateInstance<InvoiceEditService>(_fixture.ServiceProvider, _payments, _site, _site.ScopeProvider)
-                .EditInvoiceAsync(new EditInvoiceParameters { InvoiceId = order.InvoiceId, AuthorId = Guid.NewGuid(), AuthorName = "Staff", Request = removal! })).Success,
+            PaidBy.Edit => await EditAsync(order, removal!),
             PaidBy.CaptureByStaff => (await _payments.CapturePaymentAsync(
                 new CapturePaymentParameters { PaymentId = authorized!.Id, IsManualCapture = true })).Success,
             _ => (await RecordAsync(PaymentCaptureStatus.Captured)).Success

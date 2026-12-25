@@ -11,6 +11,9 @@ internal enum OrderStatusChangeSource
     /// <summary>The order was sent to the fulfilment provider, or the provider refused it.</summary>
     FulfilmentSubmission,
 
+    /// <summary>The order could not be sent: something failed on our side each time, before the provider was asked.</summary>
+    FulfilmentNotSent,
+
     /// <summary>A shipment was created, changed or removed, by staff or by the fulfilment provider.</summary>
     Shipment,
 

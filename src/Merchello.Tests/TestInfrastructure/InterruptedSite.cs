@@ -12,6 +12,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Subscription;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models.Enums;
@@ -203,6 +204,7 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
             .AddSingleton(inventory ?? _fixture.GetService<IInventoryService>())
             .AddSingleton(fulfilment ?? Mock.Of<IFulfilmentSubmissionService>())
             .AddSingleton(_fixture.GetService<IFulfilmentService>())
+            .AddSingleton(_fixture.GetService<IPaymentService>())
             .AddSingleton(downloads ?? Mock.Of<IDigitalProductService>())
             .AddSingleton(_fixture.GetService<IStoreContext>())
             .BuildServiceProvider();

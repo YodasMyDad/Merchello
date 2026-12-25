@@ -12,4 +12,10 @@ public class RetryFulfilmentOrderParameters
     /// already be there is refused.
     /// </summary>
     public bool IsConfirmedNotReceived { get; init; }
+
+    /// <summary>
+    /// Set when nobody asked for this retry. An order that was refunded in full is then not sent, and staff see why. They
+    /// can still send it themselves.
+    /// </summary>
+    public bool IsAutomatic { get; init; }
 }

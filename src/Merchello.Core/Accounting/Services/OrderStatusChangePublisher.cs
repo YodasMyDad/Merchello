@@ -83,6 +83,7 @@ internal static class OrderStatusChangePublisher
         OrderStatusChangeSource.FulfilmentSubmission => newStatus == OrderStatus.FulfilmentFailed
             ? "The fulfilment provider did not accept the order"
             : "Sent to the fulfilment provider",
+        OrderStatusChangeSource.FulfilmentNotSent => "The order could not be sent to the fulfilment provider",
         OrderStatusChangeSource.Shipment => "Shipments changed",
         OrderStatusChangeSource.Expiry => "Expired unpaid checkout invoice",
         OrderStatusChangeSource.Superseded => "Replaced by a newer checkout attempt",

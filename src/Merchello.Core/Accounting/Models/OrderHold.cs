@@ -46,6 +46,12 @@ public record OrderHold
     public required bool IsPaid { get; init; }
 
     /// <summary>
+    /// Whether the order may go to its fulfilment provider without anybody asking for it: it is paid, also when a part of
+    /// that was paid back since.
+    /// </summary>
+    public bool IsSettled { get; init; }
+
+    /// <summary>
     /// What makes releasing the order risky.
     /// </summary>
     public required IReadOnlyList<OrderHoldWarning> Warnings { get; init; }

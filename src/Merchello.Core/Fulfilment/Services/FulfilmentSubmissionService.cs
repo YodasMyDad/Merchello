@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
@@ -34,11 +35,36 @@ public class FulfilmentSubmissionService(
     IOptions<FulfilmentSettings> settings,
     ILogger<FulfilmentSubmissionService> logger) : IFulfilmentSubmissionService
 {
+    private const int MaxRecordAttempts = 3;
+
     private readonly FulfilmentSettings _settings = settings.Value;
 
     public async Task<CrudResult<Order>> SubmitOrderAsync(
         SubmitFulfilmentOrderParameters parameters,
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await SubmitWhenAllowedAsync(parameters, cancellationToken);
+        }
+        catch (Exception ex) when (parameters.Source == FulfilmentSubmissionSource.PaymentCreated)
+        {
+            // Nobody waits for the answer of an automatic submission, so without a record the order would be forgotten.
+            var unsent = await RecordUnsentAsync(parameters.OrderId, ex);
+            if (unsent == null || ex is OperationCanceledException)
+            {
+                throw;
+            }
+
+            var result = new CrudResult<Order> { ResultObject = unsent };
+            result.AddErrorMessage(unsent.FulfilmentErrorMessage!);
+            return result;
+        }
+    }
+
+    private async Task<CrudResult<Order>> SubmitWhenAllowedAsync(
+        SubmitFulfilmentOrderParameters parameters,
+        CancellationToken cancellationToken)
     {
         var result = new CrudResult<Order>();
         var order = await GetOrderAsync(parameters.OrderId, cancellationToken);
@@ -111,7 +137,21 @@ public class FulfilmentSubmissionService(
         if (parameters.RequirePaidInvoice)
         {
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(order.InvoiceId, cancellationToken);
-            if (paymentStatus != InvoicePaymentStatus.Paid)
+            if (paymentStatus == InvoicePaymentStatus.Refunded &&
+                !order.FulfilmentProviderConfigurationId.HasValue &&
+                parameters is { IsAutomatic: true, Source: FulfilmentSubmissionSource.PaymentCreated })
+            {
+                // When the refund failed at this moment, the order is due again. The caller of this throw records that.
+                result.ResultObject = await TryStopAfterRefundAsync(order, cancellationToken)
+                    ?? throw new InvalidOperationException($"Order {order.Id} or its payments were changed at the same moment.");
+                AddPolicyMessage(result, parameters.Source, "The order was refunded in full.");
+                return result;
+            }
+
+            if (paymentStatus != InvoicePaymentStatus.Paid &&
+                !(parameters.Source == FulfilmentSubmissionSource.PaymentCreated &&
+                  paymentStatus == InvoicePaymentStatus.PartiallyRefunded &&
+                  (await ReadPaymentAsync(order, cancellationToken)).IsSettled))
             {
                 AddPolicyMessage(
                     result,
@@ -133,9 +173,16 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
-        var submitResult = parameters.IsConfirmedNotReceived
+        var isReleasedByStaff = parameters is { Source: FulfilmentSubmissionSource.ExplicitRelease, IsAutomatic: false };
+        var submitResult = parameters.IsConfirmedNotReceived || isReleasedByStaff
             ? await fulfilmentService.SubmitOrderAsync(
-                new SendOrderToProviderParameters { OrderId = order.Id, IsConfirmedNotReceived = true }, cancellationToken)
+                new SendOrderToProviderParameters
+                {
+                    OrderId = order.Id,
+                    IsConfirmedNotReceived = parameters.IsConfirmedNotReceived,
+                    AllowsExistingShipment = isReleasedByStaff
+                },
+                cancellationToken)
             : await fulfilmentService.SubmitOrderAsync(order.Id, cancellationToken);
         result.ResultObject = submitResult.ResultObject ?? order;
         result.Messages.AddRange(submitResult.Messages);
@@ -205,6 +252,17 @@ public class FulfilmentSubmissionService(
             return result;
         }
 
+        var payment = await ReadPaymentAsync(order, cancellationToken);
+        if (payment.IsRefunded && parameters.IsAutomatic)
+        {
+            return await StopAfterRefundAsync(order, cancellationToken);
+        }
+
+        if (UnsentOrder.WasNeverStarted(order))
+        {
+            return await SendUnsentAsync(order, payment.IsRefunded, cancellationToken);
+        }
+
         var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, cancellationToken);
         if (providerConfig == null)
         {
@@ -240,12 +298,155 @@ public class FulfilmentSubmissionService(
         return result;
     }
 
+    /// <summary>
+    /// Sends an order that was due after payment and was never sent. It is still the automatic submission, so every rule
+    /// for that applies again.
+    /// </summary>
+    private async Task<CrudResult<Order>> SendUnsentAsync(Order order, bool isRefunded, CancellationToken cancellationToken)
+    {
+        var result = await SubmitOrderAsync(
+            new SubmitFulfilmentOrderParameters
+            {
+                OrderId = order.Id,
+                Source = FulfilmentSubmissionSource.PaymentCreated,
+                RequirePaidInvoice = !isRefunded // Only staff still send a refunded order.
+            },
+            cancellationToken);
+
+        if (result.ResultObject is { } after && string.IsNullOrWhiteSpace(after.FulfilmentProviderReference))
+        {
+            if (!result.Success)
+            {
+                // Stopped before the provider was asked, for example because the provider is switched off.
+                if (after.FulfilmentRetryCount == order.FulfilmentRetryCount && !after.FulfilmentProviderConfigurationId.HasValue)
+                {
+                    result.ResultObject = await RecordUnsentAsync(order.Id, failure: null) ?? after;
+                }
+            }
+            else if (await UnsentOrder.RemoveAsync(efCoreScopeProvider, order.Id))
+            {
+                var reason = result.Messages.FirstOrDefault()?.Message ?? "This order is not sent to a fulfilment provider.";
+                result = new CrudResult<Order> { ResultObject = await GetOrderAsync(order.Id, cancellationToken) };
+                result.AddErrorMessage(reason);
+            }
+        }
+
+        if (order.Invoice != null && result.ResultObject != null)
+        {
+            await notificationPublisher.PublishAsync(
+                new InvoiceAggregateChangedNotification(
+                    order.Invoice, AggregateChangeType.Updated, AggregateChangeSource.Order, result.ResultObject),
+                cancellationToken);
+        }
+
+        return result;
+    }
+
+    private async Task<CrudResult<Order>> StopAfterRefundAsync(Order order, CancellationToken cancellationToken)
+    {
+        var stopped = await TryStopAfterRefundAsync(order, cancellationToken);
+        var result = new CrudResult<Order> { ResultObject = stopped ?? order };
+        result.AddErrorMessage(stopped?.FulfilmentErrorMessage ?? "The order was changed at the same moment.");
+        return result;
+    }
+
+    private async Task<Order?> TryStopAfterRefundAsync(Order order, CancellationToken cancellationToken)
+    {
+        var providerConfig = await fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, cancellationToken);
+        return await UnsentOrder.StopAfterRefundAsync(
+            efCoreScopeProvider,
+            paymentService,
+            order,
+            providerConfig?.DisplayName ?? providerConfig?.ProviderKey ?? "the fulfilment provider",
+            cancellationToken);
+    }
+
+    private async Task<(bool IsSettled, bool IsRefunded)> ReadPaymentAsync(Order order, CancellationToken cancellationToken)
+    {
+        var details = await paymentService.GetInvoicePaymentStatusDetailsAsync(order.InvoiceId, cancellationToken);
+        return (
+            PaymentForDelivery.IsSettled(details, order, order.Invoice?.Total ?? 0m),
+            details?.Status == InvoicePaymentStatus.Refunded);
+    }
+
+    /// <summary>
+    /// Records that an order which is due was not sent. Returns null when it is not due, or may have been sent.
+    /// </summary>
+    private async Task<Order?> RecordUnsentAsync(Guid orderId, Exception? failure)
+    {
+        FulfilmentProviderConfiguration providerConfig;
+        (Order Order, OrderStatus Before) unsent;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (await GetProviderWhenDueAsync(orderId) is not { } dueAt ||
+                    await UnsentOrder.RecordAsync(
+                        efCoreScopeProvider, orderId, dueAt.DisplayName ?? dueAt.ProviderKey, _settings.MaxRetryAttempts) is not { } recorded)
+                {
+                    return null;
+                }
+
+                (providerConfig, unsent) = (dueAt, recorded);
+                break;
+            }
+            catch (Exception) when (attempt < MaxRecordAttempts)
+            {
+                // The database that failed a moment ago may need a little longer.
+                await Task.Delay(TimeSpan.FromSeconds(attempt), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogCritical(
+                    ex, "Order {OrderId} may not have been sent to its fulfilment provider, and this could not be recorded. Check the order by hand.", orderId);
+                return null;
+            }
+        }
+
+        logger.LogError(
+            failure,
+            "Order {OrderId} was not sent to {ProviderKey} (attempt {Attempt}/{MaxAttempts}).",
+            orderId, providerConfig.ProviderKey, unsent.Order.FulfilmentRetryCount, _settings.MaxRetryAttempts);
+        await OrderStatusChangePublisher.PublishAllAsync(
+            notificationPublisher, [unsent], OrderStatusChangeSource.FulfilmentNotSent, logger);
+
+        var outcome = new CrudResult<Order> { ResultObject = unsent.Order };
+        outcome.AddErrorMessage(unsent.Order.FulfilmentErrorMessage!);
+        try
+        {
+            await PublishSubmissionNotificationsAsync(outcome, providerConfig, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to announce that order {OrderId} was not sent.", orderId);
+        }
+
+        return unsent.Order;
+    }
+
+    // The same rules as for the submission itself. Those that depend on the order are checked when it is recorded.
+    private async Task<FulfilmentProviderConfiguration?> GetProviderWhenDueAsync(Guid orderId)
+    {
+        var order = await GetOrderAsync(orderId, CancellationToken.None);
+        if (order == null ||
+            await fulfilmentService.ResolveProviderForWarehouseAsync(order.WarehouseId, CancellationToken.None) is not { } providerConfig)
+        {
+            return null;
+        }
+
+        var waitsForStaff =
+            string.Equals(providerConfig.ProviderKey, SupplierDirectProviderDefaults.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+            await ResolveSupplierDirectSubmissionTriggerAsync(order.WarehouseId, CancellationToken.None) != SupplierDirectSubmissionTrigger.OnPaid;
+        return !waitsForStaff && (await ReadPaymentAsync(order, CancellationToken.None)).IsSettled ? providerConfig : null;
+    }
+
     private async Task<Order?> GetOrderAsync(Guid orderId, CancellationToken cancellationToken)
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var order = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
                 .Include(o => o.Invoice)
+                .Include(o => o.LineItems)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken));
         scope.Complete();

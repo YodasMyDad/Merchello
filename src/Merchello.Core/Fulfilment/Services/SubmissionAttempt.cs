@@ -16,6 +16,7 @@ internal static class SubmissionAttempt
         order.ExtendedData[Key] = attemptId.ToString("N");
         // From now on this mark means that an older attempt ended without a clear answer while this one was running.
         order.ExtendedData.Remove(UnclearSubmission.ExtendedDataKey);
+        UnsentOrder.Forget(order);
     }
 
     /// <summary>

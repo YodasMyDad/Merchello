@@ -4,6 +4,8 @@ using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -19,10 +21,14 @@ internal sealed class PaidOrderSubmission(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IFulfilmentService fulfilmentService,
     IFulfilmentSubmissionService fulfilmentSubmissionService,
+    IPaymentService paymentService,
     ILogger logger)
 {
     private const string NotSentNote =
         "The site stopped right after this order was paid, before Merchello could send it to its fulfilment provider.";
+
+    private const string RefundedNote =
+        "It was not sent later, because the order was refunded in full. You can still send it with Retry Fulfilment.";
 
     private const string HowToSend = "If the provider still has to deliver it, put the order on hold and end the hold. A fully paid order is then sent.";
 
@@ -80,19 +86,22 @@ internal sealed class PaidOrderSubmission(
         }
 
         var isDone = true;
+        var isRefunded = false;
         foreach (var order in orders)
         {
             try
             {
                 // It checks every rule again, and never sends an order twice
-                await fulfilmentSubmissionService.SubmitOrderAsync(
+                var result = await fulfilmentSubmissionService.SubmitOrderAsync(
                     new SubmitFulfilmentOrderParameters
                     {
                         OrderId = order.Id,
                         Source = FulfilmentSubmissionSource.PaymentCreated,
-                        RequirePaidInvoice = true
+                        RequirePaidInvoice = true,
+                        IsAutomatic = true
                     },
                     CancellationToken.None);
+                isRefunded |= result.ResultObject is { } after && UnsentOrder.IsStoppedByRefund(after);
             }
             catch (Exception ex)
             {
@@ -101,7 +110,12 @@ internal sealed class PaidOrderSubmission(
             }
         }
 
-        if (isDone)
+        if (isDone && isRefunded)
+        {
+            await UnfinishedWorkStore.StopAsync(
+                efCoreScopeProvider, invoiceId, UnfinishedWork.SubmissionKey, mine, $"{NotSentNote} {RefundedNote}", CancellationToken.None);
+        }
+        else if (isDone)
         {
             await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.SubmissionKey, logger, mine);
             logger.LogWarning("The site stopped after a payment of invoice {InvoiceId}. Its orders are handed to fulfilment now.", invoiceId);
@@ -121,7 +135,8 @@ internal sealed class PaidOrderSubmission(
                     return false;
                 }
 
-                isLeftAlone = await UnfinishedWorkStore.IsLeftAloneAsync(db, invoice, sinceUtc, CancellationToken.None);
+                isLeftAlone = await UnfinishedWorkStore.IsLeftAloneAsync(
+                    db, invoice, sinceUtc, CancellationToken.None, ignoresRefunds: true);
                 candidates = await db.Orders
                     .AsNoTracking()
                     .Include(o => o.LineItems)
@@ -133,6 +148,10 @@ internal sealed class PaidOrderSubmission(
             });
             scope.Complete();
         }
+
+        // The same rule as for the payment itself. A full refund has its own record on the order, see UnsentOrder.
+        isLeftAlone |= await paymentService.GetInvoicePaymentStatusDetailsAsync(invoiceId, CancellationToken.None)
+            is { Status: InvoicePaymentStatus.PartiallyRefunded, BalanceDue: > 0m };
 
         List<Order> due = [];
         foreach (var order in candidates.Where(IsDue))
