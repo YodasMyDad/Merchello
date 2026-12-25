@@ -44,16 +44,26 @@ public class AutoAddUpsellHandler(
       INotificationAsyncHandler<BasketItemQuantityChangedNotification>,
       INotificationAsyncHandler<BasketItemRemovedNotification>
 {
+
     public Task HandleAsync(BasketItemAddedNotification notification, CancellationToken ct) =>
-        EvaluateAutoAddAsync(notification.Basket, ct);
+        EvaluateAutoAddAsync(
+            notification.Basket,
+            new ShopperChange { AddedProductId = notification.Product.Id, AddedQuantity = notification.Quantity },
+            ct);
 
     public Task HandleAsync(BasketItemQuantityChangedNotification notification, CancellationToken ct) =>
-        EvaluateAutoAddAsync(notification.Basket, ct);
+        EvaluateAutoAddAsync(
+            notification.Basket,
+            new ShopperChange
+            {
+                LoweredLineItemId = notification.NewQuantity < notification.OldQuantity ? notification.Item.Id : null
+            },
+            ct);
 
     public Task HandleAsync(BasketItemRemovedNotification notification, CancellationToken ct) =>
-        EvaluateAutoAddAsync(notification.Basket, ct);
+        EvaluateAutoAddAsync(notification.Basket, new ShopperChange { RemovedItem = notification.Item }, ct);
 
-    private async Task EvaluateAutoAddAsync(Basket basket, CancellationToken ct)
+    private async Task EvaluateAutoAddAsync(Basket basket, ShopperChange change, CancellationToken ct)
     {
         const int maxConcurrencyRetries = 3;
         var currentBasket = basket;
@@ -78,19 +88,32 @@ public class AutoAddUpsellHandler(
                     currentBasket = reloaded;
                 }
 
-                var existingAutoAddItems = currentBasket.LineItems
-                    .Where(li => li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
-                    .ToList();
-
                 // Check if any active auto-add rules exist (early exit if neither active rules nor existing auto-add items)
                 var activeRules = await upsellService.GetActiveUpsellRulesAsync(ct);
-                var autoAddRuleIds = activeRules
+                var autoAddRules = activeRules
                     .Where(r => r.AutoAddToBasket)
-                    .Select(r => r.Id)
-                    .ToHashSet();
+                    .ToDictionary(r => r.Id);
 
-                if (autoAddRuleIds.Count == 0 && existingAutoAddItems.Count == 0)
+                if (autoAddRules.Count == 0 && !currentBasket.LineItems.Any(AutoAddedUnits.IsAutoAdded))
                     return;
+
+                var basketMutated = false;
+                var declined = await LoadDeclinedAsync(currentBasket, ct);
+
+                // The rule's unit is the first one the shopper takes off. What is left is what they asked for.
+                if (currentBasket.LineItems.FirstOrDefault(li => li.Id == change.LoweredLineItemId && AutoAddedUnits.IsAutoAdded(li)) is { } lowered)
+                {
+                    declined.Add(AutoAddedUnits.GetRuleId(lowered), lowered.ProductId);
+                    AutoAddedUnits.Unmark(lowered);
+                    basketMutated = true;
+                }
+
+                if (change.RemovedItem is { } removedItem)
+                {
+                    declined.Add(AutoAddedUnits.GetRuleId(removedItem), removedItem.ProductId);
+                }
+
+                var existingAutoAddItems = currentBasket.LineItems.Where(AutoAddedUnits.IsAutoAdded).ToList();
 
                 var hasShippingCountry = !string.IsNullOrWhiteSpace(currentBasket.ShippingAddress?.CountryCode);
                 var hasBillingCountry = !string.IsNullOrWhiteSpace(currentBasket.BillingAddress?.CountryCode);
@@ -108,59 +131,69 @@ public class AutoAddUpsellHandler(
                         ? currentBasket.BillingAddress!.CountyState?.RegionCode
                         : null;
 
-                // Evaluate triggers using customer-added items only (exclude previously auto-added items so they cannot self-sustain cart thresholds)
+                // Evaluate triggers on the shopper's own units only, so an auto-added unit never triggers a rule or keeps one going
                 var triggerSourceItems = currentBasket.LineItems
-                    .Where(li => !li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AutoAddedByUpsellRule))
+                    .Where(li => AutoAddedUnits.CountShopperUnits(li) > 0)
                     .ToList();
-
-                List<UpsellSuggestion> autoAddSuggestions = [];
-                if (autoAddRuleIds.Count > 0 && triggerSourceItems.Count > 0)
+                var lineItems = autoAddRules.Count > 0 && triggerSourceItems.Count > 0
+                    ? await upsellContextBuilder.BuildLineItemsAsync(triggerSourceItems, ct)
+                    : [];
+                foreach (var lineItem in lineItems.Where(li => existingAutoAddItems.Any(auto => auto.Id == li.LineItemId)))
                 {
-                    var lineItems = await upsellContextBuilder.BuildLineItemsAsync(triggerSourceItems, ct);
-                    if (lineItems.Count > 0)
-                    {
-                        var context = new UpsellContext
+                    lineItem.Quantity -= AutoAddedUnits.PerRule;
+                }
+
+                async Task<List<UpsellSuggestion>> GetAutoAddSuggestionsAsync(List<UpsellContextLineItem> items)
+                {
+                    if (items.Count == 0)
+                        return [];
+
+                    var suggestions = await upsellEngine.GetSuggestionsAsync(
+                        new UpsellContext
                         {
                             CustomerId = currentBasket.CustomerId,
                             BasketId = currentBasket.Id,
                             CountryCode = countryCode,
                             RegionCode = regionCode,
                             AutoAddOnly = true,
-                            LineItems = lineItems
-                        };
-
-                        var suggestions = await upsellEngine.GetSuggestionsAsync(context, ct);
-                        autoAddSuggestions = suggestions
-                            .Where(s => autoAddRuleIds.Contains(s.UpsellRuleId))
-                            .ToList();
-                    }
+                            LineItems = items
+                        },
+                        ct);
+                    return suggestions.Where(s => autoAddRules.ContainsKey(s.UpsellRuleId)).ToList();
                 }
 
-                var basketMutated = false;
+                var autoAddSuggestions = await GetAutoAddSuggestionsAsync(lineItems);
 
-                // 1. Remove orphaned auto-added items whose rule is no longer active or no longer triggered
+                // 1. Take back the units of rules that are no longer active or no longer triggered
                 var validAutoAddRuleIds = autoAddSuggestions.Select(s => s.UpsellRuleId).ToHashSet();
-                foreach (var existingAutoItem in existingAutoAddItems)
+                foreach (var orphan in existingAutoAddItems.Where(li => !validAutoAddRuleIds.Contains(AutoAddedUnits.GetRuleId(li))))
                 {
-                    if (!existingAutoItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.AutoAddedByUpsellRule, out var ruleIdObj) ||
-                        !Guid.TryParse(ruleIdObj?.UnwrapJsonElement()?.ToString(), out var ownerRuleId) ||
-                        !validAutoAddRuleIds.Contains(ownerRuleId))
+                    basketMutated = true;
+                    if (AutoAddedUnits.CountShopperUnits(orphan) > 0)
                     {
-                        if (currentBasket.LineItems.Remove(existingAutoItem))
-                        {
-                            basketMutated = true;
-                        }
+                        await KeepShopperUnitsAsync(currentBasket, orphan, countryCode, ct);
+                    }
+                    else
+                    {
+                        currentBasket.LineItems.Remove(orphan);
                     }
                 }
 
-                // 2. Add newly matched auto-add products (respecting session suppression)
+                // 2. Add the products of rules that fire now
                 var newImpressions = new List<UpsellImpressionRecord>();
                 if (autoAddSuggestions.Count > 0)
                 {
-                    var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, ct);
-                    var suppressedItems = session.RemovedAutoAddUpsells
-                        .Select(r => (r.UpsellRuleId, r.ProductId))
-                        .ToHashSet();
+                    // A product the shopper just took out themselves is not put back by a rule that recommends it
+                    if (change.RemovedItem?.ProductId is { } removedProductId)
+                    {
+                        foreach (var suggestion in autoAddSuggestions.Where(s => s.Products.Any(p => p.ProductId == removedProductId)))
+                        {
+                            declined.Add(suggestion.UpsellRuleId, removedProductId);
+                        }
+                    }
+
+                    autoAddSuggestions = await LimitToNewTriggersAsync(
+                        currentBasket, change, lineItems, autoAddSuggestions, declined, GetAutoAddSuggestionsAsync);
 
                     var basketProductIds = currentBasket.LineItems
                         .Where(li => li.ProductId.HasValue)
@@ -170,7 +203,7 @@ public class AutoAddUpsellHandler(
                     var candidateProductIds = autoAddSuggestions
                         .SelectMany(s => s.Products)
                         .Select(p => p.ProductId)
-                        .Where(id => !basketProductIds.Contains(id))
+                        .Where(id => !basketProductIds.Contains(id) && !declined.HasProduct(id))
                         .Distinct()
                         .ToList();
 
@@ -178,11 +211,19 @@ public class AutoAddUpsellHandler(
 
                     foreach (var suggestion in autoAddSuggestions)
                     {
+                        // Everything the rule put in the basket counts, also what the shopper took out again
+                        var remaining = autoAddRules[suggestion.UpsellRuleId].MaxProducts -
+                            currentBasket.LineItems.Count(li => AutoAddedUnits.IsAutoAdded(li) && AutoAddedUnits.GetRuleId(li) == suggestion.UpsellRuleId) -
+                            declined.CountForRule(suggestion.UpsellRuleId);
                         var addedForRule = new List<Guid>();
+                        Guid? triggerProductId = change.AddedProductId is { } newProductId &&
+                                                 suggestion.TriggerProductIds.Contains(newProductId)
+                            ? newProductId
+                            : suggestion.TriggerProductIds.Count > 0 ? suggestion.TriggerProductIds[0] : null;
                         foreach (var product in suggestion.Products)
                         {
-                            if (basketProductIds.Contains(product.ProductId)) continue;
-                            if (suppressedItems.Contains((suggestion.UpsellRuleId, product.ProductId))) continue;
+                            if (addedForRule.Count >= remaining) break;
+                            if (basketProductIds.Contains(product.ProductId) || declined.HasProduct(product.ProductId)) continue;
 
                             LineItem? lineItem;
                             if (efCoreScopeProvider != null)
@@ -197,8 +238,7 @@ public class AutoAddUpsellHandler(
                                 // ProductTypeId, TaxGroupId, and TaxRate are all populated consistently.
                                 lineItem = checkoutService.CreateLineItem(realProduct, 1)
                                     ?? lineItemFactory.CreateFromProduct(realProduct, 1);
-                                lineItem.ExtendedData[Constants.ExtendedDataKeys.AutoAddedByUpsellRule] =
-                                    suggestion.UpsellRuleId.ToString();
+                                AutoAddedUnits.Mark(lineItem, suggestion.UpsellRuleId, triggerProductId);
 
                                 // Resolve Market / Fixed Price List pricing consistently with AddToBasketAsync
                                 await checkoutService.ResolveLineItemPriceAsync(currentBasket, lineItem, realProduct, countryCode, ct);
@@ -211,10 +251,8 @@ public class AutoAddUpsellHandler(
                                     product.Name,
                                     product.Sku ?? string.Empty,
                                     product.Price,
-                                    new Dictionary<string, object>
-                                    {
-                                        [Constants.ExtendedDataKeys.AutoAddedByUpsellRule] = suggestion.UpsellRuleId.ToString()
-                                    });
+                                    []);
+                                AutoAddedUnits.Mark(lineItem, suggestion.UpsellRuleId, triggerProductId);
                             }
 
                             // Use AddLineItem directly to avoid recursive notification
@@ -233,6 +271,7 @@ public class AutoAddUpsellHandler(
                             {
                                 UpsellRuleId = suggestion.UpsellRuleId,
                                 DisplayLocation = UpsellDisplayLocation.Checkout,
+                                IsAutoAdded = true,
                                 ProductIds = addedForRule,
                                 Timestamp = DateTime.UtcNow
                             });
@@ -240,26 +279,31 @@ public class AutoAddUpsellHandler(
                     }
                 }
 
-                if (!basketMutated)
+                if (!basketMutated && !declined.HasNew)
                 {
                     return;
                 }
 
-                if (checkoutDiscountService != null)
-                {
-                    await checkoutDiscountService.RefreshPromotionalDiscountsAsync(currentBasket, countryCode, ct);
-                }
-                else
-                {
-                    await checkoutService.CalculateBasketAsync(
-                        new CalculateBasketParameters
-                        {
-                            Basket = currentBasket,
-                            CountryCode = countryCode
-                        }, ct);
-                }
+                declined.Save(currentBasket);
 
-                currentBasket.DateUpdated = DateTime.UtcNow;
+                if (basketMutated)
+                {
+                    if (checkoutDiscountService != null)
+                    {
+                        await checkoutDiscountService.RefreshPromotionalDiscountsAsync(currentBasket, countryCode, ct);
+                    }
+                    else
+                    {
+                        await checkoutService.CalculateBasketAsync(
+                            new CalculateBasketParameters
+                            {
+                                Basket = currentBasket,
+                                CountryCode = countryCode
+                            }, ct);
+                    }
+
+                    currentBasket.DateUpdated = DateTime.UtcNow;
+                }
 
                 try
                 {
@@ -294,6 +338,66 @@ public class AutoAddUpsellHandler(
         }
     }
 
+    /// <summary>
+    /// A rule adds its products once. After that it adds more only for a product the shopper newly put in the basket, and
+    /// only what it recommends for that product. A changed quantity, stock level or recommendation never makes it add more.
+    /// </summary>
+    private static async Task<List<UpsellSuggestion>> LimitToNewTriggersAsync(
+        Basket basket,
+        ShopperChange change,
+        List<UpsellContextLineItem> lineItems,
+        List<UpsellSuggestion> suggestions,
+        DeclinedAutoAdds declined,
+        Func<List<UpsellContextLineItem>, Task<List<UpsellSuggestion>>> getSuggestionsAsync)
+    {
+        var rulesThatFiredBefore = suggestions
+            .Select(s => s.UpsellRuleId)
+            .Where(id => declined.CountForRule(id) > 0 || basket.LineItems.Any(li => AutoAddedUnits.IsAutoAdded(li) && AutoAddedUnits.GetRuleId(li) == id))
+            .ToHashSet();
+        if (rulesThatFiredBefore.Count == 0)
+            return suggestions;
+
+        var newItems = lineItems.Where(li => !li.IsAddon && li.ProductId == change.AddedProductId).ToList();
+        var isNewProduct = newItems.Count > 0 && newItems.Sum(li => li.Quantity) <= change.AddedQuantity;
+        var suggestionsForNewProduct = isNewProduct ? await getSuggestionsAsync(newItems) : [];
+
+        return suggestions
+            .Select(s => rulesThatFiredBefore.Contains(s.UpsellRuleId)
+                ? suggestionsForNewProduct.FirstOrDefault(n => n.UpsellRuleId == s.UpsellRuleId)
+                : s)
+            .OfType<UpsellSuggestion>()
+            .ToList();
+    }
+
+    /// <summary>
+    /// Takes the rule's unit off a line that also holds units of the shopper, and turns it into an ordinary line.
+    /// </summary>
+    private async Task KeepShopperUnitsAsync(Basket basket, LineItem lineItem, string? countryCode, CancellationToken ct)
+    {
+        lineItem.Quantity = AutoAddedUnits.CountShopperUnits(lineItem);
+        AutoAddedUnits.Unmark(lineItem);
+
+        // The price can depend on the quantity
+        if (lineItem.FrozenUnitPrice.HasValue ||
+            lineItem.ProductId is not { } productId ||
+            !(await LoadProductsWithMetadataAsync([productId], ct)).TryGetValue(productId, out var product))
+        {
+            return;
+        }
+
+        lineItem.PresentmentUnitPriceOverride = null;
+        lineItem.PriceListId = null;
+        lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+        await checkoutService.ResolveLineItemPriceAsync(basket, lineItem, product, countryCode, ct);
+    }
+
+    private async Task<DeclinedAutoAdds> LoadDeclinedAsync(Basket basket, CancellationToken ct)
+    {
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        return DeclinedAutoAdds.Load(basket, session.RemovedAutoAddUpsells);
+    }
+
+
     private async Task<Dictionary<Guid, Product>> LoadProductsWithMetadataAsync(
         List<Guid> productIds,
         CancellationToken ct)
@@ -316,5 +420,16 @@ public class AutoAddUpsellHandler(
         scope.Complete();
 
         return products;
+    }
+
+    /// <summary>
+    /// What the shopper just did to the basket.
+    /// </summary>
+    private sealed record ShopperChange
+    {
+        public Guid? AddedProductId { get; init; }
+        public int AddedQuantity { get; init; }
+        public Guid? LoweredLineItemId { get; init; }
+        public LineItem? RemovedItem { get; init; }
     }
 }

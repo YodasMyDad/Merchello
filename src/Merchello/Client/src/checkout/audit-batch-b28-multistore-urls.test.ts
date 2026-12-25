@@ -98,6 +98,19 @@ describe("Batch B28 (S06-09): path-prefix multi-store checkout URLs and adapter 
     vi.restoreAllMocks();
   });
 
+  it("restores a basket with a POST that carries the CSRF header", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new CheckoutApiClient().recoverBasket("a token");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recover/a%20token");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("X-Requested-With")).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("uses storeHomeUrl instead of hardcoded '/' for empty basket Return to store link", async () => {
     const api = new CheckoutApiClient();
     const host = new PaymentHost();

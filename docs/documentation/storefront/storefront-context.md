@@ -77,6 +77,7 @@ Location resolution priority (cached in `HttpContext.Items`): (1) same-request `
 | `Merchello.ShippingRegion` | Selected state/region code (deleted when cleared) | `Merchello.ShippingRegion_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax`, 30 days |
 | `Merchello.Currency` | Selected ISO 4217 currency code | `Merchello.Currency_{storeKey}` | `HttpOnly = false`, `Secure = true`, `SameSite = Lax`, 30 days |
 | `MerchBasketId` | Links anonymous visitor to a persisted basket | `MerchBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax`, 30 days |
+| `Merchello.SetAsideBaskets` | Other baskets of a visitor who used a recovery link while one of them was being paid; the shop returns to them when the current basket is ordered | `Merchello.SetAsideBaskets_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax`, 30 days |
 | `MerchOwnBasketId` | Remembers a guest's own basket while they pay a draft order | `MerchOwnBasketId_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Lax`, 30 days |
 | `Merchello.ConfirmationToken` | Signed order receipt cookie | `Merchello.ConfirmationToken_{storeKey}` | `HttpOnly = true`, `Secure = true`, `SameSite = Strict`, 30 days |
 | `Merchello.PendingDiscount` | DataProtection-signed pending discount code captured from shareable discount links | `Merchello.PendingDiscount_{storeKey}` | `HttpOnly = true`, `SameSite = Lax`, `IsEssential = true`, 7 days |

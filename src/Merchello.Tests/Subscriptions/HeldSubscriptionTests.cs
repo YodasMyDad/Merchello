@@ -124,8 +124,9 @@ public class HeldSubscriptionTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>
-    /// The late payment also opens the post-purchase offer window. Ending that window must not release the staff-review
-    /// hold, and must not start the subscription.
+    /// The late payment opens no post-purchase offer window, but a window that an earlier version opened for it can still
+    /// be open after the upgrade. Ending that window must not release the staff-review hold, and must not start the
+    /// subscription.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -134,6 +135,8 @@ public class HeldSubscriptionTests : IClassFixture<ServiceTestFixture>
     {
         var (late, _) = await SeedAsync(hasPostPurchaseOffer: true);
         await PayAsync(late, "pi_late");
+        (await LoadAsync(late.Id)).ExtendedData.ShouldNotContainKey("PostPurchaseEligible");
+        await OpenWindowLikeAnEarlierVersionAsync(late.Id);
         (await LoadAsync(late.Id)).ExtendedData.ShouldContainKey("PostPurchaseEligible");
         if (!isWindowOpenDuringRelease)
         {
@@ -193,6 +196,22 @@ public class HeldSubscriptionTests : IClassFixture<ServiceTestFixture>
     public void ARealSite_RegistersTheHandlerAtStartup(string notification) =>
         StartupSourceReader.ReadAllRegistrationSources().ShouldContain(
             $"\n        builder.AddNotificationAsyncHandler<{notification}, Core.Subscriptions.Handlers.SubscriptionCheckoutHandler>();");
+
+    private async Task OpenWindowLikeAnEarlierVersionAsync(Guid invoiceId)
+    {
+        await using var db = _fixture.CreateDbContext();
+        var invoice = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
+        var savedMethod = await db.SavedPaymentMethods.SingleAsync(m => m.CustomerId == invoice.CustomerId);
+        invoice.ExtendedData = new Dictionary<string, object>(invoice.ExtendedData)
+        {
+            ["PostPurchaseWindowStartUtc"] = DateTime.UtcNow.ToString("O"),
+            ["PostPurchaseWindowEndsUtc"] = DateTime.UtcNow.AddMinutes(5).ToString("O"),
+            ["PostPurchaseProviderAlias"] = "stripe",
+            ["PostPurchaseSavedMethodId"] = savedMethod.Id.ToString(),
+            ["PostPurchaseEligible"] = true
+        };
+        await db.SaveChangesAsync();
+    }
 
     /// <summary>The shopper declines the offer. The handler hears about the release, as it does on a site.</summary>
     private async Task EndWindowAsync(Guid invoiceId, OrderStatus expected)

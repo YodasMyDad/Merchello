@@ -44,6 +44,7 @@ using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -89,7 +90,9 @@ public class PostPurchaseUpsellService(
     IFulfilmentSubmissionService? fulfilmentSubmissionService = null,
     ITaxProviderManager? taxProviderManager = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IPostPurchaseUpsellService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ITaxService? taxService = null,
+    IStorefrontContextService? storefrontContextService = null) : IPostPurchaseUpsellService
 {
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -162,7 +165,7 @@ public class PostPurchaseUpsellService(
 
         // Ensure invoice can actually be edited later (rejects mixed completed/shipped + pending orders, active shipments, missing FX rate)
         var (canEdit, _) = CanEditInvoiceForPostPurchase(invoice);
-        if (!canEdit)
+        if (!canEdit || await IsHeldBySomeoneElseAsync(invoice, ct))
             return OperationResult<bool>.Ok(false);
 
         // Exclude already completed/shipped/cancelled orders and orders already submitted to a 3PL
@@ -428,6 +431,12 @@ public class PostPurchaseUpsellService(
             };
         }
 
+        if (await IsHeldBySomeoneElseAsync(invoice, ct))
+        {
+            await ReleaseHoldIfEligibleUnderLockAsync(invoice.Id, ct);
+            return null;
+        }
+
         // Get saved payment method
         StorefrontSavedMethodDto? savedMethodDto = null;
         if (invoice.ExtendedData.TryGetValue(PostPurchaseSavedMethodIdKey, out var methodIdStr) &&
@@ -549,13 +558,21 @@ public class PostPurchaseUpsellService(
         var shippingTaxDelta = await EstimateShippingTaxDeltaAsync(invoice, shippingDelta, taxDelta, shippingIncludesTax, ct);
         var productTaxDelta = currencyService.Round(Math.Max(0m, taxDelta - shippingTaxDelta), invoice.CurrencyCode);
 
-        if (preview.PricesIncludeTax != invoice.PricesIncludeTax)
+        var isFirstWithTax = preview.PricesIncludeTax != invoice.PricesIncludeTax;
+        if (isFirstWithTax)
         {
             // The added product is the first with a price that includes tax, so the invoice's subtotal and discount are
-            // now counted with tax and cannot be compared with the old ones. Work back from the change in total.
+            // now counted with tax and cannot be compared with the old ones.
             discountDelta = 0m;
+        }
+
+        // Work back from the change in total. Also when the tax of the destination replaces the home tax in the price: the
+        // subtotal of the invoice still holds the home tax, and the customer pays the other.
+        if (isFirstWithTax ||
+            (preview.PricesIncludeTax && effectiveSettings.ReplacesHomeTax(invoice.ShippingAddress?.CountryCode)))
+        {
             subTotalDelta = currencyService.Round(
-                Math.Max(0m, totalDelta - shippingDelta - (shippingIncludesTax ? 0m : shippingTaxDelta)),
+                Math.Max(0m, totalDelta - shippingDelta - (shippingIncludesTax ? 0m : shippingTaxDelta) + discountDelta),
                 invoice.CurrencyCode);
         }
 
@@ -587,9 +604,7 @@ public class PostPurchaseUpsellService(
             ? Math.Max(0m, subTotalDelta - discountDelta - productTaxDelta)
             : Math.Max(0m, subTotalDelta - discountDelta);
         var taxRateBase = netProductBase > 0m ? netProductBase : Math.Max(0m, subTotalDelta - (preview.PricesIncludeTax ? productTaxDelta : 0m));
-        var taxRate = taxRateBase > 0m
-            ? Math.Round((productTaxDelta / taxRateBase) * 100m, 2, effectiveSettings.DefaultRounding)
-            : 0m;
+        var taxRate = await GetAddedTaxRateAsync(invoice, product, taxRateBase, productTaxDelta, effectiveSettings, ct);
         var taxLabel = taxDelta > 0
             ? priceIncludesTax ? "inc tax" : "plus tax"
             : null;
@@ -624,6 +639,39 @@ public class PostPurchaseUpsellService(
             TaxRate = taxRate,
             IsAvailable = true
         };
+    }
+
+    /// <summary>
+    /// The tax rate of an added product. Both amounts are rounded, so 8.875% cannot be worked back from them: the rate of
+    /// the product's tax group is used when it gives this tax. If not, for example with an external tax service or an extra
+    /// in another tax group, the rate is worked back from the amounts.
+    /// </summary>
+    private async Task<decimal> GetAddedTaxRateAsync(
+        Invoice invoice,
+        Product product,
+        decimal amountBeforeTax,
+        decimal tax,
+        MerchelloSettings settings,
+        CancellationToken ct)
+    {
+        if (amountBeforeTax <= 0m || tax <= 0m)
+        {
+            return 0m;
+        }
+
+        if (taxService != null &&
+            product.ProductRoot?.TaxGroupId is { } taxGroupId &&
+            invoice.ShippingAddress?.CountryCode is { Length: > 0 } countryCode)
+        {
+            var rate = await taxService.GetApplicableRateAsync(taxGroupId, countryCode, invoice.ShippingAddress.CountyState?.RegionCode, ct);
+            var smallestUnit = 1m / (decimal)Math.Pow(10, currencyService.GetCurrency(invoice.CurrencyCode).DecimalPlaces);
+            if (Math.Abs((amountBeforeTax * rate / 100m) - tax) < smallestUnit)
+            {
+                return rate;
+            }
+        }
+
+        return Math.Round(tax / amountBeforeTax * 100m, 4, settings.DefaultRounding);
     }
 
     public async Task<OperationResult<PostPurchaseResultDto>> AddToOrderAsync(
@@ -1196,12 +1244,26 @@ public class PostPurchaseUpsellService(
     }
 
     /// <summary>
-    /// Whether the payments since the charge are exactly what the order grew by, so they paid for that change.
+    /// Whether the money since the charge is exactly what the order changed by, so it belongs to that change. A refund
+    /// can be part of the change (an item was taken off) or not (goodwill), so both ways of counting are tried. An
+    /// overpaid order has one payment too many, which must be the charge.
     /// </summary>
-    private static bool IsPaymentForOrderChange(Invoice invoice, PostPurchasePendingCharge charge) =>
-        invoice.Total - charge.InvoiceTotal == (invoice.Payments ?? [])
-            .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment && p.DateCreated > charge.StartedUtc)
-            .Sum(p => p.Amount);
+    private bool IsPaymentForOrderChange(Invoice invoice, PostPurchasePendingCharge charge)
+    {
+        var later = (invoice.Payments ?? []).Where(p => p.PaymentSuccess && p.DateCreated > charge.StartedUtc).ToList();
+        var paid = later.Where(p => p.PaymentType == PaymentType.Payment).Sum(p => p.Amount);
+        var returned = later.Where(p => p.PaymentType != PaymentType.Payment).Sum(p => Math.Abs(p.Amount));
+        var change = invoice.Total - charge.InvoiceTotal;
+        if (change != paid && change != paid - returned)
+            return false;
+
+        return paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        }).CreditDue == 0m;
+    }
 
     public async Task<OperationResult<bool>> SkipUpsellsAsync(
         Guid invoiceId,
@@ -1242,12 +1304,9 @@ public class PostPurchaseUpsellService(
             return false;
         }
 
-        if (TryGetPostPurchaseWindowEnd(invoice, out var endsAt))
-        {
-            return DateTime.UtcNow < endsAt;
-        }
-
-        return false;
+        return TryGetPostPurchaseWindowEnd(invoice, out var endsAt) &&
+               DateTime.UtcNow < endsAt &&
+               !await IsHeldBySomeoneElseAsync(invoice, ct);
     }
 
     public async Task<int> ReleaseExpiredHoldsAsync(CancellationToken ct = default)
@@ -1388,6 +1447,21 @@ public class PostPurchaseUpsellService(
         }
 
         return (completed, releasedAny);
+    }
+
+    /// <summary>
+    /// Whether an order is on hold for a reason other than this window: staff, a late payment, a dispute or the
+    /// fulfilment provider. Nothing is offered then, because nobody knows yet whether the order goes ahead.
+    /// </summary>
+    private async Task<bool> IsHeldBySomeoneElseAsync(Invoice invoice, CancellationToken ct)
+    {
+        foreach (var order in (invoice.Orders ?? []).Where(o => o.Status == OrderStatus.OnHold))
+        {
+            if (!await CanReleaseOrderAsync(order.Id, ct))
+                return true;
+        }
+
+        return false;
     }
 
     private async Task<bool> CanReleaseOrderAsync(Guid orderId, CancellationToken ct)
@@ -1845,64 +1919,18 @@ public class PostPurchaseUpsellService(
         return new UpsellContext
         {
             CustomerId = invoice.CustomerId,
+            MarketId = invoice.MarketId,
+            IsForPlacedOrder = true,
             LineItems = lineItems,
             CountryCode = countryCode,
             RegionCode = regionCode,
             Location = location,
             CheckoutModeFilter = CheckoutUpsellMode.PostPurchase,
-            DisplayContext = BuildInvoiceDisplayContext(invoice, effectiveSettings)
+            DisplayContext = await InvoiceOfferDisplayContext.CreateAsync(
+                invoice, effectiveSettings, currencyService, storefrontContextService, ct)
         };
     }
 
-    private StorefrontDisplayContext BuildInvoiceDisplayContext(Invoice invoice, MerchelloSettings effectiveSettings)
-    {
-        var storeCurrencyCode = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
-            ? effectiveSettings.StoreCurrencyCode
-            : invoice.StoreCurrencyCode;
-
-        var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode)
-            ? storeCurrencyCode
-            : invoice.CurrencyCode;
-
-        var currencyInfo = currencyService.GetCurrency(currencyCode);
-        var currencySymbol = string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
-            ? currencyInfo.Symbol
-            : invoice.CurrencySymbol;
-
-        var exchangeRate = 1m;
-        if (!string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
-        {
-            if (invoice.PricingExchangeRate.HasValue && invoice.PricingExchangeRate.Value > 0m)
-            {
-                exchangeRate = 1m / invoice.PricingExchangeRate.Value;
-            }
-            else
-            {
-                currencyCode = storeCurrencyCode;
-                currencyInfo = currencyService.GetCurrency(storeCurrencyCode);
-                currencySymbol = currencyInfo.Symbol;
-            }
-        }
-
-        var taxCountryCode = invoice.ShippingAddress?.CountryCode
-            ?? invoice.BillingAddress?.CountryCode
-            ?? effectiveSettings.DefaultShippingCountry
-            ?? "US";
-
-        return new StorefrontDisplayContext(
-            currencyCode,
-            currencySymbol,
-            currencyInfo.DecimalPlaces,
-            exchangeRate,
-            storeCurrencyCode,
-            effectiveSettings.DisplayPricesIncTax,
-            taxCountryCode,
-            invoice.ShippingAddress?.CountyState?.RegionCode)
-        {
-            CatalogPricesIncludeTax = effectiveSettings.PricesIncludeTax,
-            ShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings)
-        };
-    }
 
     private async Task<(EditInvoiceDto? Request, Product? Product, string? UnavailableReason)> BuildEditRequestAsync(
         Invoice invoice,

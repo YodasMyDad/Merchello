@@ -226,6 +226,9 @@
                                                     <template x-if="item.isAutoAdded">
                                                         <span class="basket-auto-badge">Optional add-on</span>
                                                     </template>
+                                                    <template x-if="item.autoAddedForProductName">
+                                                        <span class="small text-muted" x-text="'1 added automatically with ' + item.autoAddedForProductName"></span>
+                                                    </template>
                                                     <template x-if="item.isSubscription">
                                                         <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
                                                             <span x-text="item.sellingPlanName

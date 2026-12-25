@@ -13,26 +13,59 @@ namespace Merchello.Controllers;
 /// </summary>
 internal static class StorefrontCsrfValidator
 {
+    /// <param name="httpContext">The request to check.</param>
+    /// <param name="storeSettingsService">Gives the Website URL of the store.</param>
+    /// <param name="corsPolicyProvider">Gives the CORS policy of the endpoint, or the default one.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="isCustomHeaderEnough">
+    /// Leaves out the check of the origin when <see cref="IsCustomHeaderOfScript"/>.
+    /// </param>
     public static async Task<IActionResult?> ValidateAsync(
         HttpContext? httpContext,
         IMerchelloStoreSettingsService? storeSettingsService,
         ICorsPolicyProvider? corsPolicyProvider,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isCustomHeaderEnough = false)
     {
         if (httpContext == null)
         {
             return Forbidden("Cross-site request rejected.");
         }
 
-        var request = httpContext.Request;
-        var hasCustomCsrfHeader =
-            !string.IsNullOrWhiteSpace(request.Headers["X-Requested-With"].ToString()) ||
-            !string.IsNullOrWhiteSpace(request.Headers["X-Merchello-Csrf"].ToString());
-        if (!hasCustomCsrfHeader)
+        if (!HasCustomHeader(httpContext.Request))
         {
             return Forbidden("Cross-site request rejected.");
         }
 
+        return isCustomHeaderEnough && IsCustomHeaderOfScript(httpContext.Request)
+            ? null
+            : await ValidateOriginAsync(httpContext, storeSettingsService, corsPolicyProvider, ct);
+    }
+
+    public static bool HasCustomHeader(HttpRequest request) =>
+        !string.IsNullOrWhiteSpace(request.Headers["X-Requested-With"].ToString()) ||
+        !string.IsNullOrWhiteSpace(request.Headers["X-Merchello-Csrf"].ToString());
+
+    /// <summary>
+    /// Whether a script or a server sent the custom header. A browser sends it to another address only after the CORS
+    /// policy there allowed it, also a named policy (<c>app.UseCors("name")</c>) that cannot be looked up here. Not so in
+    /// an Android app that shows web pages: that adds <c>X-Requested-With</c> to page visits and pictures too.
+    /// </summary>
+    public static bool IsCustomHeaderOfScript(HttpRequest request) =>
+        HasCustomHeader(request) &&
+        request.Headers["Sec-Fetch-Mode"].ToString().Trim().ToLowerInvariant() is not ("navigate" or "no-cors");
+
+    /// <summary>
+    /// The origin part of <see cref="ValidateAsync"/>, without the custom header. On its own it is not enough for a
+    /// mutating method.
+    /// </summary>
+    public static async Task<IActionResult?> ValidateOriginAsync(
+        HttpContext httpContext,
+        IMerchelloStoreSettingsService? storeSettingsService,
+        ICorsPolicyProvider? corsPolicyProvider,
+        CancellationToken ct)
+    {
+        var request = httpContext.Request;
         var originHeader = request.Headers.Origin.ToString().Trim();
         if (!string.IsNullOrEmpty(originHeader))
         {

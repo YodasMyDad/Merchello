@@ -975,6 +975,11 @@ public partial class InvoiceEditService(
                     isTaxable = taxGroupId.HasValue;
                 }
 
+                var addonTaxRate = await GetAddedLineTaxRateAsync(
+                    invoice, taxGroupId, addedPrice.AddonPricesIncludeTax, taxRate, previewEffectiveSettings, cancellationToken);
+                taxRate = await GetAddedLineTaxRateAsync(
+                    invoice, taxGroupId, addedPrice.PricesIncludeTax, taxRate, previewEffectiveSettings, cancellationToken);
+
                 var parentVirtualLineItemId = Guid.NewGuid();
                 pricesIncludeTaxByLineId[parentVirtualLineItemId] = addedPrice.PricesIncludeTax;
                 virtualLineItems.Add(new VirtualLineItem
@@ -1020,7 +1025,7 @@ public partial class InvoiceEditService(
                         Amount = addonPrice,
                         Quantity = productDto.Quantity,
                         IsTaxable = isTaxable,
-                        TaxRate = taxRate,
+                        TaxRate = addonTaxRate,
                         TaxGroupId = taxGroupId,
                         Discount = null,
                         OriginalQuantity = 0,
@@ -6473,6 +6478,11 @@ public partial class InvoiceEditService(
             isTaxable = taxGroupId.HasValue;
         }
 
+        var addonTaxRate = await GetAddedLineTaxRateAsync(
+            invoice, taxGroupId, addedPrice.AddonPricesIncludeTax, taxRate, addProductSettings, cancellationToken);
+        taxRate = await GetAddedLineTaxRateAsync(
+            invoice, taxGroupId, addedPrice.PricesIncludeTax, taxRate, addProductSettings, cancellationToken);
+
         // Get product image (use first available from variant or root)
         var imageUrl = product.Images.FirstOrDefault()
             ?? product.ProductRoot?.RootImages.FirstOrDefault();
@@ -6522,7 +6532,7 @@ public partial class InvoiceEditService(
                 priceAdjustment: addonPrice,
                 quantity: quantity,
                 isTaxable: isTaxable,
-                taxRate: taxRate,
+                taxRate: addonTaxRate,
                 extendedData: new Dictionary<string, object>
                 {
                     ["OptionId"] = addon.OptionId.ToString(),
@@ -6675,6 +6685,30 @@ public partial class InvoiceEditService(
         }
 
         return string.IsNullOrWhiteSpace(trimmedFallbackName) ? "Add-on" : trimmedFallbackName;
+    }
+
+    /// <summary>
+    /// The rate to keep on a line that is added to a tax exempt invoice. A price with tax holds the tax of the shop's own
+    /// country, which the customer does not pay. As on the lines from checkout the rate stays on the line, so the order
+    /// pages and emails can show the price without it. Every other line keeps <paramref name="taxRate"/>.
+    /// </summary>
+    private async Task<decimal> GetAddedLineTaxRateAsync(
+        Invoice invoice,
+        Guid? taxGroupId,
+        bool pricesIncludeTax,
+        decimal taxRate,
+        MerchelloSettings effectiveSettings,
+        CancellationToken cancellationToken)
+    {
+        if (!taxGroupId.HasValue || !pricesIncludeTax || !IsInvoiceTaxExempt(invoice))
+        {
+            return taxRate;
+        }
+
+        var homeCountry = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
+            ? effectiveSettings.HomeTaxCountryCode
+            : effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode;
+        return await taxService.GetApplicableRateAsync(taxGroupId.Value, homeCountry, null, cancellationToken);
     }
 
     /// <summary>

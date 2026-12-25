@@ -599,6 +599,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 </span>`
               : nothing}
           </div>
+          ${item.isAutoAdded && item.autoAddedForProductName
+            ? html`<p class="text-xs text-gray-500 mt-0.5">
+                ${this.engine.t("checkout.autoAddedWith", "1 added automatically with {0}", item.autoAddedForProductName)}
+              </p>`
+            : nothing}
           ${item.isZeroUpfrontTrial &&
           (item.subscriptionTrialDays ?? 0) > 0 &&
           (item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice)

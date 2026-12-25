@@ -87,7 +87,7 @@ When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Um
 | `/discount/{code}` *(or `?discount=CODE`)* | Shareable Discount Link (`DiscountLinkController` & `DiscountLinkMiddleware`; persists signed pending cookie and redirects safely) | Redirects to safe local path |
 | `/checkout/return` | `PaymentReturn` | `Return.cshtml` |
 | `/checkout/cancel` | `PaymentCancelled` | `Cancel.cshtml` |
-| `/checkout/recover/{token}` | Abandoned-cart restore | Redirects to `/checkout/information` (or `RecoveryStatus.cshtml` on error) |
+| `/checkout/recover/{token}` | Abandoned-cart restore | `RecoveryContinue.cshtml`; its button restores the basket and redirects to `/checkout/information` (`RecoveryStatus.cshtml` on error) |
 | `/checkout/recovery/unsubscribe` | Abandoned-cart email opt-out (`CheckoutRecoveryUnsubscribeController`) | `RecoveryUnsubscribe.cshtml` |
 | `/checkout/reset-password` | Password reset (`CheckoutPasswordResetController`; `404` when `EnableCheckout: false`) | `ResetPassword.cshtml` |
 | `/checkout/refund-policy`, `/checkout/shipping-policy` | Store Refund & Shipping policies (`CheckoutPoliciesController`; renders DB rich text or view override; `404` when `EnableCheckout: false`) | `PolicyPage.cshtml` (`RefundPolicy.cshtml` / `ShippingPolicy.cshtml` fallback) |

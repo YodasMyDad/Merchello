@@ -21,6 +21,7 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Upsells.Services;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.PublishedCache;
@@ -350,6 +351,7 @@ public class CheckoutDtoMapper(
                     ImageUrl = imageUrlObj.UnwrapJsonElement()?.ToString(),
                     IsAutoAdded = autoAddRuleId.HasValue,
                     AutoAddedByUpsellRuleId = autoAddRuleId,
+                    AutoAddedForProductName = AutoAddedUnits.GetTriggerProductName(basket.LineItems, li),
                     CustomProperties = customProps.Count > 0 ? customProps : null,
                     IsSubscription = isSubscription,
                     SubscriptionBillingInterval = subInterval,

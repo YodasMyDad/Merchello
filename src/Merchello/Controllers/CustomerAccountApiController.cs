@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Dtos;
@@ -1198,6 +1199,7 @@ public class CustomerAccountApiController(
                     settings?.Value.Cookies,
                     HttpContext,
                     httpOnly: true));
+            SetAsideBasketCookie.Delete(HttpContext, settings?.Value.Cookies, storeContext);
             Response.Cookies.Delete(
                 StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext),
                 StorefrontCookieHelper.BuildDeleteOptions(

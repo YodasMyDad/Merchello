@@ -119,7 +119,7 @@ Disable Razor route hijacking in `appsettings.json` and set **Website URL** (e.g
 | `EnableProductRendering: false` | Disables `ProductContentFinder` virtual product URLs. |
 | **Store Settings → General & Policies → Store & Currency → Website URL** | Canonical origin for email links, `POST /forgot-password` `resetBaseUrl` validation, and trusted WorldPay 3DS `postMessage` origin. |
 | `Cookies:SameSite` / `Domain` / `Path` | Omit `SameSite` behind a same-origin proxy (keeps `Lax` + `Strict` for `ConfirmationToken`). Setting `"None"` enforces `Secure = true` across all storefront/checkout cookies and aligns `SessionOptions.Cookie`. Set `Domain` (e.g. `".example.com"`) to share cookies across subdomains. |
-| `AbandonedCheckout:RecoveryUrlBase` | Appended to `WebsiteUrl` in recovery emails (e.g. `/recover-cart/{token}`); your SPA calls `GET /api/merchello/checkout/recover/{token}`. |
+| `AbandonedCheckout:RecoveryUrlBase` | Appended to `WebsiteUrl` in recovery emails (e.g. `/recover-cart/{token}`); your SPA calls `POST /api/merchello/checkout/recover/{token}` when the shopper goes on to the checkout. |
 
 ```csharp
 // Program.cs (split-origin CORS + member cookie + Delivery API)
@@ -225,7 +225,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
    - **Customer Account & Downloads:** `/api/merchello/account/*` and `/api/merchello/downloads/*` return **`401` JSON** (never HTML redirects) when unauthenticated.
    - **CSRF origin rules:** On every mutating (`POST`/`PUT`/`DELETE`) call to the 8 CSRF-protected storefront/checkout/account/review controllers, send `X-Requested-With: XMLHttpRequest` (or `X-Merchello-Csrf: 1`), otherwise requests receive `403`. For split-origin SPAs, the origin must equal **Store Settings → General & Policies → Store & Currency → Website URL** or be allowed **with credentials** by your CORS policy (with `Access-Control-Allow-Headers` permitting `X-Requested-With` / `X-Merchello-Csrf`).
    - **Password Reset:** `POST /api/merchello/checkout/forgot-password` with `{ email, resetBaseUrl }` (origin must match `Store:WebsiteUrl`) → `POST /validate-reset-token` → `POST /reset-password`.
-   - **Abandoned Carts:** `GET /api/merchello/checkout/recover/{token}` restores `MerchBasketId`.
+   - **Abandoned Carts:** `POST /api/merchello/checkout/recover/{token}` restores the basket and sets `MerchBasketId`. Call it when the shopper presses a button, not when the page loads: mail scanners open the links in your emails and may run its scripts. `GET` on the same address is obsolete: it still restores for `fetch` and server calls (send `X-Requested-With` when your SPA has another address than the backend), and logs one warning per site start.
 
 For full request/response DTOs and status codes, see [Storefront API Reference](../api/storefront-api.md) and [Checkout API Reference](../api/checkout-api.md).
 

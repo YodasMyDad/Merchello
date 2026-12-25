@@ -56,6 +56,7 @@ export interface CheckoutLineItemDto {
   parentLineItemId?: string | null;
   imageUrl?: string | null;
   isAutoAdded?: boolean;
+  autoAddedForProductName?: string | null;
   autoAddedByUpsellRuleId?: string | null;
   customProperties?: Record<string, string> | null;
   isSubscription?: boolean;

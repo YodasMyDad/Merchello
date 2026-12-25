@@ -16,6 +16,7 @@ using Merchello.Core.Storefront.Models;
 using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Upsells.Services;
 using Merchello.Core.Warehouses.Models;
 using Microsoft.Extensions.Options;
 
@@ -399,6 +400,7 @@ public class StorefrontDtoMapper(
                 ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                 IsAutoAdded = autoAddRuleId.HasValue,
                 AutoAddedByUpsellRuleId = autoAddRuleId,
+                AutoAddedForProductName = AutoAddedUnits.GetTriggerProductName(basket.LineItems, li),
                 CustomProperties = customProps.Count > 0 ? customProps : null,
                 IsSubscription = isSubscription,
                 SubscriptionBillingInterval = subInterval,

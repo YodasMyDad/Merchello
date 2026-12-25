@@ -73,6 +73,7 @@ public static class Constants
         public const string ConfirmationToken = "Merchello.ConfirmationToken";
         public const string PendingDiscountCode = "Merchello.PendingDiscount";
         public const string OrderAttribution = "Merchello.Attribution";
+        public const string SetAsideBaskets = "Merchello.SetAsideBaskets";
     }
 
     public static class ExtendedDataKeys
@@ -198,6 +199,7 @@ public static class Constants
         // Upsells
         public const string UpsellImpressions = "MerchelloUpsellImpressions";  // JSON array of upsell impression records
         public const string AutoAddedByUpsellRule = "MerchelloAutoAddedByUpsellRule";  // Upsell rule ID that auto-added this line item
+        public const string AutoAddedForProduct = "MerchelloAutoAddedForProduct";  // Product ID that made the rule add this line item
 
         // Google auto discount
         public const string IsGoogleAutoDiscount = "IsGoogleAutoDiscount";
@@ -304,6 +306,12 @@ public static class Constants
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
         public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";
         public const string CheckoutChannel = "CheckoutChannel";
+
+        // Auto-added upsell products the shopper took out again (stored in Basket.ProtectedExtendedDataJson)
+        public const string DeclinedAutoAdds = "DeclinedAutoAdds";
+
+        // Set when a recovery link was used, with the units that are copies of a customer's basket (stored in Basket.ProtectedExtendedDataJson)
+        public const string RecoveredItems = "RecoveredItems";
 
         // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
         public const string RawOrderShippingCost = "RawOrderShippingCost";

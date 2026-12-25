@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Xunit;
 
@@ -16,7 +18,12 @@ public class QuoteRecoveryLinkHttpTests(MerchelloHttpFixture site) : IAsyncLifet
 {
     private readonly QuoteShop _shop = new(site);
 
-    public Task InitializeAsync() => _shop.OpenAsync();
+    public Task InitializeAsync()
+    {
+        // All tests come from the same address.
+        site.Services.GetRequiredService<IRateLimiter>().Reset("cart-recovery:unknown");
+        return _shop.OpenAsync();
+    }
 
     public Task DisposeAsync() => _shop.CloseAsync();
 
@@ -92,6 +99,85 @@ public class QuoteRecoveryLinkHttpTests(MerchelloHttpFixture site) : IAsyncLifet
         (await browser.GetFromJsonAsync<JsonElement>("/api/merchello/checkout/basket")).GetProperty("lineItems").GetArrayLength()
             .ShouldBe(0, "nothing of the quote is in this browser");
     }
+
+    /// <summary>
+    /// The quote opens on its own. The cart that this browser is paying keeps its items, and comes back after the quote.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoveryLink_WhileOwnCartIsBeingPaid_LeavesThatCartAlone(bool draftHasCustomer)
+    {
+        var quote = await _shop.CreateQuoteAsync(draftHasCustomer ? (await _shop.CreateMemberAsync()).CustomerId : null);
+        var token = await AbandonAsync(quote);
+        using var browser = site.CreateStorefrontClient();
+        var ownCartId = await FillCartAsync(browser);
+        await _shop.DeliverToAsync(browser, _shop.CreateAddress());
+        await _shop.ChooseShippingAsync(browser);
+        await _shop.PlaceUnpaidOrderAsync(browser, ownCartId);
+
+        var quoteBasketId = await _shop.RecoverAsync(browser, token);
+        await _shop.RecoverAsync(browser, token);
+
+        QuoteShop.Amounts.Of(await _shop.GetBasketAsync(quoteBasketId)).ShouldBe(quote.Amounts);
+        (await _shop.GetBasketAsync(ownCartId)).LineItems.Single().ProductId.ShouldBe(_shop.Warranty.Id);
+        await _shop.DeliverToAsync(browser, _shop.CreateAddress());
+        QuoteShop.Amounts.Of(await _shop.PayAsync(browser)).ShouldBe(quote.Amounts);
+        (await GetCartIdAsync(browser)).ShouldBe(ownCartId);
+    }
+
+    /// <summary>A customer with a quote and a cart uses the link of the cart: neither gets anything of the other.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RecoveryLinkOfACart_InABrowserWithAQuote_KeepsTheQuote(int presses)
+    {
+        var member = await _shop.CreateMemberAsync();
+        var quote = await _shop.CreateQuoteAsync(member.CustomerId);
+        using var browser = site.CreateStorefrontClient();
+        await _shop.SignInAsync(browser, member);
+        var cartId = await FillCartAsync(browser);
+        var token = await _shop.AbandonAsync(cartId);
+        var quoteBasketId = await _shop.OpenLinkAsync(browser, quote);
+
+        for (var press = 0; press < presses; press++)
+        {
+            (await _shop.RecoverAsync(browser, token)).ShouldBe(cartId);
+        }
+
+        (await GetCartIdAsync(browser)).ShouldBe(cartId);
+        (await _shop.GetBasketAsync(cartId)).LineItems.Single().ProductId.ShouldBe(_shop.Warranty.Id);
+        QuoteShop.Amounts.Of(await _shop.GetBasketAsync(quoteBasketId)).ShouldBe(quote.Amounts);
+    }
+
+    /// <summary>The next person on this device does not get the cart of the one who signed out.</summary>
+    [Theory]
+    [InlineData("/api/merchello/account/sign-out")]
+    [InlineData("/api/merchello/checkout/sign-out")]
+    public async Task SigningOut_ForgetsTheCartBehindTheQuote(string signOutUrl)
+    {
+        var quote = await _shop.CreateQuoteAsync();
+        using var browser = site.CreateStorefrontClient();
+        await FillCartAsync(browser);
+        await _shop.OpenLinkAsync(browser, quote);
+        await _shop.SignInAsync(browser, await _shop.CreateMemberAsync());
+
+        using var signOut = new HttpRequestMessage(HttpMethod.Post, signOutUrl);
+        signOut.Headers.Add("X-Requested-With", "XMLHttpRequest");
+        using var signedOut = await browser.SendAsync(signOut);
+
+        signedOut.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await browser.GetFromJsonAsync<JsonElement>("/api/merchello/checkout/basket")).GetProperty("isEmpty").GetBoolean().ShouldBeTrue();
+    }
+
+    private async Task<Guid> FillCartAsync(HttpClient browser)
+    {
+        await _shop.PostOkAsync(browser, "/api/merchello/storefront/basket/add", new { productId = _shop.Warranty.Id, quantity = 1 });
+        return await GetCartIdAsync(browser);
+    }
+
+    private static async Task<Guid> GetCartIdAsync(HttpClient browser) =>
+        (await browser.GetFromJsonAsync<JsonElement>("/api/merchello/checkout/basket")).GetProperty("id").GetGuid();
 
     private async Task<string> AbandonAsync(QuoteShop.Quote quote)
     {

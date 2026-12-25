@@ -266,10 +266,10 @@ internal static class GdprDataManifest
         ("AssignedToCustomerByStaff PlacedWithOtherAddress PlacedWithoutAccount",
             "How the order was matched to its customer. Says nothing about who placed it."),
         ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
-         "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
+         "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloAutoAddedForProduct MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
          "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ReplacedHomeTaxRate ReplacesHomeTax ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
-         "CheckoutBasketHash TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
+         "CheckoutBasketHash DeclinedAutoAdds RecoveredItems TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
          "GoogleAutoDiscountCode Shopify:LineitemDiscount Shopify:LineitemFulfillmentStatus",
             "How the price was worked out, part of the financial record."),
         ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderAmendmentVoidedTransactionId TaxProviderCommittedAmounts TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +

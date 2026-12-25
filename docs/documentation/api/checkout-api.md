@@ -30,7 +30,7 @@ End-to-end JSON API for custom and headless checkouts: state snapshots, basket t
 
 Send `Content-Type: application/json` on `POST` calls and `credentials: "include"` (`withCredentials: true`) on every request:
 
-- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), `MerchOwnBasketId` (`HttpOnly`, the guest's own basket while they pay a draft order), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
+- **Cookies:** `MerchBasketId` (`HttpOnly`, guest basket, merged on sign-in), `MerchOwnBasketId` (`HttpOnly`, the guest's own basket while they pay a draft order), `Merchello.SetAsideBaskets` (`HttpOnly`, the guest's other baskets after a recovery link), ASP.NET Core session cookie (`CheckoutSession`: shipping selections, 30-min server-quoted rates, applied gift cards, active `InvoiceId`), `Merchello.ShippingCountry` / `ShippingRegion` / `Currency`, `Merchello.ConfirmationToken` (`HttpOnly`, `SameSite=Strict`, Data Protection-signed receipt/post-purchase token).
 - **Cross-origin SPAs:** set `"Merchello:Cookies": { "SameSite": "None" }` (enforces `Secure = true` & aligns `SessionOptions.Cookie`) and CORS with explicit origins + `.AllowCredentials()` ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
 
 ```text
@@ -123,7 +123,8 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/validate-reset-token` | `{ email, token }` | `{ isValid, errorMessage }` |
 | `POST` | `/reset-password` | `{ email, token, newPassword }` | Completes reset (`400` if empty) → `ResetPasswordResultDto` |
 | `POST` | `/capture-email` / `/capture-address` | `{ email }` / `SaveAddressesRequestDto` | Early abandoned-cart capture (`capture-address` saves `isPartial: true` without recalculation) |
-| `GET` | `/recover/{token}` | — | Restores basket, sets `MerchBasketId`, checks stock/shipping → `{ success, message, basket, hasUnavailableItems, unavailableItems }` (`404`/`503`). Fails with a message for a quote that was cancelled, expired or paid |
+| `POST` | `/recover/{token}` | — | Restores basket, keeps the items the visitor already had (in a separate basket, with a warning, while one of the two is being paid), sets `MerchBasketId`, checks stock/shipping → `{ success, message, basket, hasUnavailableItems, unavailableItems, warnings }` (`403` without the CSRF header, `404`/`503`). Fails with a message for a quote that was cancelled, expired or paid |
+| `GET` | `/recover/{token}` | — | **Obsolete, use `POST`.** Still restores and answers like the `POST` for a script or server of your shop. A page visit, picture, frame, prefetch or link preview changes nothing and is redirected to `/checkout/recover/{token}` (`403` for a script of an origin that is not trusted, unless it sends the CSRF header; `404`/`503`) |
 | `GET` | `/recover/{token}/validate` | — | Validates without restoring → `{ valid, basketTotal, formattedTotal, itemCount, customerEmail }`. `valid` is `false` for a quote that was cancelled, expired or paid |
 | `POST` | `/recover/unsubscribe` | `RecoveryUnsubscribeRequestDto` | Unsubscribes customer from recovery emails using signed token |
 | `GET` / `POST` | `/draft/{token}`, `/draft/{token}/start` | — | Preview draft-order quote / hydrate basket & session to start checkout. `410` with `{ error, errorKey }` while an earlier payment is being confirmed, for example `checkout.paymentInFlight`. In a browser that did not make that payment: `410` with only `error`, until the payment is settled (`DraftOrderCheckoutController`; hosted page `GET /checkout/draft/{token}`) |
@@ -192,7 +193,7 @@ Requires valid `Merchello.ConfirmationToken` matching `invoiceId` (and matching 
 | `POST /validate-reset-token`, `/reset-password` | 10 req / 1 min / IP | `429` |
 | `POST /capture-email`, `/capture-address` | 30 req / 1 min / IP (`checkout-capture:{ip}`) | `429` |
 | `POST /address-lookup/suggestions` / `/resolve` | 30 / 20 req / 1 min / IP | `429` |
-| `GET /recover/{token}`, `/validate`, `POST /recover/unsubscribe` | 10 req / 1 min / IP | `429` |
+| `POST /recover/{token}`, `GET /recover/{token}`, `/validate`, `POST /recover/unsubscribe` | 10 req / 1 min / IP | `429` |
 | `GET /draft/{token}`, `POST /draft/{token}/start` | 20 req / 1 min / IP per bucket (`draft-link:{bucket}:{ip}`) | `429` |
 | `POST /pay`, `/{invoiceId}/pay`, `/process-*`, `/complete-free-order`, `/payment-method`, `/payment-session/check`, `/payment-session/start`, `/payment-session/hold/release`, `/payment-session/vault`, `/express*`, `GET /express-config`, `/{providerAlias}/create-order`, `/{providerAlias}/capture-order`, `/worldpay/apple-pay-validate`, `/paypal/patch-order` | 30 req / 1 min / IP per bucket (`checkout-pay:{bucket}:{ip}`); `/pay` & `/{invoiceId}/pay` also enforce 10 sessions / 1 min / invoice | `429` (`400` on per-invoice cap) |
 | `GET /post-purchase/{invoiceId}`, `POST /preview`, `/add`, `/skip` | Dual IP + per-invoice limits per 1 min: `get` 60/IP & 30/invoice, `preview` 60/IP & 20/invoice, `add` & `skip` 30/IP & 10/invoice | `429` |

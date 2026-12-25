@@ -377,6 +377,7 @@ describe("Light-DOM Lit Checkout Components", () => {
       },
     });
     payload.state.basket.lineItems[0].isAutoAdded = true;
+    payload.state.basket.lineItems[0].autoAddedForProductName = "Camera";
 
     const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
     const summaryEl = document.createElement("merchello-order-summary") as MerchelloOrderSummaryElement;
@@ -386,6 +387,7 @@ describe("Light-DOM Lit Checkout Components", () => {
 
     expect(summaryEl.textContent).toContain("-$5.00");
     expect(summaryEl.textContent).toContain("Optional add-on");
+    expect(summaryEl.textContent).toContain("1 added automatically with Camera");
     expect(summaryEl.querySelector('button[aria-label*="Remove optional add-on"]')).not.toBeNull();
 
     const paymentEl = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;

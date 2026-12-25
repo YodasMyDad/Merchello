@@ -636,6 +636,7 @@ public class CheckoutStateService(
             {
                 CustomerId = basket.CustomerId,
                 BasketId = basket.Id,
+                MarketId = basket.MarketId,
                 Location = UpsellDisplayLocation.Checkout,
                 CountryCode = countryCode,
                 RegionCode = regionCode,

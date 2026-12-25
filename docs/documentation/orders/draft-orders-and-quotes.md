@@ -58,7 +58,7 @@ The buyer pays the prices you quoted. Nothing that happens in checkout changes t
 - **Currency:** the buyer pays in the currency of the quote. When the exchange rate changes, the quoted amounts stay the same and only the amounts in your store currency change.
 - **Ways to pay:** gift cards, saved cards and wallets work as usual. If you set a fee on a payment method, it comes on top of the quote.
 - **The buyer's own cart** is left alone. It is not mixed with the quote, and it is back once the quote is paid or cleared, also for a signed-in customer in another browser.
-- **Recovery emails:** the link in an abandoned cart email opens the quote, with the same rules. If you cancelled the quote, or it expired or was paid, the page says so.
+- **Recovery emails:** the link in an abandoned cart email opens the quote, with the same rules. If you cancelled the quote, or it expired or was paid, no more of these emails are sent, and the page of an earlier link says so.
 
 !!! note "A quote without a delivery address"
     Its tax is worked out for the billing address, or for your default shipping country when there is none. That is then the country and region the quote was made for. Give the draft a delivery address if you know it.

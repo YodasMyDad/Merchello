@@ -266,7 +266,8 @@ public class CheckoutSessionService(
 
             var existing = checkoutSession.UpsellImpressions
                 .FirstOrDefault(i => i.UpsellRuleId == impression.UpsellRuleId &&
-                                     i.DisplayLocation == impression.DisplayLocation);
+                                     i.DisplayLocation == impression.DisplayLocation &&
+                                     i.IsAutoAdded == impression.IsAutoAdded);
 
             if (existing == null)
             {
@@ -274,6 +275,7 @@ public class CheckoutSessionService(
                 {
                     UpsellRuleId = impression.UpsellRuleId,
                     DisplayLocation = impression.DisplayLocation,
+                    IsAutoAdded = impression.IsAutoAdded,
                     ProductIds = impression.ProductIds.Distinct().ToList(),
                     Timestamp = impression.Timestamp == default ? DateTime.UtcNow : impression.Timestamp
                 });

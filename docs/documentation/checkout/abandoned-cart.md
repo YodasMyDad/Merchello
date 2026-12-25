@@ -26,7 +26,7 @@ Sources: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/b
 |---------------------------|-------|---------|
 | `Active` | `0` | Created on first email capture (`capture-email`, `capture-address`, or `SaveAddressesAsync`); `LastActivityUtc`, totals, and `LineItemsSnapshotJson` update on cart/shipping/discount changes. Never-abandoned `Active` rows (`DateAbandoned == null`) are deleted on order completion so normal checkouts never inflate metrics or fire `CheckoutRecoveryConvertedNotification`. |
 | `Abandoned` | `10` | Inactive past `AbandonmentThresholdHours`; recovery token generated and `CheckoutAbandonedNotification` published. |
-| `Recovered` | `20` | Customer opens a valid recovery link (idempotent) or returns directly to checkout; preserves original `DateAbandoned` and `RecoveryEmailsSent`. |
+| `Recovered` | `20` | Customer continues to the checkout from a valid recovery link (idempotent) or returns directly to checkout; preserves original `DateAbandoned` and `RecoveryEmailsSent`. |
 | `Converted` | `30` | `AbandonedCheckoutConversionHandler` (priority `1500`) on successful `PaymentCreatedNotification` (`PaymentSuccess && PaymentType.Payment`) or confirmed Purchase Order `InvoiceSavedNotification`; converts the genuinely abandoned primary record, deletes never-abandoned `Active` rows, and suppresses sibling open carts for the same buyer. Pre-payment invoice creation does not prematurely convert; unpaid invoice expiration resets `Active` timers cleanly. |
 | `Expired` | `40` | Past `RecoveryExpiryDays` without conversion, manually dismissed (`POST .../expire`), or superseded by another completed order from the same customer/email. |
 
@@ -57,7 +57,7 @@ Six topics are registered in `Constants.EmailTopics` and `Constants.WebhookTopic
 | `checkout.abandoned.first` | `CheckoutAbandonedFirstNotification` | Email #1 due |
 | `checkout.abandoned.reminder` | `CheckoutAbandonedReminderNotification` | Email #2 due |
 | `checkout.abandoned.final` | `CheckoutAbandonedFinalNotification` | Email #3 due |
-| `checkout.recovered` | `CheckoutRecoveredNotification` | Customer opens recovery link (once) |
+| `checkout.recovered` | `CheckoutRecoveredNotification` | Customer continues to the checkout from the recovery link (once) |
 | `checkout.converted` | `CheckoutRecoveryConvertedNotification` | Tracked checkout completes payment |
 
 Trigger outreach via **Backoffice Email Builder** (**Create Starter Emails** seeds ready-to-enable MJML templates delivered by `OutboundDeliveryJob`), **Webhooks**, or a custom handler (catch/log errors, never rethrow, and set `n.State["RecoveryHandled"] = true` when handling outreach externally so `RecoveryEmailsSent` advances):
@@ -82,16 +82,25 @@ public class CustomRecoveryHandler(ILogger<CustomRecoveryHandler> logger)
 
 ## Basket Restoration
 
-Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api/merchello/checkout/recover/{token}` (rate-limited **10/min/IP**):
+Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`, rate-limited **20/min/IP**) shows a page with a **Continue to checkout** button (`RecoveryContinue.cshtml`). Mail programs and virus scanners open every link in an email, so opening the link changes nothing and does not stop the next reminder. The link works on every device. Pressing the button, or calling `POST /api/merchello/checkout/recover/{token}` with the CSRF header (rate-limited **10/min/IP**):
 
 1. Validates token is unexpired and not `Converted`/`Expired` (MVC renders `RecoveryStatus.cshtml` for expired/completed/invalid links).
 2. Restores saved billing/shipping addresses and currency from the snapshot (unauthenticated devices opening a customer-owned link see street/email/phone PII masked to country/region until sign-in).
-3. Refreshes prices, promotions, and availability (`RefreshRecoveredBasketAsync`), showing price-change or out-of-stock notices via a dismissible recovery banner.
-4. Marks status `Recovered` (idempotent) and publishes `CheckoutRecoveredNotification`.
-5. Sets guest `MerchBasketId` cookie (honouring `Merchello:Cookies` `SameSite`/`Domain`/`Path`, preserving prior DB guest baskets) and redirects to `/checkout/information` (MVC) or returns basket + `hasUnavailableItems` / `unavailableItems` (API).
+3. Keeps a basket the visitor already has on this device: the items of both end up in one basket. An item that is in both keeps the larger quantity, so pressing the button twice changes nothing. A customer's basket opened on a device where they are not signed in stays as it is; the visitor gets a copy of the items. Signing in later does not double anything either.
+
+    While one of the two baskets has an order that is not paid yet, they stay apart: the shopper goes on with the recovered basket and is told so. Their other basket comes back when the recovered one is ordered. Copied items leave the visitor's basket when the customer pays for the original.
+4. Refreshes prices, promotions, and availability (`RefreshRecoveredBasketAsync`), showing price-change or out-of-stock notices via a dismissible recovery banner.
+5. Marks status `Recovered` (idempotent) and publishes `CheckoutRecoveredNotification`.
+6. Sets guest `MerchBasketId` cookie (honouring `Merchello:Cookies` `SameSite`/`Domain`/`Path`, preserving prior DB guest baskets) and redirects to `/checkout/information` (MVC) or returns basket + `hasUnavailableItems` / `unavailableItems` (API).
 
 !!! tip "Headless & SPA recovery routes"
-    When `Merchello:EnableCheckout` is `false`, point `Merchello:AbandonedCheckout:RecoveryUrlBase` to your SPA route (e.g. `"/recover-cart"` or an absolute HTTPS URL). Call `GET /api/merchello/checkout/recover/{token}` with `credentials: "include"` (optionally previewing via `GET /api/merchello/checkout/recover/{token}/validate`) before routing to checkout ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
+    When `Merchello:EnableCheckout` is `false`, point `Merchello:AbandonedCheckout:RecoveryUrlBase` to your SPA route (e.g. `"/recover-cart"` or an absolute HTTPS URL). When the shopper presses a button on that route, call `POST /api/merchello/checkout/recover/{token}` with `credentials: "include"` and `X-Requested-With: XMLHttpRequest` (optionally previewing via `GET /api/merchello/checkout/recover/{token}/validate`) before routing to checkout ([Headless & SPA Guide](../getting-started/headless-spa-guide.md)).
+
+    `GET /api/merchello/checkout/recover/{token}` is **obsolete**. Shops that call it from a script or a server keep working: it restores the basket and gives the same answer. With `X-Requested-With` or `X-Merchello-Csrf` it always restores. Without that header the origin of the script must be your own, your **Website URL**, or allowed with credentials by your default CORS policy.
+
+    **A shop on a second address with a named CORS policy** (`app.UseCors("HeadlessSpa")`) must send `X-Requested-With: XMLHttpRequest` with the `POST` and with the old `GET`. Its policy must allow that origin, that header and credentials.
+
+    When a customer's basket is opened on a device where they are not signed in, only the `POST` counts it as recovered and stops further reminders. Somebody who opens or previews the address restores nothing and goes to `/checkout/recover/{token}`.
 
 ## Admin API (`/umbraco/api/v1`) & Background Job
 
@@ -108,4 +117,4 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`) or `GET /api
 | `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/regenerate-link` | `OrdersWrite` | Rotates token & extends expiry (blocked for `Converted`/`Expired` or missing basket) |
 | `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/expire` | `OrdersWrite` | Manually dismisses checkout and revokes recovery token |
 
-`AbandonedCheckoutDetectionJob` (`BackgroundService`, `HostedServiceRuntimeGate` + SQLite lock retry; [Background Jobs](../background-jobs/background-jobs.md)) delays 30s after startup and runs every `CheckIntervalMinutes` (min 5 min) when `Enabled` is `true`: (1) `DetectAbandonedCheckoutsAsync`, (2) `SendScheduledRecoveryEmailsAsync` (checks consent, unsubscribe, recent paid orders, and configured email/webhook/handler outreach before incrementing counts), (3) `ExpireOldRecoveriesAsync` (`RecoveryTokenExpiresUtc` / `RecoveryExpiryDays`).
+`AbandonedCheckoutDetectionJob` (`BackgroundService`, `HostedServiceRuntimeGate` + SQLite lock retry; [Background Jobs](../background-jobs/background-jobs.md)) delays 30s after startup and runs every `CheckIntervalMinutes` (min 5 min) when `Enabled` is `true`: (1) `DetectAbandonedCheckoutsAsync`, (2) `SendScheduledRecoveryEmailsAsync` (checks consent, unsubscribe, orders placed since the basket was abandoned, and configured email/webhook/handler outreach before incrementing counts; each reminder goes out once, also with several servers), (3) `ExpireOldRecoveriesAsync` (`RecoveryTokenExpiresUtc` / `RecoveryExpiryDays`).

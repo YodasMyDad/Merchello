@@ -62,6 +62,7 @@ using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services;
 using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Providers;
+using Merchello.Core.Upsells.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -117,7 +118,7 @@ public class CheckoutService(
             .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.FlattenHierarchy)
             .Where(f => f.IsLiteral && !f.IsInitOnly && f.FieldType == typeof(string))
             .Select(f => (string)f.GetRawConstantValue()!)
-            .Concat(["AddonOptionId", "AddonValueId", "WeightKg", "AutoAddedByUpsellRule"]),
+            .Concat(["AddonOptionId", "AddonValueId", "WeightKg", "AutoAddedByUpsellRule", "AutoAddedForProduct"]),
         StringComparer.OrdinalIgnoreCase);
 
     private readonly ILocationsService _locationsService = locationsService ?? new NoopLocationsService();
@@ -309,7 +310,8 @@ public class CheckoutService(
         // Publish added notification (informational) - only for product line items
         if (product != null)
         {
-            await notificationPublisher.PublishAsync(new BasketItemAddedNotification(basket, newLineItem, product, newLineItem.Quantity), cancellationToken);
+            // The line can now hold more units than were added
+            await notificationPublisher.PublishAsync(new BasketItemAddedNotification(basket, newLineItem, product, incomingQuantity), cancellationToken);
         }
     }
 
@@ -505,6 +507,10 @@ public class CheckoutService(
         Guid? parsedCookieBasketId = !string.IsNullOrEmpty(basketIdCookie) && Guid.TryParse(basketIdCookie, out var parsedId)
             ? parsedId
             : null;
+        if (SetAsideBasketCookie.Read(httpContext, storeContext) is { Count: > 0 } setAsideBasketIds)
+        {
+            parsedCookieBasketId = await ReturnToSetAsideBasketAsync(parsedCookieBasketId, setAsideBasketIds, cancellationToken);
+        }
 
         // A quote or the checkout of an agent took the place of this guest's own cart in the basket cookie. Once that is
         // paid or cleared, the cart comes back.
@@ -599,7 +605,7 @@ public class CheckoutService(
                     userBasket = await scopedBaskets
                         .Where(AgentBasket.IsOwnBasket)
                         .Where(QuotedBasket.IsOrdinary)
-                        .OrderByDescending(b => b.DateUpdated)
+                        .OrderByDescending(b => b.DateUpdated) // An older one is set aside, see KeepApartAsync
                         .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
                 }
 
@@ -674,6 +680,19 @@ public class CheckoutService(
             return basket;
         }
 
+        if (needsMerge && userBasket != null && anonBasket != null &&
+            await KeepApartAsync(userBasket, anonBasket, cancellationToken) is { } keptBasket)
+        {
+            basket = keptBasket;
+            needsMerge = false;
+            if (basket.CustomerId == null)
+            {
+                basket.CustomerId = resolvedCustomerId;
+                linkedAnonymousBasketToCustomer = true;
+                needsRecalculationAfterMerge = true;
+            }
+        }
+
         // Only acquire a promoted SQLite write scope when an anonymous basket actually needs linking/merging into a member basket.
         if (needsMerge && resolvedCustomerId.HasValue && parsedCookieBasketId.HasValue)
         {
@@ -721,34 +740,8 @@ public class CheckoutService(
                     }
                     else
                     {
-                        MergeAnonymousBasketItems(trackedUserBasket, trackedAnonBasket);
-
-                        // Re-link or retire any abandoned checkout record pointing at the anonymous basket before removing it
-                        var anonAbandoned = await db.AbandonedCheckouts
-                            .FirstOrDefaultAsync(ac => ac.BasketId == trackedAnonBasket.Id, cancellationToken);
-                        if (anonAbandoned != null)
-                        {
-                            var userAbandoned = await db.AbandonedCheckouts
-                                .FirstOrDefaultAsync(ac => ac.BasketId == trackedUserBasket.Id, cancellationToken);
-                            if (userAbandoned == null &&
-                                anonAbandoned.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired))
-                            {
-                                anonAbandoned.BasketId = trackedUserBasket.Id;
-                                anonAbandoned.CustomerId = resolvedCustomerId;
-                                anonAbandoned.LastActivityUtc = DateTime.UtcNow;
-                            }
-                            else
-                            {
-                                anonAbandoned.BasketId = null;
-                                if (anonAbandoned.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired))
-                                {
-                                    anonAbandoned.Status = AbandonedCheckoutStatus.Expired;
-                                    anonAbandoned.DateExpired = DateTime.UtcNow;
-                                    anonAbandoned.RecoveryToken = null;
-                                    anonAbandoned.RecoveryTokenExpiresUtc = null;
-                                }
-                            }
-                        }
+                        MergeAnonymousBasketItems(trackedUserBasket, trackedAnonBasket, keepLarger: RecoveredItems.IsFromLink(trackedAnonBasket));
+                        await MoveAbandonedCheckoutAsync(db, trackedAnonBasket, trackedUserBasket, cancellationToken);
 
                         // Remove the anonymous basket from the database
                         db.Baskets.Remove(trackedAnonBasket);
@@ -799,6 +792,12 @@ public class CheckoutService(
         if (basket != null && QuotedBasket.HasLeftoverQuoteLines(basket))
         {
             QuotedBasket.RemoveLeftoverQuote(basket);
+            needsRecalculationAfterMerge = true;
+        }
+
+        if (basket != null && RecoveredItems.GetSourceBasketIds(basket) is { Count: > 0 } sourceBasketIds &&
+            await RemovePaidCopiesAsync(basket, sourceBasketIds, cancellationToken))
+        {
             needsRecalculationAfterMerge = true;
         }
 
@@ -1141,8 +1140,110 @@ public class CheckoutService(
         return exists;
     }
 
-    private static void MergeAnonymousBasketItems(Basket userBasket, Basket anonBasket)
+    /// <summary>
+    /// What the shopper took out of either basket stays out, also when a rule had added it to the other one.
+    /// </summary>
+    private static void MergeDeclinedAutoAdds(Basket target, Basket source)
     {
+        var declined = DeclinedAutoAdds.Load(target, DeclinedAutoAdds.Read(source));
+        foreach (var lineItem in target.LineItems
+                     .Where(li => AutoAddedUnits.IsAutoAdded(li) && li.ProductId is { } id && declined.HasProduct(id))
+                     .ToList())
+        {
+            var shopperUnits = AutoAddedUnits.CountShopperUnits(lineItem);
+            if (shopperUnits > 0)
+            {
+                lineItem.Quantity = shopperUnits;
+                AutoAddedUnits.Unmark(lineItem);
+            }
+            else
+            {
+                target.LineItems.Remove(lineItem);
+            }
+        }
+
+        declined.Save(target);
+    }
+
+    private static bool IsSameCustomItem(LineItem left, LineItem right) =>
+        left.LineItemType == right.LineItemType &&
+        left.Amount == right.Amount &&
+        string.Equals(left.Sku, right.Sku, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.Name, right.Name, StringComparison.Ordinal) &&
+        string.Equals(
+            CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(left.CustomPropertiesJson),
+            CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(right.CustomPropertiesJson),
+            StringComparison.Ordinal);
+
+    /// <summary>
+    /// Re-links or retires the abandoned checkout of a basket that is about to be removed after a merge.
+    /// </summary>
+    private static async Task MoveAbandonedCheckoutAsync(
+        MerchelloDbContext db,
+        Basket removedBasket,
+        Basket remainingBasket,
+        CancellationToken cancellationToken)
+    {
+        var abandoned = await db.AbandonedCheckouts
+            .FirstOrDefaultAsync(ac => ac.BasketId == removedBasket.Id, cancellationToken);
+        if (abandoned == null)
+        {
+            return;
+        }
+
+        if (!IsOpen(abandoned))
+        {
+            abandoned.BasketId = null;
+            return;
+        }
+
+        // A basket has one checkout. The one whose recovery link the shopper used stays, so that link goes on working.
+        var current = await db.AbandonedCheckouts
+            .FirstOrDefaultAsync(ac => ac.BasketId == remainingBasket.Id, cancellationToken);
+        if (current != null &&
+            IsOpen(current) &&
+            (abandoned.Status != AbandonedCheckoutStatus.Recovered || current.Status == AbandonedCheckoutStatus.Recovered))
+        {
+            Retire(abandoned);
+            return;
+        }
+
+        if (current != null)
+        {
+            Retire(current);
+            await db.SaveChangesAsync(cancellationToken); // Frees the unique basket id first
+        }
+
+        abandoned.BasketId = remainingBasket.Id;
+        abandoned.CustomerId = remainingBasket.CustomerId;
+        abandoned.LastActivityUtc = DateTime.UtcNow;
+
+        static bool IsOpen(AbandonedCheckout checkout) =>
+            checkout.Status is not (AbandonedCheckoutStatus.Converted or AbandonedCheckoutStatus.Expired);
+
+        static void Retire(AbandonedCheckout checkout)
+        {
+            checkout.BasketId = null;
+            if (IsOpen(checkout))
+            {
+                checkout.Status = AbandonedCheckoutStatus.Expired;
+                checkout.DateExpired = DateTime.UtcNow;
+                checkout.RecoveryToken = null;
+                checkout.RecoveryTokenExpiresUtc = null;
+            }
+        }
+    }
+
+    /// <param name="userBasket">The basket that stays.</param>
+    /// <param name="anonBasket">The basket whose items it gets.</param>
+    /// <param name="keepLarger">
+    /// Where both baskets hold the same item, keep the larger quantity instead of adding both up. Then merging the same
+    /// basket twice changes nothing.
+    /// </param>
+    private static void MergeAnonymousBasketItems(Basket userBasket, Basket anonBasket, bool keepLarger = false)
+    {
+        var itemsBefore = userBasket.LineItems.ToList();
+        var unitsBefore = RecoveredItems.TakeSnapshot(userBasket);
         var handledIds = new HashSet<Guid>();
         var mergedProductMap = new Dictionary<Guid, LineItem>();
 
@@ -1180,10 +1281,7 @@ public class CheckoutService(
             if (existingProduct != null)
             {
                 mergedProductMap[anonProduct.Id] = existingProduct;
-                existingProduct.Quantity = (int)Math.Clamp(
-                    (long)existingProduct.Quantity + anonProduct.Quantity,
-                    1L,
-                    Constants.Basket.MaxLineItemQuantity);
+                AutoAddedUnits.Merge(existingProduct, anonProduct, keepLarger);
 
                 foreach (var anonAddon in anonAddons)
                 {
@@ -1195,7 +1293,9 @@ public class CheckoutService(
                     if (existingAddon != null)
                     {
                         existingAddon.Quantity = (int)Math.Clamp(
-                            (long)existingAddon.Quantity + anonAddon.Quantity,
+                            keepLarger
+                                ? Math.Max(existingAddon.Quantity, anonAddon.Quantity)
+                                : (long)existingAddon.Quantity + anonAddon.Quantity,
                             1L,
                             Constants.Basket.MaxLineItemQuantity);
                     }
@@ -1225,6 +1325,13 @@ public class CheckoutService(
         {
             if (handledIds.Contains(anonItem.Id))
             {
+                continue;
+            }
+
+            if (keepLarger && itemsBefore.FirstOrDefault(li => IsSameCustomItem(li, anonItem)) is { } sameItem)
+            {
+                mergedProductMap[anonItem.Id] = sameItem;
+                sameItem.Quantity = Math.Max(sameItem.Quantity, anonItem.Quantity);
                 continue;
             }
 
@@ -1284,6 +1391,9 @@ public class CheckoutService(
 
             userBasket.LineItems.Add(anonItem);
         }
+
+        MergeDeclinedAutoAdds(userBasket, anonBasket);
+        RecoveredItems.CarryOver(userBasket, anonBasket, unitsBefore, mergedProductMap);
 
         // Preserve marketing attribution from the anonymous browsing session when logging in
         MergeBasketAttribution(userBasket, anonBasket);
@@ -6661,6 +6771,329 @@ public class CheckoutService(
             email: null);
         guestBasket.ShippingAddress.Country = sourceBasket.ShippingAddress?.Country;
 
+        guestBasket.LineItems = CopyLineItems(sourceBasket);
+
+        if (QuotedBasket.IsQuote(sourceBasket))
+        {
+            // The copy of a quote is that quote too. It ends with its draft order, and nothing can be changed in it.
+            QuotedBasket.CopyQuote(sourceBasket, guestBasket);
+        }
+        else
+        {
+            // Of the basket's private data only this: what the shopper took out is not added again
+            var declined = DeclinedAutoAdds.Load(guestBasket, DeclinedAutoAdds.Read(sourceBasket));
+            declined.Save(guestBasket);
+            RecoveredItems.MarkAsCopyOf(guestBasket, sourceBasket.Id);
+        }
+
+        await SaveBasketAsync(new SaveBasketParameters { Basket = guestBasket }, cancellationToken);
+        return guestBasket;
+    }
+
+    /// <inheritdoc />
+    public async Task<OpenRecoveredBasketResult> OpenRecoveredBasketAsync(
+        OpenRecoveredBasketParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var recovered = parameters.Basket;
+        httpContextAccessor.HttpContext?.Items.Remove(BasketCacheKey);
+        var visitorBasket = await GetBasket(new GetBasketParameters(), cancellationToken);
+        if (visitorBasket?.Id == recovered.Id)
+        {
+            // An earlier press of the button may have set their own basket aside.
+            visitorBasket = await FindSetAsideBasketAsync(recovered, cancellationToken);
+        }
+
+        if (AgentBasket.IsAgentBasket(visitorBasket))
+        {
+            // Nothing goes into the checkout of an agent. The visitor's own cart is the one that waits behind it.
+            visitorBasket = await FindOwnCartAsync(recovered, cancellationToken);
+        }
+
+        var isAgentCheckout = AgentBasket.IsAgentBasket(recovered);
+        if (isAgentCheckout && httpContextAccessor.HttpContext is { } currentRequest)
+        {
+            AgentBasket.RememberOwnCart(visitorBasket, currentRequest, _settings.Cookies, storeContext);
+        }
+
+        if (visitorBasket == null ||
+            isAgentCheckout ||
+            QuotedBasket.IsQuote(visitorBasket) ||
+            QuotedBasket.IsQuote(recovered) || // RefreshRecoveredBasketAsync remembers the visitor's cart
+            !visitorBasket.LineItems.Any(li => li.LineItemType is LineItemType.Product or LineItemType.Custom))
+        {
+            visitorBasket = null;
+        }
+
+        if (!parameters.IsOwnBasket &&
+            visitorBasket != null &&
+            RecoveredItems.GetSourceBasketIds(visitorBasket).Contains(recovered.Id) &&
+            await IsAnyBeingPaidAsync([visitorBasket.Id], cancellationToken))
+        {
+            // They are paying for the copy they got from this link before. Another copy would only be ordered twice.
+            return new OpenRecoveredBasketResult { Basket = visitorBasket, IsVisitorsBasket = true };
+        }
+
+        // A basket that is being paid is deleted with everything in it once the payment settles. So nothing goes into it,
+        // and nothing that may be paid already goes out of it.
+        var isSetAside = visitorBasket != null &&
+            await IsAnyBeingPaidAsync(parameters.IsOwnBasket ? [visitorBasket.Id, recovered.Id] : [visitorBasket.Id], cancellationToken);
+        var isVisitorsBasket = false;
+        if (parameters.IsOwnBasket)
+        {
+            // The basket of a signed-in visitor is safe: their next request merges the recovered one into it.
+            if (visitorBasket != null && !isSetAside && visitorBasket.CustomerId == recovered.CustomerId)
+            {
+                recovered = await MergeStoredBasketsAsync(recovered.Id, visitorBasket.Id, cancellationToken) ?? recovered;
+            }
+
+            if (!QuotedBasket.IsQuote(recovered) && !isAgentCheckout)
+            {
+                RecoveredItems.MarkAsFromLink(recovered);
+            }
+        }
+        else if (visitorBasket == null || isSetAside)
+        {
+            recovered = await CloneRecoveredBasketForGuestAsync(recovered, cancellationToken);
+        }
+        else
+        {
+            recovered = await AddCopyToStoredBasketAsync(visitorBasket.Id, recovered, cancellationToken) ?? visitorBasket;
+            isVisitorsBasket = true;
+        }
+
+        if (isSetAside && visitorBasket!.CustomerId == null)
+        {
+            var httpContext = httpContextAccessor.HttpContext;
+            SetAsideBasketCookie.Write(
+                httpContext,
+                _settings.Cookies,
+                storeContext,
+                [recovered.Id, visitorBasket.Id, .. SetAsideBasketCookie.Read(httpContext, storeContext)]);
+        }
+
+        if (httpContextAccessor.HttpContext != null)
+        {
+            httpContextAccessor.HttpContext.Items[BasketCacheKey] = recovered;
+        }
+
+        return new OpenRecoveredBasketResult
+        {
+            Basket = recovered,
+            IsVisitorsBasket = isVisitorsBasket,
+            HasSetAsideBasket = isSetAside
+        };
+    }
+
+    private async Task<bool> IsAnyBeingPaidAsync(IReadOnlyCollection<Guid> basketIds, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isBeingPaid = await scope.ExecuteWithContextAsync(db => BasketPayments.IsAnyBeingPaidAsync(db, basketIds, cancellationToken));
+        scope.Complete();
+        return isBeingPaid;
+    }
+
+    /// <summary>
+    /// The basket that the visitor had before the recovered one, when the two could not be merged.
+    /// </summary>
+    private async Task<Basket?> FindSetAsideBasketAsync(Basket recovered, CancellationToken cancellationToken)
+    {
+        var setAsideIds = SetAsideBasketCookie.Read(httpContextAccessor.HttpContext, storeContext);
+        if (recovered.CustomerId == null && setAsideIds.Count == 0)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var basket = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var baskets = db.Baskets
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, b => b.StoreId)
+                .Where(AgentBasket.IsOwnBasket)
+                .Where(QuotedBasket.IsOrdinary)
+                .Where(b => b.Id != recovered.Id);
+            return await (recovered.CustomerId is { } customerId
+                    ? baskets.Where(b => b.CustomerId == customerId)
+                    : baskets.Where(b => b.CustomerId == null && setAsideIds.Contains(b.Id)))
+                .OrderByDescending(b => b.DateUpdated)
+                .FirstOrDefaultAsync(cancellationToken);
+        });
+        scope.Complete();
+        return basket;
+    }
+
+    /// <summary>
+    /// The guest's own cart, while the checkout of an agent has its place in the basket cookie.
+    /// </summary>
+    private async Task<Basket?> FindOwnCartAsync(Basket recovered, CancellationToken cancellationToken)
+    {
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext);
+        if (!Guid.TryParse(httpContextAccessor.HttpContext?.Request.Cookies[cookieName], out var ownCartId) || ownCartId == recovered.Id)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var basket = await scope.ExecuteWithContextAsync(async db => await db.Baskets
+            .AsNoTracking()
+            .ApplyStoreScope(storeContext, b => b.StoreId)
+            .Where(AgentBasket.IsOwnBasket)
+            .Where(QuotedBasket.IsOrdinary)
+            .FirstOrDefaultAsync(b => b.Id == ownCartId && b.CustomerId == null, cancellationToken));
+        scope.Complete();
+        return basket;
+    }
+
+    /// <summary>
+    /// The basket a guest goes on with: the one in their cookie, or when that is gone one that was set aside.
+    /// </summary>
+    private async Task<Guid?> ReturnToSetAsideBasketAsync(
+        Guid? cookieBasketId,
+        List<Guid> setAsideIds,
+        CancellationToken cancellationToken)
+    {
+        List<Guid> candidates = cookieBasketId is { } id ? [id, .. setAsideIds] : setAsideIds;
+        List<Guid> existing;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            existing = await scope.ExecuteWithContextAsync(async db => await db.Baskets
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, b => b.StoreId)
+                .Where(b => candidates.Contains(b.Id))
+                .Select(b => b.Id)
+                .ToListAsync(cancellationToken));
+            scope.Complete();
+        }
+
+        var httpContext = httpContextAccessor.HttpContext;
+        if (existing.Count == 0)
+        {
+            SetAsideBasketCookie.Delete(httpContext, _settings.Cookies, storeContext);
+            return cookieBasketId;
+        }
+
+        var basketId = candidates.First(existing.Contains);
+        if (cookieBasketId == null && httpContext != null && !httpContext.Response.HasStarted)
+        {
+            // Not while the cookie still names an ordered basket: the return page of the payment recognises the shopper by it.
+            httpContext.Response.Cookies.Append(
+                StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
+                basketId.ToString(),
+                StorefrontCookieHelper.BuildAppendOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    expires: DateTimeOffset.UtcNow.AddDays(30),
+                    httpOnly: true));
+        }
+
+        return basketId;
+    }
+
+    /// <summary>
+    /// The basket of a recovery link is not merged into the member's own basket while one of the two is being paid. The
+    /// member goes on with the recovered one, and the other comes back when that is gone.
+    /// </summary>
+    /// <returns>The recovered basket, or null when the two can be merged.</returns>
+    private async Task<Basket?> KeepApartAsync(Basket memberBasket, Basket cookieBasket, CancellationToken cancellationToken)
+    {
+        // Both can belong to the member already: then an earlier request kept them apart.
+        var recovered = RecoveredItems.IsFromLink(cookieBasket)
+            ? cookieBasket
+            : cookieBasket.CustomerId == memberBasket.CustomerId && RecoveredItems.IsFromLink(memberBasket) ? memberBasket : null;
+        if (recovered == null || RecoveredItems.HoldsOnlyCopiesOf(cookieBasket, memberBasket.Id))
+        {
+            return null;
+        }
+
+        return await IsAnyBeingPaidAsync([memberBasket.Id, cookieBasket.Id], cancellationToken) ? recovered : null;
+    }
+
+    /// <summary>
+    /// Takes copies of a customer's basket out again when that basket was paid for.
+    /// </summary>
+    private async Task<bool> RemovePaidCopiesAsync(Basket basket, HashSet<Guid> sourceBasketIds, CancellationToken cancellationToken)
+    {
+        HashSet<Guid> orderedIds;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            orderedIds = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var ordered = await BasketPayments.GetOrderedAsync(db, sourceBasketIds, cancellationToken);
+                return ordered.Count > 0 && await BasketPayments.HasPaymentInFlightAsync(db, basket.Id, cancellationToken) ? [] : ordered;
+            });
+            scope.Complete();
+        }
+
+        if (orderedIds.Count == 0)
+        {
+            return false;
+        }
+
+        RecoveredItems.RemoveCopiesOf(basket, orderedIds);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves everything in the visitor's basket to the recovered one, in one transaction.
+    /// </summary>
+    private async Task<Basket?> MergeStoredBasketsAsync(Guid recoveredBasketId, Guid visitorBasketId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var merged = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var recovered = await db.Baskets.FirstOrDefaultAsync(b => b.Id == recoveredBasketId, cancellationToken);
+            var visitorBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
+            if (recovered == null || visitorBasket == null)
+            {
+                return recovered;
+            }
+
+            MergeAnonymousBasketItems(recovered, visitorBasket, keepLarger: true);
+            RecoveredItems.MarkAsFromLink(recovered);
+            await MoveAbandonedCheckoutAsync(db, visitorBasket, recovered, cancellationToken);
+            db.Baskets.Remove(visitorBasket);
+            await db.SaveChangesAsync(cancellationToken);
+            return recovered;
+        }, cancellationToken);
+        scope.Complete();
+        return merged;
+    }
+
+    /// <summary>
+    /// Puts a copy of the recovered items in the visitor's basket. The recovered basket itself, which belongs to a
+    /// customer who is not signed in here, stays as it is.
+    /// </summary>
+    private async Task<Basket?> AddCopyToStoredBasketAsync(Guid visitorBasketId, Basket recovered, CancellationToken cancellationToken)
+    {
+        var copy = basketFactory.Create(null, recovered.Currency ?? string.Empty, recovered.CurrencySymbol ?? string.Empty);
+        copy.LineItems = CopyLineItems(recovered);
+        var declined = DeclinedAutoAdds.Load(copy, DeclinedAutoAdds.Read(recovered));
+        declined.Save(copy);
+        RecoveredItems.MarkAsCopyOf(copy, recovered.Id);
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var visitorBasket = await scope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var stored = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
+            if (stored != null)
+            {
+                MergeAnonymousBasketItems(stored, copy, keepLarger: true);
+                RecoveredItems.MarkAsFromLink(stored);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return stored;
+        }, cancellationToken);
+        scope.Complete();
+        return visitorBasket;
+    }
+
+    /// <summary>
+    /// Copies the lines under new ids, with the links between them.
+    /// </summary>
+    private List<LineItem> CopyLineItems(Basket sourceBasket)
+    {
         var idMap = new Dictionary<Guid, Guid>();
         var clonedItems = new List<LineItem>(sourceBasket.LineItems.Count);
         foreach (var item in sourceBasket.LineItems)
@@ -6681,12 +7114,7 @@ public class CheckoutService(
             }
         }
 
-        guestBasket.LineItems = clonedItems;
-
-        // The copy of a quote is that quote too. It ends with its draft order, and nothing can be changed in it.
-        QuotedBasket.CopyQuote(sourceBasket, guestBasket);
-        await SaveBasketAsync(new SaveBasketParameters { Basket = guestBasket }, cancellationToken);
-        return guestBasket;
+        return clonedItems;
     }
 
     /// <inheritdoc />

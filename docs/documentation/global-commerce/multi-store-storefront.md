@@ -197,6 +197,7 @@ Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs o
 | Purpose | Single-Store / Default Store (`default`) | Non-Default Store (e.g. `uk`) |
 | --- | --- | --- |
 | Guest Basket ID (`HttpOnly`) | `MerchBasketId` | `MerchBasketId_uk` |
+| Baskets Set Aside by a Recovery Link (`HttpOnly`) | `Merchello.SetAsideBaskets` | `Merchello.SetAsideBaskets_uk` |
 | Guest's own basket while paying a draft order (`HttpOnly`) | `MerchOwnBasketId` | `MerchOwnBasketId_uk` |
 | Display Currency Override | `Merchello.Currency` | `Merchello.Currency_uk` |
 | Shipping Country | `Merchello.ShippingCountry` | `Merchello.ShippingCountry_uk` |

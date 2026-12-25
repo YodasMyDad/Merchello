@@ -9,6 +9,7 @@
     const contentEl = root.querySelector('[data-post-purchase-content]');
     const cardEl = root.querySelector('[data-post-purchase-card]');
     const timerEl = root.querySelector('[data-post-purchase-timer]');
+    const subtitleEl = root.querySelector('[data-post-purchase-subtitle]');
     const skipButton = root.querySelector('[data-post-purchase-skip]');
 
     if (!invoiceId || !contentEl || !skipButton) return;
@@ -942,6 +943,7 @@
         deadlineMs = 0;
         if (timerEl) timerEl.textContent = '';
         if (cardEl) cardEl.textContent = savedMethod?.displayLabel || '';
+        if (subtitleEl) subtitleEl.hidden = true;
 
         const panel = showMessageOnly(
             t('checkout.paymentProcessing', 'Payment Processing'),

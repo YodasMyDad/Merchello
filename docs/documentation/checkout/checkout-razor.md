@@ -110,7 +110,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
 
 ## Built-In View Security
 
-- **Abandoned cart recovery:** `/checkout/recover/{token}` validates the token, restores the basket, sets the guest cookie, and redirects to `/checkout/information`.
+- **Abandoned cart recovery:** `/checkout/recover/{token}` validates the token and shows a button. The button posts back to the same URL with an antiforgery token, which restores the basket (with the items the visitor already had), sets the guest cookie, and redirects to `/checkout/information`. Do not submit that form by script: mail scanners would then stop your reminders.
 - **Confirmation & post-purchase protection:** Verifies the Data Protection-signed, time-bound `Merchello.ConfirmationToken` cookie (`ct1:...`) bound to `invoiceId`, sends `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`, and clears `MerchBasketId` + `merchello:Basket`.
 
 ??? info "Reference: Built-In RCL Views & `CheckoutViewModel`"
@@ -124,6 +124,7 @@ To add trust badges, notices, or promo banners without rebuilding the checkout U
     | `Return.cshtml` / `Cancel.cshtml` | `/checkout/return`, `/checkout/cancel` | `CheckoutViewModel` |
     | `OrderLookup.cshtml` | `/checkout/order-lookup` | `OrderLookupViewModel` |
     | `OrderStatus.cshtml` | `/checkout/order-status/{token}` | `OrderStatusPageViewModel` |
+    | `RecoveryContinue.cshtml` | `/checkout/recover/{token}` (valid link) | `CheckoutRecoveryStatusViewModel` |
     | `RecoveryStatus.cshtml` | `/checkout/recover/{token}` (error/expired status) | `CheckoutRecoveryStatusViewModel` |
     | `RecoveryUnsubscribe.cshtml` | `/checkout/recovery/unsubscribe` | `CheckoutRecoveryUnsubscribeViewModel` |
     | `ResetPassword.cshtml` | `/checkout/reset-password` | `PasswordResetViewModel` |

@@ -34,6 +34,7 @@ describe("post-purchase.js pending payment", () => {
     vi.stubGlobal("MerchelloCheckout", { emit });
     document.body.innerHTML = `
       <div data-post-purchase data-invoice-id="inv-123" data-confirmation-url="#confirmation">
+        <p data-post-purchase-subtitle>Add a last item with one click.</p>
         <span data-post-purchase-card></span>
         <span data-post-purchase-timer></span>
         <div data-post-purchase-content></div>
@@ -107,6 +108,15 @@ describe("post-purchase.js pending payment", () => {
     await settle();
 
     expect(addCount()).toBe(1);
+  });
+
+  it("no longer invites the shopper to add an item", async () => {
+    const subtitle = document.querySelector<HTMLElement>("[data-post-purchase-subtitle]")!;
+    expect(subtitle.hidden).toBe(false);
+
+    await addFirstProduct();
+
+    expect(subtitle.hidden).toBe(true);
   });
 
   it("stops the countdown and does not try to release the order", async () => {

@@ -39,6 +39,8 @@ export interface MiniCartItem {
   formattedDisplayLineTotalWithAddons?: string | null;
   formattedLineTotal?: string | null;
   imageUrl?: string | null;
+  isAutoAdded?: boolean;
+  autoAddedForProductName?: string | null;
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;
@@ -880,6 +882,9 @@ export class MerchelloMiniCartElement extends LitElement {
                                     <div class="item-info">
                                       <div class="item-details">
                                         <strong>${title}</strong>
+                                        ${item.isAutoAdded && item.autoAddedForProductName
+                                          ? html`<div class="item-meta">${this._t("checkout.autoAddedWith", "1 added automatically with {0}", item.autoAddedForProductName)}</div>`
+                                          : nothing}
                                         ${item.isSubscription
                                           ? html`
                                               <div class="item-meta">

@@ -27,6 +27,13 @@ public class QuotedBasketHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
     {
         ["nothing"] = _ => Task.CompletedTask,
         ["POST checkout/draft/{token}/start: open the link again"] = visit => visit.Shop.OpenLinkAsync(visit.Browser, visit.Quote),
+        ["POST checkout/recover/{token}: the link in a recovery email, pressed twice"] = async visit =>
+        {
+            var token = await visit.AbandonAsync();
+            await visit.AllowAsync(HttpMethod.Post, $"{Checkout}/recover/{token}");
+            await visit.AmountsShouldBeQuotedAsync();
+            await visit.AllowAsync(HttpMethod.Post, $"{Checkout}/recover/{token}");
+        },
         ["GET checkout/state"] = visit => visit.AllowAsync(HttpMethod.Get, $"{Checkout}/state?countryCode=GB"),
         ["GET checkout/basket"] = visit => visit.AllowAsync(HttpMethod.Get, $"{Checkout}/basket"),
         ["GET storefront/basket"] = visit => visit.AllowAsync(HttpMethod.Get, $"{Storefront}/basket"),
@@ -242,6 +249,8 @@ public class QuotedBasketHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
 
         public async Task AmountsShouldBeQuotedAsync() =>
             QuoteShop.Amounts.Of(await shop.GetBasketAsync(basketId)).ShouldBe(quote.Amounts);
+
+        public Task<string> AbandonAsync() => shop.AbandonAsync(basketId);
 
         public async Task<JsonElement> AllowAsync(HttpMethod method, string url, object? body = null)
         {

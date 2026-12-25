@@ -173,34 +173,30 @@ public class DiscountService(
                 return null;
             }
 
-            if (poolCode.RedemptionCount >= poolCode.MaxRedemptions)
+            if (poolCode.RedemptionCount < poolCode.MaxRedemptions)
             {
-                // Allow single-use pool codes to revalidate during embedded payment init / retry
-                // when their sole redemption belongs to an unpaid, non-cancelled invoice for this exact basket (H25).
-                if (excludeBasketId.HasValue &&
-                    excludeBasketId.Value != Guid.Empty &&
-                    poolCode.MaxRedemptions == 1 &&
-                    poolCode.RedeemedInvoiceId.HasValue)
-                {
-                    var heldByUnpaidSameBasket = await db.Invoices
-                        .AsNoTracking()
-                        .Where(i => i.Id == poolCode.RedeemedInvoiceId.Value &&
-                                    i.BasketId == excludeBasketId.Value &&
-                                    !i.IsDeleted &&
-                                    !i.IsCancelled &&
-                                    !i.Payments!.Any(p => p.PaymentSuccess && p.PaymentType == Payments.Models.PaymentType.Payment))
-                        .AnyAsync(ct);
+                return poolCode.Discount;
+            }
 
-                    if (heldByUnpaidSameBasket)
-                    {
-                        return poolCode.Discount;
-                    }
-                }
-
+            if (excludeBasketId is not { } basketId || basketId == Guid.Empty)
+            {
                 return null;
             }
 
-            return poolCode.Discount;
+            // An unpaid invoice of this very basket may hold a use. It gives that use back when the shopper pays for a
+            // newer invoice, so it does not count against them. Older versions kept only the last invoice, on the code.
+            var heldByThisBasket = await db.Invoices
+                .AsNoTracking()
+                .CountAsync(
+                    i => i.BasketId == basketId &&
+                         !i.IsDeleted &&
+                         !i.IsCancelled &&
+                         !i.Payments!.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) &&
+                         (i.Id == poolCode.RedeemedInvoiceId ||
+                          db.DiscountUsages.Any(u => u.InvoiceId == i.Id && u.DiscountCouponCodeId == poolCode.Id)),
+                    ct);
+
+            return poolCode.RedemptionCount - heldByThisBasket < poolCode.MaxRedemptions ? poolCode.Discount : null;
         });
         scope.Complete();
         return result;

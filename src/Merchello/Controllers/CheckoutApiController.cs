@@ -39,6 +39,7 @@ using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Filters;
+using Merchello.Routing;
 using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
@@ -136,6 +137,12 @@ public class CheckoutApiController(
     private const int MaxRecoveryAttemptsPerMinute = 10;
     private const int MaxCaptureAttemptsPerMinute = 30;
     private static readonly TimeSpan RecoveryRateLimitWindow = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// The notice about the obsolete GET is logged once, until the site restarts.
+    /// </summary>
+    private static readonly TimeSpan RecoveryGetNoticeInterval = TimeSpan.FromDays(3650);
+
     private const int MaxCheckEmailAttemptsPerMinute = 10;
     private static readonly TimeSpan CheckEmailRateLimitWindow = TimeSpan.FromMinutes(1);
     private const int MaxAddressLookupSuggestionsPerMinute = 30;
@@ -2480,6 +2487,7 @@ public class CheckoutApiController(
                 _settings.Cookies,
                 HttpContext,
                 httpOnly: true));
+        SetAsideBasketCookie.Delete(HttpContext, _settings.Cookies, storeContext);
         Response.Cookies.Delete(
             StorefrontCookieHelper.ResolveCookieName(QuotedBasket.OwnCartCookie, storeContext),
             StorefrontCookieHelper.BuildDeleteOptions(
@@ -2765,49 +2773,73 @@ public class CheckoutApiController(
     }
 
     /// <summary>
-    /// Restore a basket from an abandoned cart recovery token.
+    /// Obsolete, use <c>POST</c>. Restores a basket like <see cref="RestoreRecoveredBasket"/> for the scripts and servers
+    /// of headless shops that call this address. Whoever opens or previews it (a person, a mail scanner, a prefetch)
+    /// changes nothing and goes to the page of the link, which has a button. A page of another address must send
+    /// <c>X-Requested-With</c> or <c>X-Merchello-Csrf</c>, like for the <c>POST</c>.
     /// </summary>
     [HttpGet("recover/{token}")]
     public async Task<IActionResult> RecoverBasket(string token, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(token))
+        Response.Headers.CacheControl = "no-store";
+        var hasCustomHeader = StorefrontCsrfValidator.IsCustomHeaderOfScript(Request);
+        if (!hasCustomHeader && !RecoveryLinkGetRequest.IsFromScriptOrServer(Request))
         {
-            return BadRequest(new { success = false, message = "Recovery token is required." });
+            var (_, error) = await ValidateRecoveryAsync(token, ct);
+            return error ??
+                Redirect(StoreRoutingHelper.BuildCheckoutUrl(HttpContext, $"recover/{Uri.EscapeDataString(token)}"));
         }
 
-        // Rate limit by IP address
-        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var rateLimitKey = $"cart-recovery:{clientIp}";
-        var rateLimitResult = rateLimiter.TryAcquire(rateLimitKey, MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
-
-        if (!rateLimitResult.IsAllowed)
+        if (!hasCustomHeader &&
+            await RecoveryLinkGetRequest.ValidateOriginAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } originError)
         {
-            return StatusCode(429, new
-            {
-                success = false,
-                message = "Too many recovery attempts. Please try again later.",
-                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
-            });
+            return originError;
         }
 
-        if (abandonedCheckoutService == null)
+        if (rateLimiter.TryAcquire("notice:cart-recovery-get", 1, RecoveryGetNoticeInterval).IsAllowed)
         {
-            return StatusCode(503, new { success = false, message = "Cart recovery service is not available." });
+            logger.LogWarning(
+                "A client restores baskets with GET {Address}. That still works, but it is obsolete: send a POST with the " +
+                "X-Requested-With header instead. This is logged once.",
+                "/api/merchello/checkout/recover/{token}");
         }
 
-        // Validate recovery token read-only BEFORE checking ownership so unauthenticated prefetchers/scanners
-        // never overwrite a member's live basket or prematurely mark AbandonedCheckout as Recovered.
-        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
-        if (validationResult?.ResultObject == null)
+        // As before: a customer's checkout does not count as recovered by a GET from a device where they are not signed in.
+        return await RestoreRecoveredBasketAsync(token, countsCopyAsRecovered: false, ct);
+    }
+
+    /// <summary>
+    /// Restore a basket from an abandoned cart recovery token. The items of a basket the visitor already has are kept.
+    /// </summary>
+    [HttpPost("recover/{token}")]
+    public async Task<IActionResult> RestoreRecoveredBasket(string token, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (await StorefrontCsrfValidator.ValidateAsync(
+                HttpContext, _storeSettingsService, corsPolicyProvider, ct, isCustomHeaderEnough: true) is { } csrfError)
         {
-            var errorMessage = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
-            return NotFound(new { success = false, message = errorMessage });
+            return csrfError;
         }
 
-        var validatedBasket = validationResult.ResultObject;
+        return await RestoreRecoveredBasketAsync(token, countsCopyAsRecovered: true, ct);
+    }
+
+    /// <param name="token">The token of the recovery link.</param>
+    /// <param name="countsCopyAsRecovered">
+    /// Whether the checkout counts as recovered when the visitor gets a copy of a customer's basket.
+    /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    private async Task<IActionResult> RestoreRecoveredBasketAsync(string token, bool countsCopyAsRecovered, CancellationToken ct)
+    {
+        var (validatedBasket, error) = await ValidateRecoveryAsync(token, ct);
+        if (error != null)
+        {
+            return error;
+        }
+
         var isGuestOnlyRecovery = await IsGuestOnlyCheckoutAsync(validatedBasket, ct: ct);
         var isOwnerAuthenticated = false;
-        if (!isGuestOnlyRecovery && validatedBasket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
+        if (!isGuestOnlyRecovery && validatedBasket!.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
         {
             var currentMember = await memberManager.GetCurrentMemberAsync();
             if (currentMember != null && customerService != null)
@@ -2817,43 +2849,25 @@ public class CheckoutApiController(
             }
         }
 
-        var isUnownedCustomerBasket = validatedBasket.CustomerId.HasValue && !isOwnerAuthenticated;
-
         // Protect saved street/phone/email PII and B2B TaxExempt privileges when an unauthenticated device
-        // or different logged-in member opens a customer-owned recovery link: clone into a fresh guest basket
-        // without mutating the original customer basket or marking the abandoned checkout as Recovered.
-        Basket basket;
-        if (isUnownedCustomerBasket)
+        // or different logged-in member opens a customer-owned recovery link: they get a copy of the items
+        // and the original customer basket stays as it is.
+        var isUnownedCustomerBasket = validatedBasket!.CustomerId.HasValue && !isOwnerAuthenticated;
+        var restored = await RecoveryLinkRestorer.RestoreAsync(
+            token,
+            validatedBasket,
+            isUnownedCustomerBasket,
+            countsCopyAsRecovered,
+            abandonedCheckoutService!,
+            checkoutService,
+            checkoutSessionService,
+            ct);
+        if (restored.Basket == null)
         {
-            basket = await checkoutService.CloneRecoveredBasketForGuestAsync(validatedBasket, ct);
-        }
-        else
-        {
-            var result = await abandonedCheckoutService.RestoreBasketFromRecoveryAsync(token, ct);
-            if (result.ResultObject == null)
-            {
-                var errorMessage = result.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket.";
-                return NotFound(new { success = false, message = errorMessage });
-            }
-
-            basket = result.ResultObject;
+            return NotFound(new { success = false, message = restored.ErrorMessage });
         }
 
-        // Refresh catalog prices, totals, and promotional discounts
-        var recoveryWarnings = await checkoutService.RefreshRecoveredBasketAsync(basket, ct);
-
-        // Sync restored addresses into session
-        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
-        {
-            BasketId = basket.Id,
-            Billing = basket.BillingAddress ?? new Address(),
-            Shipping = basket.ShippingAddress ?? new Address(),
-            SameAsBilling = string.IsNullOrWhiteSpace(basket.ShippingAddress?.AddressOne) ||
-                            string.Equals(basket.BillingAddress?.AddressOne, basket.ShippingAddress?.AddressOne, StringComparison.OrdinalIgnoreCase),
-            PreserveExistingMarketingPreference = true,
-            HasExplicitMarketingPreference = false
-        }, ct);
-
+        var basket = restored.Basket;
         EnsureBasketCookie(basket);
         if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
         {
@@ -2908,8 +2922,49 @@ public class CheckoutApiController(
             basket = basketDto,
             hasUnavailableItems = unavailableItems.Count > 0,
             unavailableItems,
-            warnings = recoveryWarnings
+            warnings = restored.HasSetAsideBasket
+                ? [.. restored.Warnings, RestoredRecoveryBasket.SetAsideBasketWarning]
+                : restored.Warnings
         });
+    }
+
+    /// <summary>
+    /// Checks a recovery token without changing anything.
+    /// </summary>
+    private async Task<(Basket? Basket, IActionResult? Error)> ValidateRecoveryAsync(string token, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return (null, BadRequest(new { success = false, message = "Recovery token is required." }));
+        }
+
+        // Rate limit by IP address
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var rateLimitResult = rateLimiter.TryAcquire(
+            $"cart-recovery:{clientIp}", MaxRecoveryAttemptsPerMinute, RecoveryRateLimitWindow);
+        if (!rateLimitResult.IsAllowed)
+        {
+            return (null, StatusCode(429, new
+            {
+                success = false,
+                message = "Too many recovery attempts. Please try again later.",
+                retryAfterSeconds = rateLimitResult.RetryAfter?.TotalSeconds
+            }));
+        }
+
+        if (abandonedCheckoutService == null)
+        {
+            return (null, StatusCode(503, new { success = false, message = "Cart recovery service is not available." }));
+        }
+
+        var validationResult = await abandonedCheckoutService.ValidateRecoveryTokenAsync(token, ct);
+        return validationResult?.ResultObject is { } basket
+            ? (basket, null)
+            : (null, NotFound(new
+            {
+                success = false,
+                message = validationResult?.Messages.FirstOrDefault()?.Message ?? "Unable to recover basket."
+            }));
     }
 
     /// <summary>

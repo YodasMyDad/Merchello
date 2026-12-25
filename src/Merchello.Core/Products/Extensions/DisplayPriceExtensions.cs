@@ -35,8 +35,8 @@ public static class DisplayPriceExtensions
         {
             taxRate = await taxService.GetApplicableRateAsync(
                 taxGroupId,
-                displayContext.TaxCountryCode,
-                displayContext.TaxRegionCode,
+                displayContext.HomeTaxCountryCode ?? displayContext.TaxCountryCode,
+                displayContext.HomeTaxCountryCode == null ? displayContext.TaxRegionCode : null,
                 ct);
         }
 

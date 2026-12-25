@@ -29,9 +29,10 @@ internal sealed record PostPurchasePendingCharge
     public required DateTime StartedUtc { get; init; }
 
     /// <summary>
-    /// Invoice total when the charge was started. Another total later means that someone changed the order.
+    /// Invoice total when the charge was started. Another total later means that someone changed the order. Null on a
+    /// charge stored without it, and then nobody can tell, so the order counts as changed.
     /// </summary>
-    public required decimal InvoiceTotal { get; init; }
+    public decimal? InvoiceTotal { get; init; }
 
     /// <summary>
     /// Set once a payment for a changed order was told apart from this charge. The item may be on the order already, so

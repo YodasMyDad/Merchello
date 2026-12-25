@@ -611,6 +611,7 @@ export class CheckoutApiClient {
 
   public async recoverBasket(token: string, signal?: AbortSignal): Promise<RecoverBasketResponse> {
     return fetchJson<RecoverBasketResponse>(`${CHECKOUT_BASE_URL}/recover/${encodeURIComponent(token)}`, {
+      method: "POST",
       signal,
     });
   }

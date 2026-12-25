@@ -302,6 +302,19 @@ public interface ICheckoutService
         CancellationToken cancellationToken = default) => Task.FromResult(sourceBasket);
 
     /// <summary>
+    /// Gives the visitor the basket of a recovery link without losing the basket they already have: the items of both
+    /// end up in one basket. An item in both keeps the larger quantity, so opening the link twice changes nothing.
+    /// </summary>
+    async Task<OpenRecoveredBasketResult> OpenRecoveredBasketAsync(
+        OpenRecoveredBasketParameters parameters,
+        CancellationToken cancellationToken = default) => new()
+    {
+        Basket = parameters.IsOwnBasket
+            ? parameters.Basket
+            : await CloneRecoveredBasketForGuestAsync(parameters.Basket, cancellationToken)
+    };
+
+    /// <summary>
     /// Gets estimated shipping for a basket by auto-selecting the cheapest shipping option
     /// for each warehouse group. Updates the basket totals with the estimated shipping.
     /// </summary>
