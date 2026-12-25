@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ShippingProviderFieldDto } from "@shipping/types/shipping.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -392,6 +393,7 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
                     description=${localizeTerm(this, "merchelloShipping_displayNameDescription", "The name shown to customers when selecting shipping")}
                     ?mandatory=${true}>
                     <uui-input
+                      ${umbFocus()}
                       slot="editor"
                       label=${localizeTerm(this, "merchelloShipping_displayName", "Display Name")}
                       .value=${this._displayName}

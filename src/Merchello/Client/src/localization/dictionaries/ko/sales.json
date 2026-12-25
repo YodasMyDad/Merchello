@@ -1729,7 +1729,7 @@
     "totalCost": "매출원가 (COGS)",
     "totalSales": "총매출액",
     "totalSalesBreakdown": "총매출액 세부 내역",
-    "totalSalesOverTime": "기간별 총매출액",
+    "totalSalesOverTime": "기간별 총매출액(반품 전)",
     "unexpectedError": "예기치 않은 오류가 발생했습니다",
     "vendorNote": "공급업체 합계는 상품 수준 순매출을 반영하며 주문 수준 배송비와 세금은 제외됩니다.",
     "viewAllProducts": "모든 상품 보기",

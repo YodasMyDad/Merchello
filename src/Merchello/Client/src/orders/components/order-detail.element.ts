@@ -4039,7 +4039,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                         </uui-popover-container>
                       `
                     : nothing}
-                  ${canWriteOrder
+                  ${canWriteOrder && !order.isCancelled
                     ? html`
                         <uui-button
                           slot="actions"

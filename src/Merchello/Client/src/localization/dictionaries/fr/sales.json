@@ -1729,7 +1729,7 @@
     "totalCost": "Coût des marchandises vendues (COGS)",
     "totalSales": "Ventes totales",
     "totalSalesBreakdown": "Répartition des ventes totales",
-    "totalSalesOverTime": "Ventes totales au fil du temps",
+    "totalSalesOverTime": "Ventes totales avant retours au fil du temps",
     "unexpectedError": "Une erreur inattendue s'est produite",
     "vendorNote": "Les totaux par fournisseur reflètent le chiffre d'affaires net par produit ; les frais de port et taxes de commande sont exclus.",
     "viewAllProducts": "Voir tous les produits",

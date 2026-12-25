@@ -1729,7 +1729,7 @@
     "totalCost": "Costo del venduto (COGS)",
     "totalSales": "Vendite totali",
     "totalSalesBreakdown": "Dettaglio vendite totali",
-    "totalSalesOverTime": "Vendite totali nel tempo",
+    "totalSalesOverTime": "Vendite totali prima dei resi nel tempo",
     "unexpectedError": "Si è verificato un errore imprevisto",
     "vendorNote": "I totali per fornitore riflettono i ricavi netti a livello di prodotto; spedizione e imposte dell'ordine sono escluse.",
     "viewAllProducts": "Visualizza tutti i prodotti",

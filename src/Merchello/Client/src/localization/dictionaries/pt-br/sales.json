@@ -1729,7 +1729,7 @@
     "totalCost": "Custo das mercadorias vendidas (CMV)",
     "totalSales": "Total de vendas",
     "totalSalesBreakdown": "Detalhamento do total de vendas",
-    "totalSalesOverTime": "Total de vendas ao longo do tempo",
+    "totalSalesOverTime": "Total de vendas antes das devoluções ao longo do tempo",
     "unexpectedError": "Ocorreu um erro inesperado",
     "vendorNote": "Os totais por fornecedor refletem a receita líquida no nível do produto; frete e impostos do pedido são excluídos.",
     "viewAllProducts": "Ver todos os produtos",

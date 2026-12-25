@@ -1,4 +1,4 @@
-import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing, repeat } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
@@ -36,6 +36,7 @@ import {
   getCurrencyStep,
 } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol } from "@api/store-settings.js";
+import { getProductDisplayName } from "@shared/utils/product-display-name.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
@@ -147,6 +148,18 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #dialog?: Element | null;
+  #modalRoot?: Node;
+  #isClosing = false;
+  #isAskingToDiscard = false;
+
+  readonly #handleModalClose = (event: Event): void => {
+    // Every open window has its dialog under the same root, so only this one's own dialog counts.
+    if (event.target !== this.#dialog || this.#isClosing || !this._hasChanges()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    void this._handleCancel();
+  };
 
   constructor() {
     super();
@@ -160,11 +173,18 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // Escape closes the dialog itself, so it has to be caught before Umbraco's modal sees the close event.
+    this.#dialog = this.closest("uui-modal-sidebar");
+    this.#modalRoot = this.#dialog?.getRootNode();
+    this.#modalRoot?.addEventListener("uui:modal-close", this.#handleModalClose, { capture: true });
     this._loadInvoice();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.#modalRoot?.removeEventListener("uui:modal-close", this.#handleModalClose, { capture: true });
+    this.#modalRoot = undefined;
+    this.#dialog = undefined;
     // Clean up debounce timer to prevent memory leaks
     if (this._previewDebounceTimer) {
       clearTimeout(this._previewDebounceTimer);
@@ -1051,6 +1071,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       });
 
       this.value = { isSaved: true };
+      this.#isClosing = true;
       this.modalContext?.submit();
     } else {
       this._errorMessage =
@@ -1059,7 +1080,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _handleCancel(): Promise<void> {
+    if (this.#isAskingToDiscard) return;
     if (this._hasChanges() && this.#modalManager) {
+      this.#isAskingToDiscard = true;
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
           headline: localizeTerm(this, "merchelloOrders_discardChangesHeadline", "Discard Changes"),
@@ -1072,9 +1095,12 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         await confirmModal.onSubmit();
       } catch {
         return; // Keep editing
+      } finally {
+        this.#isAskingToDiscard = false;
       }
       if (!this.isConnected) return;
     }
+    this.#isClosing = true;
     this.modalContext?.reject();
   }
 
@@ -1415,7 +1441,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     return html`
       <div class="removed-item">
         <div class="removed-item-info">
-          <span class="removed-item-name">${lineItem.name}</span>
+          <span class="removed-item-name">${getProductDisplayName(lineItem.productRootName, lineItem.name)}</span>
           <span class="removed-item-qty">× ${lineItem.quantity}</span>
           <span class="removed-item-price">${this._formatInvoiceAmount(originalTotal)}</span>
         </div>
@@ -1968,7 +1994,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   <div class="header-cell actions"></div>
                 </div>
                 <div class="items-list">
-                  ${this._pendingProducts.map((product) => this._renderPendingProduct(product))}
+                  ${repeat(this._pendingProducts, (product) => product.tempId, (product) => this._renderPendingProduct(product))}
                 </div>
               </div>
             </div>
@@ -2006,7 +2032,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           ${removedItems.length > 0 ? html`
             <div class="removed-items-section">
               <h4>${localizeTerm(this, "merchelloOrders_removedItemsHeading", "Removed Items")}</h4>
-              ${removedItems.map((li) => this._renderRemovedItem(li))}
+              ${repeat(removedItems, (li) => li.id, (li) => this._renderRemovedItem(li))}
             </div>
           ` : nothing}
 
@@ -2291,7 +2317,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           </div>
 
           <div class="items-list">
-            ${orderLineItems.map((li) => this._renderLineItem(li))}
+            ${repeat(orderLineItems, (li) => li.id, (li) => this._renderLineItem(li))}
           </div>
         </div>
       </div>

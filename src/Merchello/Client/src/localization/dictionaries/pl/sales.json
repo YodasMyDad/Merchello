@@ -1729,7 +1729,7 @@
     "totalCost": "Koszt własny sprzedaży (COGS)",
     "totalSales": "Sprzedaż całkowita",
     "totalSalesBreakdown": "Zestawienie sprzedaży całkowitej",
-    "totalSalesOverTime": "Sprzedaż całkowita w czasie",
+    "totalSalesOverTime": "Sprzedaż całkowita przed zwrotami w czasie",
     "unexpectedError": "Wystąpił nieoczekiwany błąd",
     "vendorNote": "Sumy dostawców odzwierciedlają przychód netto na poziomie produktu; wysyłka i podatki na poziomie zamówienia są wyłączone.",
     "viewAllProducts": "Wyświetl wszystkie produkty",

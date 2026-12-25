@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CreateMcpApiKeyResultDto, McpScopeInfoDto } from "@mcp/types/mcp.types.js";
 import type {
@@ -260,6 +261,7 @@ export class MerchelloMcpApiKeyModalElement extends UmbModalBaseElement<
                   <div class="form-row">
                     <uui-label for="api-key-name" required>${localizeTerm(this, "merchelloMcp_keyNameLabel", "Key Name")}</uui-label>
                     <uui-input
+                      ${umbFocus()}
                       id="api-key-name"
                       label=${localizeTerm(this, "merchelloMcp_keyNameAria", "API key name")}
                       placeholder=${localizeTerm(this, "merchelloMcp_keyNamePlaceholder", "e.g. Claude Desktop — Local Dev")}

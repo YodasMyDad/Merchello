@@ -1729,7 +1729,7 @@
     "totalCost": "Trošak prodane robe (COGS)",
     "totalSales": "Ukupna prodaja",
     "totalSalesBreakdown": "Raščlamba ukupne prodaje",
-    "totalSalesOverTime": "Ukupna prodaja kroz vrijeme",
+    "totalSalesOverTime": "Ukupna prodaja prije povrata kroz vrijeme",
     "unexpectedError": "Došlo je do neočekivane pogreške",
     "vendorNote": "Ukupni iznosi dobavljača odražavaju neto prihod na razini proizvoda; dostava i porezi na razini narudžbe su isključeni.",
     "viewAllProducts": "Prikaži sve proizvode",

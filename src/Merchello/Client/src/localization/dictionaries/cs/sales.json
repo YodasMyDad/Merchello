@@ -1729,7 +1729,7 @@
     "totalCost": "Náklady na prodané zboží (COGS)",
     "totalSales": "Celkové tržby",
     "totalSalesBreakdown": "Rozpis celkových tržeb",
-    "totalSalesOverTime": "Celkové tržby v čase",
+    "totalSalesOverTime": "Celkové tržby před vratkami v čase",
     "unexpectedError": "Došlo k neočekávané chybě",
     "vendorNote": "Součty dodavatelů odrážejí čisté tržby na úrovni produktů; doprava a daně na úrovni objednávky nejsou zahrnuty.",
     "viewAllProducts": "Zobrazit všechny produkty",

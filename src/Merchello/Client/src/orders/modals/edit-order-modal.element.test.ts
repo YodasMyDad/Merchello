@@ -4,17 +4,23 @@ import { DiscountValueType } from "@orders/types/order.types.js";
 
 const mocks = vi.hoisted(() => ({
   api: { getInvoiceForEdit: vi.fn(), getTaxGroups: vi.fn(), previewInvoiceEdit: vi.fn() },
+  modalManagerToken: Symbol("modal"),
+  askToDiscard: vi.fn(),
+  reject: vi.fn(),
 }));
 
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   return {
-    UMB_MODAL_MANAGER_CONTEXT: Symbol("modal"),
+    UMB_MODAL_MANAGER_CONTEXT: mocks.modalManagerToken,
     UMB_CONFIRM_MODAL: Symbol("confirm"),
     UmbModalToken: class {},
     UmbModalBaseElement: class extends LitElement {
       data = { invoiceId: "inv-1" };
-      consumeContext(): void {}
+      modalContext = { reject: mocks.reject };
+      consumeContext(token: unknown, callback: (context: unknown) => void): void {
+        if (token === mocks.modalManagerToken) callback({ open: () => ({ onSubmit: mocks.askToDiscard }) });
+      }
     },
   };
 });
@@ -194,5 +200,108 @@ describe("discounts in the edit order window", () => {
 
     await vi.waitFor(() => expect(box(modal)).toContain("-£12.00"));
     expect(line(modal)).toContain("£8.00");
+  });
+});
+
+describe("closing the edit order window with Escape", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.previewInvoiceEdit.mockResolvedValue(preview());
+    mocks.api.getInvoiceForEdit.mockResolvedValue({
+      data: {
+        id: "inv-1", canEdit: true, currencyCode: "GBP", currencySymbol: "£", storeCurrencyCode: "GBP", orderDiscounts: [],
+        orders: [{
+          id: "o1",
+          shippingCost: 0,
+          lineItems: ["l1", "l2"].map((id) => ({ id, orderId: "o1", name: `Black ${id}`, productRootName: "Hoodie", amount: 60, quantity: 2, discounts: [], canRemove: true })),
+        }],
+      },
+    });
+  });
+  afterEach(() => document.body.replaceChildren());
+
+  /** The dialog as Umbraco builds it: the window in a sidebar, inside the shadow root of the modal. */
+  async function openInDialog(): Promise<{ modal: MerchelloEditOrderModalElement; pressEscape: () => boolean }> {
+    const host = document.createElement("div");
+    const sidebar = document.createElement("uui-modal-sidebar");
+    const modal = new MerchelloEditOrderModalElement();
+    const closed = vi.fn();
+    sidebar.append(modal);
+    sidebar.addEventListener("uui:modal-close", closed);
+    host.attachShadow({ mode: "open" }).append(sidebar);
+    document.body.append(host);
+    await vi.waitFor(() => expect(modal.shadowRoot!.querySelector(".line-item")).not.toBeNull());
+    return {
+      modal,
+      pressEscape: () => {
+        closed.mockClear();
+        sidebar.dispatchEvent(new CustomEvent("uui:modal-close", { cancelable: true }));
+        return closed.mock.calls.length > 0;
+      },
+    };
+  }
+
+  const removeFirstLine = async (modal: MerchelloEditOrderModalElement): Promise<void> => {
+    (modal as unknown as { _lineItems: { isRemoved: boolean }[] })._lineItems[0].isRemoved = true;
+    modal.requestUpdate();
+    await modal.updateComplete;
+  };
+
+  it("closes at once when nothing changed", async () => {
+    const { pressEscape } = await openInDialog();
+    expect(pressEscape()).toBe(true);
+    expect(mocks.askToDiscard).not.toHaveBeenCalled();
+  });
+
+  it("asks once when there are changes, and stays open when staff keep editing", async () => {
+    const { modal, pressEscape } = await openInDialog();
+    await removeFirstLine(modal);
+    let keepEditing: () => void = () => {};
+    mocks.askToDiscard.mockReturnValue(new Promise((_, reject) => (keepEditing = () => reject(new Error("no")))));
+
+    expect(pressEscape()).toBe(false);
+    expect(pressEscape()).toBe(false);
+    expect(mocks.askToDiscard).toHaveBeenCalledTimes(1);
+
+    keepEditing();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(mocks.reject).not.toHaveBeenCalled();
+  });
+
+  it("does not ask when a window on top of it closes", async () => {
+    const { modal } = await openInDialog();
+    await removeFirstLine(modal);
+    const other = document.createElement("uui-modal-dialog");
+    modal.closest("uui-modal-sidebar")!.parentNode!.append(other);
+    const event = new CustomEvent("uui:modal-close", { cancelable: true });
+    other.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(mocks.askToDiscard).not.toHaveBeenCalled();
+  });
+
+  it("names a removed line by its product and variant", async () => {
+    const { modal } = await openInDialog();
+    await removeFirstLine(modal);
+    expect(modal.shadowRoot!.querySelector(".removed-item-name")!.textContent).toBe("Hoodie — Black l1");
+  });
+
+  it("closes after staff discard the changes", async () => {
+    const { modal, pressEscape } = await openInDialog();
+    await removeFirstLine(modal);
+    mocks.askToDiscard.mockResolvedValue(undefined);
+
+    expect(pressEscape()).toBe(false);
+    await vi.waitFor(() => expect(mocks.reject).toHaveBeenCalled());
+    expect(pressEscape()).toBe(true);
+  });
+
+  it("keeps every line with its own picture when a line is removed", async () => {
+    const { modal } = await openInDialog();
+    const second = modal.shadowRoot!.querySelectorAll(".line-item")[1];
+    await removeFirstLine(modal);
+
+    expect(modal.shadowRoot!.querySelectorAll(".items-list .line-item")[0]).toBe(second);
   });
 });

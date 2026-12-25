@@ -1729,7 +1729,7 @@
     "totalCost": "销货成本 (COGS)",
     "totalSales": "总销售额",
     "totalSalesBreakdown": "总销售额明细",
-    "totalSalesOverTime": "总销售额趋势",
+    "totalSalesOverTime": "退货退款前总销售额趋势",
     "unexpectedError": "发生意外错误",
     "vendorNote": "供应商总计反映商品级净收入，不含订单级运费和税费。",
     "viewAllProducts": "查看所有商品",

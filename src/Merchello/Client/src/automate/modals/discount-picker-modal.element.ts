@@ -1,5 +1,6 @@
 import { html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { DiscountListItemDto } from "@discounts/types/discount.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -123,6 +124,7 @@ export class MerchelloDiscountPickerModalElement extends UmbModalBaseElement<
         <div class="modal-body">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloAutomate_searchDiscounts", "Search discounts")}
               placeholder=${localizeTerm(this, "merchelloAutomate_searchDiscountsPlaceholder", "Search by name or voucher code...")}

@@ -1,5 +1,6 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -986,6 +987,7 @@ export class MerchelloCreateOrderModalElement extends UmbModalBaseElement<
             )}>
             <div slot="editor" class="search-input-wrapper">
               <uui-input
+                ${umbFocus()}
                 type="text"
                 label=${searchCustomerLabel}
                 placeholder=${localizeTerm(

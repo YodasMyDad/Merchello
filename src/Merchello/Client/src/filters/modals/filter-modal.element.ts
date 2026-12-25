@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { FilterModalData, FilterModalValue } from "@filters/modals/filter-modal.token.js";
 import { buildFilterChanges } from "@filters/utils/filter-changes.js";
@@ -233,6 +234,7 @@ export class MerchelloFilterModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloFilters_filterNameLabel", "Filter name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="filter-name"
                     name="filterName"
                     label=${localizeTerm(this, "merchelloFilters_filterNameLabel", "Filter name")}

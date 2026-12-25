@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -368,6 +369,7 @@ export class MerchelloTaxGroupModalElement extends UmbModalBaseElement<
               ${localizeTerm(this, "merchelloCommon_name", "Name")} <span class="required">*</span>
             </label>
             <uui-input
+              ${umbFocus()}
               id="tax-group-name"
               .value=${this._name}
               @input=${(e: Event) => (this._name = (e.target as HTMLInputElement).value)}

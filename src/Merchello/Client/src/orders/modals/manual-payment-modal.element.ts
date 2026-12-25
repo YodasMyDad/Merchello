@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -262,6 +263,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
                 <uui-form-layout-item>
                   <uui-label slot="label" for="amount" required>${amountLabel}</uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="amount"
                     label=${amountLabel}
                     type="number"

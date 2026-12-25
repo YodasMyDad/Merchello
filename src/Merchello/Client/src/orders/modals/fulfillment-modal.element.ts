@@ -20,6 +20,7 @@ import type { FulfillmentModalData, FulfillmentModalValue } from "@orders/modals
 
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
+import { getProductDisplayName } from "@shared/utils/product-display-name.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
@@ -138,7 +139,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                 quantity: item.remainingQuantity,
                 quantityInput: String(item.remainingQuantity),
                 maxQuantity: item.remainingQuantity,
-                name: item.name ?? localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
+                name: getProductDisplayName(item.productRootName, item.name) || localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
                 sku: item.sku,
               });
             }
@@ -191,7 +192,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
         quantity: item.remainingQuantity,
         quantityInput: String(item.remainingQuantity),
         maxQuantity: item.remainingQuantity,
-        name: item.name ?? localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
+        name: getProductDisplayName(item.productRootName, item.name) || localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
         sku: item.sku,
       });
     }
@@ -254,7 +255,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
           quantity: item.remainingQuantity,
           quantityInput: String(item.remainingQuantity),
           maxQuantity: item.remainingQuantity,
-          name: item.name ?? localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
+          name: getProductDisplayName(item.productRootName, item.name) || localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
           sku: item.sku,
         });
       }
@@ -759,7 +760,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
             this,
             "merchelloOrders_selectItemLabel",
             "Select %0%",
-            item.name || localizeTerm(this, "merchelloOrders_itemFallback", "item"),
+            getProductDisplayName(item.productRootName, item.name) || localizeTerm(this, "merchelloOrders_itemFallback", "item"),
           )}
         ></uui-checkbox>
         <div class="item-identity-wrap">

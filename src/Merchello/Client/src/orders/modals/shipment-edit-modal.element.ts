@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import type { ShipmentEditModalData, ShipmentEditModalValue } from "@orders/modals/shipment-edit-modal.token.js";
@@ -159,6 +160,7 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
                 <uui-form-layout-item>
                   <uui-label slot="label" for="carrier">${carrierLabel}</uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="carrier"
                     label=${carrierLabel}
                     placeholder=${localizeTerm(this, "merchelloOrders_carrierPlaceholder", "e.g., UPS, FedEx, DHL")}

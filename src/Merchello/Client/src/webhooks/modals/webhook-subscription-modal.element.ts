@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type {
   WebhookSubscriptionModalData,
@@ -994,6 +995,7 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
                     ${localizeTerm(this, "merchelloCommon_name", "Name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="webhook-name"
                     name="webhookName"
                     .value=${this._name}

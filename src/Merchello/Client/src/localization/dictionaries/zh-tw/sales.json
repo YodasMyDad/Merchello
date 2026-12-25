@@ -1729,7 +1729,7 @@
     "totalCost": "銷貨成本 (COGS)",
     "totalSales": "總銷售額",
     "totalSalesBreakdown": "總銷售額明細",
-    "totalSalesOverTime": "總銷售額趨勢",
+    "totalSalesOverTime": "退貨前總銷售額趨勢",
     "unexpectedError": "發生未預期的錯誤",
     "vendorNote": "供應商總計反映商品層級淨營收，不含訂單層級運費與稅額。",
     "viewAllProducts": "檢視所有商品",

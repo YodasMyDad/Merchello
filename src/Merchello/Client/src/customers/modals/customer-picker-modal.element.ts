@@ -1,6 +1,7 @@
 import { html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { CustomerPickerModalData, CustomerPickerModalValue } from "@customers/modals/customer-picker-modal.token.js";
 import type { CustomerListItemDto } from "@customers/types/customer.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -244,6 +245,7 @@ export class MerchelloCustomerPickerModalElement extends UmbModalBaseElement<
       <uui-form-layout-item>
         <uui-label slot="label" for="search-input">${localizeTerm(this, "merchelloCustomers_searchCustomers", "Search customers")}</uui-label>
         <uui-input
+          ${umbFocus()}
           id="search-input"
           type="text"
           placeholder=${localizeTerm(this, "merchelloCustomers_typeAtLeastTwoCharacters", "Type at least 2 characters")}

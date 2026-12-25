@@ -1729,7 +1729,7 @@
     "totalCost": "Cost nwyddau a werthwyd (COGS)",
     "totalSales": "Cyfanswm gwerthiannau",
     "totalSalesBreakdown": "Dadansoddiad o gyfanswm gwerthiannau",
-    "totalSalesOverTime": "Cyfanswm gwerthiannau dros amser",
+    "totalSalesOverTime": "Cyfanswm gwerthiannau cyn dychweliadau dros amser",
     "unexpectedError": "Digwyddodd gwall annisgwyl",
     "vendorNote": "Mae cyfansymiau gwerthwyr yn adlewyrchu refeniw net ar lefel cynnyrch; eithrir cludo a threthi ar lefel archeb.",
     "viewAllProducts": "Gweld pob cynnyrch",

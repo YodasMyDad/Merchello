@@ -1729,7 +1729,7 @@
     "totalCost": "Wareneinsatz (COGS)",
     "totalSales": "Gesamtumsatz",
     "totalSalesBreakdown": "Aufschlüsselung des Gesamtumsatzes",
-    "totalSalesOverTime": "Gesamtumsatz im Zeitverlauf",
+    "totalSalesOverTime": "Gesamtumsatz vor Retouren im Zeitverlauf",
     "unexpectedError": "Ein unerwarteter Fehler ist aufgetreten",
     "vendorNote": "Anbietersummen spiegeln den Nettoumsatz auf Produktebene wider; Versandkosten und Steuern auf Bestellebene sind ausgeschlossen.",
     "viewAllProducts": "Alle Produkte anzeigen",

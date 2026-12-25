@@ -1729,7 +1729,7 @@
     "totalCost": "עלות המכר (COGS)",
     "totalSales": "סה\"כ מכירות",
     "totalSalesBreakdown": "פירוט סה\"כ מכירות",
-    "totalSalesOverTime": "סה\"כ מכירות לאורך זמן",
+    "totalSalesOverTime": "סה\"כ מכירות לפני החזרות לאורך זמן",
     "unexpectedError": "אירעה שגיאה בלתי צפויה",
     "vendorNote": "סיכומי הספקים משקפים הכנסה נטו ברמת המוצר; משלוח ומסים ברמת ההזמנה אינם נכללים.",
     "viewAllProducts": "הצג את כל המוצרים",

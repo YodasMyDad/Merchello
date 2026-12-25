@@ -46,6 +46,7 @@ const modalManagerMock = vi.hoisted(() => ({
 const UMB_MODAL_MANAGER_SYM = vi.hoisted(() => Symbol("UMB_MODAL_MANAGER_CONTEXT"));
 const UMB_CONFIRM_MODAL_SYM = vi.hoisted(() => Symbol("UMB_CONFIRM_MODAL"));
 
+vi.mock("@umbraco-cms/backoffice/lit-element", () => ({ umbFocus: (): undefined => undefined }));
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   class FakeModalBaseElement extends LitElement {

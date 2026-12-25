@@ -1,5 +1,6 @@
 import { html, css, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -118,6 +119,7 @@ export class MerchelloReturnReasonModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloCommon_name", "Name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="reason-name"
                     label=${localizeTerm(this, "merchelloCommon_name", "Name")}
                     .value=${this._name}

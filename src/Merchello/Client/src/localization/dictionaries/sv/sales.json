@@ -1729,7 +1729,7 @@
     "totalCost": "Kostnad för sålda varor (COGS)",
     "totalSales": "Total försäljning",
     "totalSalesBreakdown": "Fördelning av total försäljning",
-    "totalSalesOverTime": "Total försäljning över tid",
+    "totalSalesOverTime": "Total försäljning före returer över tid",
     "unexpectedError": "Ett oväntat fel uppstod",
     "vendorNote": "Leverantörstotaler speglar nettointäkter på produktnivå; frakt och skatter på ordernivå är exkluderade.",
     "viewAllProducts": "Visa alla produkter",

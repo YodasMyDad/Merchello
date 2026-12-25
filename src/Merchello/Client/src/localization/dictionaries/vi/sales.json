@@ -1729,7 +1729,7 @@
     "totalCost": "Giá vốn hàng bán (COGS)",
     "totalSales": "Tổng doanh thu",
     "totalSalesBreakdown": "Chi tiết tổng doanh thu",
-    "totalSalesOverTime": "Tổng doanh thu theo thời gian",
+    "totalSalesOverTime": "Tổng doanh thu trước hoàn trả theo thời gian",
     "unexpectedError": "Đã xảy ra lỗi không mong muốn",
     "vendorNote": "Tổng theo nhà cung cấp phản ánh doanh thu thuần ở cấp sản phẩm; phí vận chuyển và thuế ở cấp đơn hàng không được tính.",
     "viewAllProducts": "Xem tất cả sản phẩm",

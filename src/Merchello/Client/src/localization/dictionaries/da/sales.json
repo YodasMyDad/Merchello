@@ -1729,7 +1729,7 @@
     "totalCost": "Vareforbrug (COGS)",
     "totalSales": "Samlet salg",
     "totalSalesBreakdown": "Opgørelse af samlet salg",
-    "totalSalesOverTime": "Samlet salg over tid",
+    "totalSalesOverTime": "Samlet salg før returneringer over tid",
     "unexpectedError": "Der opstod en uventet fejl",
     "vendorNote": "Leverandørtotaler afspejler nettoomsætning på produktniveau; fragt og afgifter på ordreniveau er udeladt.",
     "viewAllProducts": "Vis alle produkter",

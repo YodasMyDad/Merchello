@@ -1729,7 +1729,7 @@
     "totalCost": "Custo das mercadorias vendidas (COGS)",
     "totalSales": "Total de vendas",
     "totalSalesBreakdown": "Detalhe do total de vendas",
-    "totalSalesOverTime": "Total de vendas ao longo do tempo",
+    "totalSalesOverTime": "Total de vendas antes de devoluções ao longo do tempo",
     "unexpectedError": "Ocorreu um erro inesperado",
     "vendorNote": "Os totais por fornecedor refletem a receita líquida ao nível do produto; o envio e os impostos da encomenda estão excluídos.",
     "viewAllProducts": "Ver todos os produtos",

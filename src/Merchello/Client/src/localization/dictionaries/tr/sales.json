@@ -1729,7 +1729,7 @@
     "totalCost": "Satılan malın maliyeti (SMM)",
     "totalSales": "Toplam satışlar",
     "totalSalesBreakdown": "Toplam satış dökümü",
-    "totalSalesOverTime": "Zaman içinde toplam satışlar",
+    "totalSalesOverTime": "Zaman içinde iadeler öncesi toplam satışlar",
     "unexpectedError": "Beklenmeyen bir hata oluştu",
     "vendorNote": "Tedarikçi toplamları ürün düzeyindeki net geliri yansıtır; sipariş düzeyindeki kargo ve vergiler hariçtir.",
     "viewAllProducts": "Tüm ürünleri görüntüle",

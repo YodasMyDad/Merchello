@@ -1729,7 +1729,7 @@
     "totalCost": "Costul bunurilor vândute (COGS)",
     "totalSales": "Vânzări totale",
     "totalSalesBreakdown": "Defalcarea vânzărilor totale",
-    "totalSalesOverTime": "Vânzări totale în timp",
+    "totalSalesOverTime": "Vânzări totale înainte de retururi în timp",
     "unexpectedError": "A apărut o eroare neașteptată",
     "vendorNote": "Totalurile pe furnizor reflectă venitul net la nivel de produs; livrarea și taxele la nivel de comandă sunt excluse.",
     "viewAllProducts": "Vezi toate produsele",

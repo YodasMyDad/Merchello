@@ -1729,7 +1729,7 @@
     "totalCost": "Kostprijs van de omzet (COGS)",
     "totalSales": "Totale omzet",
     "totalSalesBreakdown": "Specificatie totale omzet",
-    "totalSalesOverTime": "Totale omzet in de tijd",
+    "totalSalesOverTime": "Totale omzet vóór retouren in de tijd",
     "unexpectedError": "Er is een onverwachte fout opgetreden",
     "vendorNote": "Leverancierstotalen weerspiegelen de netto-omzet op productniveau; verzendkosten en belastingen op bestelniveau zijn uitgesloten.",
     "viewAllProducts": "Alle producten bekijken",

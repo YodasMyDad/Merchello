@@ -1729,7 +1729,7 @@
     "totalCost": "売上原価 (COGS)",
     "totalSales": "売上合計",
     "totalSalesBreakdown": "売上合計の内訳",
-    "totalSalesOverTime": "売上合計の推移",
+    "totalSalesOverTime": "返品前の売上合計の推移",
     "unexpectedError": "予期しないエラーが発生しました",
     "vendorNote": "ベンダー合計は商品レベルの純売上を反映しており、注文レベルの送料および税金は含まれません。",
     "viewAllProducts": "すべての商品を表示",

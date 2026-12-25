@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { SupplierModalData, SupplierModalValue } from "@suppliers/modals/supplier-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { buildSupplierChanges, type SupplierFormValues } from "@suppliers/utils/supplier-changes.js";
@@ -1461,6 +1462,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                         required: true,
                         input: html`
                           <uui-input
+                            ${umbFocus()}
                             id="supplier-name"
                             maxlength="250"
                             required
