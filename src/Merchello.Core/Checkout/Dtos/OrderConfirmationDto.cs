@@ -101,6 +101,11 @@ public class OrderConfirmationDto
     public decimal PaymentFee { get; set; }
 
     /// <summary>
+    /// Tax rate (percentage) of the payment method fee, or null when it has no tax.
+    /// </summary>
+    public decimal? PaymentFeeTaxRate { get; set; }
+
+    /// <summary>
     /// Formatted payment method fee.
     /// </summary>
     public string FormattedPaymentFee { get; set; } = "";

@@ -20,6 +20,7 @@ using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Storefront.Helpers;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -135,7 +136,6 @@ public class MerchelloCheckoutController(
     private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
     private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
     private string ShippingCountryCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ShippingCountry, storeContext);
-    private string CurrencyCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.Currency, storeContext);
 
     /// <summary>
     /// Renders the checkout view for the current step.
@@ -500,7 +500,6 @@ public class MerchelloCheckoutController(
         // Showing the checkout of an agent changes nothing about it: whoever has the link may only want to look.
         var isAgentCheckout = AgentBasket.IsAgentBasket(basket);
         var hasExplicitStorefrontCookie = !isAgentCheckout && Request.Cookies.ContainsKey(ShippingCountryCookieName);
-        var hasExplicitCurrencyCookie = Request.Cookies.ContainsKey(CurrencyCookieName);
 
         string defaultCountryCode;
         string? defaultStateCode;
@@ -612,14 +611,9 @@ public class MerchelloCheckoutController(
                     {
                         defaultCountryCode = resolvedCountry;
                         defaultStateCode = resolvedRegion;
-                        storefrontContext.SetShippingCountry(resolvedCountry, resolvedRegion);
                     }
 
-                    // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
-                    if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
-                    {
-                        storefrontContext.SetCurrency(basket.Currency);
-                    }
+                    storefrontContext.ShowInCountryAndCurrencyOf(basket);
                 }
             }
         }
@@ -1037,17 +1031,7 @@ public class MerchelloCheckoutController(
         var sessionShipping = basket.ShippingAddress ?? new Address();
 
         EnsureBasketCookie(basket, merchelloSettings);
-        if (!string.IsNullOrWhiteSpace(sessionShipping.CountryCode))
-        {
-            storefrontContext.SetShippingCountry(
-                sessionShipping.CountryCode,
-                sessionShipping.CountyState?.RegionCode);
-        }
-
-        if (!string.IsNullOrWhiteSpace(basket.Currency))
-        {
-            storefrontContext.SetCurrency(basket.Currency);
-        }
+        storefrontContext.ShowInCountryAndCurrencyOf(basket);
 
         // Check item stock & shipping availability after recovery
         var availability = await storefrontContext.GetBasketAvailabilityAsync(

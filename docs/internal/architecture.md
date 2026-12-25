@@ -69,7 +69,7 @@ Basket amounts stay in **store currency**; display currency cookie (`Constants.C
 
 | Context | Formula | API |
 | --- | --- | --- |
-| UI Display | `NET * (1 + taxRate/100) [if DisplayPricesIncTax & !CatalogPricesIncludeTax] * displayRate` → `ICurrencyService.Round()` | `GetDisplayPriceAsync()`, `GetDisplayLineItemTotal()`, `GetDisplayAmounts()` |
+| UI Display | `Round(NET * displayRate) * (1 + taxRate/100) [if DisplayPricesIncTax & !CatalogPricesIncludeTax]` → `ICurrencyService.Round()`; a line total multiplies the rounded unit price | `GetDisplayPriceAsync()`, `GetDisplayLineItemTotal()`, `GetDisplayAmounts()` |
 | Checkout / Invoice | `Round(storeAmount / pricingQuote.Rate, presentmentCurrency)` (unless fixed price list override) | `InvoiceService.CreateOrderFromBasketAsync()` |
 | Reporting (`*InStoreCurrency`) | `Round(presentmentAmount * pricingQuote.Rate, storeCurrency)` | Locked on `Invoice`, `Order`, `LineItem` |
 

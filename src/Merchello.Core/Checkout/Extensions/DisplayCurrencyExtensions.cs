@@ -53,10 +53,10 @@ public static class DisplayCurrencyExtensions
         if (basket == null)
             return new DisplayAmounts(0, 0, 0, 0, 0);
 
-        // A quote is shown in its own currency, without converting, so it costs what the merchant quoted
-        if (QuoteTax.ForDisplay(basket, displayContext) is { } quote)
+        // Show what the order will cost: a quote in its own currency, any other basket as it was calculated in the shopper's
+        if (OrderCurrencyTotals.ForDisplay(basket, displayContext, currencyService) is { } order)
         {
-            return quote.Basket.GetDisplayAmounts(quote.Context, currencyService);
+            return order.Basket.GetDisplayAmounts(order.Context, currencyService);
         }
 
         // Detect tax-exempt baskets (either transient flag, protected flag, or taxable lines zeroed out to Tax == 0)
@@ -95,6 +95,7 @@ public static class DisplayCurrencyExtensions
         };
 
         var paymentFeeNet = basket.PaymentFee ?? 0m;
+        var paymentFeeTax = basket.ResolvePaymentFeeTax();
         var paymentFeeDiscount = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
             .Sum(li => Math.Abs(li.Amount));
@@ -160,18 +161,20 @@ public static class DisplayCurrencyExtensions
             paymentFeeDiscount: paymentFeeDiscount,
             postTaxAdjustments: postTaxAdjustments);
 
-        // Eliminate reverse-FX rounding drift when basket sellable lines carry currency-matching fixed PresentmentUnitPriceOverrides
+        // The order rounds each unit price in the shopper's currency, so the subtotal does too. This also removes the
+        // reverse-FX rounding drift of currency-matching fixed PresentmentUnitPriceOverrides.
         var productItemsForOverride = basket.LineItems.Where(li =>
             li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard).ToList();
-        if (!isTaxExemptBasket &&
+        if (!(isTaxExemptBasket && effectiveCatalogPricesIncludeTax) &&
             productItemsForOverride.Count > 0 &&
-            productItemsForOverride.Any(li => HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode)))
+            (effectiveContext.ExchangeRate != 1m ||
+             productItemsForOverride.Any(li => HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode))))
         {
             var exactDisplaySubTotal = productItemsForOverride.Sum(li => li.GetReplacedHomeTaxRate().HasValue
                 ? li.GetDisplayLineItemTotal(effectiveContext, currencyService)
-                : HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode)
-                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride!.Value * li.Quantity, effectiveCatalogPricesIncludeTax), effectiveContext.CurrencyCode)
-                    : currencyService.Round(li.ToContainerAmount(li.Amount * li.Quantity, effectiveCatalogPricesIncludeTax) * effectiveContext.ExchangeRate, effectiveContext.CurrencyCode));
+                : currencyService.Round(
+                li.ToContainerAmount(li.GetPriceInDisplayCurrency(effectiveContext, currencyService) * li.Quantity, effectiveCatalogPricesIncludeTax),
+                effectiveContext.CurrencyCode));
             var subTotalDelta = exactDisplaySubTotal - baseResult.SubTotal;
             var minorUnitStep = 1m / (decimal)Math.Pow(10, Math.Max(0, effectiveContext.DecimalPlaces));
             var totalQuantity = productItemsForOverride.Sum(li => Math.Max(1, li.Quantity));
@@ -225,22 +228,12 @@ public static class DisplayCurrencyExtensions
 
         var rawGrossSubTotal = productItems.Sum(li =>
         {
-            if (HasMatchingPresentmentOverride(li, currency))
-            {
-                var overrideTotal = li.PresentmentUnitPriceOverride!.Value * li.Quantity;
-                if (li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0)
-                {
-                    overrideTotal *= TaxMultiplier(li.TaxRate);
-                }
-                return currencyService.Round(overrideTotal, currency);
-            }
-
-            var amount = li.Amount * li.Quantity;
+            var amount = li.GetPriceInDisplayCurrency(effectiveContext, currencyService) * li.Quantity;
             if (li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0)
             {
                 amount *= TaxMultiplier(li.TaxRate);
             }
-            return currencyService.Round(amount * rate, currency);
+            return currencyService.Round(amount, currency);
         });
 
         // Calculate accurate tax-inclusive discount from individual discount line items.
@@ -260,8 +253,8 @@ public static class DisplayCurrencyExtensions
         var rawShippingTaxInclusiveDiscount = 0m;
         var rawProductTaxInclusiveDiscount = 0m;
         var rawPaymentFeeTaxInclusiveDiscount = 0m;
-        var effectivePaymentFeeTaxRate = paymentFeeNet > 0m && basket.PaymentFeeTax > 0m
-            ? (basket.PaymentFeeTax / paymentFeeNet) * 100m
+        var effectivePaymentFeeTaxRate = paymentFeeNet > 0m && paymentFeeTax > 0m
+            ? (paymentFeeTax / paymentFeeNet) * 100m
             : 0m;
         foreach (var li in basket.LineItems.Where(li => li.LineItemType == LineItemType.Discount))
         {
@@ -309,13 +302,13 @@ public static class DisplayCurrencyExtensions
         // Cap each discount bucket against its gross base so stacked discounts never distort subtotal reconciliation
         var cappedShippingDiscount = Math.Min(rawShippingTaxInclusiveDiscount, Math.Max(0m, baseResult.TaxInclusiveShipping));
         var cappedProductDiscount = Math.Min(rawProductTaxInclusiveDiscount, Math.Max(0m, rawGrossSubTotal));
-        var displayGrossPaymentFee = currencyService.Round((paymentFeeNet + basket.PaymentFeeTax + paymentFeeDiscount) * rate, currency);
+        var displayGrossPaymentFee = currencyService.Round((paymentFeeNet + paymentFeeTax + paymentFeeDiscount) * rate, currency);
         var cappedPaymentFeeDiscount = Math.Min(rawPaymentFeeTaxInclusiveDiscount, Math.Max(0m, displayGrossPaymentFee));
         var accurateTaxInclusiveDiscount = currencyService.Round(cappedProductDiscount + cappedShippingDiscount + cappedPaymentFeeDiscount, currency);
 
         var resultWithDiscount = baseResult with { TaxInclusiveDiscount = accurateTaxInclusiveDiscount };
 
-        var displayPaymentFeeIncTax = currencyService.Round((paymentFeeNet + basket.PaymentFeeTax) * rate, currency);
+        var displayPaymentFeeIncTax = currencyService.Round((paymentFeeNet + paymentFeeTax) * rate, currency);
         var displayPostTaxAdjustments = currencyService.Round(postTaxAdjustments * rate, currency);
 
         // Use centralized reconciliation method (excluding payment fee & payment fee discount mismatch from subtotal)
@@ -375,8 +368,8 @@ public static class DisplayCurrencyExtensions
             // Use the configured shipping tax rate from the provider
             var shippingTaxRate = displayContext.ShippingTaxRate.Value;
 
-            // Tax-inclusive shipping = NET shipping × (1 + taxRate/100) × exchangeRate
-            taxInclusiveShipping = currencyService.Round(shippingAmount * TaxMultiplier(shippingTaxRate) * rate, currency);
+            // The order rounds shipping in the shopper's currency and then adds the tax
+            taxInclusiveShipping = currencyService.Round(netShipping * TaxMultiplier(shippingTaxRate), currency);
             shipping = taxInclusiveShipping;
         }
         else
@@ -452,96 +445,26 @@ public static class DisplayCurrencyExtensions
     }
 
     /// <summary>
-    /// Get line item display total, optionally including tax.
-    /// When DisplayPricesIncTax = true: amount × (1 + taxRate/100) × quantity × exchangeRate
+    /// Get line item display total, optionally including tax. Each unit is converted and rounded first, as on the order.
     /// </summary>
     public static decimal GetDisplayLineItemTotal(
         this LineItem lineItem,
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
-        if (lineItem.GetReplacedHomeTaxRate().HasValue)
-        {
-            return GetDisplayAmountWithDestinationTax(lineItem, lineItem.Quantity, displayContext, currencyService);
-        }
-
-        var isTaxableProduct = lineItem.LineItemType != LineItemType.GiftCard && lineItem.IsTaxable && lineItem.TaxRate > 0;
-        if (HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode))
-        {
-            var overrideTotal = lineItem.ToContainerAmount(lineItem.PresentmentUnitPriceOverride!.Value * lineItem.Quantity, displayContext.CatalogPricesIncludeTax);
-            if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && isTaxableProduct)
-            {
-                overrideTotal *= TaxMultiplier(lineItem.TaxRate);
-            }
-
-            return currencyService.Round(overrideTotal, displayContext.CurrencyCode);
-        }
-
-        var amount = lineItem.ToContainerAmount(lineItem.Amount * lineItem.Quantity, displayContext.CatalogPricesIncludeTax);
-
-        // Apply tax if enabled and item is taxable (never double-tax when catalog prices already include tax)
-        if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && isTaxableProduct)
-        {
-            amount *= TaxMultiplier(lineItem.TaxRate);
-        }
-
-        return currencyService.Round(amount * displayContext.ExchangeRate, displayContext.CurrencyCode);
+        return lineItem.GetDisplayPrice(lineItem.Quantity, displayContext, currencyService);
     }
 
     /// <summary>
-    /// Get line item unit price for display, optionally including tax.
-    /// When DisplayPricesIncTax = true: amount × (1 + taxRate/100) × exchangeRate
+    /// Get line item unit price for display, optionally including tax. The price is converted and rounded before tax is
+    /// added or taken off, as the product page and the order do.
     /// </summary>
     public static decimal GetDisplayLineItemUnitPrice(
         this LineItem lineItem,
         StorefrontDisplayContext displayContext,
         ICurrencyService currencyService)
     {
-        if (lineItem.GetReplacedHomeTaxRate().HasValue)
-        {
-            return GetDisplayAmountWithDestinationTax(lineItem, 1, displayContext, currencyService);
-        }
-
-        var isTaxableProduct = lineItem.LineItemType != LineItemType.GiftCard && lineItem.IsTaxable && lineItem.TaxRate > 0;
-        if (HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode))
-        {
-            var overrideUnit = lineItem.ToContainerAmount(lineItem.PresentmentUnitPriceOverride!.Value, displayContext.CatalogPricesIncludeTax);
-            if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && isTaxableProduct)
-            {
-                overrideUnit *= TaxMultiplier(lineItem.TaxRate);
-            }
-
-            return currencyService.Round(overrideUnit, displayContext.CurrencyCode);
-        }
-
-        var amount = lineItem.ToContainerAmount(lineItem.Amount, displayContext.CatalogPricesIncludeTax);
-
-        // Apply tax if enabled and item is taxable (never double-tax when catalog prices already include tax)
-        if (displayContext.DisplayPricesIncTax && !displayContext.CatalogPricesIncludeTax && isTaxableProduct)
-        {
-            amount *= TaxMultiplier(lineItem.TaxRate);
-        }
-
-        return currencyService.Round(amount * displayContext.ExchangeRate, displayContext.CurrencyCode);
-    }
-
-    /// <summary>
-    /// The price of a line whose home tax is replaced by the destination's, as the totals count it.
-    /// </summary>
-    private static decimal GetDisplayAmountWithDestinationTax(
-        LineItem lineItem,
-        int quantity,
-        StorefrontDisplayContext displayContext,
-        ICurrencyService currencyService)
-    {
-        var unitPrice = HasMatchingPresentmentOverride(lineItem, displayContext.CurrencyCode)
-            ? lineItem.PresentmentUnitPriceOverride!.Value
-            : lineItem.Amount * displayContext.ExchangeRate;
-        var amount = lineItem.ToDestinationAmount(
-            currencyService.Round(unitPrice * quantity, displayContext.CurrencyCode), currencyService, displayContext.CurrencyCode);
-        return displayContext.CatalogPricesIncludeTax || displayContext.DisplayPricesIncTax
-            ? amount
-            : currencyService.Round(amount / TaxMultiplier(lineItem.TaxRate), displayContext.CurrencyCode);
+        return lineItem.GetDisplayPrice(1, displayContext, currencyService);
     }
 
     public static bool HasMatchingPresentmentOverride(this LineItem lineItem, string? targetCurrencyCode)
@@ -746,7 +669,7 @@ public static class DisplayCurrencyExtensions
 
     /// <summary>
     /// Get shipping option cost for display, optionally including tax.
-    /// When DisplayPricesIncTax = true and shipping is taxable: cost × (1 + taxRate/100) × exchangeRate
+    /// When DisplayPricesIncTax = true and shipping is taxable: (cost × exchangeRate) × (1 + taxRate/100), each rounded as in the order
     /// Uses shipping tax rate from ITaxProviderManager via StorefrontDisplayContext.
     /// </summary>
     public static decimal GetDisplayShippingOptionCost(
@@ -779,7 +702,7 @@ public static class DisplayCurrencyExtensions
             displayContext.ShippingTaxRate.HasValue)
         {
             var shippingTaxRate = displayContext.ShippingTaxRate.Value;
-            return currencyService.Round(cost * TaxMultiplier(shippingTaxRate) * rate, currency);
+            return currencyService.Round(currencyService.Round(cost * rate, currency) * TaxMultiplier(shippingTaxRate), currency);
         }
 
         return currencyService.Round(cost * rate, currency);

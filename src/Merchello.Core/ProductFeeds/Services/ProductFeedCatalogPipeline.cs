@@ -712,6 +712,13 @@ internal sealed class ProductFeedCatalogPipeline(
             rawLink = run.BaseUrl;
         }
 
+        var defaultCountry = run.EffectiveMerchello.DefaultShippingCountry;
+        if (!string.IsNullOrWhiteSpace(run.Feed.CountryCode) &&
+            !string.Equals(run.Feed.CountryCode.Trim(), defaultCountry?.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            rawLink = ProductFeedValueHelpers.AppendShippingCountry(rawLink, run.Feed.CountryCode);
+        }
+
         var link = ProductFeedValueHelpers.AppendUtmParameters(rawLink, options.UtmSource, options.UtmMedium, options.UtmCampaign) ?? rawLink;
 
         var maxAdditional = options.IncludeAdditionalImages ? Math.Clamp(options.MaxAdditionalImages, 0, 10) : 0;
@@ -1110,6 +1117,8 @@ internal sealed class ProductFeedCatalogPipeline(
         return catalogAmount / (1m + (homeTaxRatePercent / 100m));
     }
 
+    // Checkout rounds the price in the shopper's currency, then the net price, and only then works out the tax. The feed
+    // rounds at the same steps, or its price is a cent or a yen away from the one the shopper pays.
     private (string Formatted, decimal Converted) FormatCatalogPrice(
         PreparedRun run,
         FeedPrice price,
@@ -1117,33 +1126,42 @@ internal sealed class ProductFeedCatalogPipeline(
         decimal homeTaxRatePercent,
         decimal feedTaxRatePercent)
     {
+        var feedAmount = currencyService.Round(catalogAmount * price.GetConversionRate(run), run.FeedCurrency);
         if (price.PricesIncludeTax)
         {
             if (!run.EnableCrossBorderDynamicVat)
             {
                 // Matches TaxCalculationService: when cross-border dynamic VAT is disabled, non-home
                 // destinations pay the fixed catalog gross price (never stripping home VAT).
-                if (run.TaxInclusive)
-                {
-                    return FormatPrice(catalogAmount, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
-                }
-
-                // Tax-exclusive feed on a fixed-gross store backs out only the destination tax rate
-                // embedded at checkout (0% when no tax is collected for the feed country).
-                var destinationNetBase = NormalizeCatalogAmountToNet(catalogAmount, catalogIncludesTax: true, feedTaxRatePercent);
-                return FormatPrice(destinationNetBase, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
+                // A tax-exclusive feed backs out only the destination tax rate embedded at checkout
+                // (0% when no tax is collected for the feed country).
+                return FormatPrice(
+                    run.TaxInclusive ? feedAmount : NormalizeCatalogAmountToNet(feedAmount, catalogIncludesTax: true, feedTaxRatePercent),
+                    0m,
+                    taxInclusive: false,
+                    conversionRate: 1m,
+                    run.FeedCurrency);
             }
 
             // Cross-border dynamic VAT enabled: preserve exact catalog gross for same-country tax-inclusive feeds.
             if (run.TaxInclusive &&
                 string.Equals(run.HomeTaxCountryCode, run.Feed.CountryCode, StringComparison.OrdinalIgnoreCase))
             {
-                return FormatPrice(catalogAmount, 0m, taxInclusive: false, price.GetConversionRate(run), run.FeedCurrency);
+                return FormatPrice(feedAmount, 0m, taxInclusive: false, conversionRate: 1m, run.FeedCurrency);
             }
         }
 
-        var netBase = NormalizeCatalogAmountToNet(catalogAmount, price.PricesIncludeTax, homeTaxRatePercent);
-        return FormatPrice(netBase, feedTaxRatePercent, run.TaxInclusive, price.GetConversionRate(run), run.FeedCurrency);
+        // Net and tax are rounded separately, as TaxCalculationService does
+        var netAmount = NormalizeCatalogAmountToNet(feedAmount, price.PricesIncludeTax, homeTaxRatePercent);
+        var taxAmount = run.TaxInclusive
+            ? currencyService.Round(netAmount * (feedTaxRatePercent / 100m), run.FeedCurrency)
+            : 0m;
+        return FormatPrice(
+            currencyService.Round(netAmount, run.FeedCurrency) + taxAmount,
+            0m,
+            taxInclusive: false,
+            conversionRate: 1m,
+            run.FeedCurrency);
     }
 
     private (string Formatted, decimal Converted) FormatShippingPrice(

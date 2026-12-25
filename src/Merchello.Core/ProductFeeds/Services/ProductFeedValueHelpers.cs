@@ -738,6 +738,23 @@ public static partial class ProductFeedValueHelpers
         return expectedCheckDigit == actualCheckDigit;
     }
 
+    /// <summary>
+    /// Adds the feed's country to a product link, so the page shows a new visitor the price of the feed.
+    /// </summary>
+    public static string AppendShippingCountry(string url, string countryCode)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return url;
+        }
+
+        var builder = new UriBuilder(uri);
+        var parameter = $"{Constants.QueryParameters.ShippingCountry}={Uri.EscapeDataString(countryCode.Trim().ToUpperInvariant())}";
+        var existingQuery = builder.Query.TrimStart('?');
+        builder.Query = string.IsNullOrEmpty(existingQuery) ? parameter : $"{existingQuery}&{parameter}";
+        return builder.Uri.AbsoluteUri;
+    }
+
     public static string? AppendUtmParameters(string? url, string? utmSource, string? utmMedium, string? utmCampaign)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -771,6 +788,6 @@ public static partial class ProductFeedValueHelpers
         if (hasCampaign) parts.Add($"utm_campaign={Uri.EscapeDataString(utmCampaign!.Trim())}");
 
         builder.Query = string.Join("&", parts);
-        return builder.Uri.ToString();
+        return builder.Uri.AbsoluteUri;
     }
 }

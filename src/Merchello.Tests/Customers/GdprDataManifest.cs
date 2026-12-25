@@ -266,11 +266,12 @@ internal static class GdprDataManifest
         ("AssignedToCustomerByStaff PlacedWithOtherAddress PlacedWithoutAccount",
             "How the order was matched to its customer. Says nothing about who placed it."),
         ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
-         "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloAutoAddedForProduct MerchelloUpsellImpressions " +
+         "DiscountValueType EffectiveShippingTaxRate FrozenPriceFromQuantity HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloAutoAddedForProduct MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
-         "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ReplacedHomeTaxRate ReplacesHomeTax ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
-         "CheckoutBasketHash DeclinedAutoAdds RecoveredItems TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +
-         "GoogleAutoDiscountCode Shopify:LineitemDiscount Shopify:LineitemFulfillmentStatus",
+         "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ReplacedHomeTaxRate ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
+         "CheckoutBasketHash DeclinedAutoAdds RecoveredItems TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId GoogleAutoDiscountTerms " +
+         "GoogleAutoDiscountCode Shopify:LineitemDiscount Shopify:LineitemFulfillmentStatus " +
+         "CostInStoreCurrency QuoteBasis TaxRateSource TypedTaxRate",
             "How the price was worked out, part of the financial record."),
         ("TaxEstimationReason TaxIsEstimated TaxProviderAlias TaxProviderAmendmentSequence TaxProviderAmendmentVoidedTransactionId TaxProviderCommittedAmounts TaxProviderCommittedAtUtc TaxProviderCommittedFingerprint " +
          "TaxProviderCoveredTotal TaxProviderNetShipping TaxProviderNotRecorded TaxProviderOpenRequest TaxProviderPaidInPart TaxProviderReconciliationRequired TaxProviderRecordedTransactionId TaxProviderRefundedPaymentIds TaxProviderRetryAttempts TaxProviderRetryAtUtc TaxProviderReturnedTotal " +
@@ -342,6 +343,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/Customers/Services/CustomerMergeService.cs: kvp.Key", "Copies between two customer records, whose ExtendedData is emptied."),
         ("Merchello.Core/Customers/Services/OrderPlacedWithoutAccount.cs: key", "Copies the marks of an order to its renewal, all listed under the invoice."),
         ("Merchello.Core/Customers/Services/CustomerPrivacyService.cs: kvp.Key", "The erasure itself, and the copy for a data export."),
+        ("Merchello.Core/DraftOrders/Helpers/DraftLineFacts.cs: key", "Copies where the tax rate of a quote line comes from, both keys listed under how the price was worked out."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: $\"Fulfilment:{kvp.Key}\"", "Copies what a warehouse or supplier answered. The keys are listed under delivery progress."),
         ("Merchello.Core/Fulfilment/Services/FulfilmentService.cs: kvp.Key", "Copies the supplier settings into a request. Not saved."),
         ("Merchello.Core/Mcp/Security/McpAuditService.cs: key", "Copies the details of an audit entry, without secrets."),

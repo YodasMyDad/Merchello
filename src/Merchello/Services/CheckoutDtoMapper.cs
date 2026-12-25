@@ -375,7 +375,10 @@ public class CheckoutDtoMapper(
             })
             .ToList();
 
-        var basketProductItems = basket.LineItems
+        // Discounts are shown as the order will have them: a quote in its own currency, any other basket in the shopper's
+        var order = OrderCurrencyTotals.ForDisplay(basket, effectiveContext, currencyService);
+        var shownBasket = order?.Basket ?? basket;
+        var basketProductItems = shownBasket.LineItems
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .ToList();
         var totalProductAmount = basketProductItems.Sum(li => li.Amount * li.Quantity);
@@ -384,16 +387,14 @@ public class CheckoutDtoMapper(
                 .Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductAmount
             : 0m;
-        var effectivePaymentFeeTaxRate = (basket.PaymentFee ?? 0m) > 0m && basket.PaymentFeeTax > 0m
-            ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
+        var effectivePaymentFeeTaxRate = basket.PaymentFee is > 0m
+            ? (basket.ResolvePaymentFeeTax() / basket.PaymentFee.Value) * 100m
             : 0m;
 
-        // A quote is shown in its own currency, without converting
-        var quote = QuoteTax.ForDisplay(basket, effectiveContext);
-        var discountContext = quote is { } shown
+        var discountContext = order is { } shown
             ? effectiveContext with { ExchangeRate = shown.Context.ExchangeRate, StoreCurrencyCode = shown.Context.StoreCurrencyCode }
             : effectiveContext;
-        var appliedDiscounts = (quote?.Basket ?? basket).LineItems
+        var appliedDiscounts = shownBasket.LineItems
             .Where(li => li.LineItemType == LineItemType.Discount)
             .Select(li =>
             {
@@ -430,7 +431,7 @@ public class CheckoutDtoMapper(
                 }
 
                 var displayDiscountAmount = li.GetDisplayDiscountTotal(
-                    basket, discountContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate, linkedItem);
+                    shownBasket, discountContext.ForLine(linkedItem, basket, isTaxExemptBasket), currencyService, applicableTaxRate, linkedItem);
                 var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
                     && discountId != Guid.Empty;
                 var parsedDiscountId = hasPromotionalId ? discountId : li.Id;
@@ -466,9 +467,7 @@ public class CheckoutDtoMapper(
         // Get display amounts with proper tax-inclusive calculations
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
         var storePaymentFee = basket.PaymentFee ?? 0m;
-        var displayPaymentFee = quote?.Basket.PaymentFee ?? (storePaymentFee > 0m
-            ? currencyService.Round(storePaymentFee * exchangeRate, displayCurrencyCode)
-            : 0m);
+        var displayPaymentFee = basket.GetDisplayPaymentFee(displayAmounts, effectiveContext, currencyService);
 
         return new CheckoutBasketDto
         {
@@ -794,6 +793,10 @@ public class CheckoutDtoMapper(
             }
         }
 
+        var paymentFeeIncludingTax = shouldAddTaxToItems && confirmation.PaymentFeeTaxRate is { } feeTaxRate
+            ? currencyService.Round(confirmation.PaymentFee * (1 + (feeTaxRate / 100m)), currency)
+            : confirmation.PaymentFee;
+
         // Use centralized reconciliation method (excluding payment fee and adjustments after tax from subtotal reconciliation)
         var taxInclusiveSubTotal = DisplayCurrencyExtensions.ReconcileTaxInclusiveSubTotal(
             rawTaxInclusiveSubTotal,
@@ -801,7 +804,17 @@ public class CheckoutDtoMapper(
             confirmation.DisplayTotal,
             taxInclusiveShipping,
             taxInclusiveDiscount,
-            confirmation.DisplayPaymentFee + confirmation.DisplayAdjustmentsAfterTax);
+            paymentFeeIncludingTax + confirmation.DisplayAdjustmentsAfterTax);
+
+        if (shouldAddTaxToItems && paymentFeeIncludingTax > confirmation.PaymentFee)
+        {
+            confirmation.DisplayPaymentFee = PaymentFeeDisplayExtensions.CloseRoundingGap(
+                paymentFeeIncludingTax,
+                confirmation.DisplayTotal - (taxInclusiveSubTotal - taxInclusiveDiscount + taxInclusiveShipping + confirmation.DisplayAdjustmentsAfterTax),
+                exchangeRate: 1m,
+                currencyService.FromMinorUnits(1, currency));
+            confirmation.FormattedDisplayPaymentFee = currencyService.FormatWithSymbol(confirmation.DisplayPaymentFee, symbol, decimalPlaces);
+        }
 
         confirmation.TaxInclusiveDisplaySubTotal = taxInclusiveSubTotal;
         confirmation.FormattedTaxInclusiveDisplaySubTotal = currencyService.FormatWithSymbol(taxInclusiveSubTotal, symbol, decimalPlaces);

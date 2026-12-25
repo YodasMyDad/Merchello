@@ -179,6 +179,38 @@ public class AutoAddedUnitsTests : IClassFixture<ServiceTestFixture>
         (await AutoAddedAsync()).ShouldBe([CardA, CardB], ignoreOrder: true);
     }
 
+    /// <summary>A rule that matches filters added the red card for the red camera. Only the blue tripod is left.</summary>
+    [Fact]
+    public async Task TriggerGoes_WhatItsFiltersBroughtGoesToo()
+    {
+        await SeedAsync();
+        var filterIds = await PaintAsync([Camera, CardA], [Tripod, CardB]);
+        await CreateRuleAsync(maxProducts: 2, matchFilterIds: filterIds);
+        await AddAsync(Camera);
+        await AddAsync(Tripod);
+        (await AutoAddedAsync()).ShouldBe([CardA, CardB], ignoreOrder: true);
+
+        await RemoveAsync(Camera);
+
+        (await UnitsAsync()).ShouldBe(new Dictionary<string, int> { [Tripod] = 1, [CardB] = 1 }, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task TriggerGoes_WhatTheOtherTriggerAlsoBringsStays()
+    {
+        await SeedAsync();
+        var filterIds = await PaintAsync([Camera, Tripod, CardA, CardB, CardC], []);
+        await CreateRuleAsync(maxProducts: 1, sortBy: UpsellSortBy.Random, matchFilterIds: filterIds);
+        await AddAsync(Camera);
+        var added = await AutoAddedAsync();
+        await AddAsync(Tripod);
+
+        await RemoveAsync(Camera);
+
+        added.Count.ShouldBe(1);
+        (await AutoAddedAsync()).ShouldBe(added);
+    }
+
     [Fact]
     public async Task NewProductInTheRulesList_IsNotAddedToAnOldBasket()
     {
@@ -481,12 +513,28 @@ public class AutoAddedUnitsTests : IClassFixture<ServiceTestFixture>
         _basketId = basket.Id;
     }
 
+    private async Task<List<Guid>> PaintAsync(string[] red, string[] blue)
+    {
+        await using var db = _fixture.CreateDbContext();
+        var colours = new ProductFilterGroup { Name = "Colour" };
+        db.Add(colours);
+        foreach (var (name, painted) in new[] { ("Red", red), ("Blue", blue) })
+        {
+            var ids = painted.Select(p => _products[p].Id).ToList();
+            colours.Filters.Add(new ProductFilter { Name = name, Products = await db.Products.Where(p => ids.Contains(p.Id)).ToListAsync() });
+        }
+
+        await db.SaveChangesAsync();
+        return colours.Filters.Select(f => f.Id).ToList();
+    }
+
     private async Task<Guid> CreateRuleAsync(
         int maxProducts,
         UpsellSortBy sortBy = UpsellSortBy.PriceLowToHigh,
         bool suppressIfInCart = true,
         string? trigger = null,
-        string? recommend = null)
+        string? recommend = null,
+        List<Guid>? matchFilterIds = null)
     {
         var upsells = _fixture.GetService<IUpsellService>();
         var created = await upsells.CreateAsync(new CreateUpsellParameters
@@ -502,7 +550,8 @@ public class AutoAddedUnitsTests : IClassFixture<ServiceTestFixture>
                 new CreateUpsellTriggerRuleParameters
                 {
                     TriggerType = trigger == null ? UpsellTriggerType.ProductTypes : UpsellTriggerType.SpecificProducts,
-                    TriggerIds = [trigger == null ? _cameraTypeId : _products[trigger].ProductRootId]
+                    TriggerIds = [trigger == null ? _cameraTypeId : _products[trigger].ProductRootId],
+                    ExtractFilterIds = matchFilterIds
                 }
             ],
             RecommendationRules =
@@ -512,7 +561,8 @@ public class AutoAddedUnitsTests : IClassFixture<ServiceTestFixture>
                     RecommendationType = recommend == null
                         ? UpsellRecommendationType.ProductTypes
                         : UpsellRecommendationType.SpecificProducts,
-                    RecommendationIds = [recommend == null ? _cardTypeId : _products[recommend].ProductRootId]
+                    RecommendationIds = [recommend == null ? _cardTypeId : _products[recommend].ProductRootId],
+                    MatchTriggerFilters = matchFilterIds != null
                 }
             ]
         });

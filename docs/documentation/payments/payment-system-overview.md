@@ -87,7 +87,7 @@ Attach optional fixed or percentage surcharges per payment method (for example, 
 | `FeeTaxGroupId` (`Guid?`) | Optional Tax Group applied to the payment fee line item |
 | `FeeSku` (`string?`) | Optional accounting SKU stamped on the generated `LineItemType.PaymentFee` (`50`) row |
 
-Checkout payment options (`PaymentMethodDto`) automatically expose `displayFeeAmount` and `formattedFeeLabel` in the shopper's currency. To waive or discount a payment fee for specific segments or spend thresholds, configure a discount with `DiscountRewardType.PaymentFee` (`10`) ([Composable Discount Engine](../discounts/discounts-overview.md)).
+Checkout payment options (`PaymentMethodDto`) automatically expose `displayFeeAmount` and `formattedFeeLabel` in the shopper's currency. Where the store shows prices including tax, the fee in the checkout (beside the method and in the order summary) includes its tax as well; where tax has its own row, it does not. To waive or discount a payment fee for specific segments or spend thresholds, configure a discount with `DiscountRewardType.PaymentFee` (`10`) ([Composable Discount Engine](../discounts/discounts-overview.md)).
 
 ## Payment Status (`CalculatePaymentStatus`)
 

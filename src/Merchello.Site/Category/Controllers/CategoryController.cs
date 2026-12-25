@@ -108,6 +108,7 @@ public class CategoryController(
 
         // Get price bounds for the collection and normalize to clean whole-unit slider bounds
         var displayContext = await storefrontContext.GetDisplayContextAsync(cancellationToken);
+        query.GetShownPricesAsync = (products, ct) => categoryPrices.GetShownPricesAsync(products, displayContext, ct);
         var priceScale = await categoryPrices.GetScaleAsync(query, displayContext, cancellationToken);
         var sliderMin = Math.Floor(priceScale.Min);
         var sliderMax = Math.Ceiling(priceScale.Max);

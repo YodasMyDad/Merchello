@@ -243,6 +243,7 @@ public class PriceFreezerService(
 
             item.FrozenUnitPrice = null;
             item.PriceFrozenAtUtc = null;
+            item.ExtendedData.Remove(Constants.ExtendedDataKeys.FrozenPriceFromQuantity);
             item.DateUpdated = now;
         }
 

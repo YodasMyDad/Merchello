@@ -383,6 +383,9 @@ public class OrderConfirmationService(
             Shipping = charges.Shipping,
             FormattedShipping = currencyService.FormatAmount(charges.Shipping, currencyCode),
             PaymentFee = paymentFee,
+            PaymentFeeTaxRate = (invoice.Orders ?? [])
+                .SelectMany(o => o.LineItems ?? [])
+                .FirstOrDefault(li => li is { LineItemType: LineItemType.PaymentFee, IsTaxable: true, TaxRate: > 0m })?.TaxRate,
             FormattedPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
             AdjustmentsAfterTax = charges.AdjustmentsAfterTax,
             FormattedAdjustmentsAfterTax = currencyService.FormatAmount(charges.AdjustmentsAfterTax, currencyCode),

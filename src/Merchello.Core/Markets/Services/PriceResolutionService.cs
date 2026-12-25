@@ -415,6 +415,7 @@ public class PriceResolutionService(
                 CurrencyCode = targetCurrency,
                 IsFixedPresentmentOverride = market.RoundingRule != MarketRoundingRule.None || market.PercentageAdjustment != 0m,
                 MarketId = market.Id,
+                MinQuantity = 1,
                 PricesIncludeTax = effectivePricesIncludeTax,
                 Source = "MarketFormula"
             };
@@ -433,6 +434,7 @@ public class PriceResolutionService(
             CurrencyCode = targetCurrency,
             IsFixedPresentmentOverride = false,
             MarketId = market?.Id,
+            MinQuantity = 1,
             PricesIncludeTax = effectivePricesIncludeTax,
             Source = "LiveExchangeRate"
         };
@@ -451,13 +453,16 @@ public class PriceResolutionService(
             return currencyService.Round(amount, currencyCode);
         }
 
-        return roundingRule switch
+        var rounded = roundingRule switch
         {
             MarketRoundingRule.NearestWhole => Math.Round(amount, 0, MidpointRounding.AwayFromZero),
             MarketRoundingRule.Dot99 => ApplyEndingCents(amount, 0.99m),
             MarketRoundingRule.Dot95 => ApplyEndingCents(amount, 0.95m),
             _ => currencyService.Round(amount, currencyCode)
         };
+
+        // A price is never rounded down to free
+        return rounded > 0m ? rounded : currencyService.Round(amount, currencyCode);
     }
 
     private static decimal ApplyEndingCents(decimal amount, decimal cents)
@@ -541,6 +546,7 @@ public class PriceResolutionService(
             IsFixedPresentmentOverride = true,
             PriceListId = priceList.Id,
             MarketId = market?.Id,
+            MinQuantity = Math.Max(1, entry.MinQuantity),
             PricesIncludeTax = entry.PricesIncludeTax ?? priceList.PricesIncludeTax ?? market?.PricesIncludeTax ?? storePricesIncludeTax,
             Source = source
         };

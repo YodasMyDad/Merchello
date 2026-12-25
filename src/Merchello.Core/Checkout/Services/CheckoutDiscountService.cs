@@ -24,6 +24,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
@@ -43,7 +44,8 @@ public class CheckoutDiscountService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IProductService? productService = null,
     IExchangeRateCache? exchangeRateCache = null,
-    ICurrencyService? currencyService = null) : ICheckoutDiscountService
+    ICurrencyService? currencyService = null,
+    IStorefrontContextService? storefrontContext = null) : ICheckoutDiscountService
 {
     private const int MAX_DISCOUNT_CODE_ATTEMPTS_PER_MINUTE = 5;
     private const string QuoteLockedMessage = "This checkout session is locked to a quoted draft order. Discounts cannot be modified.";
@@ -65,8 +67,6 @@ public class CheckoutDiscountService(
         }
 
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-        var currencyCode = effectiveSettings.StoreCurrencyCode;
-
         var targetLineItem = parameters.ParentLineItemId.HasValue
             ? basket.LineItems.FirstOrDefault(li =>
                 li.Id == parameters.ParentLineItemId.Value &&
@@ -76,114 +76,34 @@ public class CheckoutDiscountService(
                 !string.IsNullOrEmpty(li.Sku) &&
                 string.Equals(li.Sku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase));
 
-        // Prefer exact signed price ('p' + 'c') from Google's JWT when provided so checkout matches
-        // the landing-page discounted price; fall back to 'dp' percentage when price is omitted or unconvertible.
-        decimal effectivePercentage = 0m;
-        if (parameters.DiscountedPrice.HasValue &&
-            parameters.DiscountedPrice.Value > 0m &&
-            targetLineItem is { Amount: > 0m })
-        {
-            decimal? targetStorePrice = parameters.DiscountedPrice.Value;
-            if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode) &&
-                !string.Equals(parameters.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
-            {
-                if (exchangeRateCache != null)
-                {
-                    var rate = await exchangeRateCache.GetRateAsync(
-                        parameters.CurrencyCode,
-                        currencyCode,
-                        cancellationToken);
-                    targetStorePrice = rate.HasValue && rate.Value > 0m
-                        ? parameters.DiscountedPrice.Value * rate.Value
-                        : null;
-                }
-                else
-                {
-                    targetStorePrice = null;
-                }
-            }
-
-            if (targetStorePrice.HasValue)
-            {
-                var netTargetUnitPrice = targetStorePrice.Value;
-                if (effectiveSettings.DisplayPricesIncTax &&
-                    !targetLineItem.GetPricesIncludeTax(basket.PricesIncludeTax) &&
-                    targetLineItem.IsTaxable &&
-                    targetLineItem.TaxRate > 0m)
-                {
-                    netTargetUnitPrice = targetStorePrice.Value / (1m + (targetLineItem.TaxRate / 100m));
-                }
-
-                if (netTargetUnitPrice < targetLineItem.Amount)
-                {
-                    effectivePercentage = Math.Clamp(
-                        Math.Round(
-                            ((targetLineItem.Amount - netTargetUnitPrice) / targetLineItem.Amount) * 100m,
-                            6,
-                            MidpointRounding.AwayFromZero),
-                        0m,
-                        100m);
-                }
-            }
-        }
-
-        if (effectivePercentage <= 0m && parameters.DiscountPercentage > 0 && parameters.DiscountPercentage <= 100)
-        {
-            effectivePercentage = parameters.DiscountPercentage;
-        }
-
-        if (effectivePercentage <= 0m || effectivePercentage > 100m)
+        var hasPercentage = parameters.DiscountPercentage is > 0 and <= 100;
+        if (parameters.DiscountedPrice is not > 0m && !hasPercentage)
         {
             result.AddErrorMessage("Invalid Google auto discount percentage.");
             result.ResultObject = basket;
             return result;
         }
 
-        var parentLineItemId = targetLineItem?.Id ?? parameters.ParentLineItemId;
-
-        // Remove any existing Google auto discount for the same target line (or SKU when unlinked by ID)
-        var existingGoogleDiscounts = basket.LineItems
-            .Where(li => li.LineItemType == LineItemType.Discount
-                         && li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsGoogleAutoDiscount)
-                         && (parentLineItemId.HasValue
-                             ? (li.GetParentLineItemId() == parentLineItemId.Value ||
-                                (!li.GetParentLineItemId().HasValue &&
-                                 !string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                 string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase)))
-                             : (!string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase))))
-            .ToList();
-
-        foreach (var existing in existingGoogleDiscounts)
+        if (targetLineItem == null)
         {
-            basket.LineItems.Remove(existing);
+            result.AddErrorMessage($"Cannot link discount to SKU '{parameters.LinkedSku}' - item not found in line items");
+            result.ResultObject = basket;
+            return result;
         }
 
-        var displayPercent = parameters.DiscountPercentage > 0
-            ? parameters.DiscountPercentage
-            : (int)Math.Round(effectivePercentage, MidpointRounding.AwayFromZero);
-
-        var errors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
+        var terms = new GoogleAutoDiscountTerms
         {
-            LineItems = basket.LineItems,
-            Amount = effectivePercentage,
-            DiscountValueType = DiscountValueType.Percentage,
-            CurrencyCode = currencyCode,
-            LinkedSku = parameters.LinkedSku,
-            ParentLineItemId = parentLineItemId,
-            Name = $"Google Discount ({displayPercent}% off)",
-            Reason = "Google automatic discount",
-            ExtendedData = new Dictionary<string, string>
-            {
-                [Constants.ExtendedDataKeys.IsGoogleAutoDiscount] = "true",
-                [Constants.ExtendedDataKeys.GoogleAutoDiscountOfferId] = parameters.OfferId,
-                [Constants.ExtendedDataKeys.GoogleAutoDiscountCode] = parameters.DiscountCode
-            }
-        });
-
-        if (errors.Count > 0)
+            Price = parameters.DiscountedPrice,
+            CurrencyCode = parameters.CurrencyCode,
+            Percentage = hasPercentage ? parameters.DiscountPercentage : 0,
+            DiscountCode = parameters.DiscountCode,
+            OfferId = parameters.OfferId
+        };
+        var googlePricing = CreateGooglePricing(effectiveSettings);
+        var (_, error) = await googlePricing.ApplyAsync(basket, targetLineItem, terms, cancellationToken);
+        if (error != null)
         {
-            result.AddErrorMessage(errors.First());
+            result.AddErrorMessage(error);
             result.ResultObject = basket;
             return result;
         }
@@ -229,44 +149,17 @@ public class CheckoutDiscountService(
                 ?? reloadedBasket.LineItems.FirstOrDefault(li =>
                     li.LineItemType == LineItemType.Product &&
                     string.Equals(li.Sku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase));
-            var retryParentId = retryTarget?.Id ?? parameters.ParentLineItemId;
-
-            foreach (var existing in reloadedBasket.LineItems
-                .Where(li => li.LineItemType == LineItemType.Discount
-                             && li.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsGoogleAutoDiscount)
-                             && (retryParentId.HasValue
-                                 ? (li.GetParentLineItemId() == retryParentId.Value ||
-                                    (!li.GetParentLineItemId().HasValue &&
-                                     !string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                     string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase)))
-                                 : (!string.IsNullOrEmpty(li.DependantLineItemSku) &&
-                                    string.Equals(li.DependantLineItemSku, parameters.LinkedSku, StringComparison.OrdinalIgnoreCase))))
-                .ToList())
+            if (retryTarget == null)
             {
-                reloadedBasket.LineItems.Remove(existing);
+                // The shopper removed the product in the meantime
+                result.ResultObject = reloadedBasket;
+                return result;
             }
 
-            var retryErrors = lineItemService.AddDiscountLineItem(new AddDiscountLineItemParameters
+            var (_, retryError) = await googlePricing.ApplyAsync(reloadedBasket, retryTarget, terms, cancellationToken);
+            if (retryError != null)
             {
-                LineItems = reloadedBasket.LineItems,
-                Amount = effectivePercentage,
-                DiscountValueType = DiscountValueType.Percentage,
-                CurrencyCode = currencyCode,
-                LinkedSku = parameters.LinkedSku,
-                ParentLineItemId = retryParentId,
-                Name = $"Google Discount ({displayPercent}% off)",
-                Reason = "Google automatic discount",
-                ExtendedData = new Dictionary<string, string>
-                {
-                    [Constants.ExtendedDataKeys.IsGoogleAutoDiscount] = "true",
-                    [Constants.ExtendedDataKeys.GoogleAutoDiscountOfferId] = parameters.OfferId,
-                    [Constants.ExtendedDataKeys.GoogleAutoDiscountCode] = parameters.DiscountCode
-                }
-            });
-
-            if (retryErrors.Count > 0)
-            {
-                result.AddErrorMessage(retryErrors.First());
+                result.AddErrorMessage(retryError);
                 result.ResultObject = reloadedBasket;
                 return result;
             }
@@ -295,6 +188,9 @@ public class CheckoutDiscountService(
         result.ResultObject = basket;
         return result;
     }
+
+    private GoogleAutoDiscountPricing CreateGooglePricing(MerchelloSettings effectiveSettings) =>
+        new(lineItemService, exchangeRateCache, currencyService, storefrontContext, effectiveSettings.StoreCurrencyCode, effectiveSettings.DisplayPricesIncTax);
 
     /// <inheritdoc />
     public async Task AddDiscountToBasketAsync(
@@ -380,6 +276,7 @@ public class CheckoutDiscountService(
         }
 
         // Remove the line item
+        GoogleAutoDiscountPricing.RemoveTerms(basket, discountLineItem);
         basket.LineItems.Remove(discountLineItem);
 
         // Publish notification if we have the discount info
@@ -593,6 +490,7 @@ public class CheckoutDiscountService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<Basket>();
+        var googlePricing = CreateGooglePricing(await GetEffectiveSettingsAsync(cancellationToken));
 
         // Every checkout step ends here, so this is where a quote is protected from the store's promotions
         if (QuotedBasket.IsQuote(basket))
@@ -607,6 +505,13 @@ public class CheckoutDiscountService(
 
         if (discountEngine == null)
         {
+            if (await googlePricing.RefreshAsync(basket, cancellationToken))
+            {
+                await checkoutService.Value.CalculateBasketAsync(
+                    new CalculateBasketParameters { Basket = basket, CountryCode = countryCode },
+                    cancellationToken);
+            }
+
             result.ResultObject = basket;
             return result;
         }
@@ -629,13 +534,18 @@ public class CheckoutDiscountService(
         var effectiveShippingOverride = shippingAmountOverride ?? preservedShippingOverride;
         var effectiveTaxableShippingOverride = taxableShippingAmountOverride ?? preservedTaxableShippingOverride;
 
-        await checkoutService.Value.CalculateBasketAsync(new CalculateBasketParameters
+        var baseCalculation = new CalculateBasketParameters
         {
             Basket = basket,
             CountryCode = countryCode,
             ShippingAmountOverride = effectiveShippingOverride,
             TaxableShippingAmountOverride = effectiveTaxableShippingOverride
-        }, cancellationToken);
+        };
+        await checkoutService.Value.CalculateBasketAsync(baseCalculation, cancellationToken);
+        if (await googlePricing.RefreshAsync(basket, cancellationToken))
+        {
+            await checkoutService.Value.CalculateBasketAsync(baseCalculation, cancellationToken);
+        }
 
         // Revalidate persisted code discounts against base basket context.
         var (baseContext, groupRatesIncludeTax) = await BuildDiscountContextWithShippingTaxInfoAsync(basket, cancellationToken);

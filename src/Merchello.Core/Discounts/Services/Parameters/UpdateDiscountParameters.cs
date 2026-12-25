@@ -13,6 +13,12 @@ public class UpdateDiscountParameters
     /// </summary>
     internal Func<Discount, string?>? CheckBeforeSave { get; set; }
 
+    /// <summary>
+    /// <see cref="Discount.DateUpdated"/> of the discount these values were edited from. When the discount has changed since,
+    /// nothing is saved. Null saves without that check.
+    /// </summary>
+    public DateTime? LoadedDateUpdated { get; set; }
+
     // =====================================================
     // Basic Info
     // =====================================================

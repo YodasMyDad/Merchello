@@ -146,6 +146,7 @@ async function toSaveError(response: Response): Promise<Error> {
   const priceChange = response.status === 409 ? parseRenewalPriceChange(rawText) : null;
   if (priceChange) return new RenewalPriceChangeError(priceChange);
   const message = toApiErrorMessage(response, rawText);
+  if (response.status === 409 && isChangedSinceLoaded(rawText)) return new ChangedSinceLoadedError(message);
   const stockConflicts = parseConflicts<StockConflictDto>(rawText, 'stockConflicts');
   if (stockConflicts.length > 0) return new StockConflictError(message, stockConflicts);
   const settingConflicts = parseConflicts<StoreSettingConflictDto>(rawText, 'settingConflicts');
@@ -158,6 +159,14 @@ function parseRenewalPriceChange(rawText: string): SubscriptionRenewalPriceChang
     return typeof body?.newRenewalTotal === 'number' ? body : null;
   } catch {
     return null;
+  }
+}
+
+function isChangedSinceLoaded(rawText: string): boolean {
+  try {
+    return (JSON.parse(rawText) as { isChangedSinceLoaded?: boolean } | null)?.isChangedSinceLoaded === true;
+  } catch {
+    return false;
   }
 }
 
@@ -935,6 +944,7 @@ import type {
 } from '@settings/types/config-sync.types.js';
 import type { ChangeStoreConfigurationDto, StoreSettingConflictDto } from '@settings/types/setting-change.types.js';
 import { SettingConflictError } from '@settings/types/setting-conflict-error.js';
+import { ChangedSinceLoadedError } from '@shared/types/changed-since-loaded-error.js';
 import { RenewalPriceChangeError } from '@subscriptions/types/renewal-price-change-error.js';
 
 // Import localization types (Milestone P4)

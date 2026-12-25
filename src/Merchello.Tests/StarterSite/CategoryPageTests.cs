@@ -208,6 +208,27 @@ public class CategoryPageTests
         pastTheEnd.Products.Items.Select(p => p.Id).ShouldBe(pageTwo.Products.Items.Select(p => p.Id));
     }
 
+    [Theory]
+    [InlineData(ProductOrderBy.PriceAsc, null)]
+    [InlineData(ProductOrderBy.PriceDesc, null)]
+    [InlineData(ProductOrderBy.PriceAsc, 21)]
+    [InlineData(ProductOrderBy.PriceDesc, 21)]
+    public async Task Grid_SortedByPrice_FollowsThePricesOnTheCards(ProductOrderBy orderBy, int? minPrice)
+    {
+        // Without tax the first group is cheaper, with tax the groups run through each other
+        var collection = await SeedAsync((20m, 8, 20m), (0m, 8, 21.50m));
+        var context = Display(displayIncTax: true);
+
+        var pageOne = await OpenAsync(collection, context, minPrice, page: 1, orderBy: orderBy);
+        var pageTwo = await OpenAsync(collection, context, minPrice, page: 2, orderBy: orderBy);
+
+        var cards = pageOne.Products.Items.Concat(pageTwo.Products.Items).ToList();
+        var shown = await ShownPricesAsync(cards, context);
+        var prices = cards.Select(p => shown[p.Id]).ToList();
+        prices.Count.ShouldBe(pageOne.Products.TotalItems);
+        prices.ShouldBe(orderBy == ProductOrderBy.PriceAsc ? prices.Order() : prices.OrderDescending());
+    }
+
     [Fact]
     public async Task Grid_LeavesOutProductsThatAreNotPublished()
     {

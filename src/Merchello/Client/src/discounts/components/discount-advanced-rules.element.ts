@@ -33,6 +33,7 @@ export interface DiscountAdvancedPatch {
   tiers?: DiscountTier[] | null;
   isBulkCodePool?: boolean;
   rewardType?: DiscountRewardType;
+  dateUpdated?: string;
 }
 
 @customElement("merchello-discount-advanced-rules")
@@ -337,6 +338,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       }
     }
     this._isGeneratingBulk = true;
+    const loadedVersion = this.discount.dateUpdated;
+    const isLoadedVersion = (await MerchelloApi.getDiscount(this.discount.id)).data?.dateUpdated === loadedVersion;
     const { data, error } = await MerchelloApi.generateDiscountBulkCodes(this.discount.id, {
       count,
       prefix: this._bulkPrefix.trim() || null,
@@ -345,6 +348,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       maxRedemptions,
       expiresAtUtc,
     });
+    // The first codes also turn the pool on. That edit is ours, so the open form can still be saved.
+    const newVersion = data && isLoadedVersion ? (await MerchelloApi.getDiscount(this.discount.id)).data?.dateUpdated : undefined;
     if (!this.isConnected) return;
     this._isGeneratingBulk = false;
     if (error || !data) {
@@ -367,7 +372,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
         ),
       },
     });
-    this._emit({ isBulkCodePool: true });
+    this._emit({ isBulkCodePool: true, dateUpdated: newVersion ?? loadedVersion });
     await this._loadBulkCodes(1);
   }
 

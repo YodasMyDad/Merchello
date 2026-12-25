@@ -20,6 +20,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Storefront.Helpers;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Parameters;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -59,8 +60,6 @@ public class StorefrontContextService(
     private const string ShippingLocationCacheKeyPrefix = "merchello:ShippingLocation";
     private const string DisplayContextCacheKeyPrefix = "merchello:DisplayContext";
     private const string BasketCacheKey = "merchello:Basket";
-    private const string ShippingCountryOverrideKeyPrefix = "merchello:ShippingCountryOverride";
-    private const string ShippingRegionOverrideKeyPrefix = "merchello:ShippingRegionOverride";
     private const string CurrencyOverrideKeyPrefix = "merchello:CurrencyOverride";
     private const string RequestOnlyKeyPrefix = "merchello:RequestOnlyContext";
 
@@ -82,27 +81,12 @@ public class StorefrontContextService(
     {
         var httpContext = httpContextAccessor.HttpContext;
         var shippingLocationCacheKey = ScopeKey(ShippingLocationCacheKeyPrefix);
-        var shippingCountryOverrideKey = ScopeKey(ShippingCountryOverrideKeyPrefix);
-        var shippingRegionOverrideKey = ScopeKey(ShippingRegionOverrideKeyPrefix);
 
         // Cache per-request to avoid repeated DB lookups within the same HTTP request
         if (httpContext?.Items.TryGetValue(shippingLocationCacheKey, out var cached) == true && cached is ShippingLocation cachedLocation)
             return cachedLocation;
 
-        string? countryCode = httpContext?.Items.TryGetValue(shippingCountryOverrideKey, out var countryOverride) == true
-            ? countryOverride as string
-            : null;
-        string? regionCode = httpContext?.Items.TryGetValue(shippingRegionOverrideKey, out var regionOverride) == true
-            ? regionOverride as string
-            : null;
-
-        // Try to read from request cookie when no in-request override exists.
-        if (string.IsNullOrWhiteSpace(countryCode) &&
-            httpContext?.Request.Cookies.TryGetValue(ShippingCountryCookieName, out var cookieCountry) == true)
-        {
-            countryCode = cookieCountry;
-            httpContext.Request.Cookies.TryGetValue(ShippingRegionCookieName, out regionCode);
-        }
+        var (countryCode, regionCode) = ShopperCountry.Read(httpContext, storeContext);
 
         // Validate country code against available countries
         var availableCountries = await locationsService.GetAvailableCountriesAsync(
@@ -215,8 +199,8 @@ public class StorefrontContextService(
 
         var shippingLocationCacheKey = ScopeKey(ShippingLocationCacheKeyPrefix);
         var displayContextCacheKey = ScopeKey(DisplayContextCacheKeyPrefix);
-        var shippingCountryOverrideKey = ScopeKey(ShippingCountryOverrideKeyPrefix);
-        var shippingRegionOverrideKey = ScopeKey(ShippingRegionOverrideKeyPrefix);
+        var shippingCountryOverrideKey = ShopperCountry.CountryOverrideKey(storeContext);
+        var shippingRegionOverrideKey = ShopperCountry.RegionOverrideKey(storeContext);
 
         // Invalidate per-request caches since location is changing
         httpContext.Items.Remove(shippingLocationCacheKey);
@@ -282,8 +266,8 @@ public class StorefrontContextService(
         httpContext.Items[ScopeKey(CurrencyOverrideKeyPrefix)] = currencyCode.Trim().ToUpperInvariant();
         if (!string.IsNullOrWhiteSpace(countryCode))
         {
-            httpContext.Items[ScopeKey(ShippingCountryOverrideKeyPrefix)] = countryCode.Trim().ToUpperInvariant();
-            httpContext.Items[ScopeKey(ShippingRegionOverrideKeyPrefix)] = string.IsNullOrWhiteSpace(regionCode)
+            httpContext.Items[ShopperCountry.CountryOverrideKey(storeContext)] = countryCode.Trim().ToUpperInvariant();
+            httpContext.Items[ShopperCountry.RegionOverrideKey(storeContext)] = string.IsNullOrWhiteSpace(regionCode)
                 ? null
                 : regionCode.Trim().ToUpperInvariant();
         }

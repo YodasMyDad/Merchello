@@ -64,6 +64,14 @@ public static class Constants
         public const string AuditTrail = "merchello-audit-trail";
     }
 
+    public static class QueryParameters
+    {
+        /// <summary>
+        /// The delivery country a first-time visitor sees prices for, e.g. <c>?shippingCountry=DE</c>.
+        /// </summary>
+        public const string ShippingCountry = "shippingCountry";
+    }
+
     public static class Cookies
     {
         public const string BasketId = "MerchBasketId";
@@ -154,6 +162,11 @@ public static class Constants
         public const string LinePricesIncludeTax = "LinePricesIncludeTax";
 
         /// <summary>
+        /// On a line item with a frozen price: the smallest quantity that price holds for.
+        /// </summary>
+        public const string FrozenPriceFromQuantity = "FrozenPriceFromQuantity";
+
+        /// <summary>
         /// On a line item: the home country's tax rate inside its price, when the totals hold the destination's tax instead.
         /// </summary>
         public const string ReplacedHomeTaxRate = "ReplacedHomeTaxRate";
@@ -200,6 +213,7 @@ public static class Constants
         public const string IsGoogleAutoDiscount = "IsGoogleAutoDiscount";
         public const string GoogleAutoDiscountOfferId = "GoogleAutoDiscountOfferId";
         public const string GoogleAutoDiscountCode = "GoogleAutoDiscountCode";
+        public const string GoogleAutoDiscountTerms = "GoogleAutoDiscountTerms";
 
         // Payment fees
         public const string PaymentFeeProviderAlias = "PaymentFeeProviderAlias";
@@ -302,7 +316,21 @@ public static class Constants
         public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
         public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
+
+        /// <summary>Set on a basket with goods to deliver that has no delivery cost yet: its shipping of 0 is not free delivery.</summary>
+        public const string IsShippingPending = "IsShippingPending";
+
+        /// <summary>The totals of a basket in the shopper's currency, as its order will have them (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string OrderCurrencyTotals = "OrderCurrencyTotals";
+
+        /// <summary>The delivery charge of each order, when a basket becomes several (in Basket.ProtectedExtendedDataJson).</summary>
+        public const string ShippingCharges = "ShippingCharges";
         public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";
+
+        /// <summary>
+        /// The tax on the payment method fee in store currency (in Basket.ProtectedExtendedDataJson).
+        /// </summary>
+        public const string PaymentFeeTax = "PaymentFeeTax";
         public const string CheckoutChannel = "CheckoutChannel";
 
         // Auto-added upsell products the shopper took out again (stored in Basket.ProtectedExtendedDataJson)

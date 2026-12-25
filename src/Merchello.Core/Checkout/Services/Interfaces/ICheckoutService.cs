@@ -294,6 +294,18 @@ public interface ICheckoutService
         CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>
+    /// Gives a line with a frozen price the right price after its quantity changed: a frozen price holds from the
+    /// quantity it was given for. Does nothing for a line without a frozen price.
+    /// </summary>
+    Task RepriceFrozenLineItemAsync(
+        Basket basket,
+        LineItem lineItem,
+        int previousQuantity,
+        Products.Models.Product? product,
+        string? countryCode,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Clones a customer-owned recovered basket into a new anonymous guest basket with country/region-only
     /// addresses and no CustomerId or tax-exemption metadata, leaving the original customer basket untouched.
     /// </summary>

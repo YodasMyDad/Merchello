@@ -647,17 +647,7 @@ public class UpsellEngine(
         UpsellRecommendationRule recRule,
         Dictionary<Guid, HashSet<Guid>> extractedFilters)
     {
-        var matchFilterIds = recRule.GetMatchFilterIdsList();
-        var matchFilterIdSet = matchFilterIds.Count > 0 ? matchFilterIds.ToHashSet() : null;
-
-        // Filter extracted values to only include specified filter IDs (if any)
-        var groupsToCheck = (matchFilterIdSet != null
-            ? extractedFilters
-                .Select(kvp => (kvp.Key, FilterIds: kvp.Value.Where(fid => matchFilterIdSet.Contains(fid)).ToHashSet()))
-                .Where(x => x.FilterIds.Count > 0)
-            : extractedFilters.Select(kvp => (kvp.Key, FilterIds: kvp.Value)))
-            .ToList();
-
+        var groupsToCheck = UpsellTriggerMatcher.GetFiltersToMatch(recRule, extractedFilters);
         if (groupsToCheck.Count == 0)
             return candidates;
 

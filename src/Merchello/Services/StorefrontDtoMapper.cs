@@ -217,8 +217,8 @@ public class StorefrontDtoMapper(
             ? productLines.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductStoreAmount
             : 0m;
-        var effectivePaymentFeeTaxRate = (basket.PaymentFee ?? 0m) > 0m && basket.PaymentFeeTax > 0m
-            ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
+        var effectivePaymentFeeTaxRate = basket.PaymentFee is > 0m
+            ? (basket.ResolvePaymentFeeTax() / basket.PaymentFee.Value) * 100m
             : 0m;
 
         var appliedDiscountEntries = new List<(Guid GroupKey, Guid Id, string Name, string? Code, decimal Amount, bool IsAutomatic)>();
@@ -461,6 +461,7 @@ public class StorefrontDtoMapper(
             Discount = basket.Discount,
             Tax = basket.Tax,
             Shipping = basket.Shipping,
+            IsShippingPending = basket.IsShippingPending(),
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,

@@ -33,6 +33,9 @@ public class DiscountService(
     ILogger<DiscountService> logger,
     IStoreContext? storeContext = null) : IDiscountService
 {
+    internal const string ChangedSinceLoadedMessage =
+        "Somebody else changed this discount while you were editing it. Nothing was saved. Load the discount again and repeat your changes.";
+
     private const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private const int SqliteLockRetryAttempts = 4;
     private const int QueryChunkSize = 500;
@@ -473,19 +476,30 @@ public class DiscountService(
         var result = new CrudResult<Discount>();
 
         Discount? discount;
+        Discount? original = null;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             discount = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Discounts
+            {
+                var found = await db.Discounts
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, d => d.StoreId)
-                    .FirstOrDefaultAsync(d => d.Id == discountId, ct));
+                    .FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                original = found == null ? null : (Discount)db.Entry(found).CurrentValues.ToObject();
+                return found;
+            });
             readScope.Complete();
         }
 
-        if (discount == null)
+        if (discount == null || original == null)
         {
             result.AddErrorMessage("Discount not found.");
+            return result;
+        }
+
+        if (IsChangedSinceLoaded(discount, parameters))
+        {
+            result.AddErrorMessage(ChangedSinceLoadedMessage);
             return result;
         }
 
@@ -825,23 +839,41 @@ public class DiscountService(
             {
                 var problem = await writeScope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    if (parameters.CheckBeforeSave != null)
+                    if (parameters.CheckBeforeSave != null || parameters.LoadedDateUpdated.HasValue)
                     {
                         await SqlServerRowLock.AcquireAsync<Discount>(db, discountId, ct);
-                        var current = await db.Discounts.AsNoTracking().FirstOrDefaultAsync(d => d.Id == discountId, ct);
-                        if (current == null)
-                        {
-                            return "Discount not found.";
-                        }
+                    }
 
-                        if (parameters.CheckBeforeSave(current) is { } changed)
+                    var current = await db.Discounts.FirstOrDefaultAsync(d => d.Id == discountId, ct);
+                    if (current == null)
+                    {
+                        return "Discount not found.";
+                    }
+
+                    if (IsChangedSinceLoaded(current, parameters))
+                    {
+                        return ChangedSinceLoadedMessage;
+                    }
+
+                    if (parameters.CheckBeforeSave?.Invoke(current) is { } changed)
+                    {
+                        return changed;
+                    }
+
+                    // Write only what this update changed, so a value someone else saved since the read stays.
+                    var before = db.Entry(original).CurrentValues;
+                    var after = db.Entry(discount).CurrentValues;
+                    var now = db.Entry(current).CurrentValues;
+                    foreach (var property in before.Properties)
+                    {
+                        if (!Equals(before[property], after[property]))
                         {
-                            return changed;
+                            now[property] = after[property];
                         }
                     }
 
-                    db.Discounts.Update(discount);
                     await db.SaveChangesAsync(ct);
+                    discount = current;
                     return null;
                 });
                 writeScope.Complete();
@@ -2180,6 +2212,10 @@ public class DiscountService(
         return result;
     }
 
+    private static bool IsChangedSinceLoaded(Discount discount, UpdateDiscountParameters parameters) =>
+        parameters.LoadedDateUpdated is { } loaded &&
+        discount.DateUpdated.Ticks != (loaded.Kind == DateTimeKind.Local ? loaded.ToUniversalTime() : loaded).Ticks;
+
     private static bool IsUniqueConstraintViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
@@ -2197,11 +2233,12 @@ public class DiscountService(
         // Touching the parent Discount row inside the active EF Core scope transaction acquires an
         // exclusive row lock on SQL Server (and upgrades the write lock on SQLite) across all web nodes
         // for the lifetime of the transaction, serializing concurrent limit checks + usage inserts
-        // without requiring a new database column or migration.
+        // without requiring a new database column or migration. The value stays the same: an order that uses the
+        // discount is no edit, and must not stop somebody who is editing it.
         return db.Discounts
             .Where(d => d.Id == discountId)
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(d => d.DateUpdated, DateTime.UtcNow),
+                setters => setters.SetProperty(d => d.DateUpdated, d => d.DateUpdated),
                 ct);
     }
 

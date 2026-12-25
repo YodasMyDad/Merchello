@@ -786,8 +786,8 @@ public class StorefrontApiController(
             var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
             var normalizedRegion = normalizedRegionCode;
 
+            // RefreshBasketMarketPricingAsync sets the country: it compares it with the old one to reprice frozen lines
             activeBasket.ShippingAddress ??= new Address();
-            activeBasket.ShippingAddress.CountryCode = normalizedCountry;
             activeBasket.ShippingAddress.CountyState ??= new CountyState();
             activeBasket.ShippingAddress.CountyState.RegionCode = normalizedRegion;
             activeBasket.CurrencySymbol = currency.CurrencySymbol;

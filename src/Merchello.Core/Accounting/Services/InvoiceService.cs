@@ -7568,11 +7568,13 @@ public class InvoiceService(
         }
 
         // Defense-in-depth cross-store discount ownership validation
-        var invoiceBelongsToDefault = !invoiceStoreId.HasValue || (storeScopeTarget is { IsDefault: true });
+        // (an invoice without a store belongs to the default store)
+        var owningStoreId = invoiceStoreId
+            ?? storeScopeTarget?.StoreId
+            ?? (storeContext is { IsDefaultStore: true } ? storeContext.CurrentStoreId : null);
         if (discount.StoreId.HasValue &&
             discount.StoreId.Value != Guid.Empty &&
-            discount.StoreId != invoiceStoreId &&
-            !(invoiceBelongsToDefault && storeScopeTarget is { IsDefault: true } target && discount.StoreId.Value == target.StoreId))
+            discount.StoreId != owningStoreId)
         {
             result.AddErrorMessage("Discount does not belong to this invoice's store");
             return result;

@@ -3,8 +3,8 @@ using Merchello.Core.Discounts.Models;
 namespace Merchello.Core.Discounts.Services;
 
 /// <summary>
-/// The minimum spend or quantity of a discount. An invoice edit checks only this: whether the discount is still active or
-/// used up says nothing about an order that already earned it.
+/// The minimum spend or quantity of a discount. <see cref="DiscountEngine"/> checks it among other rules. An invoice edit
+/// checks only this: whether the discount is still active or used up says nothing about an order that already earned it.
 /// </summary>
 internal static class DiscountMinimum
 {

@@ -166,7 +166,9 @@ public class AutoAddUpsellHandler(
 
                 // 1. Take back the units of rules that are no longer active or no longer triggered
                 var validAutoAddRuleIds = autoAddSuggestions.Select(s => s.UpsellRuleId).ToHashSet();
-                foreach (var orphan in existingAutoAddItems.Where(li => !validAutoAddRuleIds.Contains(AutoAddedUnits.GetRuleId(li))))
+                var orphans = existingAutoAddItems.Where(li => !validAutoAddRuleIds.Contains(AutoAddedUnits.GetRuleId(li))).ToList();
+                orphans.AddRange(await FindUnitsOfRemovedTriggersAsync(existingAutoAddItems.Except(orphans).ToList(), lineItems, autoAddRules, ct));
+                foreach (var orphan in orphans)
                 {
                     basketMutated = true;
                     if (AutoAddedUnits.CountShopperUnits(orphan) > 0)
@@ -370,18 +372,49 @@ public class AutoAddUpsellHandler(
     }
 
     /// <summary>
+    /// The units whose own trigger product is gone, when what is left does not bring them either: a rule that matches
+    /// filters put in the red case for a red phone, and only the blue phone is still there.
+    /// </summary>
+    private async Task<List<LineItem>> FindUnitsOfRemovedTriggersAsync(
+        List<LineItem> autoAddedItems,
+        List<UpsellContextLineItem> shopperItems,
+        Dictionary<Guid, UpsellRule> autoAddRules,
+        CancellationToken ct)
+    {
+        var withoutTrigger = autoAddedItems
+            .Where(li => AutoAddedUnits.GetTriggerProductId(li) is { } triggerId && shopperItems.All(item => item.ProductId != triggerId))
+            .ToList();
+        if (withoutTrigger.Count == 0)
+        {
+            return [];
+        }
+
+        var products = (await upsellContextBuilder.BuildLineItemsAsync(withoutTrigger, ct)).ToDictionary(p => p.LineItemId);
+        return withoutTrigger
+            .Where(li => products.TryGetValue(li.Id, out var product) &&
+                         !UpsellTriggerMatcher.StillRecommends(autoAddRules[AutoAddedUnits.GetRuleId(li)], shopperItems, product))
+            .ToList();
+    }
+
+    /// <summary>
     /// Takes the rule's unit off a line that also holds units of the shopper, and turns it into an ordinary line.
     /// </summary>
     private async Task KeepShopperUnitsAsync(Basket basket, LineItem lineItem, string? countryCode, CancellationToken ct)
     {
+        var previousQuantity = lineItem.Quantity;
         lineItem.Quantity = AutoAddedUnits.CountShopperUnits(lineItem);
         AutoAddedUnits.Unmark(lineItem);
 
         // The price can depend on the quantity
-        if (lineItem.FrozenUnitPrice.HasValue ||
-            lineItem.ProductId is not { } productId ||
+        if (lineItem.ProductId is not { } productId ||
             !(await LoadProductsWithMetadataAsync([productId], ct)).TryGetValue(productId, out var product))
         {
+            return;
+        }
+
+        if (lineItem.FrozenUnitPrice.HasValue)
+        {
+            await checkoutService.RepriceFrozenLineItemAsync(basket, lineItem, previousQuantity, product, countryCode, ct);
             return;
         }
 

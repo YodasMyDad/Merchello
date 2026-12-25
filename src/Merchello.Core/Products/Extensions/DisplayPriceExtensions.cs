@@ -41,8 +41,9 @@ public static class DisplayPriceExtensions
         }
 
         // When catalog prices already include tax (P4.1 gross base pricing), NEVER multiply by (1 + taxRate) again!
-        decimal priceWithTax;
-        decimal? compareAtPriceWithTax;
+        // The price is rounded in the shopper's currency before tax is added or taken off, as checkout does.
+        decimal Round(decimal amount) => currencyService.Round(amount, displayContext.CurrencyCode);
+        decimal InDisplayCurrency(decimal amount) => Round(amount * displayContext.ExchangeRate);
         decimal displayPrice;
         decimal? displayCompareAtPrice;
         decimal taxAmount;
@@ -59,18 +60,10 @@ public static class DisplayPriceExtensions
         }
         else if (displayContext.CatalogPricesIncludeTax)
         {
-            priceWithTax = displayContext.DisplayPricesIncTax || taxRate <= 0m
-                ? netPrice
-                : netPrice / (1m + (taxRate / 100m));
-            compareAtPriceWithTax = netCompareAtPrice.HasValue
-                ? (displayContext.DisplayPricesIncTax || taxRate <= 0m
-                    ? netCompareAtPrice.Value
-                    : netCompareAtPrice.Value / (1m + (taxRate / 100m)))
-                : null;
-
-            displayPrice = currencyService.Round(priceWithTax * displayContext.ExchangeRate, displayContext.CurrencyCode);
-            displayCompareAtPrice = compareAtPriceWithTax.HasValue
-                ? currencyService.Round(compareAtPriceWithTax.Value * displayContext.ExchangeRate, displayContext.CurrencyCode)
+            var divisor = displayContext.DisplayPricesIncTax || taxRate <= 0m ? 1m : 1m + (taxRate / 100m);
+            displayPrice = Round(InDisplayCurrency(netPrice) / divisor);
+            displayCompareAtPrice = netCompareAtPrice.HasValue
+                ? Round(InDisplayCurrency(netCompareAtPrice.Value) / divisor)
                 : null;
 
             if (displayContext.DisplayPricesIncTax && taxRate > 0m)
@@ -87,20 +80,14 @@ public static class DisplayPriceExtensions
         {
             // Calculate tax-inclusive prices from NET base catalog price
             var taxMultiplier = displayContext.DisplayPricesIncTax ? 1 + (taxRate / 100m) : 1m;
-            priceWithTax = netPrice * taxMultiplier;
-            compareAtPriceWithTax = netCompareAtPrice * taxMultiplier;
-
-            // Convert to display currency
-            displayPrice = currencyService.Round(
-                priceWithTax * displayContext.ExchangeRate,
-                displayContext.CurrencyCode);
-            displayCompareAtPrice = compareAtPriceWithTax.HasValue
-                ? currencyService.Round(compareAtPriceWithTax.Value * displayContext.ExchangeRate, displayContext.CurrencyCode)
-                : (decimal?)null;
+            displayPrice = Round(InDisplayCurrency(netPrice) * taxMultiplier);
+            displayCompareAtPrice = netCompareAtPrice.HasValue
+                ? Round(InDisplayCurrency(netCompareAtPrice.Value) * taxMultiplier)
+                : null;
 
             // Calculate tax amount in display currency (on current selling price)
             taxAmount = displayContext.DisplayPricesIncTax
-                ? currencyService.Round((netPrice * (taxRate / 100m)) * displayContext.ExchangeRate, displayContext.CurrencyCode)
+                ? Round(InDisplayCurrency(netPrice) * (taxRate / 100m))
                 : 0m;
         }
 

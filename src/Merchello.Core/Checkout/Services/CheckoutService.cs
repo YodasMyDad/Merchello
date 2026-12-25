@@ -74,7 +74,7 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Checkout.Services;
 
-public class CheckoutService(
+public partial class CheckoutService(
     ILineItemService lineItemService,
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IHttpContextAccessor httpContextAccessor,
@@ -297,6 +297,16 @@ public class CheckoutService(
             {
                 priceFreezerService.FreezePrice(targetLineItem, targetLineItem.Amount);
             }
+        }
+        else if (wasAlreadyFrozen)
+        {
+            await RepriceFrozenLineForQuantityAsync(
+                basket,
+                targetLineItem,
+                existingMatchingLine!.Quantity,
+                product,
+                countryCode,
+                cancellationToken);
         }
 
         await CalculateBasketAsync(new CalculateBasketParameters { Basket = basket, CountryCode = countryCode }, cancellationToken);
@@ -542,6 +552,7 @@ public class CheckoutService(
         Basket? userBasket = null;
         var needsRecalculationAfterMerge = false;
         var mergedIntoUserBasket = false;
+        Dictionary<Guid, int> frozenBeforeMerge = [];
         var linkedAnonymousBasketToCustomer = false;
         var needsMerge = false;
         var rejectedUnauthenticatedOwnedCookie = false;
@@ -700,6 +711,7 @@ public class CheckoutService(
         // Only acquire a promoted SQLite write scope when an anonymous basket actually needs linking/merging into a member basket.
         if (needsMerge && resolvedCustomerId.HasValue && parsedCookieBasketId.HasValue)
         {
+            var mergeSettings = await GetEffectiveSettingsAsync(cancellationToken);
             using var mergeScope = efCoreScopeProvider.CreateScope();
             basket = await mergeScope.ExecuteWriteWithContextAsync(async db =>
             {
@@ -744,6 +756,7 @@ public class CheckoutService(
                     }
                     else
                     {
+                        frozenBeforeMerge = RememberFrozenLines(trackedUserBasket, trackedAnonBasket, mergeSettings);
                         MergeAnonymousBasketItems(trackedUserBasket, trackedAnonBasket, keepLarger: RecoveredItems.IsFromLink(trackedAnonBasket));
                         await MoveAbandonedCheckoutAsync(db, trackedAnonBasket, trackedUserBasket, cancellationToken);
 
@@ -799,10 +812,17 @@ public class CheckoutService(
             needsRecalculationAfterMerge = true;
         }
 
-        if (basket != null && RecoveredItems.GetSourceBasketIds(basket) is { Count: > 0 } sourceBasketIds &&
-            await RemovePaidCopiesAsync(basket, sourceBasketIds, cancellationToken))
+        if (basket != null && RecoveredItems.GetSourceBasketIds(basket) is { Count: > 0 } sourceBasketIds)
         {
-            needsRecalculationAfterMerge = true;
+            foreach (var frozenLine in basket.LineItems.Where(IsFrozenProduct))
+            {
+                frozenBeforeMerge.TryAdd(frozenLine.Id, frozenLine.Quantity);
+            }
+
+            if (await RemovePaidCopiesAsync(basket, sourceBasketIds, cancellationToken))
+            {
+                needsRecalculationAfterMerge = true;
+            }
         }
 
         // Thaw any expired (or disabled) frozen prices before returning the basket
@@ -836,6 +856,8 @@ public class CheckoutService(
 
             if (!QuotedBasket.IsQuote(basket))
             {
+                await RepriceMergedFrozenLinesAsync(basket, frozenBeforeMerge, countryCode, cancellationToken);
+
                 // When an anonymous basket was just linked/merged to an authenticated customer who belongs
                 // to customer segments or Umbraco member groups, clear retail frozen unit prices so audience price lists apply.
                 if (linkedAnonymousBasketToCustomer &&
@@ -921,14 +943,11 @@ public class CheckoutService(
     /// Puts the destination that the checkout starts with on the basket.
     /// </summary>
     /// <returns>True when the country changed.</returns>
-    private static bool ApplyDestination(Basket basket, InitializeCheckoutParameters parameters)
+    private static bool ApplyDestination(Basket basket, InitializeCheckoutParameters parameters, MerchelloSettings settings)
     {
         // Patch ONLY country/region (and email if provided) on existing ShippingAddress
         // so previously saved Name, Company, AddressOne, TownCity, PostalCode, Phone are preserved.
-        var shippingCountryChanged = !string.Equals(
-            basket.ShippingAddress.CountryCode,
-            parameters.CountryCode,
-            StringComparison.OrdinalIgnoreCase);
+        var shippingCountryChanged = !settings.IsSameCountry(basket.ShippingAddress.CountryCode, parameters.CountryCode);
 
         basket.ShippingAddress.CountryCode = parameters.CountryCode;
         if (shippingCountryChanged)
@@ -1547,6 +1566,8 @@ public class CheckoutService(
                         initialSymbol);
                 }
 
+                await UseShopperCountryAsync(basket, cancellationToken);
+
                 // Phase 2 (no scope): Run validation, cancelable notification, calculation, and discounts outside DB transaction
                 var fallbackCountryCode = effectiveSettings.DefaultShippingCountry ?? "US";
                 var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode)
@@ -1675,6 +1696,16 @@ public class CheckoutService(
                     {
                         priceFreezerService.FreezePrice(targetLineItem, targetLineItem.Amount);
                     }
+                }
+                else if (wasAlreadyFrozen)
+                {
+                    await RepriceFrozenLineForQuantityAsync(
+                        basket,
+                        targetLineItem,
+                        existingMatchingLine!.Quantity,
+                        addedProduct,
+                        countryCode,
+                        cancellationToken);
                 }
 
                 await CalculateBasketAsync(new CalculateBasketParameters { Basket = basket, CountryCode = countryCode }, cancellationToken);
@@ -2186,10 +2217,9 @@ public class CheckoutService(
                     // The basket accepts any quantity; final validation occurs when creating the order.
                     updatedLineItem.Quantity = quantity;
 
-                    // Re-resolve quantity-tiered Market / Fixed Price List / dynamic pricing when not frozen
+                    // Re-resolve quantity-tiered Market / Fixed Price List / dynamic pricing
                     if (updatedLineItem.LineItemType == LineItemType.Product &&
-                        updatedLineItem.ProductId.HasValue &&
-                        !updatedLineItem.FrozenUnitPrice.HasValue)
+                        updatedLineItem.ProductId.HasValue)
                     {
                         var prod = await productService.GetProduct(
                             new Products.Services.Parameters.GetProductParameters
@@ -2199,7 +2229,17 @@ public class CheckoutService(
                                 NoTracking = true
                             },
                             cancellationToken);
-                        if (prod != null)
+                        if (updatedLineItem.FrozenUnitPrice.HasValue)
+                        {
+                            await RepriceFrozenLineForQuantityAsync(
+                                basket,
+                                updatedLineItem,
+                                oldQuantity,
+                                prod,
+                                countryCode ?? basket.ShippingAddress?.CountryCode,
+                                cancellationToken);
+                        }
+                        else if (prod != null)
                         {
                             updatedLineItem.Amount = prod.GetEffectiveSalePricing().EffectivePrice;
                             await ApplyResolvedUnitPriceAsync(
@@ -2881,10 +2921,8 @@ public class CheckoutService(
             return result;
         }
 
-        var currentBasketCurrency = basket.Currency ?? storeCurrencyCode;
-
         // If basket is already in the requested currency, nothing to change
-        if (string.Equals(currentBasketCurrency, newCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        if ((await GetEffectiveSettingsAsync(cancellationToken)).IsSameCurrency(basket.Currency, newCurrencyCode))
         {
             result.ResultObject = basket;
             return result;
@@ -2996,7 +3034,7 @@ public class CheckoutService(
                 }
 
                 // Refresh Market / Fixed Price List overrides for the new presentment currency outside DB scope
-                var pricesChanged = await RefreshBasketLineItemPricesAsync(updatedBasket, cancellationToken);
+                var pricesChanged = await RefreshBasketLineItemPricesAsync(updatedBasket, cancellationToken, repriceFrozenLines: true);
                 if (pricesChanged)
                 {
                     await CalculateBasketAsync(new CalculateBasketParameters
@@ -3072,12 +3110,14 @@ public class CheckoutService(
             !string.Equals(parameters.Basket.Currency, parameters.CurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
             var basketId = parameters.Basket.Id;
+            var currencySettings = await GetEffectiveSettingsAsync(cancellationToken);
             const int maxRetries = 3;
 
             for (var attempt = 0; attempt < maxRetries; attempt++)
             {
                 Basket? updatedBasket = null;
                 var basketCreated = false;
+                var isOtherCurrency = false;
 
                 try
                 {
@@ -3089,6 +3129,7 @@ public class CheckoutService(
                             if (updatedBasket == null)
                             {
                                 updatedBasket = parameters.Basket;
+                                isOtherCurrency = !currencySettings.IsSameCurrency(updatedBasket.Currency, parameters.CurrencyCode);
                                 updatedBasket.Currency = parameters.CurrencyCode;
                                 updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
                                 updatedBasket.DateUpdated = DateTime.UtcNow;
@@ -3104,6 +3145,7 @@ public class CheckoutService(
                                 return true;
                             }
 
+                            isOtherCurrency = !currencySettings.IsSameCurrency(updatedBasket.Currency, parameters.CurrencyCode);
                             updatedBasket.Currency = parameters.CurrencyCode;
                             updatedBasket.CurrencySymbol = parameters.CurrencySymbol;
                             updatedBasket.DateUpdated = DateTime.UtcNow;
@@ -3124,7 +3166,7 @@ public class CheckoutService(
                         }
 
                         // Refresh Market / Fixed Price List overrides and currency-scoped discounts for the newly active currency
-                        var refreshedAny = await RefreshBasketLineItemPricesAsync(updatedBasket, cancellationToken);
+                        var refreshedAny = await RefreshBasketLineItemPricesAsync(updatedBasket, cancellationToken, repriceFrozenLines: isOtherCurrency);
                         var shouldRecalc = refreshedAny;
                         if (checkoutDiscountService != null && !QuotedBasket.IsQuote(updatedBasket))
                         {
@@ -3536,30 +3578,28 @@ public class CheckoutService(
                     if (updatedBasket != null)
                     {
                         var previousCurrency = updatedBasket.Currency;
-                        var shippingCountryChanged = !string.Equals(
-                            previousShippingCountry,
-                            updatedBasket.ShippingAddress.CountryCode,
-                            StringComparison.OrdinalIgnoreCase);
+                        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+                        var shippingCountryChanged = !effectiveSettings.IsSameCountry(previousShippingCountry, updatedBasket.ShippingAddress.CountryCode);
 
                         if (!parameters.PreserveCurrency && !QuotedBasket.IsQuote(updatedBasket))
                         {
                             await basketCalculationService.SyncBasketCurrencyToCountryAsync(updatedBasket, updatedBasket.ShippingAddress.CountryCode, cancellationToken);
                         }
 
-                        var currencyChanged = !string.Equals(previousCurrency, updatedBasket.Currency, StringComparison.OrdinalIgnoreCase);
+                        var currencyChanged = !effectiveSettings.IsSameCurrency(previousCurrency, updatedBasket.Currency);
                         var pricesChanged = false;
                         if ((shippingCountryChanged || currencyChanged) && !QuotedBasket.IsQuote(updatedBasket))
                         {
                             if (shippingCountryChanged)
                             {
-                                var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
                                 BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettings.PricesIncludeTax);
                             }
 
                             pricesChanged = await RefreshBasketLineItemPricesAsync(
                                 updatedBasket,
                                 cancellationToken,
-                                forceCountryResolution: shippingCountryChanged);
+                                forceCountryResolution: shippingCountryChanged,
+                                repriceFrozenLines: true);
                             if (pricesChanged || shippingCountryChanged || currencyChanged)
                             {
                                 await CalculateBasketAsync(new CalculateBasketParameters
@@ -3702,6 +3742,7 @@ public class CheckoutService(
         Address? appliedShippingAddress = null;
         var addressesChanged = false;
         var shippingCountryChangedFull = false;
+        var addressSettings = await GetEffectiveSettingsAsync(cancellationToken);
         const int fullMaxRetries = 3;
 
         for (var attempt = 0; attempt < fullMaxRetries; attempt++)
@@ -3837,10 +3878,7 @@ public class CheckoutService(
                         var previousFullShippingCountry = fullUpdatedBasket.ShippingAddress?.CountryCode;
                         addressesChanged = !AddressesEqual(fullUpdatedBasket.BillingAddress, billingAddress) ||
                                            !AddressesEqual(fullUpdatedBasket.ShippingAddress, shippingAddress);
-                        shippingCountryChangedFull = !string.Equals(
-                            previousFullShippingCountry,
-                            shippingAddress.CountryCode,
-                            StringComparison.OrdinalIgnoreCase);
+                        shippingCountryChangedFull = !addressSettings.IsSameCountry(previousFullShippingCountry, shippingAddress.CountryCode);
 
                         // Update basket addresses
                         QuoteBuyer.UseIn(fullUpdatedBasket, existingFullSession);
@@ -3893,19 +3931,19 @@ public class CheckoutService(
                     await basketCalculationService.SyncBasketCurrencyToCountryAsync(fullUpdatedBasket, appliedShippingAddress.CountryCode, cancellationToken);
                 }
 
-                var fullCurrencyChanged = !string.Equals(previousFullCurrency, fullUpdatedBasket.Currency, StringComparison.OrdinalIgnoreCase);
+                var fullCurrencyChanged = !addressSettings.IsSameCurrency(previousFullCurrency, fullUpdatedBasket.Currency);
                 if ((shippingCountryChangedFull || fullCurrencyChanged) && !isDraftLockedFull)
                 {
                     if (shippingCountryChangedFull)
                     {
-                        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
-                        BasketPricingContextHelper.ClearMarket(fullUpdatedBasket, effectiveSettings.PricesIncludeTax);
+                        BasketPricingContextHelper.ClearMarket(fullUpdatedBasket, addressSettings.PricesIncludeTax);
                     }
 
                     await RefreshBasketLineItemPricesAsync(
                         fullUpdatedBasket,
                         cancellationToken,
-                        forceCountryResolution: shippingCountryChangedFull);
+                        forceCountryResolution: shippingCountryChangedFull,
+                        repriceFrozenLines: true);
                 }
 
                 // Recalculate with the new shipping address country (preserving explicit/raw shipping across address saves
@@ -4499,6 +4537,7 @@ public class CheckoutService(
                 var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(updatedBasket, workingSession.ShippingAddress);
                 var quotedCosts = workingSession.QuotedShippingCosts;
                 var newQuotedCosts = new Dictionary<Guid, QuotedShippingCost>();
+                List<ShippingCharge> shippingCharges = [];
                 var cleanedDeliveryDates = new Dictionary<Guid, DateTime>();
                 var utcNow = DateTime.UtcNow;
                 var optionUnavailable = false;
@@ -4592,6 +4631,13 @@ public class CheckoutService(
                             {
                                 taxableShipping += costToCharge + deliveryDateSurcharge;
                             }
+
+                            shippingCharges.Add(new ShippingCharge(costToCharge, ratesIncludeTax));
+                            if (deliveryDateSurcharge > 0m)
+                            {
+                                shippingCharges.Add(new ShippingCharge(deliveryDateSurcharge, ratesIncludeTax));
+                            }
+
                             newQuotedCosts[group.GroupId] = new QuotedShippingCost(
                                 costToCharge,
                                 DateTime.UtcNow,
@@ -4667,6 +4713,7 @@ public class CheckoutService(
                     RegionCode = workingSession.ShippingAddress.CountyState?.RegionCode,
                     ShippingAmountOverride = effectiveShippingAmountForCalc,
                     TaxableShippingAmountOverride = effectiveTaxableShippingForCalc,
+                    ShippingCharges = shippingCharges,
                     OriginWarehouseIdOverride = selectedPickupWarehouseId
                 }, cancellationToken);
 
@@ -4851,10 +4898,11 @@ public class CheckoutService(
                 // causes "The Scope being disposed is not the Ambient Scope" errors. Splitting
                 // into separate scope phases avoids this.
                 var shippingCountryChangedInit = false;
+                var effectiveSettingsInit = await GetEffectiveSettingsAsync(cancellationToken);
                 if (parameters.IsPreview)
                 {
                     updatedBasket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
-                    shippingCountryChangedInit = updatedBasket != null && ApplyDestination(updatedBasket, parameters);
+                    shippingCountryChangedInit = updatedBasket != null && ApplyDestination(updatedBasket, parameters, effectiveSettingsInit);
                 }
                 else
                 {
@@ -4865,7 +4913,7 @@ public class CheckoutService(
                         if (updatedBasket == null) return false;
 
                         QuoteBuyer.UseIn(updatedBasket, session);
-                        shippingCountryChangedInit = ApplyDestination(updatedBasket, parameters);
+                        shippingCountryChangedInit = ApplyDestination(updatedBasket, parameters, effectiveSettingsInit);
                         updatedBasket.DateUpdated = DateTime.UtcNow;
 
                         updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
@@ -4897,19 +4945,19 @@ public class CheckoutService(
                     await basketCalculationService.SyncBasketCurrencyToCountryAsync(updatedBasket, parameters.CountryCode, cancellationToken);
                 }
 
-                var initCurrencyChanged = !string.Equals(previousInitCurrency, updatedBasket.Currency, StringComparison.OrdinalIgnoreCase);
+                var initCurrencyChanged = !effectiveSettingsInit.IsSameCurrency(previousInitCurrency, updatedBasket.Currency);
                 if (!isDraftLockedInit && (shippingCountryChangedInit || initCurrencyChanged))
                 {
                     if (shippingCountryChangedInit)
                     {
-                        var effectiveSettingsInit = await GetEffectiveSettingsAsync(cancellationToken);
                         BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettingsInit.PricesIncludeTax);
                     }
 
                     await RefreshBasketLineItemPricesAsync(
                         updatedBasket,
                         cancellationToken,
-                        forceCountryResolution: shippingCountryChangedInit);
+                        forceCountryResolution: shippingCountryChangedInit,
+                        repriceFrozenLines: true);
                 }
 
                 // Calculate basket subtotal/tax with shipping country (skip redundant quote fetch before grouping).
@@ -5055,7 +5103,8 @@ public class CheckoutService(
                         CountryCode = parameters.CountryCode,
                         RegionCode = parameters.StateCode,
                         ShippingAmountOverride = combinedShippingTotal,
-                        TaxableShippingAmountOverride = taxableShippingTotal
+                        TaxableShippingAmountOverride = taxableShippingTotal,
+                        ShippingCharges = [.. quotedShippingCosts.Values.Select(quote => new ShippingCharge(quote.Cost, quote.RatesIncludeTax))]
                     }, cancellationToken);
                 }
                 else
@@ -5467,17 +5516,18 @@ public class CheckoutService(
                 // Recalculate totals using effective shipping address (pickup warehouse jurisdiction in pickup mode)
                 var effectiveCountryCode = updatedBasket.ShippingAddress.CountryCode;
                 var effectiveRegionCode = updatedBasket.ShippingAddress.CountyState?.RegionCode;
-                var countryChanged = !string.Equals(previousShippingCountry, effectiveCountryCode, StringComparison.OrdinalIgnoreCase);
+                var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+                var countryChanged = !effectiveSettings.IsSameCountry(previousShippingCountry, effectiveCountryCode);
                 var isDraftLocked = QuotedBasket.IsQuote(updatedBasket);
 
                 if (countryChanged && !isDraftLocked)
                 {
-                    var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
                     BasketPricingContextHelper.ClearMarket(updatedBasket, effectiveSettings.PricesIncludeTax);
                     await RefreshBasketLineItemPricesAsync(
                         updatedBasket,
                         cancellationToken,
-                        forceCountryResolution: true);
+                        forceCountryResolution: true,
+                        repriceFrozenLines: true);
                 }
 
                 var modePickupProtectedData = updatedBasket.GetProtectedExtendedData();
@@ -5499,6 +5549,7 @@ public class CheckoutService(
                     RegionCode = effectiveRegionCode,
                     ShippingAmountOverride = combinedShippingTotal,
                     TaxableShippingAmountOverride = taxableShippingTotal,
+                    ShippingCharges = [.. quotedShippingCosts.Values.Select(quote => new ShippingCharge(quote.Cost, quote.RatesIncludeTax))],
                     OriginWarehouseIdOverride = normalizedMode == "pickup" ? resolvedPickupWarehouseId : null
                 }, cancellationToken);
 
@@ -6084,7 +6135,6 @@ public class CheckoutService(
         var targetCurrency = string.IsNullOrWhiteSpace(basket.Currency) ? storeCurrency : basket.Currency;
 
         var effectiveSale = product?.GetEffectiveSalePricing();
-        var baseStorePrice = effectiveSale?.EffectivePrice ?? lineItem.Amount;
 
         var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
             ? effectiveSettings.HomeTaxCountryCode
@@ -6116,31 +6166,13 @@ public class CheckoutService(
             : (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
                 ? basket.ShippingAddress.CountryCode
                 : effectiveSettings.DefaultShippingCountry);
-        var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
-        // A member who only has the link of an agent's checkout open does not bring their own prices into it
-        var isForeignMember = !basket.CustomerId.HasValue && AgentBasket.IsAgentBasket(basket);
-        var (segmentIds, memberGroupKeys, memberGroupNames) = isForeignMember
-            ? (null, null, null)
-            : await ResolvePricingAudienceAsync(basket.CustomerId, ct);
-        var effectiveMarketId = forceCountryResolution && !string.IsNullOrWhiteSpace(resolvedCountry)
-            ? null
-            : basket.MarketId;
-
-        var resolved = await ResolveUnitPriceCoreAsync(
-            lineItem.ProductId.Value,
-            lineItem.Sku ?? product?.Sku,
-            baseStorePrice,
-            effectiveSale?.CompareAtPrice,
-            storeCurrency,
-            targetCurrency,
+        var resolved = await ResolveLinePriceAsync(
+            basket,
+            lineItem,
+            product,
             Math.Max(1, lineItem.Quantity),
             resolvedCountry,
-            effectiveMarketId,
-            segmentIds,
-            memberGroupKeys,
-            memberGroupNames,
-            effectiveSettings.PricesIncludeTax,
-            customProps,
+            forceCountryResolution,
             ct);
 
         BasketPricingContextHelper.KeepTaxBasisOfPricedLines(basket, effectiveSettings.PricesIncludeTax);
@@ -6223,6 +6255,7 @@ public class CheckoutService(
         }
 
         lineItem.SetPricesIncludeTax(pricesIncludeTax);
+        lineItem.RecordPriceFromQuantity(resolved, effectiveSettings.FreezeBasketPrices);
         if (isRefresh)
         {
             // Add-on prices come from the catalogue, so they follow the market or store again.
@@ -6800,6 +6833,12 @@ public class CheckoutService(
             var declined = DeclinedAutoAdds.Load(guestBasket, DeclinedAutoAdds.Read(sourceBasket));
             declined.Save(guestBasket);
             RecoveredItems.MarkAsCopyOf(guestBasket, sourceBasket.Id);
+
+            var memberPriceListIds = await GetMemberPriceListIdsAsync(guestBasket, cancellationToken);
+            var memberPrices = guestBasket.LineItems
+                .Where(li => IsFrozenProduct(li) && li.PriceListId is { } id && memberPriceListIds.Contains(id))
+                .ToDictionary(li => li.Id, _ => PricedForAnotherMarket);
+            await RepriceMergedFrozenLinesAsync(guestBasket, memberPrices, guestBasket.ShippingAddress.CountryCode, cancellationToken);
         }
 
         await SaveBasketAsync(new SaveBasketParameters { Basket = guestBasket }, cancellationToken);
@@ -7055,24 +7094,37 @@ public class CheckoutService(
     /// </summary>
     private async Task<Basket?> MergeStoredBasketsAsync(Guid recoveredBasketId, Guid visitorBasketId, CancellationToken cancellationToken)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var merged = await scope.ExecuteWriteWithContextAsync(async db =>
+        var settings = await GetEffectiveSettingsAsync(cancellationToken);
+        Dictionary<Guid, int> frozenBeforeMerge = [];
+        Basket? merged;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var recovered = await db.Baskets.FirstOrDefaultAsync(b => b.Id == recoveredBasketId, cancellationToken);
-            var visitorBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
-            if (recovered == null || visitorBasket == null)
+            merged = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                return recovered;
-            }
+                var recovered = await db.Baskets.FirstOrDefaultAsync(b => b.Id == recoveredBasketId, cancellationToken);
+                var visitorBasket = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
+                if (recovered == null || visitorBasket == null)
+                {
+                    return recovered;
+                }
 
-            MergeAnonymousBasketItems(recovered, visitorBasket, keepLarger: true);
-            RecoveredItems.MarkAsFromLink(recovered);
-            await MoveAbandonedCheckoutAsync(db, visitorBasket, recovered, cancellationToken);
-            db.Baskets.Remove(visitorBasket);
-            await db.SaveChangesAsync(cancellationToken);
-            return recovered;
-        }, cancellationToken);
-        scope.Complete();
+                frozenBeforeMerge = RememberFrozenLines(recovered, visitorBasket, settings);
+                MergeAnonymousBasketItems(recovered, visitorBasket, keepLarger: true);
+                RecoveredItems.MarkAsFromLink(recovered);
+                await MoveAbandonedCheckoutAsync(db, visitorBasket, recovered, cancellationToken);
+                db.Baskets.Remove(visitorBasket);
+                await db.SaveChangesAsync(cancellationToken);
+                return recovered;
+            }, cancellationToken);
+            scope.Complete();
+        }
+
+        if (merged != null)
+        {
+            // Saved with the rest by RefreshRecoveredBasketAsync
+            await RepriceMergedFrozenLinesAsync(merged, frozenBeforeMerge, merged.ShippingAddress?.CountryCode, cancellationToken);
+        }
+
         return merged;
     }
 
@@ -7083,25 +7135,41 @@ public class CheckoutService(
     private async Task<Basket?> AddCopyToStoredBasketAsync(Guid visitorBasketId, Basket recovered, CancellationToken cancellationToken)
     {
         var copy = basketFactory.Create(null, recovered.Currency ?? string.Empty, recovered.CurrencySymbol ?? string.Empty);
+        copy.MarketId = recovered.MarketId;
+        copy.ShippingAddress.CountryCode = recovered.ShippingAddress?.CountryCode;
         copy.LineItems = CopyLineItems(recovered);
         var declined = DeclinedAutoAdds.Load(copy, DeclinedAutoAdds.Read(recovered));
         declined.Save(copy);
         RecoveredItems.MarkAsCopyOf(copy, recovered.Id);
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var visitorBasket = await scope.ExecuteWriteWithContextAsync(async db =>
+        var settings = await GetEffectiveSettingsAsync(cancellationToken);
+        var memberPriceListIds = await GetMemberPriceListIdsAsync(copy, cancellationToken);
+        Dictionary<Guid, int> frozenBeforeMerge = [];
+        Basket? visitorBasket;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var stored = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
-            if (stored != null)
+            visitorBasket = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                MergeAnonymousBasketItems(stored, copy, keepLarger: true);
-                RecoveredItems.MarkAsFromLink(stored);
-                await db.SaveChangesAsync(cancellationToken);
-            }
+                var stored = await db.Baskets.FirstOrDefaultAsync(b => b.Id == visitorBasketId, cancellationToken);
+                if (stored != null)
+                {
+                    frozenBeforeMerge = RememberFrozenLines(stored, copy, settings, memberPriceListIds);
+                    MergeAnonymousBasketItems(stored, copy, keepLarger: true);
+                    RecoveredItems.MarkAsFromLink(stored);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
 
-            return stored;
-        }, cancellationToken);
-        scope.Complete();
+                return stored;
+            }, cancellationToken);
+            scope.Complete();
+        }
+
+        if (visitorBasket != null)
+        {
+            // Saved with the rest by RefreshRecoveredBasketAsync
+            await RepriceMergedFrozenLinesAsync(visitorBasket, frozenBeforeMerge, visitorBasket.ShippingAddress?.CountryCode, cancellationToken);
+        }
+
         return visitorBasket;
     }
 
@@ -7145,14 +7213,11 @@ public class CheckoutService(
             return;
         }
 
-        var prevCountry = basket.ShippingAddress?.CountryCode?.Trim().ToUpperInvariant();
-        var prevCurrency = basket.Currency?.Trim().ToUpperInvariant();
+        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var normalizedCountry = string.IsNullOrWhiteSpace(countryCode) ? null : countryCode.Trim().ToUpperInvariant();
         var normalizedCurrency = string.IsNullOrWhiteSpace(currencyCode) ? null : currencyCode.Trim().ToUpperInvariant();
-        var countryChanged = !string.IsNullOrWhiteSpace(normalizedCountry) &&
-            !string.Equals(prevCountry, normalizedCountry, StringComparison.OrdinalIgnoreCase);
-        var currencyChanged = !string.IsNullOrWhiteSpace(normalizedCurrency) &&
-            !string.Equals(prevCurrency, normalizedCurrency, StringComparison.OrdinalIgnoreCase);
+        var countryChanged = normalizedCountry != null && !effectiveSettings.IsSameCountry(basket.ShippingAddress?.CountryCode, normalizedCountry);
+        var currencyChanged = normalizedCurrency != null && !effectiveSettings.IsSameCurrency(basket.Currency, normalizedCurrency);
 
         if (!string.IsNullOrWhiteSpace(normalizedCountry))
         {
@@ -7165,7 +7230,6 @@ public class CheckoutService(
             basket.Currency = normalizedCurrency;
         }
 
-        var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var frozenProductItems = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && li.FrozenUnitPrice.HasValue)
             .ToList();
@@ -7176,19 +7240,6 @@ public class CheckoutService(
         if (frozenProductItems.Count > 0 && !hasUnfrozenProducts && !countryChanged && !currencyChanged)
         {
             return;
-        }
-
-        // On country/market switch with frozen prices, thaw frozen product lines so they re-evaluate cleanly against the
-        // new market's tax inclusivity and price lists (never leaving UK gross prices under a US net market), then re-freeze.
-        var reFreezeItems = new List<LineItem>();
-        if (frozenProductItems.Count > 0 && (countryChanged || currencyChanged))
-        {
-            foreach (var frozenItem in frozenProductItems)
-            {
-                frozenItem.FrozenUnitPrice = null;
-                frozenItem.PriceFrozenAtUtc = null;
-                reFreezeItems.Add(frozenItem);
-            }
         }
 
         BasketPricingContextHelper.ClearMarket(basket, effectiveSettings.PricesIncludeTax);
@@ -7203,17 +7254,8 @@ public class CheckoutService(
         await RefreshBasketLineItemPricesAsync(
             basket,
             cancellationToken,
-            forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry));
-
-        if (reFreezeItems.Count > 0 && effectiveSettings.FreezeBasketPrices)
-        {
-            var freezeUtc = DateTime.UtcNow;
-            foreach (var item in reFreezeItems)
-            {
-                item.FrozenUnitPrice = item.Amount;
-                item.PriceFrozenAtUtc = freezeUtc;
-            }
-        }
+            forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry),
+            repriceFrozenLines: countryChanged || currencyChanged);
     }
 
     /// <inheritdoc />
@@ -7228,7 +7270,8 @@ public class CheckoutService(
     private async Task<bool> RefreshBasketLineItemPricesAsync(
         Basket basket,
         CancellationToken ct,
-        bool forceCountryResolution = false)
+        bool forceCountryResolution = false,
+        bool repriceFrozenLines = false)
     {
         if (QuotedBasket.IsQuote(basket))
         {
@@ -7252,6 +7295,7 @@ public class CheckoutService(
             }
         }
 
+        var thawedLines = repriceFrozenLines ? ThawLines(basket) : [];
         var productIds = basket.LineItems
             .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && !li.FrozenUnitPrice.HasValue)
             .Select(li => li.ProductId!.Value)
@@ -7349,6 +7393,12 @@ public class CheckoutService(
                 resolvedResults,
                 effectiveSettings.PricesIncludeTax,
                 allowExplicitCountryReset: !string.IsNullOrWhiteSpace(resolvedCountry));
+        }
+
+        if (thawedLines.Count > 0)
+        {
+            await FreezeLinesAgainAsync(thawedLines, products.Keys, ct);
+            changed = true;
         }
 
         if (basket.MarketId != prevMarketId || basket.PricesIncludeTax != prevPricesIncludeTax)
@@ -7549,7 +7599,7 @@ public class CheckoutService(
         // Create minimal checkout session with shipping address (preserve postal code when country matches)
         var estimatedAddress = addressFactory.CreateCountryOnly(parameters.CountryCode, parameters.RegionCode);
         if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.PostalCode) &&
-            string.Equals(basket.ShippingAddress.CountryCode, parameters.CountryCode, StringComparison.OrdinalIgnoreCase))
+            (await GetEffectiveSettingsAsync(cancellationToken)).IsSameCountry(basket.ShippingAddress.CountryCode, parameters.CountryCode))
         {
             estimatedAddress.PostalCode = basket.ShippingAddress.PostalCode;
         }
@@ -7615,7 +7665,8 @@ public class CheckoutService(
     private static (decimal? RawShipping, decimal? RawTaxableShipping) GetStoredRawShippingOverrides(Basket basket)
     {
         var protectedData = basket.GetProtectedExtendedData();
-        if (!protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var rawShippingStr) ||
+        if (basket.IsShippingPending() ||
+            !protectedData.TryGetValue(Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var rawShippingStr) ||
             !decimal.TryParse(rawShippingStr, NumberStyles.Number, CultureInfo.InvariantCulture, out var rawShipping))
         {
             return (null, null);
@@ -7739,7 +7790,7 @@ public class CheckoutService(
                         d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsGoogleAutoDiscount, out var gadObj) &&
                         bool.TryParse(gadObj.UnwrapJsonElement()?.ToString(), out var isGad) && isGad &&
                         IsDiscountLinkedToBasketItem(d, li));
-                if (hasGoogleAutoDiscount)
+                if (hasGoogleAutoDiscount && !GoogleAutoDiscountPricing.FollowsPrice(li))
                 {
                     continue;
                 }

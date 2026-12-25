@@ -22,6 +22,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -42,7 +43,8 @@ public class CustomerAccountService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     ISellingPlanService? sellingPlanService = null,
-    ICustomerOrderVisibilityService? orderVisibilityService = null) : ICustomerAccountService
+    ICustomerOrderVisibilityService? orderVisibilityService = null,
+    IStorefrontContextService? storefrontContext = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -390,11 +392,18 @@ public class CustomerAccountService(
             };
         }
 
+        var shopperLocation = storefrontContext == null ? null : await storefrontContext.GetShippingLocationAsync(ct);
         if (basket == null)
         {
-            var (storeCurrency, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
-            basket = checkoutService.CreateBasket(storeCurrency, storeSymbol, customerId);
+            var (currencyCode, currencySymbol) = await ResolveShopperCurrencyAsync(ct);
+            basket = checkoutService.CreateBasket(currencyCode, currencySymbol, customerId);
+            basket.ShippingAddress.CountryCode = shopperLocation?.CountryCode;
+            basket.ShippingAddress.CountyState.RegionCode = shopperLocation?.RegionCode;
         }
+
+        var countryCode = basket.ShippingAddress?.CountryCode is { Length: > 0 } basketCountry
+            ? basketCountry
+            : shopperLocation?.CountryCode ?? Constants.FallbackCountryCode;
 
         var added = 0;
         var unavailable = new List<string>();
@@ -453,7 +462,7 @@ public class CustomerAccountService(
                 .Sum(li => li.Quantity);
 
             var lineItem = checkoutService.CreateLineItem(product, item.Quantity);
-            await checkoutService.AddToBasketAsync(basket, lineItem, basket.ShippingAddress?.CountryCode ?? Constants.FallbackCountryCode, ct);
+            await checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
 
             var qtyAfter = basket.LineItems
                 .Where(li => li.ProductId == product.Id)
@@ -532,6 +541,13 @@ public class CustomerAccountService(
                     (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow)
             };
         }).ToList();
+    }
+
+    /// <summary>The currency the shopper sees in the storefront.</summary>
+    private async Task<(string Code, string Symbol)> ResolveShopperCurrencyAsync(CancellationToken ct)
+    {
+        var shown = storefrontContext == null ? null : await storefrontContext.GetCurrencyAsync(ct);
+        return shown == null ? await ResolveStoreCurrencyAsync(ct) : (shown.CurrencyCode, shown.CurrencySymbol);
     }
 
     private async Task<List<Guid>> GetHiddenInvoiceIdsAsync(Guid customerId, CancellationToken ct) =>

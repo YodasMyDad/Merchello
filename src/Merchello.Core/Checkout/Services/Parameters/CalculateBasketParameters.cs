@@ -41,6 +41,12 @@ public class CalculateBasketParameters
     public decimal? TaxableShippingAmountOverride { get; init; }
 
     /// <summary>
+    /// Optional delivery charges that make up <see cref="ShippingAmountOverride"/>, when the basket is sent from several
+    /// places. In another currency each is converted on its own, as on the orders.
+    /// </summary>
+    public IReadOnlyList<ShippingCharge>? ShippingCharges { get; init; }
+
+    /// <summary>
     /// Optional selected payment provider alias for payment method fee / surcharge calculation.
     /// </summary>
     public string? SelectedPaymentProviderAlias { get; set; }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingConflictError } from "@settings/types/setting-conflict-error.js";
+import { ChangedSinceLoadedError } from "@shared/types/changed-since-loaded-error.js";
 import { MerchelloApi, setApiConfig } from "@api/merchello-api.js";
 import { StockConflictError } from "@products/types/stock-conflict-error.js";
 import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
@@ -348,6 +349,23 @@ describe("merchello api client", () => {
     expect(error).toBeInstanceOf(SettingConflictError);
     expect((error as SettingConflictError).settingConflicts).toEqual(settingConflicts);
     expect(error?.message).toContain("Changed.");
+  });
+
+  it("tells a discount that somebody else changed apart from other refused saves", async () => {
+    const update = { id: "d1", dateUpdated: "2026-12-25T10:00:00.1234567Z" } as Parameters<typeof MerchelloApi.updateDiscount>[1];
+    fetchMock
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Load again."], isChangedSinceLoaded: true } }))
+      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 409, jsonData: { errors: ["Something else."] } }));
+
+    const changed = await MerchelloApi.updateDiscount("d1", update);
+    const other = await MerchelloApi.updateDiscount("d1", update);
+
+    expect(changed.error).toBeInstanceOf(ChangedSinceLoadedError);
+    expect(changed.error?.message).toContain("Load again.");
+    expect(other.error).toBeInstanceOf(Error);
+    expect(other.error).not.toBeInstanceOf(ChangedSinceLoadedError);
+    // The version goes back exactly as it came: a JavaScript date would lose the last digits
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).dateUpdated).toBe("2026-12-25T10:00:00.1234567Z");
   });
 
   it("calls UCP flow tester endpoints with expected routes, verbs, and payloads", async () => {

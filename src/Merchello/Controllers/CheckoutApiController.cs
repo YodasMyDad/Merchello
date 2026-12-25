@@ -32,6 +32,7 @@ using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Storefront.Helpers;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -720,22 +721,7 @@ public class CheckoutApiController(
 
         var activeSavedBasket = result.ResultObject!;
         var savedShippingAddress = activeSavedBasket.ShippingAddress;
-        if (savedShippingAddress != null && !string.IsNullOrWhiteSpace(savedShippingAddress.CountryCode))
-        {
-            var availableShippingCountries = await checkoutService.GetAvailableCountriesAsync(
-                new GetAvailableShippingCountriesParameters(),
-                ct);
-            if (availableShippingCountries is not { Count: > 0 } ||
-                availableShippingCountries.Any(c => c.Code.Equals(savedShippingAddress.CountryCode, StringComparison.OrdinalIgnoreCase)))
-            {
-                var resolvedCurrency = await storefrontContext.ResolveCurrencyForCountryAsync(savedShippingAddress.CountryCode, ct);
-                storefrontContext.SetShippingCountry(
-                    savedShippingAddress.CountryCode,
-                    savedShippingAddress.CountyState?.RegionCode,
-                    resolvedCurrency?.CurrencyCode ?? activeSavedBasket.Currency);
-                QuotedBasket.KeepCurrency(activeSavedBasket, storefrontContext);
-            }
-        }
+        await ShowStorefrontOfSavedAddressAsync(activeSavedBasket, ct);
 
         // Retry any pending shareable discount link now that email and shipping country/market are known
         // (e.g. guest FirstOrderOnly or Market-scoped codes captured before checkout entry).
@@ -762,6 +748,24 @@ public class CheckoutApiController(
                 .Distinct()
                 .ToList()
         });
+    }
+
+    /// <summary>
+    /// After an address is saved the storefront follows the basket, when the store delivers to that country.
+    /// </summary>
+    private async Task ShowStorefrontOfSavedAddressAsync(Basket basket, CancellationToken ct)
+    {
+        var countryCode = basket.ShippingAddress?.CountryCode;
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return;
+        }
+
+        var countries = await checkoutService.GetAvailableCountriesAsync(new GetAvailableShippingCountriesParameters(), ct);
+        if (countries is not { Count: > 0 } || countries.Any(c => c.Code.Equals(countryCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            storefrontContext.ShowInCountryAndCurrencyOf(basket);
+        }
     }
 
     /// <summary>
@@ -1668,7 +1672,7 @@ public class CheckoutApiController(
         var effectiveRegion = result.ResultObject?.Basket?.ShippingAddress?.CountyState?.RegionCode ?? session.ShippingAddress?.CountyState?.RegionCode;
         if (!string.IsNullOrWhiteSpace(effectiveCountry))
         {
-            storefrontContext.SetShippingCountry(effectiveCountry, effectiveRegion);
+            storefrontContext.SetShippingCountry(effectiveCountry, effectiveRegion, (result.ResultObject?.Basket ?? basket).Currency);
         }
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
@@ -2727,7 +2731,7 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message = "No items in basket." });
             }
 
-            var previousCurrency = basket.Currency;
+            var (previousCountry, previousCurrency) = (basket.ShippingAddress?.CountryCode, basket.Currency);
             var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
@@ -2747,11 +2751,11 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message });
             }
 
-            if (result.ResultObject != null &&
-                !string.IsNullOrWhiteSpace(result.ResultObject.Currency) &&
-                !string.Equals(previousCurrency, result.ResultObject.Currency, StringComparison.OrdinalIgnoreCase))
+            if (result.ResultObject is { } captured &&
+                (!string.Equals(previousCurrency, captured.Currency, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(previousCountry, captured.ShippingAddress?.CountryCode, StringComparison.OrdinalIgnoreCase)))
             {
-                storefrontContext.SetCurrency(result.ResultObject.Currency);
+                await ShowStorefrontOfSavedAddressAsync(captured, ct);
             }
 
             if (result.ResultObject != null && pendingDiscountCodeService != null)
@@ -2870,18 +2874,7 @@ public class CheckoutApiController(
 
         var basket = restored.Basket;
         EnsureBasketCookie(basket);
-        if (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode))
-        {
-            storefrontContext.SetShippingCountry(
-                basket.ShippingAddress.CountryCode,
-                basket.ShippingAddress.CountyState?.RegionCode);
-        }
-
-        // Restore the recovered basket's explicit display currency (takes precedence over country default)
-        if (!string.IsNullOrWhiteSpace(basket.Currency))
-        {
-            storefrontContext.SetCurrency(basket.Currency);
-        }
+        storefrontContext.ShowInCountryAndCurrencyOf(basket);
 
         // Check availability of recovered items (stock may have changed since abandonment)
         var availability = await storefrontContext.GetBasketAvailabilityAsync(

@@ -47,7 +47,7 @@ public class HomeController(
             : [];
 
         // Build category cards from Umbraco content nodes paired with live collection product counts
-        var collectionsWithCounts = await productCollectionService.GetProductCollectionsWithCounts(cancellationToken);
+        var collectionsWithCounts = await productCollectionService.GetProductCollectionsWithShopCountsAsync(cancellationToken);
         var countsById = collectionsWithCounts.ToDictionary(c => c.Id, c => c.ProductCount);
 
         var root = model.Parent() ?? model.Root();

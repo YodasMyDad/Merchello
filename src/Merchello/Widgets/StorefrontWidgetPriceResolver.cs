@@ -228,6 +228,30 @@ public static class StorefrontWidgetPriceResolver
         return results;
     }
 
+    /// <summary>
+    /// Makes the price lookup for <see cref="Merchello.Core.Products.Services.Parameters.ProductQueryParameters.GetShownPricesAsync"/>,
+    /// so a list sorted by price follows the prices on its product cards.
+    /// </summary>
+    public static Func<IReadOnlyCollection<Product>, CancellationToken, Task<IReadOnlyDictionary<Guid, decimal>>> CreateShownPriceLookup(
+        StorefrontDisplayContext displayContext,
+        ITaxService taxService,
+        ICurrencyService currencyService,
+        IPriceResolutionService? priceResolutionService = null,
+        StorefrontWidgetMemberPricingContext? memberContext = null) =>
+        async (products, ct) =>
+        {
+            var prices = await ResolveDisplayPricesWithTiersBatchAsync(
+                products,
+                displayContext,
+                taxService,
+                currencyService,
+                priceResolutionService,
+                memberContext,
+                new Dictionary<Guid, decimal>(),
+                ct);
+            return prices.ToDictionary(p => p.Key, p => p.Value.DisplayPrice.Amount);
+        };
+
     private static async Task<ProductDisplayPrice> BuildDisplayPriceFromResolvedAsync(
         Product product,
         ResolvedProductPrice resolved,

@@ -53,10 +53,18 @@ public class LineItemService(
                 newLineItem.FrozenUnitPrice = sameLineItem.FrozenUnitPrice;
                 newLineItem.PriceFrozenAtUtc = sameLineItem.PriceFrozenAtUtc;
                 newLineItem.CopyPricesIncludeTaxFrom(sameLineItem);
-            }
 
+                // The price in the shopper's currency and the plan's next payments belong to that same frozen price
+                newLineItem.OriginalAmount = sameLineItem.OriginalAmount;
+                newLineItem.PresentmentUnitPriceOverride = sameLineItem.PresentmentUnitPriceOverride;
+                newLineItem.PriceListId = sameLineItem.PriceListId;
+                newLineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                newLineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.FrozenPriceFromQuantity);
+                newLineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringUnitAmount);
+                newLineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+            }
             // Preserve fixed price-list override if the incoming line did not supply a newer override
-            if (!newLineItem.PresentmentUnitPriceOverride.HasValue && sameLineItem.PresentmentUnitPriceOverride.HasValue)
+            else if (!newLineItem.PresentmentUnitPriceOverride.HasValue && sameLineItem.PresentmentUnitPriceOverride.HasValue)
             {
                 newLineItem.PresentmentUnitPriceOverride = sameLineItem.PresentmentUnitPriceOverride;
                 newLineItem.PriceListId ??= sameLineItem.PriceListId;

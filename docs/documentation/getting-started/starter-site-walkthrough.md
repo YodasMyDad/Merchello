@@ -186,6 +186,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 
 - `FilterKeyGroups` applies **OR within each filter group** (`Black` OR `Navy`) and **AND across groups** (`Size: XS` AND `Color: Black`).
 - `ProductOrderBy`: `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity`, `DateCreated`, `DateUpdated`, `WarehousePriority`, `Featured`.
+- **Sorting by price:** by default `PriceAsc` / `PriceDesc` use the store price before tax. Set `GetShownPricesAsync = StorefrontWidgetPriceResolver.CreateShownPriceLookup(displayContext, taxService, currencyService, priceResolutionService)` to sort by the prices on the page. You need this with several tax rates or with market price lists.
 
 ### `BasketController`
 

@@ -229,7 +229,8 @@ public partial class CheckoutExpressPaymentService(
             phone: sourceBasket.ShippingAddress.Phone,
             email: sourceBasket.BillingAddress.Email);
 
-        quoteBasket.ShippingAddress = quoteShippingAddress;
+        // Still priced for its own country, so that the refresh below sees that the wallet has another one
+        quoteBasket.ShippingAddress = addressFactory.CreateCountryOnly(sourceBasket.ShippingAddress?.CountryCode ?? string.Empty);
         quoteBasket.BillingAddress = sourceBasket.BillingAddress;
 
         var currencyCtx = await storefrontContextService.GetCurrencyContextAsync(cancellationToken);
@@ -245,6 +246,8 @@ public partial class CheckoutExpressPaymentService(
                 presentmentCurrency,
                 cancellationToken);
         }
+
+        quoteBasket.ShippingAddress = quoteShippingAddress;
 
         decimal? pricingRate = null;
         if (!string.Equals(presentmentCurrency, storeCurrency, StringComparison.OrdinalIgnoreCase))
@@ -4146,47 +4149,7 @@ public partial class CheckoutExpressPaymentService(
         var enableCrossBorderDynamicVat = effectiveSettings.ReplacesHomeTax(shippingCountryCode);
         var (isTaxExempt, taxExemptionNumber) = await ResolveExpressTaxExemptionAsync(basket, cancellationToken);
 
-        var convertedItems = new List<LineItem>(basket.LineItems.Count);
-        foreach (var li in basket.LineItems)
-        {
-            if (li.LineItemType == LineItemType.Discount)
-            {
-                var discountTypeStr = li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj)
-                    ? typeObj.UnwrapJsonElement()?.ToString()
-                    : null;
-                var isPercentageOrFree = string.Equals(discountTypeStr, nameof(DiscountValueType.Percentage), StringComparison.OrdinalIgnoreCase) ||
-                                         string.Equals(discountTypeStr, nameof(DiscountValueType.Free), StringComparison.OrdinalIgnoreCase);
-
-                var discountCopy = lineItemFactory.CreateDiscountForOrder(
-                    li,
-                    allocatedQuantity: 1,
-                    originalQuantity: 1,
-                    isPercentageOrFree
-                        ? li.Amount
-                        : currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency),
-                    presentmentCurrency);
-                discountCopy.Id = li.Id;
-                if (!isPercentageOrFree &&
-                    string.Equals(discountTypeStr, nameof(DiscountValueType.FixedAmount), StringComparison.OrdinalIgnoreCase))
-                {
-                    discountCopy.ExtendedData[Constants.ExtendedDataKeys.DiscountValue] =
-                        Math.Abs(discountCopy.Amount).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                }
-                convertedItems.Add(discountCopy);
-            }
-            else
-            {
-                var convertedUnitAmount = li.HasMatchingPresentmentOverride(presentmentCurrency)
-                    ? currencyService.Round(li.PresentmentUnitPriceOverride!.Value, presentmentCurrency)
-                    : currencyService.ConvertToPresentmentCurrency(li.Amount, pricingRate.Value, presentmentCurrency);
-                var itemCopy = lineItemFactory.CreateForOrder(li, li.Quantity, convertedUnitAmount, li.Cost);
-                itemCopy.Id = li.Id;
-                itemCopy.PriceListId = li.PriceListId;
-                itemCopy.PresentmentUnitPriceOverride = li.PresentmentUnitPriceOverride;
-                convertedItems.Add(itemCopy);
-            }
-        }
-
+        var convertedItems = OrderCurrencyTotals.ConvertLines(basket.LineItems, pricingRate.Value, presentmentCurrency, currencyService);
         var presentmentShipping = currencyService.ConvertToPresentmentCurrency(shippingStore, pricingRate.Value, presentmentCurrency);
         var presentmentTaxableShipping = currencyService.ConvertToPresentmentCurrency(taxableShippingStore, pricingRate.Value, presentmentCurrency);
         if (orderShipping is { Count: > 1 })

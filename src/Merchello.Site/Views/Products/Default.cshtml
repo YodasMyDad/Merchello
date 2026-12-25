@@ -15,6 +15,7 @@
 @inject Merchello.Core.Accounting.Services.Interfaces.ITaxService TaxService
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @inject Merchello.Core.Markets.Services.Interfaces.IPriceResolutionService PriceResolutionService
+@inject Merchello.Core.ExchangeRates.Services.Interfaces.IExchangeRateCache ExchangeRateCache
 @inject Merchello.Core.Checkout.Services.Interfaces.ICheckoutMemberService CheckoutMemberService
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerSegmentService CustomerSegmentService
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerService CustomerService
@@ -213,13 +214,16 @@
         && string.Equals(googleAutoDiscount!.OfferId, viewModel.SelectedVariant.Id.ToString(), StringComparison.OrdinalIgnoreCase);
 
     var ssrEffectivePrice = ssrDisplayPrice;
+    var googleSignedPrice = hasGoogleAutoDiscountForProduct
+        ? await GoogleAutoDiscountDisplay.GetSignedPriceAsync(
+            googleAutoDiscount!, selectedDisplayPrice, displayContext, ExchangeRateCache, CurrencyService, Context.RequestAborted)
+        : null;
     if (hasGoogleAutoDiscount)
     {
-        var gadMatchesCurrency = !string.IsNullOrWhiteSpace(googleAutoDiscount!.CurrencyCode) &&
-            string.Equals(googleAutoDiscount.CurrencyCode, selectedDisplayPrice.CurrencyCode, StringComparison.OrdinalIgnoreCase);
-        ssrEffectivePrice = gadMatchesCurrency
-            ? googleAutoDiscount.DiscountedPrice
-            : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), selectedDisplayPrice.DecimalPlaces, MidpointRounding.AwayFromZero);
+        // A signed price above the shop's own price gives no discount, as in the basket.
+        ssrEffectivePrice = GoogleAutoDiscountDisplay.GetPrice(
+            ssrDisplayPrice, googleSignedPrice, googleAutoDiscount!.DiscountPercentage, selectedDisplayPrice.CurrencyCode, CurrencyService);
+        hasGoogleAutoDiscount = ssrEffectivePrice < ssrDisplayPrice;
     }
 
     var productSellingPlans = await SellingPlanService.GetForProductRootAsync(productRoot.Id, activeOnly: true, Context.RequestAborted);
@@ -438,10 +442,9 @@
             }).ToList(),
         googleAutoDiscount = hasGoogleAutoDiscountForProduct ? new
         {
-            discountedPrice = googleAutoDiscount!.DiscountedPrice,
-            discountPercentage = googleAutoDiscount.DiscountPercentage,
+            signedPrice = googleSignedPrice,
+            discountPercentage = googleAutoDiscount!.DiscountPercentage,
             discountCode = googleAutoDiscount.DiscountCode,
-            currencyCode = googleAutoDiscount.CurrencyCode,
             offerId = googleAutoDiscount.OfferId,
             pageExpiryUtc = googleAutoDiscount.PageExpiryUtc.ToString("o"),
             checkoutExpiryUtc = googleAutoDiscount.CheckoutExpiryUtc.ToString("o")

@@ -72,14 +72,13 @@ public class MerchelloProductGridViewComponent(
         var ct = RequestAborted;
         var limit = Math.Clamp(take, 1, 48);
         var hasExplicitProducts = products != null;
-        var resolvedProducts = products?.ToList() ?? await LoadProductsAsync(collectionId, collectionSlug, bestSellers, limit, orderBy, ct);
+        var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(ct);
+        var resolvedProducts = products?.ToList() ?? await LoadProductsAsync(collectionId, collectionSlug, bestSellers, limit, orderBy, resolvedContext, ct);
 
         if (hasExplicitProducts && showAddToCart && resolvedProducts.Count > 0)
         {
             resolvedProducts = await HydrateMissingSiblingVariantsAsync(resolvedProducts, ct);
         }
-
-        var resolvedContext = displayContext ?? await storefrontContext.GetDisplayContextAsync(ct);
 
         Dictionary<Guid, string?> imageMap;
         if (preloadedImages != null)
@@ -245,8 +244,21 @@ public class MerchelloProductGridViewComponent(
         bool bestSellers,
         int limit,
         ProductOrderBy orderBy,
+        StorefrontDisplayContext displayContext,
         CancellationToken ct)
     {
+        var getShownPrices = orderBy is ProductOrderBy.PriceAsc or ProductOrderBy.PriceDesc
+            ? StorefrontWidgetPriceResolver.CreateShownPriceLookup(
+                displayContext,
+                taxService,
+                currencyService,
+                priceResolutionService,
+                priceResolutionService != null
+                    ? await StorefrontWidgetPriceResolver.ResolveMemberContextAsync(
+                        checkoutMemberService, customerSegmentService, customerService, ct)
+                    : null)
+            : null;
+
         if (bestSellers && reportingService != null)
         {
             var nowUtc = DateTime.UtcNow;
@@ -292,6 +304,7 @@ public class MerchelloProductGridViewComponent(
                 CurrentPage = 1,
                 AmountPerPage = limit * 2,
                 OrderBy = orderBy,
+                GetShownPricesAsync = getShownPrices,
                 AvailabilityFilter = ProductAvailabilityFilter.Available,
                 PublishedOnly = true,
                 IncludeSiblingVariants = true,
@@ -338,6 +351,7 @@ public class MerchelloProductGridViewComponent(
             AmountPerPage = limit * 2,
             CollectionIds = resolvedCollectionId.HasValue ? [resolvedCollectionId.Value] : null,
             OrderBy = orderBy,
+            GetShownPricesAsync = getShownPrices,
             AvailabilityFilter = ProductAvailabilityFilter.Available,
             PublishedOnly = true,
             IncludeSiblingVariants = true,

@@ -149,7 +149,7 @@
             <span class="product-badge product-badge-promo"
                   x-show="purchaseMode !== 'subscribe' && hasGoogleAutoDiscount"
                   @(hasGoogleAutoDiscount ? "" : "x-cloak")>
-                <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
+                <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{GoogleAutoDiscountDisplay.GetPercentage(ssrDisplayPrice, ssrEffectivePrice)}% off" : "")</span>
             </span>
             <span class="volume-tier-savings"
                   x-show="purchaseMode !== 'subscribe' && hasVolumeDiscount"

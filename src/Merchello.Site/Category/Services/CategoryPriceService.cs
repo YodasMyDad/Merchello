@@ -125,8 +125,8 @@ public class CategoryPriceService(
         var matches = products.Where(p => shownPrices[p.Id] >= shownMin && shownPrices[p.Id] <= shownMax);
         var ordered = query.OrderBy switch
         {
-            ProductOrderBy.PriceAsc => matches.OrderBy(p => p.Price),
-            ProductOrderBy.PriceDesc => matches.OrderByDescending(p => p.Price),
+            ProductOrderBy.PriceAsc => matches.OrderBy(p => shownPrices[p.Id]),
+            ProductOrderBy.PriceDesc => matches.OrderByDescending(p => shownPrices[p.Id]),
             ProductOrderBy.DateCreated => matches.OrderByDescending(p => p.DateCreated),
             ProductOrderBy.DateUpdated => matches.OrderByDescending(p => p.DateUpdated),
             ProductOrderBy.ProductRootDesc => matches.Reverse(),
@@ -137,6 +137,20 @@ public class CategoryPriceService(
             ? await OrderByPopularityAsync(query, matches.OrderBy(p => p.Price).Select(p => p.Id).ToList(), cancellationToken)
             : ordered.Select(p => p.Id).ToList();
     }
+
+    /// <summary>
+    /// The prices on the cards of these products, for <see cref="ProductQueryParameters.GetShownPricesAsync"/>. The page
+    /// then has the same order with and without a chosen price.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, decimal>> GetShownPricesAsync(
+        IReadOnlyCollection<Product> products,
+        StorefrontDisplayContext displayContext,
+        CancellationToken cancellationToken = default) =>
+        await GetShownPricesAsync(
+            products.Select(p => new CategoryProduct(
+                p.Id, p.ProductRootId, p.ProductRoot.TaxGroupId, p.Price, p.DateCreated, p.DateUpdated)).ToList(),
+            displayContext,
+            cancellationToken);
 
     /// <summary>
     /// Loads the cards of a query: one per product, by name. Only looks at the collection, option filters and search.

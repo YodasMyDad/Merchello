@@ -36,7 +36,7 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Products.Services;
 
-public class ProductService(
+public partial class ProductService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     ProductRootFactory productRootFactory,
     ProductFactory productFactory,
@@ -1682,6 +1682,38 @@ public class ProductService(
         parameters.FilterKeyGroups?.Any(g => g.Count > 0) == true;
 
     /// <summary>
+    /// Builds a query without Includes: one row per product that belongs in the result.
+    /// </summary>
+    private IQueryable<Product> BuildProductResultQuery(
+        MerchelloDbContext db,
+        ProductQueryParameters parameters,
+        int effectiveLowStockThreshold,
+        HashSet<Guid>? allowedProductRootIds)
+    {
+        var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
+        if (allowedProductRootIds != null)
+        {
+            baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
+        }
+
+        if (HasFilterSelection(parameters))
+        {
+            // Collapse to one matching variant per root using a correlated subquery
+            var rootIdsQuery = baseQuery.Select(p => p.ProductRootId).Distinct();
+
+            return rootIdsQuery
+                .Select(rootId => baseQuery
+                    .Where(p => p.ProductRootId == rootId)
+                    .OrderByDescending(p => p.Default)
+                    .ThenBy(p => p.Id)
+                    .FirstOrDefault()!)!; // one product per root
+        }
+
+        // If no filters are applied, return only default variant unless explicitly asking for all variants
+        return parameters.AllVariants ? baseQuery : baseQuery.Where(x => x.Default);
+    }
+
+    /// <summary>
     /// True when the query selects on values that differ between the variants of a product.
     /// </summary>
     private static bool HasVariantSelection(ProductQueryParameters parameters) =>
@@ -1717,37 +1749,14 @@ public class ProductService(
             }
         }
 
+        var idsByShownPrice = await GetIdsByShownPriceAsync(
+            parameters, effectiveLowStockThreshold, allowedProductRootIds, cancellationToken);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            // Build a base query without Includes; apply Includes only when materializing items.
-            var baseQuery = BuildBaseProductQuery(db, parameters, effectiveLowStockThreshold);
-            if (allowedProductRootIds != null)
-            {
-                baseQuery = baseQuery.Where(x => allowedProductRootIds.Contains(x.ProductRootId));
-            }
-
-            // Build the result query (collapsed to one variant per root when filters are applied)
             var hasFilterSelection = HasFilterSelection(parameters);
-            IQueryable<Product> resultQuery;
-
-            if (hasFilterSelection)
-            {
-                // Collapse to one matching variant per root using a correlated subquery
-                var rootIdsQuery = baseQuery.Select(p => p.ProductRootId).Distinct();
-
-                resultQuery = rootIdsQuery
-                    .Select(rootId => baseQuery
-                        .Where(p => p.ProductRootId == rootId)
-                        .OrderByDescending(p => p.Default)
-                        .ThenBy(p => p.Id)
-                        .FirstOrDefault()!)!; // one product per root
-            }
-            else
-            {
-                // If no filters are applied, return only default variant unless explicitly asking for all variants
-                resultQuery = parameters.AllVariants ? baseQuery : baseQuery.Where(x => x.Default);
-            }
+            var resultQuery = BuildProductResultQuery(db, parameters, effectiveLowStockThreshold, allowedProductRootIds);
 
             // Paging
             var currentPage = Math.Max(1, parameters.CurrentPage);
@@ -1760,8 +1769,13 @@ public class ProductService(
             var isSqlite = db.Database.IsSqlite();
             var pricingNowUtc = DateTime.UtcNow;
 
+            if (idsByShownPrice != null)
+            {
+                totalCount = idsByShownPrice.Count;
+                orderedIds = idsByShownPrice.Skip(pageIndex * pageSize).Take(pageSize).ToList();
+            }
             // Handle Popularity ordering specially - requires aggregating sales data
-            if (parameters.OrderBy == ProductOrderBy.Popularity)
+            else if (parameters.OrderBy == ProductOrderBy.Popularity)
             {
                 var validProductIds = resultQuery.Select(x => x.Id);
 
