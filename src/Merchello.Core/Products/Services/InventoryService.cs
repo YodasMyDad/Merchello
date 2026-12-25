@@ -540,6 +540,20 @@ public class InventoryService(
             new StockAllocatedNotification(productId, warehouseId, quantity, remainingStock),
             CancellationToken.None);
 
+        await AfterCommitAsync(() => WarnWhenLowAsync(productId, warehouseId, remainingStock, reorderPoint, productName));
+
+        if (remainingStock == 0)
+        {
+            var product = await GetProductByIdAsync(productId, CancellationToken.None);
+            if (product?.Default == true)
+            {
+                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task WarnWhenLowAsync(Guid productId, Guid warehouseId, int remainingStock, int? reorderPoint, string? productName)
+    {
         // Without a reorder point of its own the product follows the store's low stock threshold.
         var effectiveReorderPoint = reorderPoint;
         if (!effectiveReorderPoint.HasValue && storeSettingsService != null)
@@ -552,21 +566,23 @@ public class InventoryService(
             }
         }
 
-        if (effectiveReorderPoint.HasValue && remainingStock <= effectiveReorderPoint.Value)
+        if (effectiveReorderPoint.HasValue &&
+            remainingStock <= effectiveReorderPoint.Value &&
+            await IsWatchedForLowStockAsync(productId, warehouseId))
         {
             await notificationPublisher.PublishAsync(
                 new LowStockNotification(productId, warehouseId, productName, remainingStock, effectiveReorderPoint.Value),
                 CancellationToken.None);
         }
+    }
 
-        if (remainingStock == 0)
-        {
-            var product = await GetProductByIdAsync(productId, CancellationToken.None);
-            if (product?.Default == true)
-            {
-                await productService.EnsureDefaultVariantIsAvailableAsync(product.ProductRootId, CancellationToken.None);
-            }
-        }
+    private async Task<bool> IsWatchedForLowStockAsync(Guid productId, Guid warehouseId)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isWatched = await scope.ExecuteWithContextAsync(db =>
+            LowStockRule.IsWatchedAsync(db, productId, warehouseId, CancellationToken.None));
+        scope.Complete();
+        return isWatched;
     }
 
     public async Task<CrudResult<bool>> ReserveStockWithReferenceAsync(

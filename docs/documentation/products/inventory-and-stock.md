@@ -119,6 +119,8 @@ All stock mutations use `ProductWarehouse.RowVersion` optimistic concurrency. On
 | Reverse | - | `StockAdjustedNotification` |
 | Low stock | - | `LowStockNotification` (`ProductId`, `WarehouseId`, `ProductName`, `CurrentStock`, `Threshold`) |
 
+Low stock warnings, the low stock lists for Automate, AI and MCP, and the low stock count of MCP only include stock that the shop sells from: stock of a product at a warehouse that is assigned to it, and stock of the parts of a bundle (`ExplodeComponents`) at a warehouse that is assigned to the bundle, even when that warehouse is not assigned to the part itself. The own stock record of digital products is left out, and that of such a bundle too, unless all its parts are digital: then the bundle sells from its own record. **Inventory** and the inventory report show every record, also at a warehouse that the product no longer uses.
+
 Cancel a stock operation by implementing `INotificationAsyncHandler<T>` and calling `CancelOperation(reason)`:
 
 ```csharp

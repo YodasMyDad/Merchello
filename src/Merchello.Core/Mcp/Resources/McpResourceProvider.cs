@@ -18,6 +18,7 @@ using Merchello.Core.Mcp.Tools.Read;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Providers.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -640,15 +641,16 @@ public class McpResourceProvider(
                 trackedStockQuery = trackedStockQuery.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
             }
 
+            var watchedStock = await LowStockRule.LoadWatchedAsync(db, trackedStockQuery, ct);
             var trackedStock = await trackedStockQuery
-                .Select(pw => new { pw.Stock, pw.ReservedStock, pw.ReorderPoint })
+                .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.Stock, pw.ReservedStock, pw.ReorderPoint })
                 .ToListAsync(ct);
 
             var lowStockCount = trackedStock.Count(pw =>
             {
                 var available = pw.Stock - pw.ReservedStock;
                 var threshold = pw.ReorderPoint ?? defaultLowStock;
-                return available <= threshold;
+                return available <= threshold && watchedStock.Contains((pw.ProductId, pw.WarehouseId));
             });
 
             var allowedSyncEntityTypes = new List<DataSyncEntityType>

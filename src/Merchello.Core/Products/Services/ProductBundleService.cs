@@ -656,7 +656,17 @@ public class ProductBundleService(
             adjacency[currentId] = edges;
         }
 
-        // Step 2: Memoized DFS aggregation with cycle protection and checked arithmetic
+        return AddUpLeafQuantities(bundleProductId, adjacency, multiplier);
+    }
+
+    /// <summary>
+    /// Step 2: Memoized DFS aggregation with cycle protection and checked arithmetic
+    /// </summary>
+    internal static Dictionary<Guid, int> AddUpLeafQuantities(
+        Guid bundleProductId,
+        IReadOnlyDictionary<Guid, List<(Guid ComponentProductId, int Quantity, bool IsExplodedSubBundle)>> adjacency,
+        int multiplier)
+    {
         var memo = new Dictionary<Guid, Dictionary<Guid, long>>();
         var visiting = new HashSet<Guid>();
 

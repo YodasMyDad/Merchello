@@ -101,8 +101,7 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
         var arguments = await PrepareAsync();
         var orderId = OrderOf(arguments);
         var proposal = await _host.StageAsync(Kind, arguments);
-        await SqlAsync("CREATE TABLE r2_n (n INTEGER)");
-        await SqlAsync("CREATE TRIGGER r2_o BEFORE UPDATE ON merchelloOrders BEGIN INSERT INTO r2_n VALUES (1); SELECT CASE WHEN (SELECT COUNT(*) FROM r2_n) > 1 THEN RAISE(FAIL, 'r2 stop') END; END");
+        await SqlAsync(McpProposalReviewHost.LoseTheOutcomeOfTheReleaseSql);
         try
         {
             var result = await _host.ApplyAsync(proposal);
@@ -113,7 +112,6 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
         finally
         {
             await SqlAsync("DROP TRIGGER r2_o");
-            await SqlAsync("DROP TABLE r2_n");
         }
 
         (await CountAsync(orderId)).ShouldBe(1);

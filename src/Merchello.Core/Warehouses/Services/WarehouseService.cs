@@ -1884,7 +1884,7 @@ public class WarehouseService(
 
             if (isTracked && stock < previousStock)
             {
-                await PublishLowStockIfThresholdMetAsync(productId, warehouseId, productName, stock, effectiveReorderPoint, cancellationToken);
+                await PublishLowStockIfThresholdMetAsync(productId, warehouseId, productName, stock, effectiveReorderPoint);
             }
         }
 
@@ -2113,8 +2113,7 @@ public class WarehouseService(
                     parameters.WarehouseId,
                     productName,
                     updatedStock,
-                    effectiveReorderPoint,
-                    cancellationToken);
+                    effectiveReorderPoint);
             }
         }
 
@@ -2399,8 +2398,7 @@ public class WarehouseService(
                     fromWarehouseId,
                     productName,
                     fromStockAfter,
-                    fromReorderPoint,
-                    cancellationToken);
+                    fromReorderPoint);
             }
         }
 
@@ -2637,20 +2635,31 @@ public class WarehouseService(
             }
         }
 
-        return await query
+        var records = await query
             .Include(pw => pw.Product)
-            .Select(pw => new WarehouseInventoryItem
+            .Select(pw => new
             {
-                ProductId = pw.ProductId,
-                ProductName = pw.Product.Name,
-                Sku = pw.Product.Sku,
-                Stock = pw.Stock,
-                ReservedStock = pw.ReservedStock,
-                TrackStock = pw.TrackStock,
-                ReorderPoint = pw.ReorderPoint ?? (pw.TrackStock ? fallbackLowStockThreshold : null),
-                ReorderQuantity = pw.ReorderQuantity
+                pw.WarehouseId,
+                Item = new WarehouseInventoryItem
+                {
+                    ProductId = pw.ProductId,
+                    ProductName = pw.Product.Name,
+                    Sku = pw.Product.Sku,
+                    Stock = pw.Stock,
+                    ReservedStock = pw.ReservedStock,
+                    TrackStock = pw.TrackStock,
+                    ReorderPoint = pw.ReorderPoint ?? (pw.TrackStock ? fallbackLowStockThreshold : null),
+                    ReorderQuantity = pw.ReorderQuantity
+                }
             })
             .ToListAsync(cancellationToken);
+        if (lowStockOnly && records.Count > 0)
+        {
+            var watched = await LowStockRule.LoadWatchedAsync(db, query, cancellationToken);
+            records.RemoveAll(r => !watched.Contains((r.Item.ProductId, r.WarehouseId)));
+        }
+
+        return records.ConvertAll(r => r.Item);
     }
 
     #endregion
@@ -3689,21 +3698,42 @@ public class WarehouseService(
         return result;
     }
 
+    /// <summary>
+    /// Warns when little is left. The change is already saved, so a failure must not reach the caller: it would take the
+    /// change for not made, and the work that follows would be skipped.
+    /// </summary>
     private async Task PublishLowStockIfThresholdMetAsync(
         Guid productId,
         Guid warehouseId,
         string? productName,
         int currentStock,
-        int? reorderPoint,
-        CancellationToken cancellationToken)
+        int? reorderPoint)
     {
-        var effectiveThreshold = reorderPoint ?? await ResolveFallbackLowStockThresholdAsync(cancellationToken);
-        if (effectiveThreshold.HasValue && currentStock <= effectiveThreshold.Value)
+        try
         {
-            await notificationPublisher.PublishAsync(
-                new LowStockNotification(productId, warehouseId, productName, currentStock, effectiveThreshold.Value),
-                cancellationToken);
+            var effectiveThreshold = reorderPoint ?? await ResolveFallbackLowStockThresholdAsync(CancellationToken.None);
+            if (effectiveThreshold.HasValue &&
+                currentStock <= effectiveThreshold.Value &&
+                await IsWatchedForLowStockAsync(productId, warehouseId))
+            {
+                await notificationPublisher.PublishAsync(
+                    new LowStockNotification(productId, warehouseId, productName, currentStock, effectiveThreshold.Value),
+                    CancellationToken.None);
+            }
         }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock of product {ProductId} was saved, but the low stock warning failed.", productId);
+        }
+    }
+
+    private async Task<bool> IsWatchedForLowStockAsync(Guid productId, Guid warehouseId)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isWatched = await scope.ExecuteWithContextAsync(db =>
+            LowStockRule.IsWatchedAsync(db, productId, warehouseId, CancellationToken.None));
+        scope.Complete();
+        return isWatched;
     }
 
     private static string GetMovementTypeLabel(InventoryMovementType movementType) => movementType switch

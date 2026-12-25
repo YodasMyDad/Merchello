@@ -34,6 +34,15 @@ internal sealed class McpProposalReviewHost(MerchelloHttpFixture site)
 {
     private const string BaseUrl = "https://localhost";
 
+    /// <summary>
+    /// On SQLite: once the supplier's email exists, the order cannot be saved any more, so the outcome of the release is
+    /// lost. Drop the trigger r2_o afterwards.
+    /// </summary>
+    public const string LoseTheOutcomeOfTheReleaseSql =
+        "CREATE TRIGGER r2_o BEFORE UPDATE ON merchelloOrders " +
+        "WHEN EXISTS (SELECT 1 FROM merchelloOutboundDeliveries d WHERE d.EntityId = NEW.Id AND d.Topic = 'fulfilment.supplier_order') " +
+        "BEGIN SELECT RAISE(FAIL, 'r2 stop'); END";
+
     public IServiceProvider Services => site.Services;
 
     /// <summary>The store of the proposals. The default store when not set.</summary>

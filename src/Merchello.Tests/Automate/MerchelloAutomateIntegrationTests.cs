@@ -537,6 +537,7 @@ public class MerchelloAutomateIntegrationTests(ServiceTestFixture fixture) : IAs
         var warehouse = dataBuilder.CreateWarehouse("North Hub");
         var root = dataBuilder.CreateProductRoot("Low Stock Widget");
         var product = dataBuilder.CreateProduct("Low Stock Widget - S", root, price: 30m);
+        dataBuilder.AddWarehouseToProductRoot(root, warehouse);
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: 2, trackStock: true, reservedStock: 0, reorderPoint: 5);
 
         var invoice = dataBuilder.CreateInvoiceWithOrders(orderCount: 1, lineItemsPerOrder: 1, itemPrice: 100m);

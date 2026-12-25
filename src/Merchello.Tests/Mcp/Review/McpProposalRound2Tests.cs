@@ -139,8 +139,7 @@ public class McpProposalRound2Tests(MerchelloHttpFixture site)
         var arguments = await scenario.PrepareAsync(_host);
         var proposal = await _host.StageAsync(scenario.Kind, arguments);
         var before = await _host.QueryAsync(db => db.OutboundDeliveries.Select(d => d.Id).ToListAsync());
-        await _host.QueryAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TABLE r2_n (n INTEGER)"));
-        await _host.QueryAsync(db => db.Database.ExecuteSqlRawAsync("CREATE TRIGGER r2_o BEFORE UPDATE ON merchelloOrders BEGIN INSERT INTO r2_n VALUES (1); SELECT CASE WHEN (SELECT COUNT(*) FROM r2_n) > 1 THEN RAISE(FAIL, 'r2 stop') END; END"));
+        await _host.QueryAsync(db => db.Database.ExecuteSqlRawAsync(McpProposalReviewHost.LoseTheOutcomeOfTheReleaseSql));
         McpProposalExecutionResult result;
         try
         {
@@ -149,7 +148,6 @@ public class McpProposalRound2Tests(MerchelloHttpFixture site)
         finally
         {
             await _host.QueryAsync(db => db.Database.ExecuteSqlRawAsync("DROP TRIGGER r2_o"));
-            await _host.QueryAsync(db => db.Database.ExecuteSqlRawAsync("DROP TABLE r2_n"));
         }
 
         var sent = await _host.QueryAsync(db => db.OutboundDeliveries.Where(d => !before.Contains(d.Id)).Select(d => d.Topic + " to " + d.EmailRecipients + " " + d.Status).ToListAsync());
