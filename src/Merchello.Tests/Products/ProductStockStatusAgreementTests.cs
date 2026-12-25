@@ -156,6 +156,8 @@ public class ProductStockStatusAgreementTests : IClassFixture<ServiceTestFixture
         Stock(Add("untracked", StockStatus.Untracked, a).Variant, a, 0, trackStock: false);
         Add("no stock record", StockStatus.OutOfStock, a);
         Add("no warehouse", StockStatus.OutOfStock);
+        Stock(Add("stock, but no linked warehouse", StockStatus.OutOfStock).Variant, a, 20);
+        Stock(Add("untracked, but no linked warehouse", StockStatus.OutOfStock).Variant, a, 0, trackStock: false);
 
         var mixed = Add("sold out and untracked", StockStatus.Untracked, a, b).Variant;
         Stock(mixed, a, 0);

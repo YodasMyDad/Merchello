@@ -188,8 +188,7 @@ public class RandomStockAgreementTests(ServiceTestFixture fixture, ITestOutputHe
                 if (!res.Items.Any()) break;
             }
 
-            // Staff see what is on the shelf, also when no warehouse is linked yet.
-            Compare("backoffice filter (bundles untracked)", id => !outOf.Contains(id), id => Now(id) || shapes[id].StartsWith("BUNDLE"), id => shapes[id].StartsWith("linked[]"));
+            Compare("backoffice filter (bundles untracked)", id => !outOf.Contains(id), id => Now(id) || shapes[id].StartsWith("BUNDLE"));
         }
 
         output.WriteLine($"{variants.Count} variants, {variants.Count(v => Any(v.Id))} sellable");
