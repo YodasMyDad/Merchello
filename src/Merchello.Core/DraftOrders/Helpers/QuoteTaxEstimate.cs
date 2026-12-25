@@ -54,6 +54,30 @@ internal static class QuoteTaxEstimate
                   "Save it again when the provider works to get its tax.";
 
     /// <summary>
+    /// Tells staff which lines have no tax although they are marked as taxable, because nothing says at what rate. Null when
+    /// there are none, and when <see cref="Describe"/> has the rates already.
+    /// </summary>
+    public static string? DescribeLinesWithoutRate(DraftOrder draft)
+    {
+        if (draft.TaxExempt || IsEstimated(draft))
+        {
+            return null;
+        }
+
+        var names = draft.LineItems
+            .Where(line => line is { IsTaxable: true, TaxGroupId: null, TaxRate: 0m, UnitPrice: > 0m } &&
+                           DraftLineFacts.GetTypedRate(line) == null &&
+                           !DraftLineFacts.HasProviderRate(line))
+            .OrderBy(line => line.SortOrder)
+            .Select(line => $"'{line.Name}'")
+            .ToList();
+        return names.Count == 0
+            ? null
+            : $"No tax was added for {string.Join(", ", names)}: marked as taxable, but without a tax group. " +
+              "Edit the draft order and choose a tax group, or clear Taxable.";
+    }
+
+    /// <summary>
     /// Whether the store has no rate at all for the items. A rate of 0% that the store has for the destination is known.
     /// </summary>
     public static async Task<bool> HasNoRateAsync(

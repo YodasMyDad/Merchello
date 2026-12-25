@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Subscriptions.Models;
@@ -13,6 +14,15 @@ namespace Merchello.Core.Subscriptions.Extensions;
 /// </summary>
 public static class SubscriptionRenewalExtensions
 {
+    /// <summary>
+    /// What the subscription is for. An older one kept only the name of the variant, so that gets the name of its product.
+    /// Load the product with its root.
+    /// </summary>
+    internal static string GetFullPlanName(this Subscription subscription) =>
+        subscription.Product is { } product && string.Equals(product.Name, subscription.PlanName, StringComparison.OrdinalIgnoreCase)
+            ? ProductDisplayName.Combine(product.ProductRoot?.RootName, product.Name) ?? subscription.PlanName
+            : subscription.PlanName;
+
     // A provider retries a failed renewal for some weeks, so an old one can still be paid long after a change
     internal static readonly TimeSpan ReplacedTermsRetention = TimeSpan.FromDays(90);
     private const int MaxReplacedTerms = 10;

@@ -4075,7 +4075,7 @@ public class ReturnService(
                 ProductId = li.ProductId,
                 WarehouseId = order.WarehouseId,
                 Sku = li.Sku,
-                Name = li.Name ?? li.Sku ?? "Item",
+                Name = li.GetNameWithVariant() is { Length: > 0 } name ? name : li.Sku ?? "Item",
                 QuantityOrdered = li.Quantity,
                 QuantityAlreadyReturned = alreadyReturned,
                 QuantityReturnable = itemEligible ? returnableQty : 0,

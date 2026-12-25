@@ -1947,7 +1947,7 @@ public class DiscountService(
             var effectiveStartDate = parameters.StartDate ?? effectiveEndDate.AddDays(-30);
 
             // Aggregate directly in SQL over indexed DiscountUsages joined to store-scoped active invoices.
-            // Uses double sums and OrderBy/FirstOrDefault for SQLite compatibility (avoids ef_sum/ef_min/ef_max).
+            // Uses double sums and OrderBy/FirstOrDefault for SQLite compatibility (avoids ef_sum/ef_min/ef_max/ef_compare).
             var scopedInvoices = db.Invoices
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, i => i.StoreId);
@@ -1960,7 +1960,7 @@ public class DiscountService(
                 {
                     u.InvoiceId,
                     CustomerId = u.CustomerId ?? i.CustomerId,
-                    DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
+                    DiscountAmount = Math.Abs((double)u.Amount),
                     InvoiceTotal = (double)(i.TotalInStoreCurrency ?? i.Total),
                     DateUsed = i.DateCreated
                 };
@@ -2110,7 +2110,7 @@ public class DiscountService(
                     {
                         u.DiscountId,
                         CustomerId = u.CustomerId ?? i.CustomerId,
-                        DiscountAmount = (double)(u.Amount < 0m ? -u.Amount : u.Amount),
+                        DiscountAmount = Math.Abs((double)u.Amount),
                         DateUsed = i.DateCreated
                     };
 

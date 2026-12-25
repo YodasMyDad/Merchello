@@ -10,6 +10,7 @@ const {
   getLocalityCountries,
   getLocalityRegions,
   getSettings,
+  getTaxGroups,
   modalOpenMock,
 } = vi.hoisted(() => ({
   getDraftOrders: vi.fn(),
@@ -20,6 +21,7 @@ const {
   getLocalityCountries: vi.fn(),
   getLocalityRegions: vi.fn(),
   getSettings: vi.fn(),
+  getTaxGroups: vi.fn().mockResolvedValue({ data: [] }),
   modalOpenMock: vi.fn(),
 }));
 
@@ -82,6 +84,7 @@ vi.mock("@api/merchello-api.js", () => ({
     getLocalityCountries,
     getLocalityRegions,
     getSettings,
+    getTaxGroups,
   },
 }));
 
@@ -594,6 +597,36 @@ describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () =>
     ]);
     for (const line of lineItems) {
       expect(line).not.toHaveProperty("taxRate");
+    }
+  });
+
+  it("sends the tax group that staff choose for an item of their own, and fills it in when the store has only one", async () => {
+    const vat = { id: "tg-vat", name: "VAT", taxPercentage: 20 };
+    const reduced = { id: "tg-low", name: "Reduced", taxPercentage: 5 };
+    createDraftOrder.mockResolvedValue({ data: { id: "draft-new", draftNumber: "DRF-0002" } });
+
+    for (const [groups, prefilled] of [[[vat], "tg-vat"], [[vat, reduced], null]] as const) {
+      getTaxGroups.mockResolvedValue({ data: groups });
+      const target = new MerchelloDraftOrdersListElement();
+      document.body.appendChild(target);
+      await flushMicrotasks();
+      const t = target as unknown as {
+        _openCreateForm(): void;
+        _updateLineItem(index: number, patch: Record<string, unknown>): void;
+        _handleSaveDraft(): Promise<void>;
+        _isFormDirty(): boolean;
+        _lineItems: Array<{ taxGroupId?: string | null }>;
+      };
+      t._openCreateForm();
+      expect(t._lineItems[0].taxGroupId).toBe(prefilled);
+
+      expect(t._isFormDirty()).toBe(false);
+      t._updateLineItem(0, { taxGroupId: "tg-low" });
+      expect(t._isFormDirty()).toBe(true);
+      t._updateLineItem(0, { name: "Engraving", unitPrice: 10, unitPriceInput: "10" });
+      await t._handleSaveDraft();
+
+      expect(createDraftOrder.mock.lastCall?.[0].lineItems[0]).toMatchObject({ name: "Engraving", isTaxable: true, taxGroupId: "tg-low" });
     }
   });
 

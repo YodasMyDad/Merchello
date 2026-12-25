@@ -563,7 +563,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             OrderId = orderId,
             LineItemType = LineItemType.Product,
             ProductId = product.Id,
-            Name = product.Name ?? product.ProductRoot?.RootName ?? "Unknown Product",
+            Name = ProductDisplayName.Combine(product.ProductRoot?.RootName, product.Name) ?? "Unknown Product",
             Sku = product.Sku ?? $"PROD-{product.Id:N}"[..20],
             Amount = unitPrice,
             OriginalAmount = originalAmount,

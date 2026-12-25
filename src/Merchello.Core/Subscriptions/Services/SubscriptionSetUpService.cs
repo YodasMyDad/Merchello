@@ -496,7 +496,7 @@ public class SubscriptionSetUpService(
             CustomerId = invoice.CustomerId,
             ProductId = line.ProductId!.Value,
             SellingPlanId = sellingPlanId,
-            PlanName = line.Name,
+            PlanName = line.GetNameWithVariant(),
             ProviderPlanId = lineProviderPlanId,
             PaymentProviderAlias = providerAlias,
             CurrencyCode = invoice.CurrencyCode,

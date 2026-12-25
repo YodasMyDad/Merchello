@@ -3433,13 +3433,18 @@ public class FinancialReportingService(
             case SalesDimension.Channel:
             {
                 var sourceType = inv.Source?.Type?.Trim().ToLowerInvariant();
+                if (sourceType == Constants.InvoiceSources.Draft)
+                {
+                    // The source of each one has the number of its own draft order
+                    return (sourceType, "Draft Order", null, null, null);
+                }
+
                 var label = !string.IsNullOrWhiteSpace(inv.Source?.DisplayName)
                     ? inv.Source!.DisplayName!.Trim()
                     : sourceType switch
                     {
                         Constants.InvoiceSources.Web => "Online Store",
                         Constants.InvoiceSources.Ucp => "UCP Agent",
-                        Constants.InvoiceSources.Draft => "Draft Order",
                         Constants.InvoiceSources.Pos => "Point of Sale",
                         Constants.InvoiceSources.Api => "API",
                         Constants.InvoiceSources.Mobile => "Mobile",

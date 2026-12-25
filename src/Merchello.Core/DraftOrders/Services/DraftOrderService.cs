@@ -471,7 +471,7 @@ public partial class DraftOrderService(
 
     private static void AddTaxEstimateWarning(CrudResult<DraftOrder> result, DraftOrder draft)
     {
-        if (QuoteTaxEstimate.Describe(draft) is { } warning)
+        if ((QuoteTaxEstimate.Describe(draft) ?? QuoteTaxEstimate.DescribeLinesWithoutRate(draft)) is { } warning)
         {
             result.AddWarningMessage(warning);
         }
@@ -808,7 +808,7 @@ public partial class DraftOrderService(
             ExpiresAtUtc = expiresAtUtc
         };
         // Staff can have saved it with the tax rates of the store since the provider was asked
-        taxWarning ??= QuoteTaxEstimate.Describe(updated);
+        taxWarning ??= QuoteTaxEstimate.Describe(updated) ?? QuoteTaxEstimate.DescribeLinesWithoutRate(updated);
         if (taxWarning != null)
         {
             result.AddWarningMessage(taxWarning);

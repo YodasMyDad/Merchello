@@ -491,7 +491,9 @@ public class SubscriptionService(
             customerTaxExempt = snapshot.Customer.TaxExempt &&
                                 (ReferenceEquals(buyer, snapshot.Customer) ||
                                  InvoiceTaxShippingHelper.IsInvoiceTaxExempt(snapshot.InitialOrder?.ExtendedData ?? []));
-            productName = parameters.PlanName ?? snapshot.Product.Name ?? snapshot.Product.ProductRoot?.RootName ?? "Subscription";
+            productName = parameters.PlanName ??
+                          ProductDisplayName.Combine(snapshot.Product.ProductRoot?.RootName, snapshot.Product.Name) ??
+                          "Subscription";
             var effectiveProductPrice = snapshot.Product.GetEffectiveSalePricing().EffectivePrice;
             if (parameters.UnitAmount.HasValue)
             {
@@ -3533,6 +3535,7 @@ public class SubscriptionService(
                                 .ApplyStoreScope(storeContext, s => s.StoreId)
                                 .Include(s => s.Customer)
                                 .Include(s => s.Product)
+                                    .ThenInclude(p => p!.ProductRoot)
                                 .FirstOrDefaultAsync(
                                     s => s.PaymentProviderAlias == alias && s.ProviderSubscriptionId == data.ProviderSubscriptionId,
                                     ct);
@@ -3932,7 +3935,7 @@ public class SubscriptionService(
                                 Type = Constants.InvoiceSources.Api,
                                 DisplayName = "Subscription Renewal",
                                 SourceId = sub.Id.ToString(),
-                                SourceName = sub.PlanName,
+                                SourceName = sub.GetFullPlanName(),
                                 RecordedAtUtc = now
                             };
 
@@ -3970,7 +3973,7 @@ public class SubscriptionService(
                                 var renewalLine = LineItemFactory.CreateSubscriptionRenewalLineItem(
                                     orderId: renewalOrder.Id,
                                     productId: sub.ProductId,
-                                    name: sub.PlanName,
+                                    name: sub.GetFullPlanName(),
                                     sku: preloadedSku ?? $"SUB-{sub.Id.ToString("N")[..8].ToUpperInvariant()}",
                                     unitAmount: unitAmt,
                                     cost: lockedRate.HasValue
@@ -4032,7 +4035,7 @@ public class SubscriptionService(
                                 pricingExchangeRate: lockedRate,
                                 providerAlias: alias,
                                 transactionId: transactionId ?? data.ProviderInvoiceId ?? $"subinv_{Guid.NewGuid():N}",
-                                description: $"Subscription renewal: {sub.PlanName}");
+                                description: $"Subscription renewal: {sub.GetFullPlanName()}");
                             payment.WebhookEventId = !string.IsNullOrWhiteSpace(data.ProviderInvoiceId)
                                 ? $"{alias}:subinv:{data.ProviderInvoiceId}"
                                 : transactionId;
@@ -5256,7 +5259,7 @@ public class SubscriptionService(
             ProductId = s.ProductId,
             SellingPlanId = s.SellingPlanId,
             SellingPlanName = s.SellingPlan?.Name,
-            PlanName = s.PlanName,
+            PlanName = s.GetFullPlanName(),
             PaymentProviderAlias = s.PaymentProviderAlias,
             ProviderSubscriptionId = s.ProviderSubscriptionId,
             SavedPaymentMethodId = s.SavedPaymentMethodId,
@@ -5322,9 +5325,9 @@ public class SubscriptionService(
             ProductId = s.ProductId,
             SellingPlanId = s.SellingPlanId,
             SellingPlanName = s.SellingPlan?.Name,
-            ProductName = s.Product?.Name ?? s.Product?.ProductRoot?.RootName,
+            ProductName = ProductDisplayName.Combine(s.Product?.ProductRoot?.RootName, s.Product?.Name),
             ProductSku = s.Product?.Sku,
-            PlanName = s.PlanName,
+            PlanName = s.GetFullPlanName(),
             PaymentProviderAlias = s.PaymentProviderAlias,
             ProviderSubscriptionId = s.ProviderSubscriptionId,
             ProviderCustomerId = s.ProviderCustomerId,

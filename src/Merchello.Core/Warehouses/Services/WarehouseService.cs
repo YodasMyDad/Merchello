@@ -8,6 +8,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
@@ -3484,11 +3485,7 @@ public class WarehouseService(
                 var effectiveThreshold = r.ReorderPoint ?? effectiveFallback;
                 var isLowStock = r.TrackStock && available > 0 && available <= effectiveThreshold;
                 var isOutOfStock = r.TrackStock && available <= 0;
-                var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
-                                  !string.IsNullOrWhiteSpace(r.ProductName) &&
-                                  !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
-                    ? $"{r.ProductRootName} — {r.ProductName}"
-                    : r.ProductName ?? r.ProductRootName;
+                var displayName = ProductDisplayName.Combine(r.ProductRootName, r.ProductName);
 
                 string stockStatus;
                 string stockStatusLabel;
@@ -3637,6 +3634,7 @@ public class WarehouseService(
                 var term = parameters.Search.Trim().ToLower();
                 query = query.Where(m =>
                     (m.Product != null && m.Product.Name != null && m.Product.Name.ToLower().Contains(term)) ||
+                    (m.Product != null && m.Product.ProductRoot.RootName != null && m.Product.ProductRoot.RootName.ToLower().Contains(term)) ||
                     (m.Product != null && m.Product.Sku != null && m.Product.Sku.ToLower().Contains(term)) ||
                     (m.Reason != null && m.Reason.ToLower().Contains(term)) ||
                     (m.ActorName != null && m.ActorName.ToLower().Contains(term)));
@@ -3650,38 +3648,43 @@ public class WarehouseService(
                 .ThenByDescending(m => m.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .Select(m => new InventoryMovementDto
+                .Select(m => new
                 {
-                    Id = m.Id,
-                    ProductId = m.ProductId,
-                    ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
-                    ProductName = m.Product != null ? m.Product.Name : null,
-                    Sku = m.Product != null ? m.Product.Sku : null,
-                    WarehouseId = m.WarehouseId,
-                    WarehouseName = m.Warehouse != null ? m.Warehouse.Name : null,
-                    MovementType = m.MovementType,
-                    QuantityDelta = m.QuantityDelta,
-                    ReservedDelta = m.ReservedDelta,
-                    StockBefore = m.StockBefore,
-                    StockAfter = m.StockAfter,
-                    ReservedBefore = m.ReservedBefore,
-                    ReservedAfter = m.ReservedAfter,
-                    Reason = m.Reason,
-                    ReferenceId = m.ReferenceId,
-                    ReferenceType = m.ReferenceType,
-                    ActorName = m.ActorName,
-                    DateCreatedUtc = m.DateCreatedUtc
+                    RootName = m.Product != null ? m.Product.ProductRoot.RootName : null,
+                    Movement = new InventoryMovementDto
+                    {
+                        Id = m.Id,
+                        ProductId = m.ProductId,
+                        ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
+                        ProductName = m.Product != null ? m.Product.Name : null,
+                        Sku = m.Product != null ? m.Product.Sku : null,
+                        WarehouseId = m.WarehouseId,
+                        WarehouseName = m.Warehouse != null ? m.Warehouse.Name : null,
+                        MovementType = m.MovementType,
+                        QuantityDelta = m.QuantityDelta,
+                        ReservedDelta = m.ReservedDelta,
+                        StockBefore = m.StockBefore,
+                        StockAfter = m.StockAfter,
+                        ReservedBefore = m.ReservedBefore,
+                        ReservedAfter = m.ReservedAfter,
+                        Reason = m.Reason,
+                        ReferenceId = m.ReferenceId,
+                        ReferenceType = m.ReferenceType,
+                        ActorName = m.ActorName,
+                        DateCreatedUtc = m.DateCreatedUtc
+                    }
                 })
                 .ToListAsync(cancellationToken);
 
             foreach (var row in rows)
             {
-                row.MovementTypeLabel = GetMovementTypeLabel(row.MovementType);
+                row.Movement.ProductName = ProductDisplayName.Combine(row.RootName, row.Movement.ProductName);
+                row.Movement.MovementTypeLabel = GetMovementTypeLabel(row.Movement.MovementType);
             }
 
             return new InventoryMovementPageDto
             {
-                Items = rows,
+                Items = rows.ConvertAll(row => row.Movement),
                 Page = page,
                 PageSize = pageSize,
                 TotalItems = totalItems,
