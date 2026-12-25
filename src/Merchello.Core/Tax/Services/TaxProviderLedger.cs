@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Tax.Models;
@@ -118,19 +119,21 @@ internal static class TaxProviderLedger
     /// <summary>
     /// Removes a request that was answered.
     /// </summary>
-    /// <param name="hasOrderChanged">Whether there is more to send. The retry stays set then.</param>
+    /// <param name="closed">
+    /// The request as it was stored, with what was added to it while it was open. The retry stays set when the order changed.
+    /// </param>
     /// <returns>False when the request is not open any more: another server has had the answer.</returns>
-    public static bool TryClose(Dictionary<string, object> data, Guid requestId, out bool hasOrderChanged)
+    public static bool TryClose(Dictionary<string, object> data, Guid requestId, [NotNullWhen(true)] out TaxProviderRequest? closed)
     {
-        var open = GetOpenRequest(data);
-        hasOrderChanged = open?.HasOrderChanged == true;
-        if (open?.Id != requestId)
+        closed = GetOpenRequest(data);
+        if (closed?.Id != requestId)
         {
+            closed = null;
             return false;
         }
 
         data.Remove(TaxLifecycleExtendedDataKeys.OpenRequest);
-        if (hasOrderChanged)
+        if (closed.HasOrderChanged)
         {
             // The attempts were for this request
             data.Remove(TaxLifecycleExtendedDataKeys.RetryAttempts);

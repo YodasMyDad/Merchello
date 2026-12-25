@@ -334,6 +334,7 @@ public class TaxTransactionLifecycleHandler(
     /// Stores a request and then sends it. All requests to the provider go through here.
     /// </summary>
     /// <param name="answers">The provider's answers that the request was made from, see <see cref="TaxProviderLedger.GetAnswers"/>.</param>
+    /// <param name="isStillDue">Asked in the transaction that stores the request, when it depends on more than the answers.</param>
     /// <returns>The outcome, and the provider's answers with this one.</returns>
     private async Task<(RequestOutcome Outcome, string Answers)> SendAsync(
         Invoice invoice,
@@ -341,13 +342,15 @@ public class TaxTransactionLifecycleHandler(
         TaxProviderRequest request,
         string answers,
         string? reason,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<MerchelloDbContext, Task<bool>>? isStillDue = null)
     {
         var isOpen = false;
-        await PersistInvoiceExtendedDataAsync(
+        await PersistInvoiceAsync(
             invoice.Id,
-            data => isOpen = TaxProviderLedger.TryOpen(data, answers, request, DateTime.UtcNow),
-            cancellationToken);
+            (_, data) => isOpen = TaxProviderLedger.TryOpen(data, answers, request, DateTime.UtcNow),
+            cancellationToken,
+            isStillDue);
         if (!isOpen)
         {
             _isOutdated = true;
@@ -425,10 +428,11 @@ public class TaxTransactionLifecycleHandler(
             invoice.Id,
             data =>
             {
-                isClosed = TaxProviderLedger.TryClose(data, request.Id, out var hasOrderChanged);
+                isClosed = TaxProviderLedger.TryClose(data, request.Id, out var closed);
                 if (isClosed && !result.Skipped)
                 {
-                    WriteAnswer(data, request, result.TransactionId);
+                    // As it is stored now: part of the refund can have failed since it was sent
+                    WriteAnswer(data, closed!, result.TransactionId);
                 }
                 else if (isClosed && request.Kind == TaxProviderRequestKind.Sale)
                 {
@@ -436,7 +440,7 @@ public class TaxTransactionLifecycleHandler(
                     data[TaxLifecycleExtendedDataKeys.NotRecordedByProvider] = true;
                 }
 
-                _isOutdated |= !isClosed || (hasOrderChanged && !_isRetry);
+                _isOutdated |= !isClosed || (closed?.HasOrderChanged == true && !_isRetry);
                 answers = TaxProviderLedger.GetAnswers(data);
             },
             CancellationToken.None);
@@ -1055,7 +1059,8 @@ public class TaxTransactionLifecycleHandler(
                 ?? [];
 
             // It can have failed, in whole or in part, since the notification was made
-            if (payments.FirstOrDefault(p => p.Id == refundPayment.Id) is { } current)
+            var current = payments.FirstOrDefault(p => p.Id == refundPayment.Id);
+            if (current != null)
             {
                 if (!current.PaymentSuccess)
                 {
@@ -1124,7 +1129,18 @@ public class TaxTransactionLifecycleHandler(
                 },
                 TaxProviderLedger.GetAnswers(invoice.ExtendedData),
                 notification.RefundReason,
-                cancellationToken);
+                cancellationToken,
+                current == null ? null : IsUnchangedAsync);
+
+            async Task<bool> IsUnchangedAsync(MerchelloDbContext db)
+            {
+                var stored = await db.Payments
+                    .AsNoTracking()
+                    .Where(p => p.Id == current.Id)
+                    .Select(p => new { p.PaymentSuccess, p.Amount })
+                    .FirstOrDefaultAsync(cancellationToken);
+                return stored is { PaymentSuccess: true } && stored.Amount == current.Amount;
+            }
         }
         catch (Exception ex)
         {

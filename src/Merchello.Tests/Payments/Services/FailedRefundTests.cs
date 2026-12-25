@@ -301,7 +301,7 @@ public class FailedRefundTests(ServiceTestFixture fixture) : IClassFixture<Servi
         await ReportRefundAsync(reference, 40m);
 
         (await GetNetPaymentAsync()).ShouldBe(60m);
-        (await GetNotesAsync()).Count(n => n.Contains("was made after all")).ShouldBe(1);
+        (await GetNotesAsync()).Where(n => n.Contains("was made after all")).ShouldHaveSingleItem().ShouldContain("can be an older message");
         _harness.Published.Published.OfType<PaymentRefundedNotification>().Count().ShouldBe(2);
     }
 

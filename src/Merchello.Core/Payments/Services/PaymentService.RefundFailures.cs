@@ -546,7 +546,7 @@ public partial class PaymentService
     private void NoteMadeAfterAll(Invoice invoice, Payment refund, string providerAlias) =>
         AddStaffNote(
             invoice,
-            $"{providerAlias} now says that the refund of {FormatRefund(refund)} ({refund.TransactionId}), which had failed or was recorded as not made, was made after all. It counts as refunded again. If you have refunded the customer in another way since then, check {providerAlias}.");
+            $"{providerAlias} now says that the refund of {FormatRefund(refund)} ({refund.TransactionId}), which had failed or was recorded as not made, was made after all. It counts as refunded again. That can be an older message that came late, and you may have refunded the customer in another way since then, so check {providerAlias}.");
 
     /// <summary>
     /// Refuses a request whose key belongs to a refund that failed, or to one of another amount.

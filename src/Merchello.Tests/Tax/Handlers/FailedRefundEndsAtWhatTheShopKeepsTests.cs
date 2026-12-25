@@ -39,6 +39,9 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
     private Payment _payment = null!;
     private int _refunds;
 
+    /// <summary>Runs when the handler has read the order, and has not stored its request yet.</summary>
+    private Func<Task>? _beforeRequest;
+
     public FailedRefundEndsAtWhatTheShopKeepsTests(ServiceTestFixture fixture)
     {
         _fixture = fixture;
@@ -46,17 +49,23 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
         _fixture.ResetMocks();
         _providerManager
             .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(
-            [
-                new RegisteredTaxProvider(_provider, new TaxProviderSetting { ProviderKey = "ledger", IsEnabled = true }, configuration: null)
-            ]);
+            .Returns(async () =>
+            {
+                if (_beforeRequest is { } other)
+                {
+                    _beforeRequest = null;
+                    await other();
+                }
+
+                return [new RegisteredTaxProvider(_provider, new TaxProviderSetting { ProviderKey = "ledger", IsEnabled = true }, configuration: null)];
+            });
     }
 
     /// <summary>
     /// "fail 1" is the gateway's event that the first refund failed, "made 1" that it was made after all. "split" is a refund
     /// that the gateway made in two, and "failpart 1 22" the failure of 22 of it. "lost" and "down" take the answer to the
     /// next request away, with and without the provider recording it; "retry" is the job. A step after "&" runs on another
-    /// server while the provider works on the step before it.
+    /// server while the provider works on the step before it, and a step after "~" just before that request is stored.
     /// </summary>
     [Theory]
     [InlineData("refund 44, fail 1", 66)] // The customer is still owed the money
@@ -89,7 +98,14 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
     [InlineData("split 44, failpart 1 22, refund 44", 44)]
     [InlineData("lost, split 44, failpart 1 22, retry", 66)]
     [InlineData("lost, split 44, failpart 1 22, refund 22, retry", 66)]
+    [InlineData("split 44 & failpart 1 22", 66)]
     [InlineData("split 44 & failpart 1 22, refund 22", 66)]
+    [InlineData("lost, split 44 & failpart 1 22, retry", 66)]
+    [InlineData("lost, split 44, retry & failpart 1 22", 66)]
+    [InlineData("split 44 ~ failpart 1 22", 88)]
+    [InlineData("split 44 ~ failpart 1 22, refund 22", 66)]
+    [InlineData("refund 44 ~ fail 1", 110)]
+    [InlineData("refund 44 ~ fail 1, refund 44", 66)]
     public async Task EndsAt(string steps, decimal expected)
     {
         foreach (var kind in new[] { "taxjar", "stripe" })
@@ -132,9 +148,14 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
             for (var i = 0; i < 8; i++)
             {
                 var step = await PickAsync();
+                var moment = random.Next(2) == 0 ? '&' : '~';
                 if (step.StartsWith("refund", StringComparison.Ordinal) && random.Next(3) == 0)
                 {
-                    step += $" & fail {random.Next(1, _refunds + 2)}";
+                    step += $" {moment} fail {random.Next(1, _refunds + 2)}";
+                }
+                else if (step.StartsWith("split", StringComparison.Ordinal) && random.Next(2) == 0)
+                {
+                    step += $" {moment} failpart {_refunds + 1} {int.Parse(step.Split(' ')[1], CultureInfo.InvariantCulture) / 2}";
                 }
 
                 await Do(step);
@@ -242,6 +263,20 @@ public class FailedRefundEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTest
                 // The first step had nothing to send
                 _provider.DuringNextCall = null;
                 await DoAsync(second);
+            }
+
+            return;
+        }
+
+        if (step.Split(" ~ ") is [var read, var before])
+        {
+            _beforeRequest = () => OnAnotherServerAsync(() => DoAsync(before));
+            await DoAsync(read);
+            if (_beforeRequest != null)
+            {
+                // The first step had nothing to send
+                _beforeRequest = null;
+                await DoAsync(before);
             }
 
             return;
