@@ -3,12 +3,14 @@ using System.Text.Json.Nodes;
 using Merchello.Core.Authorization;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -19,7 +21,8 @@ public class CreateDraftOrderProposalHandler(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    ICurrencyService? currencyService = null) : IMcpProposalHandler
+    ICurrencyService? currencyService = null,
+    IExchangeRateCache? exchangeRateCache = null) : IMcpProposalHandler
 {
     private const int MaxLineItems = 50;
     private const int MaxLineItemQuantity = 100_000;
@@ -141,10 +144,12 @@ public class CreateDraftOrderProposalHandler(
         }
 
         // The reviewer sees the currency also when it is left out
-        payload.CurrencyCode ??= storeSettingsService == null
+        var storeCurrency = storeSettingsService == null
             ? null
             : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
-        var productError = await FillInProductValuesAsync(lineItems, payload.CurrencyCode, ct);
+        payload.CurrencyCode ??= storeCurrency;
+        List<string> warnings = ["Creating a draft order does not charge the customer or automatically send a payment link."];
+        var productError = await FillInProductValuesAsync(lineItems, payload.CurrencyCode, storeCurrency, warnings, ct);
         if (productError != null)
         {
             return McpProposalResult.Rejected(productError);
@@ -172,7 +177,7 @@ public class CreateDraftOrderProposalHandler(
                 {
                     AffectedCount = 1,
                     Skipped = args.Ignored,
-                    Warnings = ["Creating a draft order does not charge the customer or automatically send a payment link."]
+                    Warnings = warnings
                 },
                 TargetIds = [],
                 SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, [], ct),
@@ -190,6 +195,8 @@ public class CreateDraftOrderProposalHandler(
     private async Task<string?> FillInProductValuesAsync(
         List<CreateDraftOrderLineItemDto> lineItems,
         string? currencyCode,
+        string? storeCurrency,
+        List<string> warnings,
         CancellationToken ct)
     {
         var productIds = lineItems.Where(li => li.ProductId.HasValue).Select(li => li.ProductId!.Value).Distinct().ToList();
@@ -201,6 +208,7 @@ public class CreateDraftOrderProposalHandler(
         var products = productService == null
             ? []
             : (await productService.GetVariantsByIds(productIds, ct)).ToDictionary(p => p.Id);
+        var pricingRate = await GetRateToStoreCurrencyAsync(currencyCode, storeCurrency, ct);
         foreach (var lineItem in lineItems.Where(li => li.ProductId.HasValue))
         {
             if (!products.TryGetValue(lineItem.ProductId!.Value, out var product))
@@ -208,11 +216,18 @@ public class CreateDraftOrderProposalHandler(
                 return $"Product '{lineItem.ProductId}' was not found.";
             }
 
-            if (lineItem.Cost == 0m)
+            if (lineItem.Cost == 0m && product.CostOfGoods > 0m)
             {
-                lineItem.Cost = currencyCode == null || currencyService == null
-                    ? product.CostOfGoods
-                    : currencyService.Round(product.CostOfGoods, currencyCode);
+                if (pricingRate is { } rate)
+                {
+                    lineItem.Cost = currencyCode == null || currencyService == null
+                        ? product.CostOfGoods
+                        : currencyService.Round(product.CostOfGoods / rate, currencyCode);
+                }
+                else
+                {
+                    warnings.Add($"The cost of {McpProposalText.Quote(lineItem.Name)} comes from the product ({product.CostOfGoods:0.####} {storeCurrency}). There is no exchange rate for {currencyCode} now, so it is not in the list.");
+                }
             }
 
             lineItem.Sku ??= product.Sku;
@@ -220,6 +235,22 @@ public class CreateDraftOrderProposalHandler(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Multiplied by this, an amount of the draft order becomes store currency. A product has its cost in store currency.
+    /// Null when it is not known now.
+    /// </summary>
+    private async Task<decimal?> GetRateToStoreCurrencyAsync(string? currencyCode, string? storeCurrency, CancellationToken ct)
+    {
+        if (currencyCode == null || storeCurrency == null || string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return 1m;
+        }
+
+        return exchangeRateCache != null && await exchangeRateCache.GetRateAsync(currencyCode, storeCurrency, ct) is > 0m and var rate
+            ? rate
+            : null;
     }
 
     private string? FindAmountProblem(CreateDraftOrderDto payload)
@@ -303,7 +334,8 @@ public class CreateDraftOrderProposalHandler(
                 draftNumber = created.ResultObject.DraftNumber,
                 status = created.ResultObject.Status.ToString(),
                 currencyCode = created.ResultObject.CurrencyCode,
-                total = created.ResultObject.Total
+                total = created.ResultObject.Total,
+                warnings = created.Messages.Where(message => message.ResultMessageType == ResultMessageType.Warning).Select(message => message.Message)
             })
             : McpProposalResult.NotApplied(created, "Failed to create draft order.");
     }

@@ -1053,6 +1053,7 @@ import type {
   GenerateDraftPaymentLinkDto,
   DraftPaymentLinkResultDto,
   ConvertDraftOrderDto,
+  ConvertDraftOrderResultDto,
 } from '@draft-orders/types/draft-order.types.js';
 import type {
   ChangeProductStoresDto,
@@ -4562,7 +4563,7 @@ export const MerchelloApi = {
     apiPost<DraftPaymentLinkResultDto>(`draft-orders/${encodeURIComponent(id)}/payment-link`, request),
 
   convertDraftOrder: (id: string, request: ConvertDraftOrderDto) =>
-    apiPost<{ invoiceId: string; invoiceNumber: string; total: number }>(
+    apiPost<ConvertDraftOrderResultDto>(
       `draft-orders/${encodeURIComponent(id)}/convert`,
       request,
     ),

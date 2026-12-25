@@ -80,7 +80,7 @@ public class BasketCalculationService(
         // A quote is calculated in its own currency, like its invoice, so the two agree to the penny
         var countryCode = !string.IsNullOrWhiteSpace(parameters.CountryCode) ? parameters.CountryCode : basket.ShippingAddress.CountryCode;
         var regionCode = !string.IsNullOrWhiteSpace(parameters.RegionCode) ? parameters.RegionCode : basket.ShippingAddress.CountyState?.RegionCode;
-        var isTaxAsQuoted = await QuoteTax.IsAsQuotedAsync(
+        var isTaxAsQuoted = parameters.QuoteCalculation is not { IsNew: true } && await QuoteTax.IsAsQuotedAsync(
             basket, quote, countryCode, regionCode, taxService, taxProviderManager, cancellationToken);
         var storeCurrencyCode = (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode;
         QuoteTax.ToQuoteCurrency(basket, quote);
@@ -188,7 +188,12 @@ public class BasketCalculationService(
         }
 
         // Resolve location-specific tax rates for basket line items
-        if (quote != null)
+        if (parameters.QuoteCalculation is { IsNew: true } newQuote)
+        {
+            await QuoteTax.SetNewLineRatesAsync(
+                basket, newQuote.TypedRates, taxCountryCode, taxStateCode, taxService, cancellationToken);
+        }
+        else if (quote != null)
         {
             await QuoteTax.SetLineRatesAsync(
                 basket, quote, isTaxAsQuoted, taxCountryCode, taxStateCode, taxService, cancellationToken);
@@ -556,7 +561,7 @@ public class BasketCalculationService(
             };
         }
 
-        var orchestrationResult = taxOrchestrationService != null && !isTaxAsQuoted
+        var orchestrationResult = taxOrchestrationService != null && (parameters.QuoteCalculation?.AsksProvider(isTaxExempt) ?? !isTaxAsQuoted)
             ? await taxOrchestrationService.CalculateAsync(
                 new TaxOrchestrationRequest
                 {
@@ -566,7 +571,7 @@ public class BasketCalculationService(
                     TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = providerLineItems,
-                    RebuildLineItems = isTaxExempt || !basket.LineItems.HasMixedTaxBasis(pricesIncludeTax)
+                    RebuildLineItems = isTaxExempt || isTaxAsQuoted || !basket.LineItems.HasMixedTaxBasis(pricesIncludeTax)
                         ? null
                         : lineResults =>
                         {
@@ -580,9 +585,10 @@ public class BasketCalculationService(
                     CustomerId = basket.CustomerId,
                     CustomerEmail = basket.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
-                    TaxExemptionNumber = taxExemptionNumber,
+                    TaxExemptionNumber = parameters.QuoteCalculation?.TaxExemptionNumber ?? taxExemptionNumber,
                     TransactionDate = DateTime.UtcNow,
-                    AllowEstimate = true,
+                    ReferenceNumber = parameters.QuoteCalculation?.SaleReference,
+                    AllowEstimate = parameters.QuoteCalculation?.SaleReference == null,
                     PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,
                     ShippingPricesIncludeTax = shippingPricesIncludeTax && !stripHomeVatForExternalProvider,
                     HomeTaxRate = homeTaxRate,
@@ -591,6 +597,12 @@ public class BasketCalculationService(
                 },
                 cancellationToken)
             : TaxOrchestrationResult.Centralized();
+        if (parameters.QuoteCalculation is { } calculation)
+        {
+            calculation.HomeTaxRates = pricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat) ? homeTaxRatesByGroup : null;
+            orchestrationResult = calculation.Use(
+                orchestrationResult, providerLineItems, pricesIncludeTax, amount => currencyService.Round(amount, currencyCode));
+        }
 
         if (!orchestrationResult.Success)
         {
@@ -784,7 +796,7 @@ public class BasketCalculationService(
             });
 
         var preFeeCalcResult = quote != null && isTaxAsQuoted
-            ? QuoteTax.Calculate(quote, pricesIncludeTax, isShippingTaxable, shippingTaxRate, CalculateWithoutFee)
+            ? QuoteTax.Calculate(quote, pricesIncludeTax, isShippingTaxable, shippingTaxRate, currencyService, CalculateWithoutFee)
             : CalculateWithoutFee(isShippingTaxable, shippingTaxRate);
 
         var preFeeTotal = preFeeCalcResult.Total;

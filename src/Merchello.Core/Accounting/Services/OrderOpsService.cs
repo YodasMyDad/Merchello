@@ -1553,6 +1553,14 @@ public class OrderOpsService(
             }
         }
 
+        var isTaxExempt = invoice.ExtendedData != null &&
+            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
+            taxExemptVal.UnwrapJsonElement() is bool b && b;
+
+        var wasTaxedByProvider = invoice.ExtendedData != null &&
+            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxProviderAlias, out var taxProvider) &&
+            !string.Equals(taxProvider.UnwrapJsonElement()?.ToString(), "manual", StringComparison.OrdinalIgnoreCase);
+
         foreach (var order in orders)
         {
             foreach (var li in order.LineItems ?? [])
@@ -1589,7 +1597,10 @@ public class OrderOpsService(
 
                 // DraftOrderLineItem has no parent-addon link; preserve add-ons as Custom lines with ProductId = null
                 // so they survive draft checkout without being stripped or double-reserving parent stock.
+                // The tax is worked out for the new draft order. Only a line without a tax group keeps the rate it was sold at,
+                // when no tax provider worked that out.
                 var isAddon = li.LineItemType == LineItemType.Addon;
+                var keepsTaxRate = li.TaxGroupId is null && (isTaxExempt || !wasTaxedByProvider);
                 lineItemDtos.Add(new CreateDraftOrderLineItemDto
                 {
                     ProductId = isAddon ? null : li.ProductId,
@@ -1601,8 +1612,7 @@ public class OrderOpsService(
                     Cost = Math.Max(0m, li.Cost),
                     IsTaxable = li.IsTaxable,
                     TaxGroupId = li.TaxGroupId,
-                    TaxRate = li.TaxRate,
-                    IsManualTaxRateOverride = true,
+                    TaxRate = keepsTaxRate ? li.TaxRate : null,
                     LineItemType = isAddon ? LineItemType.Custom : li.LineItemType
                 });
             }
@@ -1619,10 +1629,6 @@ public class OrderOpsService(
         // For mixed pickup + delivery orders, preserve the buyer's real delivery shipping address.
         var shippingDto = allLocalPickupOrders ? billingDto : MapAddressToDto(invoice.ShippingAddress);
         var shippingSameAsBilling = allLocalPickupOrders || AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
-
-        var isTaxExempt = invoice.ExtendedData != null &&
-            invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
-            taxExemptVal.UnwrapJsonElement() is bool b && b;
 
         // Resolve raw pre-VAT-adjusted shipping only across non-pickup delivery orders so gross tax-exempt / cross-border orders never double-strip VAT
         // and mixed pickup + delivery orders retain delivery shipping charges.
@@ -1730,6 +1736,7 @@ public class OrderOpsService(
                 $"{invoice.InvoiceNumber} included Click & Collect local pickup items alongside delivery items. Only delivery shipping charges were carried over — review fulfillment and shipping before sending.");
         }
 
+        result.Messages.AddRange(createResult.Messages);
         result.ResultObject = createResult.ResultObject;
         return result;
     }

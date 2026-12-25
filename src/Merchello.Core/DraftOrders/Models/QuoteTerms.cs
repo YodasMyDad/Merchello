@@ -1,5 +1,5 @@
 using Merchello.Core.DraftOrders.Helpers;
-using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.DraftOrders.Models;
@@ -41,6 +41,12 @@ internal sealed record QuoteTerms
     /// <summary>Whether the quoted delivery charge includes tax.</summary>
     public bool ShippingPricesIncludeTax { get; init; }
 
+    /// <summary>Whether <see cref="ShippingTaxRate"/> is known. It is not for a quote saved before this was kept.</summary>
+    public bool HasShippingTaxRate { get; init; }
+
+    /// <summary>The tax rate of the delivery charge in percent, or null when it is not taxed.</summary>
+    public decimal? ShippingTaxRate { get; init; }
+
     /// <summary>
     /// Whether the quote replaced the home tax in its prices with that of the destination, or null when that is not known.
     /// Its lines are shown on the same basis, also after the setting changed.
@@ -66,31 +72,78 @@ internal sealed record QuoteTerms
     public decimal? TotalBeforeUpgrade { get; init; }
 
     /// <summary>
-    /// Reads the promise from a draft order. A draft without a delivery address is taxed for its billing address, and
-    /// without that one for the store's default country: the same choice as when staff saved it.
+    /// Reads the promise from a draft order.
     /// </summary>
-    public static QuoteTerms From(DraftOrder draft, MerchelloSettings settings) => new QuoteTerms
+    public static QuoteTerms From(DraftOrder draft, MerchelloSettings settings)
     {
-        CurrencyCode = draft.CurrencyCode,
-        Discount = draft.DiscountAmount,
-        Shipping = Math.Max(0m, draft.ShippingAmount),
-        Tax = draft.Tax,
-        Total = draft.Total,
-        CountryCode = new[] { draft.ShippingAddress.CountryCode, draft.BillingAddress.CountryCode, settings.DefaultShippingCountry }
-            .FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? Constants.FallbackCountryCode,
-        RegionCode = draft.ShippingAddress.CountyState?.RegionCode ?? draft.BillingAddress.CountyState?.RegionCode,
-        DeliveryRegionCode = draft.ShippingAddress.CountyState?.RegionCode,
-        ShippingPricesIncludeTax = settings.ShippingPricesIncludeTax,
-        ReplacesHomeTax = draft.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ReplacesHomeTax, out var value) &&
-                          bool.TryParse(value.UnwrapJsonElement()?.ToString(), out var replacesHomeTax)
-            ? replacesHomeTax
-            : null,
-        ShippingOptionId = draft.SelectedShippingOptionId is { } id && id != Guid.Empty ? id : null,
-        Lines = draft.LineItems
-            .OrderBy(line => line.SortOrder)
-            .Select(line => new QuoteLineTax(line.TaxRate, line.IsTaxable))
-            .ToList()
-    }.WithAddressesOf(draft);
+        var basis = QuoteBasis.Get(draft);
+        var (countryCode, regionCode) = basis != null
+            ? (basis.CountryCode, basis.RegionCode)
+            : ResolveDestination(draft, settings.DefaultShippingCountry);
+        return new QuoteTerms
+        {
+            CurrencyCode = draft.CurrencyCode,
+            Discount = draft.DiscountAmount,
+            Shipping = Math.Max(0m, draft.ShippingAmount),
+            Tax = draft.Tax,
+            Total = draft.Total,
+            CountryCode = countryCode,
+            RegionCode = regionCode,
+            DeliveryRegionCode = draft.ShippingAddress.CountyState?.RegionCode,
+            ShippingPricesIncludeTax = basis?.ShippingPricesIncludeTax ?? settings.ShippingPricesIncludeTax,
+            HasShippingTaxRate = basis != null,
+            ShippingTaxRate = basis?.ShippingTaxRate,
+            ReplacesHomeTax = basis?.ReplacesHomeTax,
+            ShippingOptionId = draft.SelectedShippingOptionId is { } id && id != Guid.Empty ? id : null,
+            Lines = draft.LineItems
+                .OrderBy(line => line.SortOrder)
+                .Select(line => new QuoteLineTax(line.TaxRate, line.IsTaxable))
+                .ToList()
+        }.WithAddressesOf(draft);
+    }
+
+    /// <summary>
+    /// Where a draft order is taxed: at its delivery address, without one at its billing address, and without that in the
+    /// store's default country. A delivery address without a region has the region of the billing address in the same
+    /// country.
+    /// </summary>
+    public static (string CountryCode, string? RegionCode) ResolveDestination(DraftOrder draft, string? defaultCountryCode)
+    {
+        var (delivery, billing) = (QuoteBuyer.GetDelivery(draft), draft.BillingAddress);
+        var countryCode = new[] { delivery.CountryCode, billing.CountryCode, defaultCountryCode }
+            .FirstOrDefault(code => !string.IsNullOrWhiteSpace(code))?.Trim() ?? Constants.FallbackCountryCode;
+        if (!string.IsNullOrWhiteSpace(delivery.CountyState?.RegionCode))
+        {
+            return (countryCode, delivery.CountyState.RegionCode);
+        }
+
+        var hasSameCountry = string.IsNullOrWhiteSpace(billing.CountryCode) ||
+                             string.Equals(billing.CountryCode.Trim(), countryCode, StringComparison.OrdinalIgnoreCase);
+        return (countryCode, hasSameCountry && !string.IsNullOrWhiteSpace(billing.CountyState?.RegionCode) ? billing.CountyState.RegionCode : null);
+    }
+
+    /// <summary>
+    /// The delivery address of an order made from the quote: the one of the draft order, or the billing address when it
+    /// has none, always with the country and region the quote was taxed for.
+    /// </summary>
+    public Address GetDelivery(DraftOrder draft)
+    {
+        var delivery = QuoteBuyer.GetDelivery(draft);
+        var address = QuoteBuyer.Copy(QuoteBuyer.HasContent(delivery) ? delivery : draft.BillingAddress);
+        address.CountryCode = CountryCode;
+        address.CountyState ??= new CountyState();
+        if (!string.Equals(address.CountyState.RegionCode ?? string.Empty, RegionCode ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+        {
+            var billingRegion = draft.BillingAddress.CountyState;
+            address.CountyState = new CountyState
+            {
+                Name = address.CountyState.Name ?? (billingRegion?.RegionCode == RegionCode ? billingRegion?.Name : null),
+                RegionCode = RegionCode
+            };
+        }
+
+        return address;
+    }
 
     /// <summary>Remembers the addresses of the draft order as they are now.</summary>
     public QuoteTerms WithAddressesOf(DraftOrder draft) => this with

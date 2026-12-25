@@ -85,6 +85,18 @@ internal static class McpProposalColumnNames
         "merchelloDraftOrders.SubTotal",
         "merchelloDraftOrders.Tax",
         "merchelloDraftOrders.Total",
+
+        // What the tax of the draft order was calculated for: the address and the shipping tax of the store
+        "merchelloDraftOrders.ExtendedData.CountryCode",
+        "merchelloDraftOrders.ExtendedData.RegionCode",
+        "merchelloDraftOrders.ExtendedData.ShippingPricesIncludeTax",
+        "merchelloDraftOrders.ExtendedData.ShippingTaxRate",
+
+        // Where the tax and the rate of a line came from. The warning of the save tells staff when it is an estimate.
+        "merchelloDraftOrders.ExtendedData.IsTaxEstimated",
+        "merchelloDraftOrders.ExtendedData.IsTaxUnknown",
+        "merchelloDraftOrderLineItems.ExtendedData.TaxRateSource",
+        "merchelloDraftOrderLineItems.ExtendedData.TypedTaxRate",
         "merchelloInvoices.CurrencySymbol",
 
         // From the listed tax group

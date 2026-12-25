@@ -526,12 +526,13 @@ describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () =>
     expect(payload.shippingAddress).toBeUndefined();
   });
 
-  it("P0-01: does not round-trip stale taxRate on edit for catalog or tax-group items", async () => {
+  it("P0-01: sends the id of a saved line and never its tax rate, so the server knows which rates staff typed", async () => {
     const target = new MerchelloDraftOrdersListElement();
     document.body.appendChild(target);
     const t = target as unknown as {
       _openEditForm(draft: unknown): Promise<void>;
-      _lineItems: Array<{ productId?: string | null; taxGroupId?: string | null; taxRate?: number | null }>;
+      _handleSaveDraft(): Promise<void>;
+      _lineItems: Array<{ name: string }>;
     };
 
     await t._openEditForm({
@@ -582,8 +583,18 @@ describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () =>
       ],
     });
 
-    expect(t._lineItems[0].taxRate).toBeUndefined();
-    expect(t._lineItems[1].taxRate).toBe(12.5);
+    t._lineItems = [t._lineItems[1], { ...t._lineItems[0], name: "Renamed Widget" }];
+    updateDraftOrder.mockResolvedValue({ data: { id: "draft-edit-1", draftNumber: "DRF-0001" } });
+    await t._handleSaveDraft();
+
+    const { lineItems } = updateDraftOrder.mock.calls[0][1];
+    expect(lineItems.map((li: { id: string; name: string }) => [li.id, li.name])).toEqual([
+      ["li-2", "Custom Ad-hoc Fee"],
+      ["li-1", "Renamed Widget"],
+    ]);
+    for (const line of lineItems) {
+      expect(line).not.toHaveProperty("taxRate");
+    }
   });
 
   it("P1-03: syncs full guest name to billingAddress.name across multi-character typing without 1-char truncation", async () => {

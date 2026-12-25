@@ -1,6 +1,7 @@
 using System.Reflection;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
@@ -27,7 +28,7 @@ namespace Merchello.Tests.DraftOrders;
 [Collection("Integration Tests")]
 public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDisposable
 {
-    private static readonly string[] Actions = ["save", "cancel", "delete", "new link", "expire"];
+    private static readonly string[] Actions = ["save", "cancel", "delete", "new link", "expire", "convert"];
 
     private readonly ServiceTestFixture _fixture;
     private readonly QuoteStore _store;
@@ -76,7 +77,7 @@ public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDi
     public static TheoryData<string, string> UnclearPayments()
     {
         var all = new TheoryData<string, string>();
-        foreach (var action in new[] { "save", "cancel", "delete" })
+        foreach (var action in new[] { "save", "cancel", "delete", "convert" })
         {
             foreach (var payment in new[] { "Sent", "Unknown", "Pending", "Unsettled", "released" })
             {
@@ -120,13 +121,13 @@ public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDi
         result.IsChanged.ShouldBeTrue(result.Message);
         await using var db = _fixture.CreateDbContext();
         var isCancelled = (await db.Invoices.AsNoTracking().SingleAsync(x => x.Id == invoiceId)).IsCancelled;
-        isCancelled.ShouldBe(action is "save" or "cancel" or "delete");
-        (await GetReservedAsync()).ShouldBe(isCancelled ? 0 : 3, "the stock that the order held");
+        isCancelled.ShouldBe(action is "save" or "cancel" or "delete" or "convert");
+        (await GetReservedAsync()).ShouldBe(isCancelled && action != "convert" ? 0 : 3, "the stock that the order held");
     }
 
     /// <summary>
-    /// The API can put a product in a line that is not a product line. An order that also has a product line reserves the
-    /// stock of both, and an order without one reserves nothing.
+    /// The API can put a product in a custom line. An order never gives the stock of such a line back
+    /// (<see cref="OrderGoods.HoldsStock"/>), so checkout reserves only that of the product line.
     /// </summary>
     [Theory]
     [InlineData("save", true)]
@@ -148,7 +149,7 @@ public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDi
         await _store.PlaceOrderAsync(await _store.OpenLinkAsync(draft));
         await using (var db = _fixture.CreateDbContext())
         {
-            (await GetReservedAsync()).ShouldBe(hasProductLine ? 10 : 0);
+            (await GetReservedAsync()).ShouldBe(hasProductLine ? 3 : 0);
             await db.ProductWarehouses.Where(x => x.ProductId == _store.ProductId)
                 .ExecuteUpdateAsync(x => x.SetProperty(p => p.ReservedStock, p => p.ReservedStock + 20)); // Other orders
         }
@@ -364,6 +365,8 @@ public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDi
                 return Of(await drafts.CancelAsync(draftId));
             case "delete":
                 return Of(await drafts.DeleteAsync(draftId));
+            case "convert":
+                return Of(await drafts.ConvertToInvoiceAsync(new ConvertDraftOrderParameters { DraftOrderId = draftId, MarkAsPaid = true }));
             case "new link":
                 return Of(await drafts.GeneratePaymentLinkAsync(new GenerateDraftPaymentLinkParameters { DraftOrderId = draftId, BaseOriginUrl = "https://shop.test" }));
             default:

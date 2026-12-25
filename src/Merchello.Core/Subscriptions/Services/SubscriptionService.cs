@@ -3930,13 +3930,16 @@ public class SubscriptionService(
                                     name: sub.PlanName,
                                     sku: preloadedSku ?? $"SUB-{sub.Id.ToString("N")[..8].ToUpperInvariant()}",
                                     unitAmount: unitAmt,
-                                    cost: preloadedCost,
+                                    cost: lockedRate.HasValue
+                                        ? currencyService.Round(preloadedCost / lockedRate.Value, currency)
+                                        : preloadedCost,
                                     quantity: effectiveQty,
                                     isTaxable: applyTaxOnRenewal,
                                     taxRate: applyTaxOnRenewal ? productTaxRate : 0m,
                                     taxGroupId: preloadedTaxGroupId,
                                     isDigitalProduct: preloadedIsDigital,
-                                    amountInStoreCurrency: unitAmtInStoreCurrency);
+                                    amountInStoreCurrency: unitAmtInStoreCurrency,
+                                    costInStoreCurrency: preloadedCost);
 
                                 renewalOrder.LineItems = [renewalLine];
                                 if (paid.HoldReason != null && !preloadedIsDigital)

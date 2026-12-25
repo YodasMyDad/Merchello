@@ -209,16 +209,16 @@ internal sealed class QuoteStore : IDisposable
         });
     }
 
-    public async Task<Invoice> PlaceOrderAsync(Basket basket, string? paymentMethod = null)
+    public async Task<Invoice> PlaceOrderAsync(Basket basket, string? paymentMethod = null, string? purchaseOrder = null)
     {
-        var created = await TryPlaceOrderAsync(basket, paymentMethod);
+        var created = await TryPlaceOrderAsync(basket, paymentMethod, purchaseOrder: purchaseOrder);
         created.Success.ShouldBeTrue(string.Join("; ", created.Messages.Select(x => x.Message)));
         return created.ResultObject!;
     }
 
     public async Task<CrudResult<Invoice>> TryPlaceOrderAsync(
         Basket basket, string? paymentMethod = null, IServiceProvider? services = null, IInvoiceService? invoices = null,
-        Guid? shippingOptionId = null)
+        Guid? shippingOptionId = null, string? purchaseOrder = null)
     {
         var session = new CheckoutSession
         {
@@ -227,7 +227,7 @@ internal sealed class QuoteStore : IDisposable
         };
         var groups = await Get<ICheckoutService>(services).GetOrderGroupsAsync(new GetOrderGroupsParameters { Basket = basket, Session = session });
         session.SelectedShippingOptions = groups.Groups.ToDictionary(x => x.GroupId, _ => SelectionKeyExtensions.ForShippingOption(shippingOptionId ?? _shippingOptionId));
-        return await (invoices ?? Get<IInvoiceService>(services)).CreateOrderFromBasketAsync(basket, session, suppressNotifications: true);
+        return await (invoices ?? Get<IInvoiceService>(services)).CreateOrderFromBasketAsync(basket, session, suppressNotifications: true, purchaseOrder: purchaseOrder);
     }
 
     public void SetPaymentFee(PaymentFeeType type, decimal amount)

@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.ExchangeRates.Models;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Mcp.Models;
@@ -499,6 +501,7 @@ internal static class McpProposalScenarios
         new("a draft order", McpActionKind.CreateDraftOrder, async host =>
         {
             var product = await NewProductAsync(host);
+            await SaveExchangeRatesAsync(host);
             return new
             {
                 customerEmail = $"{Guid.NewGuid():N}@example.com",
@@ -530,6 +533,18 @@ internal static class McpProposalScenarios
         await using var scope = host.Services.CreateAsyncScope();
         var status = await scope.ServiceProvider.GetRequiredService<IStoreSetupService>().GetSetupStatusAsync();
         return status.IsCurrencyLocked ? status.StoreCurrencyCode! : "GBP";
+    }
+
+    /// <summary>Two store currency units buy one pound, or one of another currency. A site gets its rates from a provider and keeps them.</summary>
+    internal static async Task SaveExchangeRatesAsync(McpProposalReviewHost host, string currency = "GBP")
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        var settings = await scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync();
+        await scope.ServiceProvider.GetRequiredService<IExchangeRateCache>().SetSnapshotAsync(new ExchangeRateSnapshot(
+            "frankfurter",
+            settings.Merchello.StoreCurrencyCode,
+            new Dictionary<string, decimal> { [currency] = 0.5m },
+            DateTime.UtcNow));
     }
 
     private static Task EnsureStoreRowAsync(McpProposalReviewHost host) =>
@@ -582,7 +597,7 @@ internal static class McpProposalScenarios
     /// Two variants of which the first is the default, an option that makes variants and an add-on, two warehouses with
     /// stock, a manual collection, and an assignment to both stores.
     /// </remarks>
-    private static async Task<ProductIds> NewProductAsync(McpProposalReviewHost host, ProductIds? like = null)
+    internal static async Task<ProductIds> NewProductAsync(McpProposalReviewHost host, ProductIds? like = null)
     {
         var secondStoreId = await host.SecondStoreAsync();
         Product product = null!;
@@ -662,7 +677,7 @@ internal static class McpProposalScenarios
 
     private static string Unique(string name) => $"{name} {Guid.NewGuid().ToString("N")[..8]}";
 
-    private sealed record ProductIds(
+    internal sealed record ProductIds(
         Guid Id,
         Guid OtherVariantId,
         Guid RootId,

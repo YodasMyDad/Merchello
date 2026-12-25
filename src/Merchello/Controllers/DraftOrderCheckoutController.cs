@@ -259,10 +259,11 @@ public class DraftOrderCheckoutController(
         basket.SetProtectedExtendedData(draftProtected);
         QuotedBasket.SetTerms(basket, draft, runtime?.Merchello ?? settings.Value, presentmentToStoreRate);
 
+        Dictionary<Guid, LineItem> madeLines = [];
         foreach (var item in draft.LineItems.OrderBy(li => li.SortOrder))
         {
             var storeUnitPrice = ToStoreAmount(item.UnitPrice);
-            var storeCost = ToStoreAmount(item.Cost);
+            var storeCost = DraftLineFacts.GetStoreCost(draft, item) ?? ToStoreAmount(item.Cost);
             var li = LineItemFactory.CreateCustomLineItem(
                 Guid.Empty,
                 item.Name,
@@ -276,6 +277,16 @@ public class DraftOrderCheckoutController(
             li.LineItemType = item.LineItemType;
             li.TaxGroupId = item.TaxGroupId;
             li.CopyPricesIncludeTaxFrom(item);
+            if (item.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsDigital, out var isDigital))
+            {
+                li.ExtendedData[Core.Constants.ExtendedDataKeys.IsDigital] = isDigital;
+            }
+
+            if (item.LineItemType == LineItemType.Addon)
+            {
+                li.ExtendedData[Core.Constants.ExtendedDataKeys.CostAdjustment] = storeCost;
+            }
+
             if (isMultiCurrency)
             {
                 li.PresentmentUnitPriceOverride = item.UnitPrice;
@@ -284,9 +295,11 @@ public class DraftOrderCheckoutController(
 
             li.ExtendedData[Core.Constants.ExtendedDataKeys.DraftOrderId] = draft.Id.ToString();
             li.ExtendedData[Core.Constants.ExtendedDataKeys.DraftOrderNumber] = draft.DraftNumber;
+            madeLines[item.Id] = li;
             basket.LineItems.Add(li);
         }
 
+        DraftAddons.Link(draft, madeLines);
         if (draft.DiscountAmount > 0m)
         {
             basket.LineItems.Add(lineItemFactory.CreateDiscountLineItem(

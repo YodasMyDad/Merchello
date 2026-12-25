@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.DraftOrders.Models;
 
 namespace Merchello.Core.Checkout.Services.Parameters;
 
@@ -61,4 +62,9 @@ public class CalculateBasketParameters
     /// is enabled (e.g., the selected Click &amp; Collect pickup warehouse).
     /// </summary>
     public Guid? OriginWarehouseIdOverride { get; init; }
+
+    /// <summary>
+    /// Set while staff save a draft order or make an order from it.
+    /// </summary>
+    internal QuoteCalculation? QuoteCalculation { get; init; }
 }

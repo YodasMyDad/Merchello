@@ -34,7 +34,7 @@ internal static class DraftOrderCheckoutGuard
 
         if (state == DraftOrderCheckoutPaymentState.Paid || IsOrdered(invoice))
         {
-            return $"The customer has already placed this order (invoice {invoice.InvoiceNumber}), so the draft order can no longer be changed. Change or cancel the order instead.";
+            return DescribeOrdered(invoice);
         }
 
         if (state == DraftOrderCheckoutPaymentState.PaymentInProgress || IsAtTheBank(invoice, nowUtc))
@@ -46,6 +46,10 @@ internal static class DraftOrderCheckoutGuard
             ? $"A payment for this draft order (invoice {invoice.InvoiceNumber}) was never confirmed, so the customer may have been charged. Look it up at the payment provider, then record it on the invoice, or cancel the invoice if nothing was paid."
             : null;
     }
+
+    /// <summary>Tells staff that the buyer ordered the draft order.</summary>
+    public static string DescribeOrdered(Invoice invoice) =>
+        $"The customer has already placed this order (invoice {invoice.InvoiceNumber}), so the draft order can no longer be changed. Change or cancel the order instead.";
 
     /// <summary>
     /// Locks a draft order and its checkout invoice, and reads them. Call it first in the write. The invoice always comes

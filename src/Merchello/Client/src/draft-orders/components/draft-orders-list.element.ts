@@ -23,6 +23,7 @@ import type {
   CreateDraftOrderLineItemDto,
   DraftOrderDetailDto,
   DraftOrderListItemDto,
+  DraftTaxEstimateDto,
 } from "@draft-orders/types/draft-order.types.js";
 import type { AddressDto } from "@orders/types/order.types.js";
 import type { CustomerAddressDto } from "@customers/types/customer.types.js";
@@ -711,6 +712,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._lineItems =
       draft.lineItems.length > 0
         ? draft.lineItems.map((li) => ({
+            // The server finds the saved line by its id, and keeps its tax rate or works it out again
+            id: li.id,
             productId: li.productId ?? null,
             warehouseId: li.warehouseId ?? null,
             sku: li.sku ?? "",
@@ -720,8 +723,6 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             cost: li.cost,
             isTaxable: li.isTaxable,
             taxGroupId: li.taxGroupId ?? null,
-            // Never round-trip stale persisted taxRate for catalog/tax-group items so tax recalculates on edit
-            taxRate: !li.productId && !li.taxGroupId && li.isTaxable && li.taxRate > 0 ? li.taxRate : undefined,
             quantityInput: String(li.quantity),
             unitPriceInput: String(li.unitPrice),
           }))
@@ -1116,10 +1117,22 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           message: localizeTerm(this, "merchelloDraftOrders_draftSavedMessage", "Draft %0% saved.", data.draftNumber),
         },
       });
+      this._notifyWarnings(data.warnings);
       await this._loadDrafts();
     } finally {
       this._isBusy = false;
     }
+  }
+
+  /** Stays until staff close it, because the order or link is already made. */
+  private _notifyWarnings(warnings?: string[]): void {
+    if (!warnings?.length) return;
+    this.#notificationContext?.stay("warning", {
+      data: {
+        headline: localizeTerm(this, "merchelloDraftOrders_checkThis", "Please check"),
+        message: warnings.join(" "),
+      },
+    });
   }
 
   private async _handleCopyPaymentLink(url: string): Promise<void> {
@@ -1168,6 +1181,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           message: data.paymentLinkUrl,
         },
       });
+      this._notifyWarnings(data.warnings);
       shouldReload = true;
     } finally {
       this._isBusy = false;
@@ -1242,6 +1256,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           message: localizeTerm(this, "merchelloDraftOrders_invoiceCreatedMessage", "Invoice %0% created.", data.invoiceNumber),
         },
       });
+      this._notifyWarnings(data.warnings);
       shouldReload = true;
     } finally {
       this._isBusy = false;
@@ -2204,6 +2219,38 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     `;
   }
 
+  private _renderTaxEstimate(estimate: DraftTaxEstimateDto) {
+    return html`
+      <div class="tax-estimate" role="note">
+        <uui-icon name="icon-alert"></uui-icon>
+        <div>
+          ${estimate.rates
+            ? html`
+                <strong>${localizeTerm(this, "merchelloDraftOrders_taxEstimated", "The tax is only an estimate")}</strong>
+                <div>
+                  ${localizeTerm(
+                    this,
+                    "merchelloDraftOrders_taxEstimatedMessage",
+                    "The tax provider gave no answer, so this quote uses the tax rates of your store: %0%. Save it again when the provider works to get its tax.",
+                    estimate.rates,
+                  )}
+                </div>
+              `
+            : html`
+                <strong>${localizeTerm(this, "merchelloDraftOrders_taxUnknown", "The tax of this quote is not known yet")}</strong>
+                <div>
+                  ${localizeTerm(
+                    this,
+                    "merchelloDraftOrders_taxUnknownMessage",
+                    "The tax provider gave no answer and your store has no tax rate for these items. Save the quote again when the provider works, or add a tax rate to your store, before you send it.",
+                  )}
+                </div>
+              `}
+        </div>
+      </div>
+    `;
+  }
+
   private _renderDetail(draft: DraftOrderDetailDto) {
     const isActionable = draft.status === "Open" || draft.status === "LinkSent";
     const locale = getActiveBackofficeLocale(this);
@@ -2262,6 +2309,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             | <strong>${localizeTerm(this, "merchelloCommon_tax", "Tax")}:</strong> ${formatCurrency(draft.tax, draft.currencyCode, draft.currencySymbol)}
             | <strong>${localizeTerm(this, "merchelloCommon_total", "Total")}:</strong> ${draft.formattedTotal}
           </div>
+          ${draft.taxEstimate ? this._renderTaxEstimate(draft.taxEstimate) : nothing}
           ${billingLines.length > 0 || shippingLines.length > 0
             ? html`
                 <div class="detail-addresses">
@@ -2395,6 +2443,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .form-box { margin-bottom: 16px; }
       .error-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--uui-border-radius); background: var(--uui-color-danger-standalone); color: var(--uui-color-danger-contrast); }
       .error-content { display: flex; align-items: center; gap: 8px; }
+      .tax-estimate { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border: 1px solid var(--uui-color-warning); border-radius: var(--uui-border-radius); background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface)); color: var(--uui-color-text); }
+      .tax-estimate uui-icon { flex: none; margin-top: 2px; }
       .customer-link { color: var(--uui-color-interactive); text-decoration: none; font-weight: 600; }
       .customer-link:hover { text-decoration: underline; }
       .expiry-row { align-items: flex-end; }

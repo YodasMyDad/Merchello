@@ -240,13 +240,14 @@ public class InvoiceService(
             linkedDraftOrderId.HasValue
                 ? DraftOrderLocks.ExecuteLockedAsync(
                     linkedDraftOrderId.Value,
-                    () => CreateOrderFromBasketCoreAsync(
+                    () => CreateOrderFromDraftAsync(onHoldEnded => CreateOrderFromBasketCoreAsync(
                         basket,
                         checkoutSession,
                         source,
                         cancellationToken,
                         purchaseOrder,
-                        suppressNotifications),
+                        suppressNotifications,
+                        onHoldEnded)),
                     cancellationToken)
                 : CreateOrderFromBasketCoreAsync(
                     basket,
@@ -350,13 +351,43 @@ public class InvoiceService(
             : null;
     }
 
+    /// <summary>
+    /// Makes the order of a draft order. The draft order lets go of its stock for it, and gets it back when no order is made.
+    /// </summary>
+    /// <param name="create">Makes the order, and tells which draft order let go of its stock.</param>
+    private async Task<CrudResult<Invoice>> CreateOrderFromDraftAsync(Func<Action<DraftOrder>, Task<CrudResult<Invoice>>> create)
+    {
+        DraftOrder? held = null;
+        CrudResult<Invoice>? result = null;
+        try
+        {
+            result = await create(draft => held = draft);
+            return result;
+        }
+        finally
+        {
+            if (held != null && draftOrderService != null && result?.ResultObject == null)
+            {
+                try
+                {
+                    await draftOrderService.RestoreInventoryHoldAsync(held, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to hold the stock of draft order {DraftOrderId} again after its order was not made", held.Id);
+                }
+            }
+        }
+    }
+
     private async Task<CrudResult<Invoice>> CreateOrderFromBasketCoreAsync(
         Basket basket,
         CheckoutSession checkoutSession,
         InvoiceSource? source = null,
         CancellationToken cancellationToken = default,
         string? purchaseOrder = null,
-        bool suppressNotifications = false)
+        bool suppressNotifications = false,
+        Action<DraftOrder>? onDraftHoldEnded = null)
     {
         var result = new CrudResult<Invoice>();
         var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
@@ -936,7 +967,10 @@ public class InvoiceService(
         // blocks checkout on the last unit while validation failures preserve the draft's hold.
         if (linkedDraftOrderId.HasValue && draftOrderService != null)
         {
-            await draftOrderService.ReleaseInventoryHoldAsync(linkedDraftOrderId.Value, cancellationToken);
+            if (await draftOrderService.EndInventoryHoldAsync(linkedDraftOrderId.Value, cancellationToken) is { } held)
+            {
+                onDraftHoldEnded?.Invoke(held);
+            }
         }
 
         // Pre-compute required physical stock reservations per (ProductId, WarehouseId) OUTSIDE any EFCoreScope
@@ -947,6 +981,7 @@ public class InvoiceService(
                 .Where(x => x.BasketLineItem != null &&
                             x.BasketLineItem.ProductId.HasValue &&
                             x.ShippingLineItem.Quantity > 0 &&
+                            OrderGoods.HoldsStock(x.BasketLineItem) &&
                             !IsDigitalLineItem(x.BasketLineItem))
                 .Select(x => (
                     ProductId: x.BasketLineItem!.ProductId!.Value,
@@ -1101,6 +1136,7 @@ public class InvoiceService(
         List<Order> orders = [];
         List<StockReleaseItem> supersededStockReleases = [];
         List<(Order Order, OrderStatus Before)> supersededOrders = [];
+        List<StockHold> endedDraftHold = [];
         var scopeCommitted = false;
 
         try
@@ -1337,6 +1373,14 @@ public class InvoiceService(
             if (linkedDraftOrderId.HasValue)
             {
                 preparedInvoice.ExtendedData[Constants.ExtendedDataKeys.DraftOrderId] = linkedDraftOrderId.Value.ToString();
+            }
+
+            // A purchase order number on an order from checkout means that the buyer ordered on account. So the number that
+            // staff put on the quote goes in a note, or an order that nobody paid would count as placed.
+            if (linkedDraft?.PurchaseOrder?.Trim() is { Length: > 0 } quotedPurchaseOrder &&
+                !string.Equals(quotedPurchaseOrder, preparedInvoice.PurchaseOrder?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                AddStaffNote(preparedInvoice, $"Purchase order number on draft order {linkedDraft.DraftNumber}: {quotedPurchaseOrder}");
             }
 
             // Persist upsell impressions from checkout session for conversion attribution
@@ -1630,7 +1674,11 @@ public class InvoiceService(
 
                     // Get cost of goods from product and convert from store currency to presentment currency
                     var cost = 0m;
-                    if (basketLineItem.ProductId.HasValue &&
+                    if (quote != null)
+                    {
+                        cost = ConvertToPresentmentCurrency(basketLineItem.Cost, pricingQuote, presentmentCurrency);
+                    }
+                    else if (basketLineItem.ProductId.HasValue &&
                         products.TryGetValue(basketLineItem.ProductId.Value, out var product))
                     {
                         cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
@@ -1679,15 +1727,7 @@ public class InvoiceService(
 
                         if (products.TryGetValue(orderLineItem.ProductId.Value, out var productMeta))
                         {
-                            if (productMeta.IsPreOrder)
-                            {
-                                orderLineItem.ExtendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
-                            }
-                            if (productMeta.ExpectedReleaseDateUtc.HasValue)
-                            {
-                                orderLineItem.ExtendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
-                                    productMeta.ExpectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-                            }
+                            LineItemFactory.SetReleaseFacts(orderLineItem.ExtendedData, productMeta.IsPreOrder, productMeta.ExpectedReleaseDateUtc);
                         }
                     }
 
@@ -1704,7 +1744,7 @@ public class InvoiceService(
                         var addonOrderLine = lineItemFactory.CreateAddonForOrder(
                             addon,
                             shippingLineItem.Quantity,
-                            ConvertToPresentmentCurrency(addon.Amount, pricingQuote, presentmentCurrency));
+                            GetAddonPrice(addon, pricingQuote, presentmentCurrency));
                         addonOrderLine.OrderId = order.Id;
                         addonOrderLine.Cost = ConvertToPresentmentCurrency(addonOrderLine.Cost, pricingQuote, presentmentCurrency);
                         if (addon.OriginalAmount.HasValue)
@@ -1863,7 +1903,11 @@ public class InvoiceService(
                     foreach (var basketLineItem in ungroupedProductItems)
                     {
                         var cost = 0m;
-                        if (basketLineItem.ProductId.HasValue &&
+                        if (quote != null)
+                        {
+                            cost = ConvertToPresentmentCurrency(basketLineItem.Cost, pricingQuote, presentmentCurrency);
+                        }
+                        else if (basketLineItem.ProductId.HasValue &&
                             products.TryGetValue(basketLineItem.ProductId.Value, out var product))
                         {
                             cost = ConvertToPresentmentCurrency(product.CostOfGoods, pricingQuote, presentmentCurrency);
@@ -1918,7 +1962,7 @@ public class InvoiceService(
                             var addonOrderLine = lineItemFactory.CreateAddonForOrder(
                                 addon,
                                 basketLineItem.Quantity,
-                                ConvertToPresentmentCurrency(addon.Amount, pricingQuote, presentmentCurrency));
+                                GetAddonPrice(addon, pricingQuote, presentmentCurrency));
                             addonOrderLine.OrderId = targetOrder.Id;
                             addonOrderLine.Cost = ConvertToPresentmentCurrency(addonOrderLine.Cost, pricingQuote, presentmentCurrency);
                             if (addon.OriginalAmount.HasValue)
@@ -2287,13 +2331,7 @@ public class InvoiceService(
                 {
                     if (quote != null && !isTaxAsQuoted && QuoteTax.DescribeChange(quote, preparedInvoice, currencyService) is { } taxChange)
                     {
-                        preparedInvoice.Notes.Add(new InvoiceNote
-                        {
-                            DateCreated = DateTime.UtcNow,
-                            Author = "System",
-                            VisibleToCustomer = false,
-                            Description = taxChange
-                        });
+                        AddStaffNote(preparedInvoice, taxChange);
                     }
 
                     if (appliedPriceAdjustments.Count > 0)
@@ -2395,6 +2433,7 @@ public class InvoiceService(
                                     // collecting their stock releases to run AFTER scope.Complete() so InventoryService never nests inside this transaction.
                                     // Abort immediately if the basket already has a paid/confirmed invoice or was deleted after checkout.
                                     supersededOrders.Clear();
+                                    endedDraftHold = [];
                                     var (supersededIds, pendingReleases, blockedReason) = await SupersedePreviousUnpaidInvoicesAsync(
                                         db,
                                         preparedInvoice.BasketId,
@@ -2557,6 +2596,8 @@ public class InvoiceService(
                                             result.AddErrorMessage(QuoteAvailability.ChangedMessage);
                                             return (null, [], []);
                                         }
+
+                                        endedDraftHold = await DraftOrderHold.EndAsync(db, claimedDraft, cancellationToken);
                                     }
 
                                     if (supersededIds.Count > 0)
@@ -2652,6 +2693,10 @@ public class InvoiceService(
         // The superseded invoices are already committed as cancelled (the expiry job skips them), so this must
         // never observe the request token or prevent the committed invoice from being returned.
         await ReleaseStockItemsOutsideScopeAsync(supersededStockReleases, "superseded unpaid invoice", CancellationToken.None);
+        await ReleaseStockItemsOutsideScopeAsync(
+            endedDraftHold.ConvertAll(hold => new StockReleaseItem(hold.ProductId, hold.WarehouseId, hold.Quantity, Guid.Empty, Guid.Empty)),
+            $"hold of the draft order {linkedDraftOrderId}",
+            CancellationToken.None);
         await OrderStatusChangePublisher.PublishAllAsync(
             notificationPublisher, supersededOrders, OrderStatusChangeSource.Superseded, logger);
 
@@ -6098,7 +6143,8 @@ public class InvoiceService(
             : providerShippingBase;
         var taxExtendedData = ExtractTaxProviderExtendedData(invoice);
 
-        var orchestrationResult = !skipExternalTaxProvider && !isTaxAsQuoted && taxOrchestrationService != null
+        // A quote is reported to the tax provider like any order, but keeps the tax that was quoted
+        var orchestrationResult = !skipExternalTaxProvider && taxOrchestrationService != null
             ? await taxOrchestrationService.CalculateAsync(
                 new TaxOrchestrationRequest
                 {
@@ -6108,7 +6154,7 @@ public class InvoiceService(
                     TaxCalculationSource = taxSource,
                     CurrencyCode = currencyCode,
                     LineItems = providerLineItems,
-                    RebuildLineItems = isTaxExempt || !allLineItems.HasMixedTaxBasis(pricesIncludeTax)
+                    RebuildLineItems = isTaxExempt || isTaxAsQuoted || !allLineItems.HasMixedTaxBasis(pricesIncludeTax)
                         ? null
                         : lineResults =>
                         {
@@ -6140,7 +6186,7 @@ public class InvoiceService(
             return orchestrationResult.ErrorMessage ?? "Authoritative tax calculation failed.";
         }
 
-        if (!orchestrationResult.UseCentralizedCalculation && orchestrationResult.ProviderResult != null)
+        if (!isTaxAsQuoted && !orchestrationResult.UseCentralizedCalculation && orchestrationResult.ProviderResult != null)
         {
             // An exempt buyer's lines keep our own rates: prices with and without tax are compared with them.
             if (!isTaxExempt || !allLineItems.HasMixedTaxBasis(pricesIncludeTax))
@@ -6353,10 +6399,22 @@ public class InvoiceService(
         SetInvoiceTaxMetadata(
             invoice,
             orchestrationResult.ProviderAlias,
-            transactionId: null,
+            transactionId: orchestrationResult.ProviderResult?.TransactionId,
             isEstimated: orchestrationResult.IsEstimated,
             estimationReason: orchestrationResult.EstimationReason);
-        SetInvoiceTaxLifecycleMetadata(invoice, shippingPricesIncludeTax);
+        if (quote != null && isTaxAsQuoted)
+        {
+            QuoteTax.SetReportedAmounts(invoice, quote, allLineItems, calcResult.Shipping);
+        }
+        else
+        {
+            SetInvoiceTaxLifecycleMetadata(invoice, shippingPricesIncludeTax);
+        }
+
+        if (quote != null && QuoteTax.DescribeProviderDifference(quote, invoice.CurrencySymbol, orchestrationResult, currencyService) is { } difference)
+        {
+            AddStaffNote(invoice, difference);
+        }
 
         return null;
     }
@@ -6405,7 +6463,7 @@ public class InvoiceService(
         }
     }
 
-    private static void SetEffectiveShippingTaxRate(Invoice invoice, decimal? effectiveShippingTaxRate)
+    internal static void SetEffectiveShippingTaxRate(Invoice invoice, decimal? effectiveShippingTaxRate)
     {
         if (effectiveShippingTaxRate.HasValue)
         {
@@ -6417,7 +6475,16 @@ public class InvoiceService(
         }
     }
 
-    private static void SetInvoiceTaxMetadata(
+    internal static void AddStaffNote(Invoice invoice, string description) =>
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = DateTime.UtcNow,
+            Author = "System",
+            VisibleToCustomer = false,
+            Description = description
+        });
+
+    internal static void SetInvoiceTaxMetadata(
         Invoice invoice,
         string? providerAlias,
         string? transactionId,
@@ -6709,7 +6776,7 @@ public class InvoiceService(
         };
     }
 
-    private static void SetInvoiceTaxLifecycleMetadata(
+    internal static void SetInvoiceTaxLifecycleMetadata(
         Invoice invoice,
         bool shippingPricesIncludeTax,
         decimal? providerTotalTax = null,
@@ -6795,6 +6862,12 @@ public class InvoiceService(
 
         return currencyService.Round(presentmentAmount * invoice.PricingExchangeRate.Value, storeCurrency);
     }
+
+    /// <summary>The price of an add-on in the currency of the invoice. The add-on of a quote has the price staff typed.</summary>
+    private decimal GetAddonPrice(LineItem addon, ExchangeRateQuote? pricingQuote, string presentmentCurrency) =>
+        DisplayCurrencyExtensions.HasMatchingPresentmentOverride(addon, presentmentCurrency)
+            ? currencyService.Round(addon.PresentmentUnitPriceOverride!.Value, presentmentCurrency)
+            : ConvertToPresentmentCurrency(addon.Amount, pricingQuote, presentmentCurrency);
 
     private decimal ConvertToPresentmentCurrency(
         decimal storeCurrencyAmount,
@@ -6897,10 +6970,9 @@ public class InvoiceService(
         // both the write EFCoreScope and invoiceNumberLock so external tax HTTP calls and nested scopes
         // never hold DB write locks or serialize invoice number generation.
         Dictionary<Guid, decimal> existingTaxGroups = [];
-        Guid? resolvedWarehouseId = null;
-        Guid? resolvedShippingOptionId = null;
+        List<ManualOrderGroup> orderGroups = [];
+        List<Order> precomputedDraftOrders = [];
         Invoice? precomputedDraftInvoice = null;
-        Order? precomputedDraftOrder = null;
 
         if (request.CustomItems.Any())
         {
@@ -6911,10 +6983,10 @@ public class InvoiceService(
                 .ToList();
 
             var manualStoreIdForFallback = storeContext?.CurrentStoreId ?? storeContext?.GetStampStoreId();
-            Warehouse? prepWarehouse;
+            string? planProblem;
             using (var prepScope = efCoreScopeProvider.CreateScope())
             {
-                (existingTaxGroups, prepWarehouse) = await prepScope.ExecuteWithContextAsync(async db =>
+                (existingTaxGroups, orderGroups, planProblem) = await prepScope.ExecuteWithContextAsync(async db =>
                 {
                     var groups = taxGroupIds.Count > 0
                         ? await db.TaxGroups
@@ -6936,27 +7008,27 @@ public class InvoiceService(
                             requireShippingOptions: false,
                             cancellationToken);
 
-                    return (groups, wh);
+                    var (plan, problem) = await ManualOrderPlan.CreateAsync(
+                        db,
+                        request.CustomItems,
+                        wh,
+                        shippingAddress,
+                        shippingCostResolver,
+                        amount => currencyService.Round(amount, effectiveStoreCurrency),
+                        cancellationToken);
+                    return (groups, plan, problem);
                 });
                 prepScope.Complete();
             }
 
-            if (prepWarehouse == null)
+            if (planProblem != null)
             {
-                return OperationResult<CreateManualOrderResultDto>.Fail("No warehouse found. Please configure at least one warehouse.");
+                return OperationResult<CreateManualOrderResultDto>.Fail(planProblem);
             }
-
-            var prepShippingOption = prepWarehouse.ShippingOptions.OrderBy(so => so.Id).FirstOrDefault();
-            if (prepShippingOption == null)
-            {
-                return OperationResult<CreateManualOrderResultDto>.Fail($"Warehouse '{prepWarehouse.Name}' has no shipping options. Please configure at least one shipping option.");
-            }
-
-            resolvedWarehouseId = prepWarehouse.Id;
-            resolvedShippingOptionId = prepShippingOption.Id;
 
             var draftInvoice = invoiceFactory.CreateManual(
-                invoiceNumber: "MANUAL-PREVIEW",
+                // A tax provider keeps one document for every number, so two orders may not share one
+                invoiceNumber: $"MANUAL-{Guid.NewGuid():N}",
                 customer.Id,
                 CloneAddress(billingAddress),
                 CloneAddress(shippingAddress),
@@ -6979,79 +7051,82 @@ public class InvoiceService(
                 }
             }
 
-            var draftOrder = orderFactory.Create(
-                draftInvoice.Id,
-                resolvedWarehouseId.Value,
-                resolvedShippingOptionId.Value,
-                shippingCost: 0);
-            draftOrder.Invoice = draftInvoice;
-            draftOrder.LineItems = [];
-
-            foreach (var customItem in request.CustomItems)
+            foreach (var group in orderGroups)
             {
-                Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
-                    ? customItem.TaxGroupId.Value
-                    : null;
-                var isTaxable = resolvedTaxGroupId.HasValue;
-                var taxRate = 0m;
-                if (resolvedTaxGroupId.HasValue)
-                {
-                    taxRate = applicableTaxRates.TryGetValue(resolvedTaxGroupId.Value, out var geoRate)
-                        ? geoRate
-                        : existingTaxGroups[resolvedTaxGroupId.Value];
-                }
+                var draftOrder = orderFactory.Create(
+                    draftInvoice.Id,
+                    group.WarehouseId,
+                    group.ShippingOptionId,
+                    shippingCost: group.ShippingCost);
+                draftOrder.Invoice = draftInvoice;
+                draftOrder.LineItems = [];
+                precomputedDraftOrders.Add(draftOrder);
 
-                var lineItem = LineItemFactory.CreateCustomLineItem(
-                    orderId: draftOrder.Id,
-                    name: customItem.Name,
-                    sku: customItem.Sku,
-                    amount: customItem.Price,
-                    cost: customItem.Cost,
-                    quantity: customItem.Quantity,
-                    isTaxable: isTaxable,
-                    taxRate: taxRate,
-                    extendedData: new Dictionary<string, object>
+                foreach (var customItem in group.Items)
+                {
+                    Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
+                        ? customItem.TaxGroupId.Value
+                        : null;
+                    var isTaxable = resolvedTaxGroupId.HasValue;
+                    var taxRate = 0m;
+                    if (resolvedTaxGroupId.HasValue)
                     {
-                        [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
-                    },
-                    taxGroupId: resolvedTaxGroupId);
-                lineItem.Order = draftOrder;
-                draftOrder.LineItems.Add(lineItem);
+                        taxRate = applicableTaxRates.TryGetValue(resolvedTaxGroupId.Value, out var geoRate)
+                            ? geoRate
+                            : existingTaxGroups[resolvedTaxGroupId.Value];
+                    }
 
-                var addonLineItems = CreateCustomAddonLineItems(
-                    draftOrder.Id,
-                    lineItem.Sku ?? string.Empty,
-                    lineItem.Id,
-                    customItem,
-                    lineItem.IsTaxable,
-                    lineItem.TaxRate,
-                    resolvedTaxGroupId);
-                foreach (var addonLineItem in addonLineItems)
-                {
-                    addonLineItem.Order = draftOrder;
-                    draftOrder.LineItems.Add(addonLineItem);
+                    var lineItem = LineItemFactory.CreateCustomLineItem(
+                        orderId: draftOrder.Id,
+                        name: customItem.Name,
+                        sku: customItem.Sku,
+                        amount: customItem.Price,
+                        cost: customItem.Cost,
+                        quantity: customItem.Quantity,
+                        isTaxable: isTaxable,
+                        taxRate: taxRate,
+                        extendedData: new Dictionary<string, object>
+                        {
+                            [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
+                        },
+                        taxGroupId: resolvedTaxGroupId);
+                    lineItem.Order = draftOrder;
+                    draftOrder.LineItems.Add(lineItem);
+
+                    var addonLineItems = CreateCustomAddonLineItems(
+                        draftOrder.Id,
+                        lineItem.Sku ?? string.Empty,
+                        lineItem.Id,
+                        customItem,
+                        lineItem.IsTaxable,
+                        lineItem.TaxRate,
+                        resolvedTaxGroupId);
+                    foreach (var addonLineItem in addonLineItems)
+                    {
+                        addonLineItem.Order = draftOrder;
+                        draftOrder.LineItems.Add(addonLineItem);
+                    }
                 }
+
             }
 
-            List<Order> draftOrders = [draftOrder];
-            draftInvoice.Orders = draftOrders;
+            draftInvoice.Orders = precomputedDraftOrders;
 
             // Authoritatively calculate totals & taxes OUTSIDE any write EFCoreScope and OUTSIDE invoiceNumberLock
             var recalcError = await RecalculateInvoiceTotalsAsync(
                 draftInvoice,
-                draftOrders,
+                precomputedDraftOrders,
                 cancellationToken,
                 db: null,
                 skipExternalTaxProvider: false,
-                preloadedOriginAddress: prepWarehouse.Address);
+                preloadedOriginAddress: orderGroups[0].WarehouseAddress);
             if (!string.IsNullOrWhiteSpace(recalcError))
             {
                 return OperationResult<CreateManualOrderResultDto>.Fail(recalcError);
             }
 
-            ApplyPricingRateToStoreAmounts(draftInvoice, draftOrders);
+            ApplyPricingRateToStoreAmounts(draftInvoice, precomputedDraftOrders);
             precomputedDraftInvoice = draftInvoice;
-            precomputedDraftOrder = draftOrder;
         }
 
         OperationResult<CreateManualOrderResultDto> result = OperationResult<CreateManualOrderResultDto>.Fail(
@@ -7105,8 +7180,7 @@ public class InvoiceService(
                             }
                         }
 
-                        if (precomputedDraftInvoice != null && precomputedDraftOrder != null &&
-                            resolvedWarehouseId.HasValue && resolvedShippingOptionId.HasValue)
+                        if (precomputedDraftInvoice != null)
                         {
                             invoice.SubTotal = precomputedDraftInvoice.SubTotal;
                             invoice.Discount = precomputedDraftInvoice.Discount;
@@ -7125,82 +7199,87 @@ public class InvoiceService(
                                 invoice.ExtendedData[kv.Key] = kv.Value;
                             }
 
-                            var order = orderFactory.Create(
-                                invoice.Id,
-                                resolvedWarehouseId.Value,
-                                resolvedShippingOptionId.Value,
-                                shippingCost: precomputedDraftOrder.ShippingCost);
-                            order.ShippingCostInStoreCurrency = precomputedDraftOrder.ShippingCostInStoreCurrency;
-                            foreach (var kv in precomputedDraftOrder.ExtendedData)
+                            foreach (var (group, precomputedDraftOrder) in orderGroups.Zip(precomputedDraftOrders))
                             {
-                                order.ExtendedData[kv.Key] = kv.Value;
-                            }
-                            order.Invoice = invoice;
-                            order.LineItems = [];
-
-                            // Reconstruct fresh line item entities for this attempt while copying authoritative tax fields
-                            var draftLines = precomputedDraftOrder.LineItems?.ToList() ?? [];
-                            var draftLineIndex = 0;
-
-                            foreach (var customItem in request.CustomItems)
-                            {
-                                Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
-                                    ? customItem.TaxGroupId.Value
-                                    : null;
-                                var draftLine = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
-                                var isTaxable = draftLine?.IsTaxable ?? resolvedTaxGroupId.HasValue;
-                                var taxRate = draftLine?.TaxRate ?? 0m;
-
-                                var lineItem = LineItemFactory.CreateCustomLineItem(
-                                    orderId: order.Id,
-                                    name: customItem.Name,
-                                    sku: customItem.Sku,
-                                    amount: customItem.Price,
-                                    cost: customItem.Cost,
-                                    quantity: customItem.Quantity,
-                                    isTaxable: isTaxable,
-                                    taxRate: taxRate,
-                                    extendedData: new Dictionary<string, object>
-                                    {
-                                        [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
-                                    },
-                                    taxGroupId: resolvedTaxGroupId);
-                                lineItem.AmountInStoreCurrency = draftLine?.AmountInStoreCurrency;
-                                lineItem.CostInStoreCurrency = draftLine?.CostInStoreCurrency;
-                                lineItem.Order = order;
-
-                                order.LineItems.Add(lineItem);
-                                db.LineItems.Add(lineItem);
-
-                                var addonLineItems = CreateCustomAddonLineItems(
-                                    order.Id,
-                                    lineItem.Sku ?? string.Empty,
-                                    lineItem.Id,
-                                    customItem,
-                                    lineItem.IsTaxable,
-                                    lineItem.TaxRate,
-                                    resolvedTaxGroupId);
-                                foreach (var addonLineItem in addonLineItems)
+                                var order = orderFactory.Create(
+                                    invoice.Id,
+                                    group.WarehouseId,
+                                    group.ShippingOptionId,
+                                    shippingCost: precomputedDraftOrder.ShippingCost);
+                                order.ShippingProviderKey = group.ShippingProviderKey;
+                                order.ShippingServiceName = group.ShippingServiceName;
+                                order.ShippingCostInStoreCurrency = precomputedDraftOrder.ShippingCostInStoreCurrency;
+                                foreach (var kv in precomputedDraftOrder.ExtendedData)
                                 {
-                                    var draftAddon = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
-                                    if (draftAddon != null)
-                                    {
-                                        addonLineItem.IsTaxable = draftAddon.IsTaxable;
-                                        addonLineItem.TaxRate = draftAddon.TaxRate;
-                                        addonLineItem.AmountInStoreCurrency = draftAddon.AmountInStoreCurrency;
-                                        addonLineItem.CostInStoreCurrency = draftAddon.CostInStoreCurrency;
-                                    }
-
-                                    addonLineItem.Order = order;
-                                    order.LineItems.Add(addonLineItem);
-                                    db.LineItems.Add(addonLineItem);
+                                    order.ExtendedData[kv.Key] = kv.Value;
                                 }
+                                order.Invoice = invoice;
+                                order.LineItems = [];
+
+                                // Reconstruct fresh line item entities for this attempt while copying authoritative tax fields
+                                var draftLines = precomputedDraftOrder.LineItems?.ToList() ?? [];
+                                var draftLineIndex = 0;
+
+                                foreach (var customItem in group.Items)
+                                {
+                                    Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
+                                        ? customItem.TaxGroupId.Value
+                                        : null;
+                                    var draftLine = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
+                                    var isTaxable = draftLine?.IsTaxable ?? resolvedTaxGroupId.HasValue;
+                                    var taxRate = draftLine?.TaxRate ?? 0m;
+
+                                    var lineItem = LineItemFactory.CreateCustomLineItem(
+                                        orderId: order.Id,
+                                        name: customItem.Name,
+                                        sku: customItem.Sku,
+                                        amount: customItem.Price,
+                                        cost: customItem.Cost,
+                                        quantity: customItem.Quantity,
+                                        isTaxable: isTaxable,
+                                        taxRate: taxRate,
+                                        extendedData: new Dictionary<string, object>
+                                        {
+                                            [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
+                                        },
+                                        taxGroupId: resolvedTaxGroupId);
+                                    lineItem.AmountInStoreCurrency = draftLine?.AmountInStoreCurrency;
+                                    lineItem.CostInStoreCurrency = draftLine?.CostInStoreCurrency;
+                                    lineItem.Order = order;
+
+                                    order.LineItems.Add(lineItem);
+                                    db.LineItems.Add(lineItem);
+
+                                    var addonLineItems = CreateCustomAddonLineItems(
+                                        order.Id,
+                                        lineItem.Sku ?? string.Empty,
+                                        lineItem.Id,
+                                        customItem,
+                                        lineItem.IsTaxable,
+                                        lineItem.TaxRate,
+                                        resolvedTaxGroupId);
+                                    foreach (var addonLineItem in addonLineItems)
+                                    {
+                                        var draftAddon = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
+                                        if (draftAddon != null)
+                                        {
+                                            addonLineItem.IsTaxable = draftAddon.IsTaxable;
+                                            addonLineItem.TaxRate = draftAddon.TaxRate;
+                                            addonLineItem.AmountInStoreCurrency = draftAddon.AmountInStoreCurrency;
+                                            addonLineItem.CostInStoreCurrency = draftAddon.CostInStoreCurrency;
+                                        }
+
+                                        addonLineItem.Order = order;
+                                        order.LineItems.Add(addonLineItem);
+                                        db.LineItems.Add(addonLineItem);
+                                    }
+                                }
+
+                                db.Orders.Add(order);
+                                attemptOrders.Add(order);
                             }
 
-                            List<Order> orders = [order];
-                            invoice.Orders = orders;
-                            db.Orders.Add(order);
-                            attemptOrders = orders;
+                            invoice.Orders = attemptOrders;
                         }
                         else
                         {

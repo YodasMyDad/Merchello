@@ -159,11 +159,6 @@ public static class Constants
         public const string ReplacedHomeTaxRate = "ReplacedHomeTaxRate";
 
         /// <summary>
-        /// On a draft order: whether its totals replaced the home tax with that of the destination (cross-border dynamic VAT).
-        /// </summary>
-        public const string ReplacesHomeTax = "ReplacesHomeTax";
-
-        /// <summary>
         /// On an invoice: the home tax rates that were taken out of its prices. Only used to show prices.
         /// </summary>
         public const string HomeTaxRates = "HomeTaxRates";

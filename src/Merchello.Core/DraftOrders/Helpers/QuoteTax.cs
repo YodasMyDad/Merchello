@@ -1,15 +1,18 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Locality.Data;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Services.Models;
 
 namespace Merchello.Core.DraftOrders.Helpers;
 
@@ -121,6 +124,36 @@ internal static class QuoteTax
     }
 
     /// <summary>
+    /// Gives the lines of a quote that staff are saving the tax rates of the store. A rate that staff typed is kept, and so
+    /// are the rates of an exempt buyer, who only has them to take home tax out of a price.
+    /// </summary>
+    public static async Task SetNewLineRatesAsync(
+        Basket basket,
+        IReadOnlyDictionary<Guid, decimal> typedRates,
+        string? countryCode,
+        string? regionCode,
+        ITaxService? taxService,
+        CancellationToken cancellationToken)
+    {
+        if (IsExempt(basket) || taxService == null || string.IsNullOrWhiteSpace(countryCode))
+        {
+            return;
+        }
+
+        foreach (var lines in QuotedLines(basket)
+                     .Where(line => line.TaxGroupId is { } id && id != Guid.Empty && !typedRates.ContainsKey(line.Id))
+                     .GroupBy(line => line.TaxGroupId!.Value)
+                     .ToList())
+        {
+            var rate = await taxService.GetApplicableRateAsync(lines.Key, countryCode, regionCode, cancellationToken);
+            foreach (var line in lines)
+            {
+                line.TaxRate = rate;
+            }
+        }
+    }
+
+    /// <summary>
     /// Works out the totals of a quote as the merchant quoted them. The shop's current tax settings are only used while
     /// they still give the quoted tax and total.
     /// </summary>
@@ -128,28 +161,40 @@ internal static class QuoteTax
     /// <param name="pricesIncludeTax">Whether the quoted prices include tax.</param>
     /// <param name="isShippingTaxable">Whether the shop taxes delivery now.</param>
     /// <param name="shippingTaxRate">The rate for delivery now, or null when it follows the items.</param>
+    /// <param name="currencyService">Tells the smallest amount of the currency of the quote.</param>
     /// <param name="calculate">Calculates the lines without a payment fee, from whether and at which rate delivery is taxed.</param>
     public static CalculateLineItemsResult Calculate(
         QuoteTerms quote,
         bool pricesIncludeTax,
         bool isShippingTaxable,
         decimal? shippingTaxRate,
+        ICurrencyService currencyService,
         Func<bool, decimal?, CalculateLineItemsResult> calculate)
     {
         var result = calculate(isShippingTaxable, shippingTaxRate);
         if (result.Tax != quote.Tax || result.Total != quote.Total)
         {
-            // What the lines do not explain was the tax on delivery
-            var withoutShippingTax = calculate(false, 0m);
-            var shippingTax = Math.Max(0m, quote.Tax - withoutShippingTax.Tax);
-            var netShipping = quote.ShippingPricesIncludeTax ? quote.Shipping - shippingTax : quote.Shipping;
-            shippingTaxRate = netShipping > 0m ? shippingTax / netShipping * 100m : 0m;
+            if (quote.HasShippingTaxRate)
+            {
+                shippingTaxRate = quote.ShippingTaxRate ?? 0m;
+            }
+            else
+            {
+                // What the lines do not explain was the tax on delivery
+                var withoutShippingTax = calculate(false, 0m);
+                var shippingTax = Math.Max(0m, quote.Tax - withoutShippingTax.Tax);
+                var netShipping = quote.ShippingPricesIncludeTax ? quote.Shipping - shippingTax : quote.Shipping;
+                shippingTaxRate = netShipping > 0m ? shippingTax / netShipping * 100m : 0m;
+            }
+
             isShippingTaxable = shippingTaxRate > 0m;
             result = calculate(isShippingTaxable, shippingTaxRate);
         }
 
         // An exempt buyer pays no home tax, so a home rate that changed moves the amounts that included it
-        var netDifference = quote.Total - result.Total - (quote.ShippingPricesIncludeTax ? 0m : quote.Tax - result.Tax);
+        var netDifference = IsExplainedByRounding(quote, pricesIncludeTax, result, currencyService)
+            ? 0m
+            : quote.Total - result.Total - (quote.ShippingPricesIncludeTax ? 0m : quote.Tax - result.Tax);
         var isInShipping = quote.ShippingPricesIncludeTax && !pricesIncludeTax;
         return result with
         {
@@ -157,8 +202,76 @@ internal static class QuoteTax
             Total = quote.Total,
             AdjustedSubTotal = result.AdjustedSubTotal + (isInShipping ? 0m : netDifference),
             Shipping = result.Shipping + (isInShipping ? netDifference : 0m),
-            EffectiveShippingTaxRate = isShippingTaxable ? shippingTaxRate ?? result.EffectiveShippingTaxRate : null
+            EffectiveShippingTaxRate = quote.HasShippingTaxRate
+                ? quote.ShippingTaxRate
+                : isShippingTaxable ? shippingTaxRate ?? result.EffectiveShippingTaxRate : null
         };
+    }
+
+    /// <summary>
+    /// Puts in an invoice what its tax provider is told when the order is paid. When only the prices or only the delivery
+    /// charge include tax, that are exactly the quoted amounts: worked out from tax rates they could be a cent off.
+    /// </summary>
+    public static void SetReportedAmounts(Invoice invoice, QuoteTerms quote, IEnumerable<LineItem> lines, decimal shipping)
+    {
+        var hasProvider = invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.TaxProviderAlias, out var alias) &&
+                          !string.Equals(alias.UnwrapJsonElement()?.ToString(), "manual", StringComparison.OrdinalIgnoreCase);
+        if (!hasProvider || GetShippingTax(quote, invoice.PricesIncludeTax, invoice.AdjustedSubTotal, shipping) is not { } shippingTax)
+        {
+            InvoiceService.SetInvoiceTaxLifecycleMetadata(invoice, quote.ShippingPricesIncludeTax);
+            return;
+        }
+
+        var giftCards = lines.Where(line => line.LineItemType == LineItemType.GiftCard).Sum(line => line.Amount * line.Quantity);
+        InvoiceService.SetInvoiceTaxLifecycleMetadata(
+            invoice,
+            quote.ShippingPricesIncludeTax,
+            providerTotalTax: quote.Tax,
+            providerShippingTax: shippingTax,
+            providerNetShipping: quote.ShippingPricesIncludeTax ? shipping - shippingTax : shipping,
+            providerCoveredTotal: quote.Total - giftCards);
+    }
+
+    /// <summary>
+    /// The tax on delivery when only the prices or only the delivery charge include tax: the quoted amounts tell it exactly.
+    /// Null when both or neither do, or when the amounts are not the quoted ones.
+    /// </summary>
+    private static decimal? GetShippingTax(QuoteTerms quote, bool pricesIncludeTax, decimal adjustedSubTotal, decimal shipping)
+    {
+        if (quote.ShippingPricesIncludeTax == pricesIncludeTax || quote.Tax <= 0m)
+        {
+            return null;
+        }
+
+        var tax = quote.ShippingPricesIncludeTax
+            ? adjustedSubTotal + quote.Tax + shipping - quote.Total
+            : quote.Total - adjustedSubTotal - shipping;
+        return tax >= 0m && tax <= quote.Tax ? tax : null;
+    }
+
+    /// <summary>
+    /// Whether the quoted amounts fit together as they are. A tax provider rounds the tax of every line and authority by
+    /// itself, so a calculation from tax rates can be some cents off although nothing changed. The tax on delivery tells:
+    /// it is the quoted one to the cent then.
+    /// </summary>
+    private static bool IsExplainedByRounding(
+        QuoteTerms quote,
+        bool pricesIncludeTax,
+        CalculateLineItemsResult result,
+        ICurrencyService currencyService)
+    {
+        if (!quote.HasShippingTaxRate ||
+            GetShippingTax(quote, pricesIncludeTax, result.AdjustedSubTotal, result.Shipping) is not { } shippingTax)
+        {
+            return false;
+        }
+
+        var rate = (quote.ShippingTaxRate ?? 0m) / 100m;
+        var expected = quote.ShippingPricesIncludeTax ? result.Shipping - (result.Shipping / (1m + rate)) : result.Shipping * rate;
+
+        // The rate itself is kept with four decimals
+        var smallestAmount = 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(quote.CurrencyCode));
+        return Math.Abs(shippingTax - expected) <= smallestAmount + (result.Shipping * 0.000001m);
     }
 
     /// <summary>Adds the fee of the payment method the buyer chose, which is not part of the quote.</summary>
@@ -220,7 +333,7 @@ internal static class QuoteTax
         var fees = lineItems.Where(line => line.LineItemType == LineItemType.PaymentFee).ToList();
         var quoted = lineItems.Except(fees).ToList();
         decimal FeeTotal(LineItem fee) => currencyService.Round(fee.Amount * fee.Quantity, quote.CurrencyCode);
-        return Calculate(quote, pricesIncludeTax, isShippingTaxable, shippingTaxRate, (isTaxable, rate) => calculate(quoted, isTaxable, rate))
+        return Calculate(quote, pricesIncludeTax, isShippingTaxable, shippingTaxRate, currencyService, (isTaxable, rate) => calculate(quoted, isTaxable, rate))
             .WithPaymentFee(
                 fees.Sum(FeeTotal),
                 fees.Where(fee => fee.IsTaxable).Sum(fee => currencyService.Round(FeeTotal(fee) * (fee.TaxRate / 100m), quote.CurrencyCode)));
@@ -252,6 +365,28 @@ internal static class QuoteTax
         return lines.Count == 0
             ? description
             : $"{description} These items have no tax group, so they kept the tax rate of the quote: {string.Join(", ", lines)}.";
+    }
+
+    /// <summary>
+    /// Tells staff that the store's tax provider works out another tax than the quote promised, or null when it does not.
+    /// </summary>
+    public static string? DescribeProviderDifference(
+        QuoteTerms quote,
+        string currencySymbol,
+        TaxOrchestrationResult? answer,
+        ICurrencyService currencyService)
+    {
+        if (answer is not { ProviderAlias: { } provider, ProviderResult: { Success: true } result })
+        {
+            return null;
+        }
+
+        var tax = currencyService.Round(result.TotalTax, quote.CurrencyCode);
+        return Math.Abs(tax - quote.Tax) <= MaxTaxRounding
+            ? null
+            : $"The customer was charged the quoted tax of {currencyService.FormatWithSymbol(quote.Tax, currencySymbol)}. " +
+              $"The tax provider ({provider}) works out {currencyService.FormatWithSymbol(tax, currencySymbol)} for this order now, " +
+              "so check the tax in its report.";
     }
 
     /// <summary>Puts the amounts of the lines in the currency of the quote, to calculate in it.</summary>

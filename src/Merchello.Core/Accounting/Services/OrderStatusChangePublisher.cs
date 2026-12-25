@@ -86,6 +86,7 @@ internal static class OrderStatusChangePublisher
         OrderStatusChangeSource.Shipment => "Shipments changed",
         OrderStatusChangeSource.Expiry => "Expired unpaid checkout invoice",
         OrderStatusChangeSource.Superseded => "Replaced by a newer checkout attempt",
+        OrderStatusChangeSource.DraftOrderChanged => "Staff changed the draft order or made the order themselves",
         OrderStatusChangeSource.Resync => "Updated from the source store",
         _ => null
     };

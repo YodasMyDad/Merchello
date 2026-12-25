@@ -20,6 +20,9 @@ internal enum OrderStatusChangeSource
     /// <summary>The shopper started a newer checkout attempt.</summary>
     Superseded,
 
+    /// <summary>Staff changed the draft order whose payment link the shopper had opened, or made the order themselves.</summary>
+    DraftOrderChanged,
+
     /// <summary>An imported order was imported again from the store it came from.</summary>
     Resync
 }

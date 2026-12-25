@@ -9,6 +9,8 @@ using Merchello.Core.Customers.Factories;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.DraftOrders.Services.Interfaces;
+using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
@@ -16,6 +18,7 @@ using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Services;
+using Merchello.Tests.DraftOrders;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -90,6 +93,33 @@ public class LookAlikeAddressTests(SqlServerFixture sql)
         invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.TaxExemptionNumber).ShouldBe(usesTerms);
         invoice.DueDate.HasValue.ShouldBe(usesTerms);
         (await IsHiddenAsync(fixture, invoice, isConfirmed: true)).ShouldBe(!usesTerms);
+    }
+
+    /// <summary>The same for a draft order that staff did not give to a customer.</summary>
+    [SqlServerTheory]
+    [InlineData(Straße, false)]
+    [InlineData(Strasse, true)] // Control
+    public async Task ConvertedDraftOrder_UsesTheTermsOfTheExactCustomerOnly(string typedEmail, bool usesTerms)
+    {
+        var fixture = sql.ResetServices();
+        var customer = await SeedCustomerAsync(fixture, Strasse, Guid.NewGuid());
+        await using (var db = fixture.CreateDbContext())
+        {
+            await db.Customers.ExecuteUpdateAsync(x => x.SetProperty(c => c.PreferredCulture, "de-DE"));
+        }
+
+        using var store = new QuoteStore(fixture);
+        var draft = await store.CreateQuoteAsync(false, false, "GBP", "shop rate", change: dto => dto.CustomerEmail = typedEmail);
+
+        var converted = await fixture.GetService<IDraftOrderService>()
+            .ConvertToInvoiceAsync(new ConvertDraftOrderParameters { DraftOrderId = draft.Id });
+
+        converted.Success.ShouldBeTrue(string.Join("; ", converted.Messages.Select(x => x.Message)));
+        await using var read = fixture.CreateDbContext();
+        var invoice = await read.Invoices.AsNoTracking().SingleAsync();
+        invoice.CustomerId.ShouldBe(customer.Id);
+        invoice.DueDate.HasValue.ShouldBe(usesTerms);
+        invoice.Culture.ShouldBe(usesTerms ? "de-DE" : null);
     }
 
     [SqlServerFact]
