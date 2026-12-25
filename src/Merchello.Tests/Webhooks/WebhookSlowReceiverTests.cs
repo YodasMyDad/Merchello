@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using Merchello.Core;
 using Merchello.Core.Shared.Models.Enums;
@@ -6,7 +5,6 @@ using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Services;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -24,6 +22,7 @@ public class WebhookSlowReceiverTests
     private readonly IWebhookService _service;
     private readonly MockHttpMessageHandler _receiver;
     private readonly TaskCompletionSource<HttpResponseMessage> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly InlineDeliveryBudget _limit;
 
     public WebhookSlowReceiverTests(ServiceTestFixture fixture)
     {
@@ -32,7 +31,7 @@ public class WebhookSlowReceiverTests
         _service = _fixture.GetService<IWebhookService>();
         _receiver = _fixture.GetService<MockHttpMessageHandler>();
         _receiver.Reset();
-        InlineDeliveryBudget.ForCurrentRequest(_fixture.GetService<IHttpContextAccessor>(), TimeSpan.FromMilliseconds(300));
+        _limit = _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMilliseconds(300));
     }
 
     [Fact]
@@ -41,7 +40,9 @@ public class WebhookSlowReceiverTests
         _receiver.CustomResponder = (_, ct) => _answer.Task.WaitAsync(ct);
         await SubscribeAsync(Constants.WebhookTopics.OrderCreated);
 
-        var id = await _service.QueueDeliveryAsync(Constants.WebhookTopics.OrderCreated, new { number = 1 }).WaitAsync(TimeSpan.FromSeconds(5));
+        // The receiver answers only after this. A request that waits for the answer would therefore find a failed attempt.
+        var id = await _service.QueueDeliveryAsync(Constants.WebhookTopics.OrderCreated, new { number = 1 });
+        _limit.IsSpent.ShouldBeTrue();
         await _service.ProcessPendingRetriesAsync();
         (await GetAsync(id)).Status.ShouldBe(OutboundDeliveryStatus.Sending);
 
@@ -55,14 +56,16 @@ public class WebhookSlowReceiverTests
     [Fact]
     public async Task CancelledRequest_DoesNotLoseTheEvent()
     {
+        _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMinutes(5)); // So that only the cancellation ends the wait.
         _receiver.CustomResponder = (_, ct) => _answer.Task.WaitAsync(ct);
         await SubscribeAsync(Constants.WebhookTopics.OrderCreated);
         using var request = new CancellationTokenSource();
 
         var queueing = _service.QueueDeliveryAsync(Constants.WebhookTopics.OrderCreated, new { number = 1 }, ct: request.Token);
-        await WaitUntilAsync(() => Task.FromResult(_receiver.ReceivedRequests.Count == 1));
+        (await Eventually.IsTrueAsync(() => Task.FromResult(_receiver.ReceivedRequests.Count == 1))).ShouldBeTrue();
         await request.CancelAsync();
         var id = await queueing;
+        (await GetAsync(id)).Status.ShouldBe(OutboundDeliveryStatus.Sending);
         _answer.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
 
         await WaitForAsync(id, OutboundDeliveryStatus.Succeeded);
@@ -89,10 +92,11 @@ public class WebhookSlowReceiverTests
             await db.SaveChangesAsync();
         }
 
-        var stopwatch = Stopwatch.StartNew();
         await _service.RetryDeliveryAsync(row.Id);
 
-        stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+        // Back while the receiver is still busy, because the limit was used up.
+        _limit.IsSpent.ShouldBeTrue();
+        (await GetAsync(row.Id)).Status.ShouldBe(OutboundDeliveryStatus.Sending);
         _answer.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
         await WaitForAsync(row.Id, OutboundDeliveryStatus.Succeeded);
         _receiver.ReceivedRequests.Count.ShouldBe(1);
@@ -118,8 +122,7 @@ public class WebhookSlowReceiverTests
         }
 
         // The request has already used its whole limit.
-        await InlineDeliveryBudget.ForCurrentRequest(_fixture.GetService<IHttpContextAccessor>())
-            .WaitAsync(Task.Delay(Timeout.Infinite), CancellationToken.None);
+        await _limit.WaitAsync(Task.Delay(Timeout.Infinite), CancellationToken.None);
         await _service.RetryDeliveryAsync(row.Id);
         _receiver.ReceivedRequests.ShouldBeEmpty();
 
@@ -174,6 +177,7 @@ public class WebhookSlowReceiverTests
     [Fact]
     public async Task LinkThatGivesAccess_IsSentButNotShownOrStoredReadable()
     {
+        _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMinutes(5)); // Both sends belong to the same request here.
         const string link = "https://shop.example.com/checkout/recover/abc123";
         var subscription = await SubscribeAsync(Constants.WebhookTopics.CheckoutAbandonedFirst);
 
@@ -217,15 +221,7 @@ public class WebhookSlowReceiverTests
 
     private async Task WaitForAsync(Guid id, OutboundDeliveryStatus status)
     {
-        await WaitUntilAsync(async () => (await GetAsync(id)).Status == status);
+        await Eventually.IsTrueAsync(async () => (await GetAsync(id)).Status == status);
         (await GetAsync(id)).Status.ShouldBe(status);
-    }
-
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
-    {
-        for (var i = 0; i < 100 && !await condition(); i++)
-        {
-            await Task.Delay(50);
-        }
     }
 }

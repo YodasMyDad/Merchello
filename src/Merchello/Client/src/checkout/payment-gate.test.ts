@@ -73,7 +73,18 @@ class FakeServer {
   }
 }
 
-const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/**
+ * Lets the page's own clock run on by this many milliseconds, and finishes everything that starts meanwhile. Timers are
+ * fake in this file, so a busy computer cannot make a delay of the page end too early or too late.
+ */
+async function settle(ms: number): Promise<void> {
+  for (let left = ms; left >= 0; left -= CLOCK_STEP) {
+    await vi.advanceTimersByTimeAsync(Math.min(left, CLOCK_STEP));
+    // Fake answers of the server need a few turns, but no time.
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+const CLOCK_STEP = 50;
 function gate(): { promise: Promise<void>; open: () => void } {
   let open!: () => void;
   const promise = new Promise<void>((r) => (open = r));
@@ -90,6 +101,8 @@ describe("payment gate", () => {
   let isCardTyped = false;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("requestAnimationFrame", (draw: (time: number) => void) => void setImmediate(() => draw(0)));
     server = new FakeServer();
     isCardTyped = false;
     Element.prototype.scrollIntoView = vi.fn();
@@ -116,6 +129,7 @@ describe("payment gate", () => {
     document.body.replaceChildren();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   function start(integrationType: number, overrides: Record<string, unknown> = {}): void {
@@ -839,16 +853,11 @@ describe("payment gate", () => {
     }, null],
     ["the bank page never reports back and the shopper stops waiting", IntegrationType.HostedFields, async (page) => {
       adapter.submit.mockImplementationOnce(() => neverEnds);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      try {
-        void engine.submitOrder();
-        await vi.advanceTimersByTimeAsync(55_000);
-        editDuringPayment();
-        expect(page.querySelector("[data-stop-waiting]")).toBeNull();
-        await vi.advanceTimersByTimeAsync(10_000);
-      } finally {
-        vi.useRealTimers();
-      }
+      void engine.submitOrder();
+      await settle(55_000);
+      editDuringPayment();
+      expect(page.querySelector("[data-stop-waiting]")).toBeNull();
+      await settle(10_000);
       page.querySelector<HTMLButtonElement>("[data-stop-waiting] button")!.click();
       await vi.waitFor(() => expect(engine.isPaying).toBe(false));
       await vi.waitFor(() => expect(page.querySelector("[data-pay-another-way] button:not([disabled])")).not.toBeNull());

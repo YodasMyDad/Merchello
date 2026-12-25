@@ -47,7 +47,12 @@ namespace Merchello.Tests.Http;
 public sealed class MerchelloHttpFixture : IAsyncLifetime
 {
     private const string FolderPrefix = "merchello-http-";
-    private static readonly TimeSpan TimeLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Only ends work that hangs. A busy computer can need minutes to start the site. It must stay below the 10 minutes
+    /// after which CI stops a test that hangs.
+    /// </summary>
+    private static readonly TimeSpan TimeLimit = TimeSpan.FromMinutes(6);
 
     private readonly OneAtATime _oneAtATime = new(TimeLimit);
     private readonly string _contentRoot = Path.Combine(

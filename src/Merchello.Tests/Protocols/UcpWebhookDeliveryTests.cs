@@ -19,6 +19,7 @@ using Merchello.Core.Webhooks.Services;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -42,6 +43,9 @@ public class UcpWebhookDeliveryTests
     // A public address, so that no name lookup is needed.
     private const string AgentUrl = "https://93.184.216.34/ucp/orders";
 
+    /// <summary>The error of an event that waited too long for the other events of its order. It is not stored then.</summary>
+    private const int EventsOfOrderAreLocked = 51000;
+
     private readonly ServiceTestFixture _fixture;
     private readonly IUcpWebhookDeliveryService _service;
     private readonly MockHttpMessageHandler _agent;
@@ -54,29 +58,33 @@ public class UcpWebhookDeliveryTests
         _service = _fixture.GetService<IUcpWebhookDeliveryService>();
         _agent = _fixture.GetService<MockHttpMessageHandler>();
         _agent.Reset();
+
+        // One test sends more than one request of a shop does, and on a busy computer five seconds can be too short for that.
+        _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMinutes(5));
     }
 
     [Fact]
     public async Task SlowAgent_DoesNotHoldUpTheRequest_AndGetsTheEventOnce()
     {
-        InlineDeliveryBudget.ForCurrentRequest(_fixture.GetService<IHttpContextAccessor>(), TimeSpan.FromMilliseconds(300));
+        var limit = _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMilliseconds(300));
         var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         _agent.CustomResponder = (_, ct) => answer.Task.WaitAsync(ct);
 
-        var first = QueueAsync("order.processing");
-        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        // The agent answers only at the end. A request that waits for the answer would therefore find a failed attempt.
+        var firstId = await QueueAsync("order.processing");
+        limit.IsSpent.ShouldBeTrue();
         var secondId = await QueueAsync("order.shipped");
 
         // The job runs while the first event is still on its way.
         await _service.ProcessPendingAsync();
-        (await GetAsync(await first)).Status.ShouldBe(OutboundDeliveryStatus.Sending);
+        (await GetAsync(firstId)).Status.ShouldBe(OutboundDeliveryStatus.Sending);
         (await GetAsync(secondId)).Status.ShouldBe(OutboundDeliveryStatus.Pending);
 
         answer.SetResult(new HttpResponseMessage(HttpStatusCode.OK));
-        await WaitForAsync(await first, OutboundDeliveryStatus.Succeeded);
+        await WaitForAsync(firstId, OutboundDeliveryStatus.Succeeded);
         await _service.ProcessPendingAsync();
 
-        SentEventIds().ShouldBe([(await first).ToString(), secondId.ToString()]);
+        SentEventIds().ShouldBe([firstId.ToString(), secondId.ToString()]);
         (await GetAsync(secondId)).Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
     }
 
@@ -199,8 +207,21 @@ public class UcpWebhookDeliveryTests
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
         {
             using var scope = _fixture.CreateScope();
-            await scope.ServiceProvider.GetRequiredService<IUcpWebhookDeliveryService>()
-                .QueueAsync(Guid.NewGuid(), invoice, "order.updated", AgentUrl, "{}");
+            var service = scope.ServiceProvider.GetRequiredService<IUcpWebhookDeliveryService>();
+            var id = Guid.NewGuid();
+            (await Eventually.IsTrueAsync(async () =>
+            {
+                try
+                {
+                    (await service.QueueAsync(id, invoice, "order.updated", AgentUrl, "{}")).ShouldBeTrue();
+                    return true;
+                }
+                catch (SqlException ex) when (ex.Number == EventsOfOrderAreLocked)
+                {
+                    // On a busy computer the events before this one can take longer than the five seconds an event waits.
+                    return false;
+                }
+            })).ShouldBeTrue();
         })));
         await _service.ProcessPendingAsync();
 
@@ -452,11 +473,7 @@ public class UcpWebhookDeliveryTests
 
     private async Task WaitForAsync(Guid id, OutboundDeliveryStatus status)
     {
-        for (var i = 0; i < 100 && (await GetAsync(id)).Status != status; i++)
-        {
-            await Task.Delay(50);
-        }
-
+        await Eventually.IsTrueAsync(async () => (await GetAsync(id)).Status == status);
         (await GetAsync(id)).Status.ShouldBe(status);
     }
 

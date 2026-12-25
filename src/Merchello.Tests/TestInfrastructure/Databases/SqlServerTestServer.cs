@@ -8,10 +8,12 @@ namespace Merchello.Tests.TestInfrastructure.Databases;
 /// Finds the SQL Server the tests may use, and creates and drops throwaway databases on it.
 /// </summary>
 /// <remarks>
-/// The server comes from <see cref="ConnectionStringVariable"/>, or else <c>localhost</c> with integrated security.
-/// A server that was asked for (variable set, or running in CI) must be there: nothing is skipped and the tests fail
-/// without it. The connection string's own database is never opened, and only databases whose name this class made up
-/// are ever dropped, so a developer's real databases on the same server are safe.
+/// The server comes from <see cref="ConnectionStringVariable"/>. Without it the SQL Server tests are skipped, so that a plain
+/// <c>dotnet test</c> never uses the developer's own server. When SQL Server was asked for (the variable is set, the run is in
+/// CI, or <see cref="ServiceTestFixture.DatabaseVariable"/> is <c>sqlserver</c>) nothing is skipped, and the tests fail without
+/// a server. In the last two cases the server is <c>localhost</c> when the variable is not set. The connection string's own
+/// database is never opened, and only databases whose name this class made up are ever dropped, so a developer's real
+/// databases on the same server are safe.
 /// </remarks>
 internal static class SqlServerTestServer
 {
@@ -19,37 +21,40 @@ internal static class SqlServerTestServer
 
     private const string DefaultConnectionString = "Server=localhost;Integrated Security=True;TrustServerCertificate=True";
 
-    private static readonly Lazy<string?> UnavailableReason = new(Probe);
-    private static readonly Lazy<bool> AbandonedDatabasesDropped = new(DropAbandonedDatabases);
+    private static readonly SetUpRetry Retry = new(attempts: 3, pause: TimeSpan.FromSeconds(5));
+    private static readonly Lock ServerCheckLock = new();
+    private static bool _isServerChecked;
     private static readonly Process ThisProcess = Process.GetCurrentProcess();
     private static readonly ConcurrentDictionary<string, SqlConnection?> LiveDatabases = [];
 
     static SqlServerTestServer() => AppDomain.CurrentDomain.ProcessExit += (_, _) => DropLiveDatabases();
 
-    /// <summary>True when a missing server must fail the tests instead of skipping them.</summary>
-    public static bool IsRequired =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ConnectionStringVariable)) ||
-        string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>The reason to skip SQL Server tests here, or null when they must run.</summary>
-    public static string? SkipReason => IsRequired || UnavailableReason.Value is not { } reason
-        ? null
-        : $"No SQL Server for tests: {reason} Set {ConnectionStringVariable} to a server connection string to run them.";
+    public static string? SkipReason => GetSkipReason(
+        Environment.GetEnvironmentVariable(ConnectionStringVariable),
+        Environment.GetEnvironmentVariable("CI"),
+        ServiceTestFixture.UsesSqlServer);
+
+    internal static string? GetSkipReason(string? connectionString, string? ci, bool usesSqlServer) =>
+        !string.IsNullOrWhiteSpace(connectionString) || string.Equals(ci, "true", StringComparison.OrdinalIgnoreCase) || usesSqlServer
+            ? null
+            : $"Needs a SQL Server. Set {ConnectionStringVariable} to the connection string of a server where tests may create databases, such as a LocalDB instance.";
 
     /// <summary>
     /// Creates an empty database with a unique name and returns its connection string.
     /// It is dropped by <see cref="DropDatabase"/>, or else after the last test.
     /// </summary>
-    public static string CreateDatabase()
+    /// <param name="prepare">What else belongs to the set-up. When the server is too busy for it, it starts again on a new database.</param>
+    public static string CreateDatabase(Action<string>? prepare = null) => Retry.Run(() =>
     {
-        if (UnavailableReason.Value is { } reason)
-        {
-            throw new InvalidOperationException(
-                $"SQL Server tests are required here (CI, or {ConnectionStringVariable} is set) but the server cannot be used: {reason}");
-        }
+        CheckServerOnce();
+        var connectionString = CreateNewDatabase();
+        prepare?.Invoke(connectionString);
+        return connectionString;
+    });
 
-        _ = AbandonedDatabasesDropped.Value;
-
+    private static string CreateNewDatabase()
+    {
         var databaseName = TestDatabaseName.Create(ThisProcess);
         LiveDatabases[databaseName] = null;
         ExecuteOnMaster($"CREATE DATABASE [{databaseName}];");
@@ -130,7 +135,7 @@ internal static class SqlServerTestServer
     /// database is made. A database whose process may still run stays (see <see cref="TestDatabaseName"/>), and so does
     /// one that anybody is connected to: unlike <see cref="Drop"/>, this never closes the connections of others.
     /// </summary>
-    internal static bool DropAbandonedDatabases()
+    internal static void DropAbandonedDatabases()
     {
         List<string> abandoned = [];
         using (var connection = new SqlConnection(BuildConnectionString("master")))
@@ -160,25 +165,42 @@ internal static class SqlServerTestServer
                 // It is in use after all, or another test process is dropping it at the same moment.
             }
         }
-
-        return true;
     }
 
-    private static string? Probe()
+    /// <summary>Until this has succeeded, every new database tries it again.</summary>
+    private static void CheckServerOnce()
     {
-        try
+        lock (ServerCheckLock)
         {
-            using var connection = new SqlConnection(BuildConnectionString("master"));
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'CREATE ANY DATABASE');";
-            return Convert.ToInt32(command.ExecuteScalar()) == 1
-                ? null
-                : $"the login cannot create databases on '{connection.DataSource}'.";
+            if (_isServerChecked)
+            {
+                return;
+            }
+
+            try
+            {
+                CheckLogin();
+            }
+            catch (Exception ex) when (ex is SqlException or InvalidOperationException or ArgumentException or PlatformNotSupportedException)
+            {
+                throw new InvalidOperationException(
+                    $"SQL Server tests were asked for (CI, {ConnectionStringVariable} or {ServiceTestFixture.DatabaseVariable}) but the server cannot be used: {ex.Message}", ex);
+            }
+
+            DropAbandonedDatabases();
+            _isServerChecked = true;
         }
-        catch (Exception ex) when (ex is SqlException or InvalidOperationException or ArgumentException or PlatformNotSupportedException)
+    }
+
+    private static void CheckLogin()
+    {
+        using var connection = new SqlConnection(BuildConnectionString("master"));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'CREATE ANY DATABASE');";
+        if (Convert.ToInt32(command.ExecuteScalar()) != 1)
         {
-            return ex.Message.TrimEnd('.') + ".";
+            throw new InvalidOperationException($"the login cannot create databases on '{connection.DataSource}'.");
         }
     }
 

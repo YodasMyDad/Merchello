@@ -4,14 +4,14 @@ namespace Merchello.Tests.TestInfrastructure;
 
 /// <summary>
 /// Collection fixture for <see cref="SqlServerTestCollection"/>. xUnit creates collection fixtures even when every
-/// test in the collection is skipped, so the database is created on first use.
+/// test in the collection is skipped, so the database is created on first use. When that fails, the next test tries again.
 /// </summary>
 public sealed class SqlServerFixture : IDisposable
 {
-    private readonly Lazy<SqlServerServiceTestFixture> _services = new(() => new SqlServerServiceTestFixture());
+    private SqlServerServiceTestFixture? _services;
 
     /// <summary>The Merchello services running on SQL Server.</summary>
-    public ServiceTestFixture Services => _services.Value;
+    public ServiceTestFixture Services => _services ??= new SqlServerServiceTestFixture();
 
     /// <summary>Returns <see cref="Services"/> with an empty database and default mocks.</summary>
     public ServiceTestFixture ResetServices()
@@ -21,11 +21,5 @@ public sealed class SqlServerFixture : IDisposable
         return Services;
     }
 
-    public void Dispose()
-    {
-        if (_services.IsValueCreated)
-        {
-            _services.Value.Dispose();
-        }
-    }
+    public void Dispose() => _services?.Dispose();
 }

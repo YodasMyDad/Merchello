@@ -79,6 +79,7 @@ public class ConfigSyncRoundTripTests(ServiceTestFixture fixture) : IClassFixtur
     }
 
     [SqlServerTheory]
+    [Trait("Category", SqlServerTestCollection.Category)]
     [InlineData(1), InlineData(2), InlineData(5), InlineData(7)]
     public async Task RoundTrip_BetweenBothDatabases(int seed)
     {

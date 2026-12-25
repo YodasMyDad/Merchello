@@ -25,6 +25,7 @@ public class SendOnceHandlerTests
     [InlineData(true, 1)]
     public async Task ConnectionClosesBeforeTheAnswer_ThePostWithoutContentIsSent(bool hasHandler, int times)
     {
+        using var testIsOver = new CancellationTokenSource();
         using var gateway = new TcpListener(IPAddress.Loopback, 0);
         gateway.Start();
         var posts = 0;
@@ -42,7 +43,7 @@ public class SendOnceHandlerTests
 
         posts.ShouldBe(times);
         (answer is HttpRequestException).ShouldBe(hasHandler, "the caller must hear that the answer got lost");
-        gateway.Stop();
+        await testIsOver.CancelAsync();
         await serving;
 
         async Task ServeAsync()
@@ -51,10 +52,10 @@ public class SendOnceHandlerTests
             {
                 while (true)
                 {
-                    using var connection = await gateway.AcceptTcpClientAsync();
+                    using var connection = await gateway.AcceptTcpClientAsync(testIsOver.Token);
                     var stream = connection.GetStream();
                     var buffer = new byte[8192];
-                    while (await stream.ReadAsync(buffer) is var length and > 0)
+                    while (await stream.ReadAsync(buffer, testIsOver.Token) is var length and > 0)
                     {
                         if (Encoding.ASCII.GetString(buffer, 0, length).StartsWith("POST", StringComparison.Ordinal) && ++posts == 1)
                         {
@@ -69,7 +70,7 @@ public class SendOnceHandlerTests
                     }
                 }
             }
-            catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException)
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
             {
                 // The test is over
             }

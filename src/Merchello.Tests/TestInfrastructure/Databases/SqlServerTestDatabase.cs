@@ -32,20 +32,19 @@ internal sealed class SqlServerTestDatabase : TestDatabase
             return;
         }
 
-        ConnectionString = SqlServerTestServer.CreateDatabase();
-        if (migrate)
-        {
-            CreateMigrationProvider().MigrateAsync().GetAwaiter().GetResult();
-            _isMigrated = true;
-        }
+        ConnectionString = SqlServerTestServer.CreateDatabase(
+            migrate ? created => CreateMigrationProvider(created).MigrateAsync().GetAwaiter().GetResult() : null);
+        _isMigrated = migrate;
     }
 
     public string ConnectionString { get; }
 
     /// <summary>The migration provider a live SQL Server store uses, pointed at this database.</summary>
-    public SqlServerMigrationProvider CreateMigrationProvider()
+    public SqlServerMigrationProvider CreateMigrationProvider() => CreateMigrationProvider(ConnectionString);
+
+    private static SqlServerMigrationProvider CreateMigrationProvider(string connectionString)
     {
-        var settings = new ConnectionStrings { ConnectionString = ConnectionString, ProviderName = "Microsoft.Data.SqlClient" };
+        var settings = new ConnectionStrings { ConnectionString = connectionString, ProviderName = "Microsoft.Data.SqlClient" };
         return new SqlServerMigrationProvider(Mock.Of<IOptionsMonitor<ConnectionStrings>>(m => m.CurrentValue == settings));
     }
 
