@@ -16,7 +16,6 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -37,7 +36,6 @@ public class DiscountService(
         "Somebody else changed this discount while you were editing it. Nothing was saved. Load the discount again and repeat your changes.";
 
     private const string CodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private const int SqliteLockRetryAttempts = 4;
     private const int QueryChunkSize = 500;
 
     #region CRUD Operations
@@ -1253,15 +1251,21 @@ public class DiscountService(
             return;
         }
 
-        // Step 3: Persist approved transitions in a short write scope with SQLite lock retry
+        // Step 3: Persist approved transitions in a short write scope, tried again when it loses to another write
         var approvedIds = approvedTransitions.Keys.ToList();
-        var updatedTransitions = await ExecuteWithSqliteLockRetryAsync(async () =>
+        var updatedTransitions = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             var persisted = new List<(Discount Discount, DiscountStatus OldStatus, DiscountStatus NewStatus)>();
 
             using var writeScope = efCoreScopeProvider.CreateScope();
             await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                // Another server can be doing the same. With the lock only one of them finds the old status.
+                foreach (var id in approvedIds.Order())
+                {
+                    await SqlServerRowLock.AcquireAsync<Discount>(db, id, ct);
+                }
+
                 var discountsToUpdate = await db.Discounts
                     .Where(d => approvedIds.Contains(d.Id))
                     .ToListAsync(ct);
@@ -1306,7 +1310,7 @@ public class DiscountService(
 
             writeScope.Complete();
             return persisted;
-        }, ct);
+        }, logger, "Updating discount statuses", ct);
 
         // Step 4: Publish "After" notifications AFTER scope completion
         foreach (var (discount, oldStatus, newStatus) in updatedTransitions)
@@ -1872,10 +1876,28 @@ public class DiscountService(
             .Select(g => new { CouponCodeId = g.Key, Count = g.Count() })
             .ToListAsync(cancellationToken);
 
-        var handledCodeIds = new HashSet<Guid>();
-        foreach (var item in couponUsageCounts)
+        var handledCodeIds = couponUsageCounts.Select(c => c.CouponCodeId).ToList();
+
+        // Legacy fallback for pre-migration usages without DiscountCouponCodeId populated. It comes first because it reads the
+        // whole table on SQL Server: with their own codes locked already, two releases at once would wait for each other.
+        var legacyQuery = db.DiscountCouponCodes
+            .Where(c => c.RedeemedInvoiceId.HasValue &&
+                        invoiceIds.Contains(c.RedeemedInvoiceId.Value) &&
+                        c.RedemptionCount > 0);
+        if (handledCodeIds.Count > 0)
         {
-            handledCodeIds.Add(item.CouponCodeId);
+            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
+        }
+
+        await legacyQuery.ExecuteUpdateAsync(setters => setters
+            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
+            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
+            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
+            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
+            cancellationToken);
+
+        foreach (var item in couponUsageCounts.OrderBy(c => c.CouponCodeId))
+        {
             var decrement = item.Count;
             await db.DiscountCouponCodes
                 .Where(c => c.Id == item.CouponCodeId && c.RedemptionCount > 0)
@@ -1896,23 +1918,6 @@ public class DiscountService(
                         c => c.RedemptionCount <= decrement ? (DateTime?)null : c.RedeemedAtUtc),
                     cancellationToken);
         }
-
-        // Legacy fallback for pre-migration usages without DiscountCouponCodeId populated
-        var legacyQuery = db.DiscountCouponCodes
-            .Where(c => c.RedeemedInvoiceId.HasValue &&
-                        invoiceIds.Contains(c.RedeemedInvoiceId.Value) &&
-                        c.RedemptionCount > 0);
-        if (handledCodeIds.Count > 0)
-        {
-            legacyQuery = legacyQuery.Where(c => !handledCodeIds.Contains(c.Id));
-        }
-
-        await legacyQuery.ExecuteUpdateAsync(setters => setters
-            .SetProperty(c => c.RedemptionCount, c => c.RedemptionCount > 1 ? c.RedemptionCount - 1 : 0)
-            .SetProperty(c => c.RedeemedInvoiceId, (Guid?)null)
-            .SetProperty(c => c.RedeemedByCustomerId, c => c.RedemptionCount <= 1 ? (Guid?)null : c.RedeemedByCustomerId)
-            .SetProperty(c => c.RedeemedAtUtc, c => c.RedemptionCount <= 1 ? (DateTime?)null : c.RedeemedAtUtc),
-            cancellationToken);
     }
 
     #endregion
@@ -2702,55 +2707,6 @@ public class DiscountService(
     }
 
     #endregion
-
-    private async Task<T> ExecuteWithSqliteLockRetryAsync<T>(
-        Func<Task<T>> operation,
-        CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            try
-            {
-                return await operation();
-            }
-            catch (Exception ex) when (IsTransientSqliteLockException(ex) && attempt < SqliteLockRetryAttempts)
-            {
-                var delay = GetSqliteLockRetryDelay(attempt);
-                logger.LogWarning(
-                    ex,
-                    "SQLite lock contention during discount status updates (attempt {Attempt}/{MaxAttempts}). Retrying in {DelayMs}ms.",
-                    attempt,
-                    SqliteLockRetryAttempts,
-                    (int)delay.TotalMilliseconds);
-                await Task.Delay(delay, ct);
-            }
-        }
-    }
-
-    private static bool IsTransientSqliteLockException(Exception exception)
-    {
-        if (exception is DbUpdateException dbUpdateException &&
-            dbUpdateException.InnerException is SqliteException dbUpdateSqliteException)
-        {
-            return dbUpdateSqliteException.SqliteErrorCode is 5 or 6 ||
-                   dbUpdateSqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   dbUpdateSqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (exception is SqliteException sqliteException)
-        {
-            return sqliteException.SqliteErrorCode is 5 or 6 ||
-                   sqliteException.Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
-                   sqliteException.Message.Contains("database table is locked", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return exception.InnerException is not null && IsTransientSqliteLockException(exception.InnerException);
-    }
-
-    private static TimeSpan GetSqliteLockRetryDelay(int attempt)
-        => TimeSpan.FromMilliseconds(Math.Min(1200, 200 * attempt));
 
     #region Private Validation Helpers
 

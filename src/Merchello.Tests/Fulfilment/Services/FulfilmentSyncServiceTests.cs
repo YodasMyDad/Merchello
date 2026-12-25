@@ -8,6 +8,7 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.Fulfilment.Providers;
@@ -272,6 +273,30 @@ public class FulfilmentSyncServiceTests
         var productWarehouse = await _fixture.DbContext.ProductWarehouses
             .FirstOrDefaultAsync(pw => pw.ProductId == product.Id);
         productWarehouse!.Stock.ShouldBe(75);
+    }
+
+    [Fact]
+    public async Task SyncInventoryAsync_AnnouncingTheStockFails_TheSyncStillSucceeds()
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration(inventorySyncMode: InventorySyncMode.Full);
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var product = _dataBuilder.CreateProduct("Mug", price: 19.99m);
+        product.Sku = "MUG";
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 40, trackStock: true);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        _notificationPublisherMock
+            .Setup(p => p.PublishAsync(It.IsAny<StockAdjustedNotification>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The handler failed."));
+        var service = CreateSyncServiceWithProvider(config);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "MUG", AvailableQuantity = 75 }];
+
+        var result = await service.SyncInventoryAsync(config.Id);
+
+        result.Status.ShouldBe(FulfilmentSyncStatus.Completed);
+        (result.ItemsSucceeded, result.ItemsFailed).ShouldBe((1, 0));
+        (await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id)).Stock.ShouldBe(75);
     }
 
     [Fact]

@@ -94,7 +94,8 @@ public interface ICheckoutInvoiceService
     /// Sends the notifications of a paid order that were held back until it was paid, once.
     /// </summary>
     /// <returns>
-    /// False when they could not be sent. Then the next call tries again. True also when there was nothing to send.
+    /// False when they could not be sent. Then the next call tries again. True also when there was nothing to send, or when
+    /// the caller keeps the order locked: they are sent after that, and a failure is only logged.
     /// </returns>
     Task<bool> TryPublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default);
 

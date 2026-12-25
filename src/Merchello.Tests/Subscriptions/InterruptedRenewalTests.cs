@@ -136,6 +136,28 @@ public class InterruptedRenewalTests : IClassFixture<ServiceTestFixture>
         order.Invoice.Notes.ShouldNotContain(n => n.Description!.Contains("The site stopped"));
     }
 
+    [Fact]
+    public async Task SavingTheStockCheckLosesADeadlock_TheOrderIsStillSentAtOnce()
+    {
+        var (_, renewal) = await SubscribeAsync(stock: 10);
+        var deadlock = new DeadlockOnce(_fixture.DbContext.Database.IsSqlite() ? "UPDATE \"merchelloOrders\" SET" : "UPDATE [merchelloOrders] SET");
+        var shop = new SubscriptionRenewalTestHost(
+            _fixture,
+            inventoryService: _inventory.Object,
+            fulfilment: _fulfilment.Object,
+            scopeProvider: _fixture.CreateScopeProvider(deadlock),
+            notifications: _site);
+
+        (await shop.Subscriptions.ProcessRenewalWebhookAsync(SubscriptionRenewalTestHost.ProviderAlias, renewal)).Success.ShouldBeTrue();
+
+        deadlock.Count.ShouldBe(1);
+        var order = await LoadOrderAsync(renewal);
+        _submitted.ShouldBe([order.Id]);
+        UnreservedStock.Has(order).ShouldBeFalse();
+        (await ReadStockAsync()).ShouldBe((10, Quantity));
+        (await _site.GetOutboxAsync()).ShouldBe(Announced);
+    }
+
     [Theory]
     [InlineData(Moment.BeforeReserving)]
     [InlineData(Moment.AfterReserving)]

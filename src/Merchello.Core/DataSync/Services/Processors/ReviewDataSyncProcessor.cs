@@ -316,20 +316,21 @@ public class ReviewDataSyncProcessor(
 
             if (preparedBatch.Count > 0 || updates.Any(u => u.HasChanges))
             {
-                using var writeScope = efCoreScopeProvider.CreateScope();
-                await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                await SaveBatchAsync(preparedBatch, async db =>
                 {
                     var changedIds = updates.Where(u => u.HasChanges).Select(u => u.ReviewId).Distinct().ToList();
-                    var tracked = await db.ProductReviews
+                    var changedReviews = db.ProductReviews
                         .ApplyStoreScope(storeContext, r => r.StoreId)
-                        .Where(r => changedIds.Contains(r.Id) && !r.IsAnonymized)
-                        .ToDictionaryAsync(r => r.Id, ct);
+                        .Where(r => changedIds.Contains(r.Id) && !r.IsAnonymized);
+                    var current = await changedReviews.Select(r => new { r.CustomerId, r.ProductRootId }).ToListAsync(ct);
                     var links = await ReviewLinks.LoadAsync(
                         db,
-                        [.. preparedBatch.Select(r => r.CustomerId), .. updates.Select(u => u.CustomerId), .. tracked.Values.Select(r => r.CustomerId)],
+                        [.. preparedBatch.Select(r => r.CustomerId), .. updates.Select(u => u.CustomerId), .. current.Select(r => r.CustomerId)],
                         [.. preparedBatch.Select(r => r.InvoiceId), .. updates.Select(u => u.InvoiceId)],
-                        [.. preparedBatch.Select(r => r.ProductRootId), .. updates.Select(u => u.ProductRootId)],
+                        [.. preparedBatch.Select(r => r.ProductRootId), .. updates.Select(u => u.ProductRootId), .. current.Select(r => r.ProductRootId)],
                         ct);
+                    // Read after the locks: deleting a product deletes its reviews too
+                    var tracked = await changedReviews.ToDictionaryAsync(r => r.Id, ct);
                     List<(ProductReview Review, DataSyncRunRecord Record, int RowNumber, bool IsNew)> unsaved = [];
 
                     foreach (var changed in updates.Where(u => u.HasChanges))
@@ -504,7 +505,6 @@ public class ReviewDataSyncProcessor(
                         }
                     }
                 });
-                writeScope.Complete();
             }
 
             result.ItemsUpdated += updates.Count;
@@ -537,6 +537,44 @@ public class ReviewDataSyncProcessor(
         result.SummaryMetrics["verifiedBuyersMatched"] = verifiedMatched;
         result.SummaryMetrics["quarantinedSpamOrHidden"] = spamQuarantined;
         return result;
+
+        // On SQL Server, the deletion of another product can lock the import out for good (a deadlock). Nothing of the batch is
+        // saved then, so what it had counted and remembered goes too, and it is saved again.
+        Task SaveBatchAsync(List<PreparedReviewRow> newRows, Func<MerchelloDbContext, Task<bool>> save)
+        {
+            var (created, updated, skipped) = (result.ItemsCreated, result.ItemsUpdated, result.ItemsSkipped);
+            var (issues, records, sharedRecords) = (result.Issues.Count, result.Records.Count, context.SharedRecords.Count);
+            return TransientDatabaseRetry.ExecuteAsync(SaveOnceAsync, logger, "Saving imported reviews", ct, retriesSqliteLocks: false);
+
+            async Task SaveOnceAsync()
+            {
+                try
+                {
+                    using var scope = efCoreScopeProvider.CreateScope();
+                    await scope.ExecuteWriteWithContextAsync(save);
+                    scope.Complete();
+                }
+                catch (Exception ex) when (TransientDatabaseRetry.IsSqlServerDeadlock(ex))
+                {
+                    var unsavedIds = result.Records.Skip(records).Select(r => r.EntityId).Append(Guid.Empty).ToHashSet();
+                    foreach (var key in newRows.Select(r => r.ExternalReviewId))
+                    {
+                        if (lookups.ExistingByExternalId.TryGetValue(key, out var id) && unsavedIds.Contains(id))
+                        {
+                            lookups.ExistingByExternalId.Remove(key);
+                            lookups.ExistingIds.Remove(id);
+                            rowsByReview.Remove(id);
+                        }
+                    }
+
+                    (result.ItemsCreated, result.ItemsUpdated, result.ItemsSkipped) = (created, updated, skipped);
+                    result.Issues.RemoveRange(issues, result.Issues.Count - issues);
+                    result.Records.RemoveRange(records, result.Records.Count - records);
+                    context.SharedRecords.RemoveRange(sharedRecords, context.SharedRecords.Count - sharedRecords);
+                    throw;
+                }
+            }
+        }
 
         void AddDuplicate(int rowNumber, string? externalReviewId)
         {

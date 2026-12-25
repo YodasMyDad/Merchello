@@ -24,5 +24,8 @@ internal enum OrderStatusChangeSource
     DraftOrderChanged,
 
     /// <summary>An imported order was imported again from the store it came from.</summary>
-    Resync
+    Resync,
+
+    /// <summary>A payment came in for a cancelled order, or a second one for the same basket. The order waits for staff.</summary>
+    LatePayment
 }

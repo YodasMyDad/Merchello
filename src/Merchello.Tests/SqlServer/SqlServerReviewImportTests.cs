@@ -4,7 +4,9 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.DataSync.Services.Processors;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Reviews.Models;
+using Merchello.Core.Shared.Models;
 using Merchello.Tests.DataSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -65,7 +67,47 @@ public class SqlServerReviewImportTests(SqlServerFixture fixture)
         bodies.ShouldBe(isUpdate ? ["First", "From the shop", "Other"] : ["From the shop", "Other"]);
     }
 
-    private static async Task<DataSyncRun> ImportAsync(ServiceTestFixture services, string csv, params IInterceptor[] interceptors)
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProductThatIsDeletedWhileItsReviewIsSaved_WaitsForTheImport(bool isUpdate)
+    {
+        var services = fixture.ResetServices();
+        var builder = services.CreateDataBuilder();
+        var boot = builder.CreateProductRoot("Boot");
+        boot.RootUrl = "boot";
+        builder.CreateProduct("Boot", boot);
+        builder.CreateCustomer(Email);
+        await builder.SaveChangesAsync();
+        if (isUpdate)
+        {
+            (await ImportAsync(services, $"{Header}boot,4,First,Sam,{Email},r1\n")).ItemsCreated.ShouldBe(1);
+        }
+
+        Task<CrudResult<bool>>? deletion = null;
+        var run = await ImportAsync(
+            services,
+            $"{Header}boot,5,Changed,Sam,{Email},r1\n",
+            new BeforeReviewsAreSaved(async () =>
+            {
+                deletion = Together.StartRequest(async () =>
+                {
+                    using var scope = services.CreateScope();
+                    return await scope.ServiceProvider.GetRequiredService<IProductService>().DeleteProductRoot(boot.Id);
+                });
+                // Without the import's lock it is done well within this time
+                await Task.WhenAny(deletion, Task.Delay(TimeSpan.FromSeconds(2)));
+            }));
+
+        run.Status.ShouldNotBe(DataSyncRunStatus.Failed, run.ErrorMessage);
+        (run.ItemsCreated + run.ItemsUpdated, run.ItemsSkipped).ShouldBe((1, 0));
+        (await deletion.ShouldNotBeNull()).Success.ShouldBeTrue();
+        await using var db = services.CreateDbContext();
+        (await db.RootProducts.CountAsync()).ShouldBe(0);
+        (await db.ProductReviews.CountAsync()).ShouldBe(0);
+    }
+
+    internal static async Task<DataSyncRun> ImportAsync(ServiceTestFixture services, string csv, params IInterceptor[] interceptors)
     {
         using var scope = services.CreateScope();
         var processor = ActivatorUtilities.CreateInstance<ReviewDataSyncProcessor>(

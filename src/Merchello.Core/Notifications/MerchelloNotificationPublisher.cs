@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Webhooks.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +22,7 @@ namespace Merchello.Core.Notifications;
 /// </summary>
 public class MerchelloNotificationPublisher(
     IServiceScopeFactory serviceScopeFactory,
-    ILogger<MerchelloNotificationPublisher> logger) : IMerchelloNotificationPublisher
+    ILogger<MerchelloNotificationPublisher> logger) : IMerchelloNotificationPublisher, INotificationHandlerLookup
 {
     private static readonly ConcurrentDictionary<Type, int> PriorityCache = new();
 
@@ -29,6 +30,39 @@ public class MerchelloNotificationPublisher(
         where TNotification : INotification
     {
         ArgumentNullException.ThrowIfNull(notification);
+
+        // A handler may need any lock, so it never runs while this request has a draft, shipment or invoice lock
+        if (!HeldLock.TryHoldBack(() => HandleHeldBackAsync(notification)))
+        {
+            await HandleAllAsync(notification, cancellationToken);
+        }
+    }
+
+    bool INotificationHandlerLookup.HasHandlers<TNotification>()
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        return scope.ServiceProvider.GetService<IServiceProviderIsService>() is not { } registrations ||
+            registrations.IsService(typeof(INotificationAsyncHandler<TNotification>)) ||
+            registrations.IsService(typeof(INotificationHandler<TNotification>));
+    }
+
+    private async Task HandleHeldBackAsync<TNotification>(TNotification notification)
+        where TNotification : INotification
+    {
+        try
+        {
+            await HandleAllAsync(notification, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error publishing {NotificationType} after the release of a lock.", typeof(TNotification).Name);
+        }
+    }
+
+    private async Task HandleAllAsync<TNotification>(TNotification notification, CancellationToken cancellationToken)
+        where TNotification : INotification
+    {
+        RequestLock.StartFollowUp();
 
         // Create async scope that lives for the duration of handler execution
         await using var scope = serviceScopeFactory.CreateAsyncScope();

@@ -60,9 +60,16 @@ internal static class UnfinishedWorkStore
     {
         try
         {
-            using var scope = scopes.CreateScope();
-            await scope.ExecuteWriteWithContextAsync(db => TryChangeAsync(db, invoiceId, key, seen, next: null, CancellationToken.None));
-            scope.Complete();
+            await TransientDatabaseRetry.ExecuteAsync(
+                async () =>
+                {
+                    using var scope = scopes.CreateScope();
+                    await scope.ExecuteWriteWithContextAsync(db => TryChangeAsync(db, invoiceId, key, seen, next: null, CancellationToken.None));
+                    scope.Complete();
+                },
+                logger,
+                $"Saving that the work after the payment of invoice {invoiceId} is done",
+                CancellationToken.None);
         }
         catch (Exception ex)
         {

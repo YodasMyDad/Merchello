@@ -328,7 +328,7 @@ public partial class ProductService(
 
         if (result.Success && (stockAdjusted || disabledTrackStock))
         {
-            await notificationPublisher.PublishAsync(
+            await AfterStockSavedAsync(() => notificationPublisher.PublishAsync(
                 new StockAdjustedNotification(
                     parameters.VariantId,
                     parameters.WarehouseId,
@@ -338,21 +338,37 @@ public partial class ProductService(
                 {
                     TrackStockDisabled = disabledTrackStock
                 },
-                CancellationToken.None);
+                CancellationToken.None));
         }
 
         // After scope disposes, check if we need to reassign default
         if (result.Success && shouldCheckDefaultReassignment && productRootId.HasValue)
         {
-            await EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+            await AfterStockSavedAsync(() => EnsureDefaultVariantIsAvailableAsync(productRootId.Value, CancellationToken.None));
         }
 
         if (result.Success && productRootId.HasValue)
         {
-            await PublishProductSavedNotificationByIdAsync(productRootId.Value, cancellationToken);
+            await AfterStockSavedAsync(() => PublishProductSavedNotificationByIdAsync(productRootId.Value, CancellationToken.None));
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Runs what follows a stock change that is already saved. A failure must not reach the caller, who would take the
+    /// change for not made.
+    /// </summary>
+    private async Task AfterStockSavedAsync(Func<Task> followUp)
+    {
+        try
+        {
+            await followUp();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock change was saved, but the work that follows it failed.");
+        }
     }
 
     /// <summary>
@@ -2378,25 +2394,29 @@ public partial class ProductService(
 
         const int maxTagRetryAttempts = 3;
         bool saved = false;
+        var normalizedSku = request.DefaultVariant.Sku?.Trim();
         for (var tagAttempt = 1; tagAttempt <= maxTagRetryAttempts; tagAttempt++)
         {
             result = new CrudResult<ProductRoot>();
             productRoot = null;
             saved = false;
+            TaxGroup? taxGroup = null;
+            ProductType? productType = null;
+            List<ProductCollection> collections = [];
             try
             {
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    await scope.ExecuteWithContextAsync<bool>(async db =>
                     {
-                        var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
+                        taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
             if (taxGroup == null)
             {
                 result.AddErrorMessage("Tax group not found");
                 return false;
             }
 
-            var productType = await db.ProductTypes.FindAsync([request.ProductTypeId], cancellationToken);
+            productType = await db.ProductTypes.FindAsync([request.ProductTypeId], cancellationToken);
             if (productType == null)
             {
                 result.AddErrorMessage("Product type not found");
@@ -2422,22 +2442,16 @@ public partial class ProductService(
             }
 
             // Only assign Manual collections explicitly; Automated collections materialize on ProductCreatedNotification
-            var collections = request.CollectionIds?.Any() == true
+            collections = request.CollectionIds?.Any() == true
                 ? await db.ProductCollections
                     .Where(c => request.CollectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                     .ToListAsync(cancellationToken)
                 : [];
 
             // Validate SKU uniqueness if one was provided
-            var normalizedSku = request.DefaultVariant.Sku?.Trim();
-            if (!string.IsNullOrEmpty(normalizedSku))
+            if (await IsSkuTakenAsync(db))
             {
-                var skuExists = await db.Products.AnyAsync(p => p.Sku == normalizedSku, cancellationToken);
-                if (skuExists)
-                {
-                    result.AddErrorMessage($"SKU '{normalizedSku}' already exists");
-                    return false;
-                }
+                return false;
             }
 
             productRoot = productRootFactory.Create(
@@ -2519,14 +2533,35 @@ public partial class ProductService(
                 return false;
             }
 
-            // Publish "Before" notification - handlers can modify or cancel
-            var creatingNotification = new ProductCreatingNotification(productRoot);
-            if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+            return true;
+                    });
+                    scope.Complete();
+                }
+
+                if (!result.Success || productRoot == null || taxGroup == null || productType == null)
+                {
+                    return result;
+                }
+
+                // Publish "Before" notification - handlers can modify or cancel. No transaction is open.
+                var creatingNotification = new ProductCreatingNotification(productRoot);
+                if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage(creatingNotification.CancelReason ?? "Product creation cancelled");
+                    return result;
+                }
+
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+            if (await IsSkuTakenAsync(db))
             {
-                result.AddErrorMessage(creatingNotification.CancelReason ?? "Product creation cancelled");
                 return false;
             }
 
+            // These exist already, only the product is new
+            db.AttachRange([taxGroup, productType, .. collections]);
             db.RootProducts.Add(productRoot);
 
             if (collections.Count > 0)
@@ -2714,6 +2749,18 @@ public partial class ProductService(
         }
 
         return result;
+
+        async Task<bool> IsSkuTakenAsync(MerchelloDbContext db)
+        {
+            if (string.IsNullOrEmpty(normalizedSku) ||
+                !await db.Products.AnyAsync(p => p.Sku == normalizedSku, cancellationToken))
+            {
+                return false;
+            }
+
+            result.AddErrorMessage($"SKU '{normalizedSku}' already exists");
+            return true;
+        }
     }
 
     private static bool TryCheckPageSettings(string? viewAlias, string? openGraphImage, CrudResult<ProductRoot> result)
@@ -3228,40 +3275,62 @@ public partial class ProductService(
             return result;
         }
 
-        string? productName = null;
-        bool deleted;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        ProductRoot? productToDelete;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
+            productToDelete = await readScope.ExecuteWithContextAsync(LoadDeletableAsync);
+            readScope.Complete();
+        }
+
+        if (productToDelete == null)
+        {
+            return result;
+        }
+
+        // Publish "Before" notification - handlers can cancel. No transaction is open.
+        var deletingNotification = new ProductDeletingNotification(productToDelete);
+        if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(deletingNotification.CancelReason ?? "Product deletion cancelled");
+            return result;
+        }
+
+        string? productName = null;
+        var deleted = false;
+        // What goes with a product, such as its reviews, lies next to that of other products in the database. Two deletions,
+        // or a deletion and an import of reviews, can therefore lock each other on SQL Server.
+        await TransientDatabaseRetry.ExecuteAsync(
+            DeleteOnceAsync, logger, "Deleting a product", cancellationToken, retriesSqliteLocks: false);
+
+        if (!deleted || !result.Success)
+        {
+            return result;
+        }
+
+        // Publish "After" notification
+        if (result.ResultObject)
+        {
+            await notificationPublisher.PublishAsync(
+                new ProductDeletedNotification(productRootId, productName),
+                cancellationToken);
+        }
+
+        return result;
+
+        async Task DeleteOnceAsync()
+        {
+            result = new CrudResult<bool>();
+            using var scope = efCoreScopeProvider.CreateScope();
             deleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
-                var productRoot = await db.RootProducts
-                    .Include(pr => pr.Products)
-                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
-
+                var productRoot = await LoadDeletableAsync(db);
                 if (productRoot == null)
                 {
-                    result.AddErrorMessage("Product root not found");
                     return false;
                 }
 
                 // Capture name for notification before deletion
                 productName = productRoot.RootName;
-
-                var variantIds = productRoot.Products.Select(p => p.Id).ToList();
-                if (variantIds.Count > 0 &&
-                    await db.Subscriptions.AsNoTracking().AnyAsync(s => variantIds.Contains(s.ProductId), cancellationToken))
-                {
-                    result.AddErrorMessage("Cannot delete this product because one or more variants are linked to existing subscriptions. Archive or hide the product instead.");
-                    return false;
-                }
-
-                // Publish "Before" notification - handlers can cancel
-                var deletingNotification = new ProductDeletingNotification(productRoot);
-                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
-                {
-                    result.AddErrorMessage(deletingNotification.CancelReason ?? "Product deletion cancelled");
-                    return false;
-                }
 
                 // Remove all products (variants)
                 foreach (var product in productRoot.Products.ToList())
@@ -3286,20 +3355,27 @@ public partial class ProductService(
             }
         }
 
-        if (!deleted || !result.Success)
+        async Task<ProductRoot?> LoadDeletableAsync(MerchelloDbContext db)
         {
-            return result;
-        }
+            var productRoot = await db.RootProducts
+                .Include(pr => pr.Products)
+                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
+            if (productRoot == null)
+            {
+                result.AddErrorMessage("Product root not found");
+                return null;
+            }
 
-        // Publish "After" notification
-        if (result.ResultObject)
-        {
-            await notificationPublisher.PublishAsync(
-                new ProductDeletedNotification(productRootId, productName),
-                cancellationToken);
-        }
+            var variantIds = productRoot.Products.Select(p => p.Id).ToList();
+            if (variantIds.Count > 0 &&
+                await db.Subscriptions.AsNoTracking().AnyAsync(s => variantIds.Contains(s.ProductId), cancellationToken))
+            {
+                result.AddErrorMessage("Cannot delete this product because one or more variants are linked to existing subscriptions. Archive or hide the product instead.");
+                return null;
+            }
 
-        return result;
+            return productRoot;
+        }
     }
 
     /// <summary>
@@ -3742,7 +3818,7 @@ public partial class ProductService(
                 foreach (var adj in stockAdjustments)
                 {
                     notifiedWarehouses.Add(adj.WarehouseId);
-                    await notificationPublisher.PublishAsync(
+                    await AfterStockSavedAsync(() => notificationPublisher.PublishAsync(
                         new StockAdjustedNotification(
                             variantId,
                             adj.WarehouseId,
@@ -3752,7 +3828,7 @@ public partial class ProductService(
                         {
                             TrackStockDisabled = disabledTrackStockSet.Contains(adj.WarehouseId)
                         },
-                        CancellationToken.None);
+                        CancellationToken.None));
                 }
 
                 foreach (var whId in disabledTrackStockSet)
@@ -3762,7 +3838,7 @@ public partial class ProductService(
                         continue;
                     }
 
-                    await notificationPublisher.PublishAsync(
+                    await AfterStockSavedAsync(() => notificationPublisher.PublishAsync(
                         new StockAdjustedNotification(
                             variantId,
                             whId,
@@ -3772,12 +3848,12 @@ public partial class ProductService(
                         {
                             TrackStockDisabled = true
                         },
-                        CancellationToken.None);
+                        CancellationToken.None));
                 }
 
                 if (shouldCheckDefaultReassignment)
                 {
-                    await EnsureDefaultVariantIsAvailableAsync(productRootId, cancellationToken);
+                    await AfterStockSavedAsync(() => EnsureDefaultVariantIsAvailableAsync(productRootId, CancellationToken.None));
                 }
 
                 Dictionary<string, object>? notificationState = null;

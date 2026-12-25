@@ -81,7 +81,7 @@ public class UnfinishedOrderJob(
 
     internal async Task FinishInterruptedWorkAsync(CancellationToken cancellationToken)
     {
-        var interrupted = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+        var interrupted = await TransientDatabaseRetry.ExecuteAsync(
             () => FindInterruptedAsync(DateTime.UtcNow, cancellationToken),
             logger,
             "load orders with interrupted work after payment",

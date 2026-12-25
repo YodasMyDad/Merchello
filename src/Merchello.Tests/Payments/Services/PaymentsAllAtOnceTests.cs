@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-using System.Reflection;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Accounting.Models;
@@ -78,23 +76,17 @@ public class PaymentsAllAtOnceTests(SqlServerFixture server, ITestOutputHelper o
 
     private static Task<string> RunAsync(ServiceTestFixture fixture, string name, Func<IServiceProvider, Task<string>> work)
     {
-        using (ExecutionContext.SuppressFlow())
+        return OtherServer.RunAsync(async () =>
         {
-            return Task.Run(async () =>
+            using var scope = fixture.CreateScope();
+            try
             {
-                // The locks of this process do not exist on another server
-                var held = typeof(InvoicePaymentLocks).GetField("HeldStripes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-                ((AsyncLocal<ImmutableHashSet<int>?>)held).Value = [.. Enumerable.Range(0, 256)];
-                using var scope = fixture.CreateScope();
-                try
-                {
-                    return $"{name}: {await work(scope.ServiceProvider)}";
-                }
-                catch (Exception ex)
-                {
-                    return $"{name}: THREW {ex.GetBaseException().Message}";
-                }
-            });
-        }
+                return $"{name}: {await work(scope.ServiceProvider)}";
+            }
+            catch (Exception ex)
+            {
+                return $"{name}: THREW {ex.GetBaseException().Message}";
+            }
+        });
     }
 }

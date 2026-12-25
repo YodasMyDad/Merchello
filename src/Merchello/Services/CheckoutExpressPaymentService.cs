@@ -36,6 +36,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -1314,7 +1315,8 @@ public partial class CheckoutExpressPaymentService(
 
             // Serialize gift-card redemption, payable guard, gateway charge, and payment recording per invoice
             // so Express Checkout cannot race with standard /process-payment, saved-card checkout, or webhooks.
-            return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
+            ExpressCheckoutResponseDto? completed = null;
+            var expressResult = await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
             {
             var freshExpressInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, cancellationToken) ?? invoice;
             var expressPayableError = guardService.ValidateInvoicePayable(freshExpressInvoice);
@@ -1850,29 +1852,12 @@ public partial class CheckoutExpressPaymentService(
             guardService.SetConfirmationToken(invoice.Id);
             guardService.ClearBasketCookieAndSession(invoice.BasketId);
 
-            string redirectUrl;
-            try
-            {
-                redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
-                    invoice.Id,
-                    request.ProviderAlias,
-                    null,
-                    postExpressCt);
-            }
-            catch (Exception ppEx)
-            {
-                logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after express checkout for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
-                redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
-            }
-
-            return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+            completed = new ExpressCheckoutResponseDto
             {
                 Success = true,
                 InvoiceId = invoice.Id,
                 PaymentId = payment.Id,
                 TransactionId = transactionId,
-                RedirectUrl = redirectUrl,
-                HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl),
                 Status = result.Status switch
                 {
                     PaymentResultStatus.Completed => "completed",
@@ -1880,8 +1865,33 @@ public partial class CheckoutExpressPaymentService(
                     PaymentResultStatus.Pending => "pending",
                     _ => "unknown"
                 }
-            });
+            };
+            return CheckoutApiResult.Ok(completed);
             }, cancellationToken);
+
+            if (completed != null)
+            {
+                // Not while the invoice is locked: the offers have their own lock, and ending them needs the invoice
+                string redirectUrl;
+                try
+                {
+                    redirectUrl = await guardService.ResolvePostPurchaseRedirectAsync(
+                        invoice.Id,
+                        request.ProviderAlias,
+                        null,
+                        CancellationToken.None);
+                }
+                catch (Exception ppEx)
+                {
+                    logger.LogWarning(ppEx, "Failed to resolve post-purchase redirect after express checkout for invoice {InvoiceId}. Falling back to confirmation.", invoice.Id);
+                    redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
+                }
+
+                completed.RedirectUrl = redirectUrl;
+                completed.HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl);
+            }
+
+            return expressResult;
         }
         catch (Exception ex)
         {
@@ -4696,12 +4706,11 @@ public partial class CheckoutExpressPaymentService(
             return false;
         }
 
+        RequestLock.StartFollowUp();
         var normalizedTxId = transactionId.Trim();
-        var tokenLock = GetCompensationLock(normalizedTxId);
-        await tokenLock.WaitAsync(CancellationToken.None);
         try
         {
-            async Task<bool> ExecuteCompensationCoreAsync()
+            async Task<bool> CompensateAsync()
             {
                 // Never void or refund a transaction already recorded against an existing invoice (e.g., replay or concurrent settle).
                 var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
@@ -4808,6 +4817,21 @@ public partial class CheckoutExpressPaymentService(
                 return false;
             }
 
+            async Task<bool> ExecuteCompensationCoreAsync()
+            {
+                // Always after the invoice lock, which the caller may have already. Nothing below takes another lock.
+                var tokenLock = GetCompensationLock(normalizedTxId);
+                await tokenLock.WaitAsync(CancellationToken.None);
+                try
+                {
+                    return await CompensateAsync();
+                }
+                finally
+                {
+                    tokenLock.Release();
+                }
+            }
+
             if (invoiceId.HasValue && invoiceId.Value != Guid.Empty)
             {
                 return await InvoicePaymentLocks.ExecuteLockedAsync(
@@ -4828,10 +4852,6 @@ public partial class CheckoutExpressPaymentService(
                 reason);
             await KeepForStaffAsync(provider.Metadata.Alias, normalizedTxId, basketId, invoiceId);
             return false;
-        }
-        finally
-        {
-            tokenLock.Release();
         }
     }
 

@@ -524,7 +524,7 @@ public class AbandonedCheckoutService(
         }
 
         var now = DateTime.UtcNow;
-        CheckoutRecoveryConvertedNotification? conversionNotification = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+        CheckoutRecoveryConvertedNotification? conversionNotification = await TransientDatabaseRetry.ExecuteAsync(
             async () =>
             {
                 CheckoutRecoveryConvertedNotification? localNotification = null;
@@ -664,7 +664,7 @@ public class AbandonedCheckoutService(
     {
         var when = sentUtc ?? DateTime.UtcNow;
 
-        return await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        return await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var updated = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -1542,7 +1542,7 @@ public class AbandonedCheckoutService(
         string storeCode,
         string storeSymbol,
         CancellationToken ct) =>
-        Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             var abandoned = new List<AbandonedCheckout>();
             using var scope = efCoreScopeProvider.CreateScope();
@@ -1850,7 +1850,7 @@ public class AbandonedCheckoutService(
         Func<IQueryable<AbandonedCheckout>, Task<int>> update,
         string operation,
         CancellationToken ct) =>
-        Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var updated = await scope.ExecuteWriteWithContextAsync(db =>
@@ -2010,7 +2010,7 @@ public class AbandonedCheckoutService(
     }
 
     private Task<T> ReadAsync<T>(Func<MerchelloDbContext, Task<T>> read, string operation, CancellationToken ct) =>
-        Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var result = await scope.ExecuteWithContextAsync(read);
@@ -2023,7 +2023,7 @@ public class AbandonedCheckoutService(
         var utcNow = DateTime.UtcNow;
         var cutoffTime = utcNow - expiryThreshold;
 
-        var count = await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        var count = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var expiredCount = await scope.ExecuteWriteWithContextAsync(db => db.AbandonedCheckouts

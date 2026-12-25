@@ -1575,6 +1575,10 @@ public class CustomerPrivacyService(
                 db.SavedPaymentMethods.RemoveRange(remainingMethods);
             }
 
+            // Another server can be changing one of these orders. Without the locks its change is lost.
+            var ownInvoiceIds = await db.Invoices.Where(i => i.CustomerId == trackedCustomer.Id).Select(i => i.Id).ToListAsync(ct);
+            await OrderRowLock.AcquireAllAsync(db, ownInvoiceIds, ct);
+
             // Pre-load customer invoices so historical/merged emails are collected BEFORE scrubbing
             // AbandonedCheckouts, GiftCards, OutboundDeliveries, Protocol*, Fulfilment*, DataSync*, Audit*, and MCP*
             var invoices = await db.Invoices

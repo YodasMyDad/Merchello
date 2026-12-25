@@ -68,6 +68,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -159,65 +160,8 @@ public class InvoiceService(
         Guid ShipmentId,
         Guid LineItemId);
 
-    private static readonly ConcurrentDictionary<Guid, DeferredNotificationLockEntry> DeferredNotificationLocks = new();
-    private static readonly Lock DeferredNotificationLockGuard = new();
-
-    private sealed class DeferredNotificationLockEntry
-    {
-        public SemaphoreSlim Semaphore { get; } = new(1, 1);
-        public int RefCount;
-    }
-
-    private sealed class DeferredNotificationLockLease(Guid invoiceId, DeferredNotificationLockEntry entry) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                entry.Semaphore.Release();
-                lock (DeferredNotificationLockGuard)
-                {
-                    entry.RefCount--;
-                    if (entry.RefCount == 0 && DeferredNotificationLocks.TryRemove(invoiceId, out var removed))
-                    {
-                        removed.Semaphore.Dispose();
-                    }
-                }
-            }
-        }
-    }
-
-    private static async Task<DeferredNotificationLockLease> AcquireDeferredNotificationLockAsync(
-        Guid invoiceId,
-        CancellationToken ct)
-    {
-        DeferredNotificationLockEntry entry;
-        lock (DeferredNotificationLockGuard)
-        {
-            entry = DeferredNotificationLocks.GetOrAdd(invoiceId, _ => new DeferredNotificationLockEntry());
-            entry.RefCount++;
-        }
-
-        try
-        {
-            await entry.Semaphore.WaitAsync(ct);
-            return new DeferredNotificationLockLease(invoiceId, entry);
-        }
-        catch
-        {
-            lock (DeferredNotificationLockGuard)
-            {
-                entry.RefCount--;
-                if (entry.RefCount == 0 && DeferredNotificationLocks.TryRemove(invoiceId, out var removed))
-                {
-                    removed.Semaphore.Dispose();
-                }
-            }
-            throw;
-        }
-    }
+    // The second of two calls returns when the notifications are sent, so its page can show what the handlers made
+    private static readonly RequestLock DeferredNotificationLocks = new(1024, holdsBackNotifications: false);
 
     public async Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
         Basket basket,
@@ -2358,9 +2302,18 @@ public class InvoiceService(
                 }
             }
 
+            // Handlers may read or write anything, so they run before the locks and the write transaction of phase 2
+            var expectedInvoiceNumber = string.Empty;
+            if (preparationSucceeded)
+            {
+                expectedInvoiceNumber = await GetExpectedInvoiceNumberAsync(invoiceNumberPrefix, invoiceNumberTemplate, cancellationToken);
+                preparedInvoice.InvoiceNumber = expectedInvoiceNumber;
+                preparationSucceeded = await PublishSavingAsync();
+            }
+
             // Phase 2 (short atomic write transaction): acquire DiscountUsageLocks + invoiceNumberLock,
-            // generate the sequential invoice number, run cancelable notifications, supersede prior unpaid
-            // invoices, enforce/stage discount usages, persist, and atomically claim any linked DraftOrder.
+            // generate the sequential invoice number, supersede prior unpaid invoices, enforce/stage discount
+            // usages, persist, and atomically claim any linked DraftOrder.
             if (preparationSucceeded)
             {
                 var stampStoreId = preparedInvoice.StoreId;
@@ -2370,6 +2323,7 @@ public class InvoiceService(
                 try
                 {
                     var lostToAnotherWrite = false;
+                    var hasOwnNumber = preparedInvoice.InvoiceNumber != expectedInvoiceNumber;
                     for (var attempt = 0; attempt < MaxInvoiceNumberRetryAttempts; attempt++)
                     {
                         if (lostToAnotherWrite)
@@ -2384,54 +2338,15 @@ public class InvoiceService(
                             var (createdInvoice, createdOrders, pendingSupersededReleases) =
                                 await scope.ExecuteWriteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
                                 {
-                                    // Generate next invoice number using configured generator/template (unique index prevents duplicates)
-                                    var invoiceNumber = await GenerateNextInvoiceNumberAsync(
-                                        db,
-                                        invoiceNumberPrefix,
-                                        invoiceNumberTemplate,
-                                        cancellationToken);
-                                    preparedInvoice.InvoiceNumber = invoiceNumber;
-
-                                    // Publish InvoiceSavingNotification - handlers can validate/modify or cancel
-                                    var invoiceSavingNotification = new InvoiceSavingNotification(preparedInvoice);
-                                    if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
+                                    // Generate next invoice number using configured generator/template (unique index prevents duplicates).
+                                    // A number that a handler chose is kept, unless it is taken.
+                                    if (!hasOwnNumber)
                                     {
-                                        result.AddErrorMessage($"Invoice creation cancelled: {invoiceSavingNotification.CancelReason ?? "Cancelled by handler"}");
-                                        return (null, [], []);
-                                    }
-
-                                    // Publish OrderCreatingNotification for each order - handlers can validate/modify or cancel
-                                    foreach (var order in preparedOrders)
-                                    {
-                                        var orderCreatingNotification = new OrderCreatingNotification(order);
-                                        if (await notificationPublisher.PublishCancelableAsync(orderCreatingNotification, cancellationToken))
-                                        {
-                                            result.AddErrorMessage($"Order creation cancelled for warehouse {order.WarehouseId}: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
-                                            return (null, [], []);
-                                        }
-                                    }
-
-                                    foreach (var order in preparedOrders)
-                                    {
-                                        var hasBackorderedItem = order.LineItems?.Any(li =>
-                                            li.LineItemType == LineItemType.Product &&
-                                            li.ProductId.HasValue &&
-                                            backorderedStockKeys.Contains((li.ProductId.Value, order.WarehouseId))) == true;
-
-                                        order.Status = hasBackorderedItem
-                                            ? OrderStatus.AwaitingStock
-                                            : OrderStatus.ReadyToFulfill;
-                                    }
-
-                                    // Publish OrderSavingNotification for each order before superseding or persisting
-                                    foreach (var order in preparedOrders)
-                                    {
-                                        var orderSavingNotification = new OrderSavingNotification(order);
-                                        if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
-                                        {
-                                            result.AddErrorMessage($"Order save cancelled for warehouse {order.WarehouseId}: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
-                                            return (null, [], []);
-                                        }
+                                        preparedInvoice.InvoiceNumber = await GenerateNextInvoiceNumberAsync(
+                                            db,
+                                            invoiceNumberPrefix,
+                                            invoiceNumberTemplate,
+                                            cancellationToken);
                                     }
 
                                     // Supersede older unpaid checkout invoices for this basket (and any prior unpaid invoice on the linked DraftOrder)
@@ -2641,6 +2556,7 @@ public class InvoiceService(
                                 invoiceNumberPrefix,
                                 attempt + 1,
                                 MaxInvoiceNumberRetryAttempts);
+                            hasOwnNumber = false;
 
                             if (attempt == MaxInvoiceNumberRetryAttempts - 1)
                             {
@@ -2671,6 +2587,53 @@ public class InvoiceService(
                 {
                     invoiceNumberLock.Release();
                 }
+            }
+
+            async Task<bool> PublishSavingAsync()
+            {
+                // Publish InvoiceSavingNotification - handlers can validate/modify or cancel
+                var invoiceSavingNotification = new InvoiceSavingNotification(preparedInvoice);
+                if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
+                {
+                    result.AddErrorMessage($"Invoice creation cancelled: {invoiceSavingNotification.CancelReason ?? "Cancelled by handler"}");
+                    return false;
+                }
+
+                // Publish OrderCreatingNotification for each order - handlers can validate/modify or cancel
+                foreach (var order in preparedOrders)
+                {
+                    var orderCreatingNotification = new OrderCreatingNotification(order);
+                    if (await notificationPublisher.PublishCancelableAsync(orderCreatingNotification, cancellationToken))
+                    {
+                        result.AddErrorMessage($"Order creation cancelled for warehouse {order.WarehouseId}: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
+                        return false;
+                    }
+                }
+
+                foreach (var order in preparedOrders)
+                {
+                    var hasBackorderedItem = order.LineItems?.Any(li =>
+                        li.LineItemType == LineItemType.Product &&
+                        li.ProductId.HasValue &&
+                        backorderedStockKeys.Contains((li.ProductId.Value, order.WarehouseId))) == true;
+
+                    order.Status = hasBackorderedItem
+                        ? OrderStatus.AwaitingStock
+                        : OrderStatus.ReadyToFulfill;
+                }
+
+                // Publish OrderSavingNotification for each order before superseding or persisting
+                foreach (var order in preparedOrders)
+                {
+                    var orderSavingNotification = new OrderSavingNotification(order);
+                    if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
+                    {
+                        result.AddErrorMessage($"Order save cancelled for warehouse {order.WarehouseId}: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
+                        return false;
+                    }
+                }
+
+                return true;
             }
         }
         catch
@@ -3289,6 +3252,40 @@ public class InvoiceService(
         return generator.GenerateNextAsync(db, context, cancellationToken);
     }
 
+    /// <summary>
+    /// The number that a new invoice will most likely get, for handlers that run before it is saved.
+    /// </summary>
+    private Task<string> GetExpectedInvoiceNumberAsync(string prefix, string? template, CancellationToken cancellationToken) =>
+        TransientDatabaseRetry.ExecuteAsync(
+            async () =>
+            {
+                // Never completed: a generator that counts in the database must not use up a number here
+                using var scope = efCoreScopeProvider.CreateScope();
+                return await scope.ExecuteWriteWithContextAsync(
+                    db => GenerateNextInvoiceNumberAsync(db, prefix, template, cancellationToken));
+            },
+            logger,
+            "Reading the next invoice number",
+            cancellationToken,
+            retriesSqliteLocks: false);
+
+    /// <summary>
+    /// Reads in a scope of its own, and again after a deadlock.
+    /// </summary>
+    private Task<T> ReadAsync<T>(Func<MerchelloDbContext, Task<T>> read, string operationName, CancellationToken cancellationToken) =>
+        TransientDatabaseRetry.ExecuteAsync(
+            async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var value = await scope.ExecuteWithContextAsync(read);
+                scope.Complete();
+                return value;
+            },
+            logger,
+            operationName,
+            cancellationToken,
+            retriesSqliteLocks: false);
+
     private static bool IsInvoiceNumberUniqueViolation(DbUpdateException ex)
     {
         var message = ex.InnerException?.Message ?? ex.Message;
@@ -3444,17 +3441,14 @@ public class InvoiceService(
         var result = new CrudResult<bool>();
 
         // Resolve owning invoice ID in a short read-only scope so we can serialize via per-invoice lock.
-        Guid? invoiceIdForLock;
-        using (var lookupScope = efCoreScopeProvider.CreateScope())
-        {
-            invoiceIdForLock = await lookupScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
-                    .AsNoTracking()
-                    .Where(o => o.Id == parameters.OrderId)
-                    .Select(o => (Guid?)o.InvoiceId)
-                    .FirstOrDefaultAsync(cancellationToken));
-            lookupScope.Complete();
-        }
+        var invoiceIdForLock = await ReadAsync(
+            db => db.Orders
+                .AsNoTracking()
+                .Where(o => o.Id == parameters.OrderId)
+                .Select(o => (Guid?)o.InvoiceId)
+                .FirstOrDefaultAsync(cancellationToken),
+            $"Reading order {parameters.OrderId}",
+            cancellationToken);
 
         if (!invoiceIdForLock.HasValue)
         {
@@ -3473,10 +3467,8 @@ public class InvoiceService(
         await InvoicePaymentLocks.ExecuteLockedAsync(invoiceIdForLock.Value, async () =>
         {
             // Phase 1: Read-only pre-check so cancelable notifications never execute inside an open write EFCoreScope.
-            Order? precheckOrder;
-            using (var readScope = efCoreScopeProvider.CreateScope())
-            {
-                precheckOrder = await readScope.ExecuteWithContextAsync(async db =>
+            var precheckOrder = await ReadAsync(
+                async db =>
                 {
                     var order = await db.Orders
                         .AsNoTracking()
@@ -3493,9 +3485,9 @@ public class InvoiceService(
                     }
 
                     return order;
-                });
-                readScope.Complete();
-            }
+                },
+                $"Reading order {parameters.OrderId}",
+                cancellationToken);
 
             if (precheckOrder == null)
             {
@@ -3559,18 +3551,26 @@ public class InvoiceService(
             IReadOnlyList<OrderGood> leaving = [];
 
             // Phase 2: Short write scope with atomic conditional SQL claim for cancellation transitions.
-            using (var scope = efCoreScopeProvider.CreateScope())
+            await TransientDatabaseRetry.ExecuteAsync(
+                SaveAsync, logger, $"Changing the status of order {parameters.OrderId}", cancellationToken, retriesSqliteLocks: false);
+
+            async Task SaveAsync()
             {
+                // A deadlock has undone everything that the try before it did
+                pendingStockReleases.Clear();
+                pendingStockReversals.Clear();
+                leaving = [];
+                saved = false;
+                updatedOrder = null;
+                previousStatus = null;
+                result.ResultObject = false;
+                using var scope = efCoreScopeProvider.CreateScope();
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
-                    await OrderRowLock.AcquireAsync(db, parameters.OrderId, cancellationToken);
+                    await OrderRowLock.AcquireAsync(
+                        db, parameters.OrderId, cancellationToken, changesOrderFirst: parameters.NewStatus == OrderStatus.Cancelled);
 
-                    var order = await db.Orders
-                        .Include(o => o.Invoice)
-                        .Include(o => o.LineItems)
-                        .Include(o => o.Shipments)
-                        .AsSplitQuery()
-                        .FirstOrDefaultAsync(o => o.Id == parameters.OrderId, cancellationToken);
+                    var order = await OwnOrderRows.LoadOrderAsync(db, parameters.OrderId, cancellationToken);
 
                     if (order == null)
                     {
@@ -3735,7 +3735,7 @@ public class InvoiceService(
                     });
                 }
             }
-        }, cancellationToken);
+        }, cancellationToken, goOnWhenBusy: logger);
 
         if (saved && updatedOrder != null && previousStatus.HasValue)
         {
@@ -3771,17 +3771,14 @@ public class InvoiceService(
 
         // Resolve owning invoice ID in a short read-only scope so concurrent order/invoice cancellations
         // and edits serialize on the shared per-invoice lock.
-        Guid? invoiceIdForLock;
-        using (var lookupScope = efCoreScopeProvider.CreateScope())
-        {
-            invoiceIdForLock = await lookupScope.ExecuteWithContextAsync(async db =>
-                await db.Orders
-                    .AsNoTracking()
-                    .Where(o => o.Id == orderId)
-                    .Select(o => (Guid?)o.InvoiceId)
-                    .FirstOrDefaultAsync(cancellationToken));
-            lookupScope.Complete();
-        }
+        var invoiceIdForLock = await ReadAsync(
+            db => db.Orders
+                .AsNoTracking()
+                .Where(o => o.Id == orderId)
+                .Select(o => (Guid?)o.InvoiceId)
+                .FirstOrDefaultAsync(cancellationToken),
+            $"Reading order {orderId}",
+            cancellationToken);
 
         if (!invoiceIdForLock.HasValue)
         {
@@ -3803,10 +3800,8 @@ public class InvoiceService(
         await InvoicePaymentLocks.ExecuteLockedAsync(invoiceIdForLock.Value, async () =>
         {
             // Phase 1: Read-only pre-check so cancelable OrderStatusChangingNotification runs outside write scope.
-            Order? precheckOrder;
-            using (var readScope = efCoreScopeProvider.CreateScope())
-            {
-                precheckOrder = await readScope.ExecuteWithContextAsync(async db =>
+            var precheckOrder = await ReadAsync(
+                async db =>
                 {
                     var order = await db.Orders
                         .AsNoTracking()
@@ -3823,9 +3818,9 @@ public class InvoiceService(
                     }
 
                     return order;
-                });
-                readScope.Complete();
-            }
+                },
+                $"Reading order {orderId}",
+                cancellationToken);
 
             if (precheckOrder == null)
             {
@@ -3886,18 +3881,25 @@ public class InvoiceService(
             List<StockReversalItem> pendingStockReversals = [];
 
             // Phase 2: Short write scope with atomic SQL conditional state claim (cross-node safe).
-            using (var scope = efCoreScopeProvider.CreateScope())
+            await TransientDatabaseRetry.ExecuteAsync(
+                SaveAsync, logger, $"Cancelling order {orderId}", cancellationToken, retriesSqliteLocks: false);
+
+            async Task SaveAsync()
             {
+                // A deadlock has undone everything that the try before it did
+                pendingStockReleases.Clear();
+                pendingStockReversals.Clear();
+                saved = false;
+                cancelledOrder = null;
+                previousStatus = null;
+                autoCancelledInvoice = null;
+                result.ResultObject = false;
+                using var scope = efCoreScopeProvider.CreateScope();
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
-                    await OrderRowLock.AcquireAsync(db, orderId, cancellationToken);
+                    await OrderRowLock.AcquireAsync(db, orderId, cancellationToken, changesOrderFirst: true);
 
-                    var order = await db.Orders
-                        .Include(o => o.Invoice)
-                        .Include(o => o.LineItems)
-                        .Include(o => o.Shipments)
-                        .AsSplitQuery()
-                        .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+                    var order = await OwnOrderRows.LoadOrderAsync(db, orderId, cancellationToken);
 
                     if (order == null)
                     {
@@ -3989,10 +3991,18 @@ public class InvoiceService(
 
                     logger.LogInformation("Order {OrderId} cancelled. Reason: {Reason}", orderId, reason);
 
-                    // Check if all orders on the invoice are now cancelled - auto-cancel invoice if so
-                    var invoice = await db.Invoices
-                        .Include(i => i.Orders)
-                        .FirstOrDefaultAsync(i => i.Id == order.InvoiceId, cancellationToken);
+                    // Check if all orders on the invoice are now cancelled - auto-cancel invoice if so.
+                    // One by one, by primary key: a query for all of them may read the whole table on SQL Server, and
+                    // then waits for an order that another cancellation has changed, which waits for this one.
+                    var invoice = order.Invoice;
+                    var orderIds = await db.Orders
+                        .Where(o => o.InvoiceId == order.InvoiceId)
+                        .Select(o => o.Id)
+                        .ToListAsync(cancellationToken);
+                    foreach (var id in orderIds.Where(id => id != order.Id))
+                    {
+                        await db.Orders.FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
+                    }
 
                     if (invoice != null && !invoice.IsCancelled)
                     {
@@ -4052,7 +4062,7 @@ public class InvoiceService(
                 await ReleaseStockItemsOutsideScopeAsync(pendingStockReleases, "order cancellation", CancellationToken.None);
                 await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "order cancellation", CancellationToken.None);
             }
-        }, cancellationToken);
+        }, cancellationToken, goOnWhenBusy: logger);
 
         if (saved)
         {
@@ -4328,21 +4338,18 @@ public class InvoiceService(
         await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
             // Phase 1: Read-only pre-check so InvoiceCancellingNotification runs strictly outside write EFCoreScope.
-            Invoice? precheckInvoice;
-            using (var readScope = efCoreScopeProvider.CreateScope())
-            {
-                precheckInvoice = await readScope.ExecuteWithContextAsync(async db =>
-                    await db.Invoices
-                        .AsNoTracking()
-                        .ApplyStoreScope(storeContext, i => i.StoreId)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.LineItems)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.Shipments)
-                        .AsSplitQuery()
-                        .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken));
-                readScope.Complete();
-            }
+            var precheckInvoice = await ReadAsync(
+                db => db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders!)
+                        .ThenInclude(o => o.Shipments)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken),
+                $"Reading invoice {parameters.InvoiceId}",
+                cancellationToken);
 
             if (precheckInvoice == null)
             {
@@ -4426,15 +4433,17 @@ public class InvoiceService(
                 using var scope = efCoreScopeProvider.CreateScope();
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
-                    await OrderRowLock.AcquireInvoiceAsync(db, parameters.InvoiceId, cancellationToken);
+                    await OrderRowLock.AcquireInvoiceAsync(db, parameters.InvoiceId, cancellationToken, changesOrderFirst: true);
                     if (onlyIfUnpaid)
                     {
                         var current = await db.Invoices
                             .AsNoTracking()
-                            .Include(i => i.Payments)
                             .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
+                        var payments = await OwnOrderRows.GetPayments(db, parameters.InvoiceId)
+                            .AsNoTracking()
+                            .ToListAsync(cancellationToken);
                         if (current != null &&
-                            (HasSuccessfulPayment(current.Payments) ||
+                            (HasSuccessfulPayment(payments) ||
                              UnpaidInvoiceExpirationService.IsWithinPendingAsyncPaymentWindow(current, DateTime.UtcNow)))
                         {
                             result.ResultObject = InvoiceKeptForPayment;
@@ -4444,11 +4453,6 @@ public class InvoiceService(
 
                     var invoice = await db.Invoices
                         .ApplyStoreScope(storeContext, i => i.StoreId)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.LineItems)
-                        .Include(i => i.Orders!)
-                            .ThenInclude(o => o.Shipments)
-                        .AsSplitQuery()
                         .FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
 
                     if (invoice == null)
@@ -4460,6 +4464,8 @@ public class InvoiceService(
                         });
                         return false;
                     }
+
+                    await OwnOrderRows.LoadOrdersAsync(db, invoice, cancellationToken);
 
                     if (invoice.IsCancelled)
                     {
@@ -4641,7 +4647,7 @@ public class InvoiceService(
                 await ReleaseStockItemsOutsideScopeAsync(pendingStockReleases, "invoice cancellation", CancellationToken.None);
                 await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "invoice cancellation", CancellationToken.None);
             }
-        }, cancellationToken);
+        }, cancellationToken, goOnWhenBusy: logger);
 
         if (saved)
         {
@@ -5098,8 +5104,27 @@ public class InvoiceService(
 
         // Acquire per-invoice locks BEFORE reading invoice/order/cancellation state so concurrent
         // cancellation, expiration, or soft-delete calls cannot double-release stock or bulk coupons.
-        await InvoicePaymentLocks.ExecuteLockedAllAsync(distinctIds, async () =>
+        var hasAllLocks = false;
+        try
         {
+            await InvoicePaymentLocks.ExecuteLockedAllAsync(distinctIds, DeleteLockedAsync, cancellationToken);
+        }
+        catch (LockBusyException ex) when (!hasAllLocks)
+        {
+            var busyInvoices = await ReadAsync(
+                db => db.Invoices
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, i => i.StoreId)
+                    .Where(i => distinctIds.Contains(i.Id) && !i.IsDeleted)
+                    .ToListAsync(cancellationToken),
+                "Reading the invoices that were not deleted",
+                cancellationToken);
+            busyInvoices.ForEach(invoice => Refuse(invoice, ex.Message));
+        }
+
+        async Task DeleteLockedAsync()
+        {
+            hasAllLocks = true;
             List<Invoice> invoicesToDelete;
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
@@ -5260,7 +5285,7 @@ public class InvoiceService(
             // Release unallocated stock reservations and reverse Preparing shipment allocations strictly AFTER soft-delete commits & scope disposes
             await ReleaseStockItemsOutsideScopeAsync(pendingStockReleases, "invoice soft-delete", CancellationToken.None);
             await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "invoice soft-delete", CancellationToken.None);
-        }, cancellationToken);
+        }
 
         // Publish "After" notifications
         foreach (var invoice in actuallyDeletedInvoices)
@@ -5311,6 +5336,7 @@ public class InvoiceService(
         using var scope = efCoreScopeProvider.CreateScope();
         await scope.ExecuteWriteWithContextAsync<bool>(async db =>
         {
+            await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken); // All notes are in one column
             var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
             if (invoice == null)
             {
@@ -5465,9 +5491,7 @@ public class InvoiceService(
             db.Entry(staleShipment).State = EntityState.Detached;
         }
 
-        order.Shipments = await db.Shipments
-            .Where(s => s.OrderId == order.Id)
-            .ToListAsync(cancellationToken);
+        order.Shipments = await OwnOrderRows.GetShipments(db, order.Id).ToListAsync(cancellationToken);
     }
 
     /// <summary>
@@ -7138,199 +7162,203 @@ public class InvoiceService(
         OperationResult<CreateManualOrderResultDto> result = OperationResult<CreateManualOrderResultDto>.Fail(
             "Unable to generate a unique invoice number due to concurrent updates. Please try again.");
 
+        // Handlers may read or write anything, so they run before the invoice number lock and the write transaction
+        var expectedInvoiceNumber = await GetExpectedInvoiceNumberAsync(invoiceNumberPrefix, invoiceNumberTemplate, cancellationToken);
+        List<Order> manualOrders = [];
+        var currencyCode = effectiveStoreCurrency;
+
+        var invoice = invoiceFactory.CreateManual(
+            expectedInvoiceNumber,
+            customer.Id,
+            CloneAddress(billingAddress),
+            CloneAddress(shippingAddress),
+            currencyCode,
+            subTotal: precomputedDraftInvoice?.SubTotal ?? 0m,
+            tax: precomputedDraftInvoice?.Tax ?? 0m,
+            total: precomputedDraftInvoice?.Total ?? 0m,
+            authorName: authorName,
+            authorId: authorId,
+            hasAccountTerms: isRecordOfBuyer && customer.HasAccountTerms,
+            paymentTermsDays: isRecordOfBuyer ? customer.PaymentTermsDays : null);
+        invoice.PricesIncludeTax = manualPricesIncludeTax;
+        OrderPlacedWithoutAccount.MarkIfNeeded(invoice, customer, placedByAccountHolder: false, matchedByEmail: billingEmail);
+
+        if (isRecordOfBuyer && customer.TaxExempt)
+        {
+            invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+            if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
+            {
+                invoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = customer.TaxExemptionNumber.Trim();
+            }
+        }
+
+        if (precomputedDraftInvoice != null)
+        {
+            invoice.SubTotal = precomputedDraftInvoice.SubTotal;
+            invoice.Discount = precomputedDraftInvoice.Discount;
+            invoice.AdjustedSubTotal = precomputedDraftInvoice.AdjustedSubTotal;
+            invoice.PaymentFee = precomputedDraftInvoice.PaymentFee;
+            invoice.Tax = precomputedDraftInvoice.Tax;
+            invoice.Total = precomputedDraftInvoice.Total;
+            invoice.SubTotalInStoreCurrency = precomputedDraftInvoice.SubTotalInStoreCurrency;
+            invoice.DiscountInStoreCurrency = precomputedDraftInvoice.DiscountInStoreCurrency;
+            invoice.TaxInStoreCurrency = precomputedDraftInvoice.TaxInStoreCurrency;
+            invoice.PaymentFeeInStoreCurrency = precomputedDraftInvoice.PaymentFeeInStoreCurrency;
+            invoice.TotalInStoreCurrency = precomputedDraftInvoice.TotalInStoreCurrency;
+
+            foreach (var kv in precomputedDraftInvoice.ExtendedData)
+            {
+                invoice.ExtendedData[kv.Key] = kv.Value;
+            }
+
+            foreach (var (group, precomputedDraftOrder) in orderGroups.Zip(precomputedDraftOrders))
+            {
+                var order = orderFactory.Create(
+                    invoice.Id,
+                    group.WarehouseId,
+                    group.ShippingOptionId,
+                    shippingCost: precomputedDraftOrder.ShippingCost);
+                order.ShippingProviderKey = group.ShippingProviderKey;
+                order.ShippingServiceName = group.ShippingServiceName;
+                order.ShippingCostInStoreCurrency = precomputedDraftOrder.ShippingCostInStoreCurrency;
+                foreach (var kv in precomputedDraftOrder.ExtendedData)
+                {
+                    order.ExtendedData[kv.Key] = kv.Value;
+                }
+                order.Invoice = invoice;
+                order.LineItems = [];
+
+                // Reconstruct fresh line item entities for this attempt while copying authoritative tax fields
+                var draftLines = precomputedDraftOrder.LineItems?.ToList() ?? [];
+                var draftLineIndex = 0;
+
+                foreach (var customItem in group.Items)
+                {
+                    Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
+                        ? customItem.TaxGroupId.Value
+                        : null;
+                    var draftLine = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
+                    var isTaxable = draftLine?.IsTaxable ?? resolvedTaxGroupId.HasValue;
+                    var taxRate = draftLine?.TaxRate ?? 0m;
+
+                    var lineItem = LineItemFactory.CreateCustomLineItem(
+                        orderId: order.Id,
+                        name: customItem.Name,
+                        sku: customItem.Sku,
+                        amount: customItem.Price,
+                        cost: customItem.Cost,
+                        quantity: customItem.Quantity,
+                        isTaxable: isTaxable,
+                        taxRate: taxRate,
+                        extendedData: new Dictionary<string, object>
+                        {
+                            [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
+                        },
+                        taxGroupId: resolvedTaxGroupId);
+                    lineItem.AmountInStoreCurrency = draftLine?.AmountInStoreCurrency;
+                    lineItem.CostInStoreCurrency = draftLine?.CostInStoreCurrency;
+                    lineItem.Order = order;
+
+                    order.LineItems.Add(lineItem);
+
+                    var addonLineItems = CreateCustomAddonLineItems(
+                        order.Id,
+                        lineItem.Sku ?? string.Empty,
+                        lineItem.Id,
+                        customItem,
+                        lineItem.IsTaxable,
+                        lineItem.TaxRate,
+                        resolvedTaxGroupId);
+                    foreach (var addonLineItem in addonLineItems)
+                    {
+                        var draftAddon = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
+                        if (draftAddon != null)
+                        {
+                            addonLineItem.IsTaxable = draftAddon.IsTaxable;
+                            addonLineItem.TaxRate = draftAddon.TaxRate;
+                            addonLineItem.AmountInStoreCurrency = draftAddon.AmountInStoreCurrency;
+                            addonLineItem.CostInStoreCurrency = draftAddon.CostInStoreCurrency;
+                        }
+
+                        addonLineItem.Order = order;
+                        order.LineItems.Add(addonLineItem);
+                    }
+                }
+
+                manualOrders.Add(order);
+            }
+
+            invoice.Orders = manualOrders;
+        }
+        else
+        {
+            // No custom items - create invoice without orders
+            // Orders will be created when products are added via the edit modal
+            invoice.Orders = [];
+        }
+
+        // Stamp active StoreId onto invoice and child orders before validation notifications
+        // so handlers see the true StoreId on non-default stores (null on unpersisted default store).
+        var manualStoreId = storeContext?.GetStampStoreId();
+        invoice.StoreId ??= manualStoreId;
+        foreach (var o in manualOrders)
+        {
+            o.StoreId ??= invoice.StoreId;
+        }
+
+        var invoiceSavingNotification = new InvoiceSavingNotification(invoice);
+        if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
+        {
+            return OperationResult<CreateManualOrderResultDto>.Fail(
+                $"Invoice creation cancelled: {invoiceSavingNotification.CancelReason ?? "Cancelled by handler"}");
+        }
+
+        foreach (var order in manualOrders)
+        {
+            var orderCreatingNotification = new OrderCreatingNotification(order);
+            if (await notificationPublisher.PublishCancelableAsync(orderCreatingNotification, cancellationToken))
+            {
+                return OperationResult<CreateManualOrderResultDto>.Fail(
+                    $"Order creation cancelled: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
+            }
+
+            var orderSavingNotification = new OrderSavingNotification(order);
+            if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
+            {
+                return OperationResult<CreateManualOrderResultDto>.Fail(
+                    $"Order save cancelled: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
+            }
+        }
+
+        invoice.StoreId ??= manualStoreId;
+        foreach (var o in manualOrders)
+        {
+            o.StoreId ??= invoice.StoreId;
+        }
+
         var invoiceNumberLock = GetInvoiceNumberLock(invoiceNumberPrefix);
         await invoiceNumberLock.WaitAsync(cancellationToken);
         try
         {
+            var hasOwnNumber = invoice.InvoiceNumber != expectedInvoiceNumber;
             for (var attempt = 0; attempt < MaxInvoiceNumberRetryAttempts; attempt++)
             {
                 using var scope = efCoreScopeProvider.CreateScope();
                 try
                 {
                     Invoice? attemptInvoice = null;
-                    List<Order> attemptOrders = [];
 
                     result = await scope.ExecuteWriteWithContextAsync<OperationResult<CreateManualOrderResultDto>>(async db =>
                     {
-                        // Generate next invoice number using configured generator/template (unique index prevents duplicates)
-                        var invoiceNumber = await GenerateNextInvoiceNumberAsync(
-                            db,
-                            invoiceNumberPrefix,
-                            invoiceNumberTemplate,
-                            cancellationToken);
-
-                        var currencyCode = effectiveStoreCurrency;
-
-                        var invoice = invoiceFactory.CreateManual(
-                            invoiceNumber,
-                            customer.Id,
-                            CloneAddress(billingAddress),
-                            CloneAddress(shippingAddress),
-                            currencyCode,
-                            subTotal: precomputedDraftInvoice?.SubTotal ?? 0m,
-                            tax: precomputedDraftInvoice?.Tax ?? 0m,
-                            total: precomputedDraftInvoice?.Total ?? 0m,
-                            authorName: authorName,
-                            authorId: authorId,
-                            hasAccountTerms: isRecordOfBuyer && customer.HasAccountTerms,
-                            paymentTermsDays: isRecordOfBuyer ? customer.PaymentTermsDays : null);
-                        invoice.PricesIncludeTax = manualPricesIncludeTax;
-                        OrderPlacedWithoutAccount.MarkIfNeeded(invoice, customer, placedByAccountHolder: false, matchedByEmail: billingEmail);
-
-                        if (isRecordOfBuyer && customer.TaxExempt)
+                        // Generate next invoice number using configured generator/template (unique index prevents duplicates).
+                        // A number that a handler chose is kept, unless it is taken.
+                        if (!hasOwnNumber)
                         {
-                            invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
-                            if (!string.IsNullOrWhiteSpace(customer.TaxExemptionNumber))
-                            {
-                                invoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber] = customer.TaxExemptionNumber.Trim();
-                            }
-                        }
-
-                        if (precomputedDraftInvoice != null)
-                        {
-                            invoice.SubTotal = precomputedDraftInvoice.SubTotal;
-                            invoice.Discount = precomputedDraftInvoice.Discount;
-                            invoice.AdjustedSubTotal = precomputedDraftInvoice.AdjustedSubTotal;
-                            invoice.PaymentFee = precomputedDraftInvoice.PaymentFee;
-                            invoice.Tax = precomputedDraftInvoice.Tax;
-                            invoice.Total = precomputedDraftInvoice.Total;
-                            invoice.SubTotalInStoreCurrency = precomputedDraftInvoice.SubTotalInStoreCurrency;
-                            invoice.DiscountInStoreCurrency = precomputedDraftInvoice.DiscountInStoreCurrency;
-                            invoice.TaxInStoreCurrency = precomputedDraftInvoice.TaxInStoreCurrency;
-                            invoice.PaymentFeeInStoreCurrency = precomputedDraftInvoice.PaymentFeeInStoreCurrency;
-                            invoice.TotalInStoreCurrency = precomputedDraftInvoice.TotalInStoreCurrency;
-
-                            foreach (var kv in precomputedDraftInvoice.ExtendedData)
-                            {
-                                invoice.ExtendedData[kv.Key] = kv.Value;
-                            }
-
-                            foreach (var (group, precomputedDraftOrder) in orderGroups.Zip(precomputedDraftOrders))
-                            {
-                                var order = orderFactory.Create(
-                                    invoice.Id,
-                                    group.WarehouseId,
-                                    group.ShippingOptionId,
-                                    shippingCost: precomputedDraftOrder.ShippingCost);
-                                order.ShippingProviderKey = group.ShippingProviderKey;
-                                order.ShippingServiceName = group.ShippingServiceName;
-                                order.ShippingCostInStoreCurrency = precomputedDraftOrder.ShippingCostInStoreCurrency;
-                                foreach (var kv in precomputedDraftOrder.ExtendedData)
-                                {
-                                    order.ExtendedData[kv.Key] = kv.Value;
-                                }
-                                order.Invoice = invoice;
-                                order.LineItems = [];
-
-                                // Reconstruct fresh line item entities for this attempt while copying authoritative tax fields
-                                var draftLines = precomputedDraftOrder.LineItems?.ToList() ?? [];
-                                var draftLineIndex = 0;
-
-                                foreach (var customItem in group.Items)
-                                {
-                                    Guid? resolvedTaxGroupId = customItem.TaxGroupId.HasValue && existingTaxGroups.ContainsKey(customItem.TaxGroupId.Value)
-                                        ? customItem.TaxGroupId.Value
-                                        : null;
-                                    var draftLine = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
-                                    var isTaxable = draftLine?.IsTaxable ?? resolvedTaxGroupId.HasValue;
-                                    var taxRate = draftLine?.TaxRate ?? 0m;
-
-                                    var lineItem = LineItemFactory.CreateCustomLineItem(
-                                        orderId: order.Id,
-                                        name: customItem.Name,
-                                        sku: customItem.Sku,
-                                        amount: customItem.Price,
-                                        cost: customItem.Cost,
-                                        quantity: customItem.Quantity,
-                                        isTaxable: isTaxable,
-                                        taxRate: taxRate,
-                                        extendedData: new Dictionary<string, object>
-                                        {
-                                            [Constants.ExtendedDataKeys.IsPhysicalProduct] = customItem.IsPhysicalProduct
-                                        },
-                                        taxGroupId: resolvedTaxGroupId);
-                                    lineItem.AmountInStoreCurrency = draftLine?.AmountInStoreCurrency;
-                                    lineItem.CostInStoreCurrency = draftLine?.CostInStoreCurrency;
-                                    lineItem.Order = order;
-
-                                    order.LineItems.Add(lineItem);
-                                    db.LineItems.Add(lineItem);
-
-                                    var addonLineItems = CreateCustomAddonLineItems(
-                                        order.Id,
-                                        lineItem.Sku ?? string.Empty,
-                                        lineItem.Id,
-                                        customItem,
-                                        lineItem.IsTaxable,
-                                        lineItem.TaxRate,
-                                        resolvedTaxGroupId);
-                                    foreach (var addonLineItem in addonLineItems)
-                                    {
-                                        var draftAddon = draftLineIndex < draftLines.Count ? draftLines[draftLineIndex++] : null;
-                                        if (draftAddon != null)
-                                        {
-                                            addonLineItem.IsTaxable = draftAddon.IsTaxable;
-                                            addonLineItem.TaxRate = draftAddon.TaxRate;
-                                            addonLineItem.AmountInStoreCurrency = draftAddon.AmountInStoreCurrency;
-                                            addonLineItem.CostInStoreCurrency = draftAddon.CostInStoreCurrency;
-                                        }
-
-                                        addonLineItem.Order = order;
-                                        order.LineItems.Add(addonLineItem);
-                                        db.LineItems.Add(addonLineItem);
-                                    }
-                                }
-
-                                db.Orders.Add(order);
-                                attemptOrders.Add(order);
-                            }
-
-                            invoice.Orders = attemptOrders;
-                        }
-                        else
-                        {
-                            // No custom items - create invoice without orders
-                            // Orders will be created when products are added via the edit modal
-                            invoice.Orders = [];
-                        }
-
-                        // Stamp active StoreId onto invoice and child orders before validation notifications
-                        // so handlers see the true StoreId on non-default stores (null on unpersisted default store).
-                        var manualStoreId = storeContext?.GetStampStoreId();
-                        invoice.StoreId ??= manualStoreId;
-                        foreach (var o in attemptOrders)
-                        {
-                            o.StoreId ??= invoice.StoreId;
-                        }
-
-                        var invoiceSavingNotification = new InvoiceSavingNotification(invoice);
-                        if (await notificationPublisher.PublishCancelableAsync(invoiceSavingNotification, cancellationToken))
-                        {
-                            return OperationResult<CreateManualOrderResultDto>.Fail(
-                                $"Invoice creation cancelled: {invoiceSavingNotification.CancelReason ?? "Cancelled by handler"}");
-                        }
-
-                        foreach (var order in attemptOrders)
-                        {
-                            var orderCreatingNotification = new OrderCreatingNotification(order);
-                            if (await notificationPublisher.PublishCancelableAsync(orderCreatingNotification, cancellationToken))
-                            {
-                                return OperationResult<CreateManualOrderResultDto>.Fail(
-                                    $"Order creation cancelled: {orderCreatingNotification.CancelReason ?? "Cancelled by handler"}");
-                            }
-
-                            var orderSavingNotification = new OrderSavingNotification(order);
-                            if (await notificationPublisher.PublishCancelableAsync(orderSavingNotification, cancellationToken))
-                            {
-                                return OperationResult<CreateManualOrderResultDto>.Fail(
-                                    $"Order save cancelled: {orderSavingNotification.CancelReason ?? "Cancelled by handler"}");
-                            }
-                        }
-
-                        invoice.StoreId ??= manualStoreId;
-                        foreach (var o in attemptOrders)
-                        {
-                            o.StoreId ??= invoice.StoreId;
+                            invoice.InvoiceNumber = await GenerateNextInvoiceNumberAsync(
+                                db,
+                                invoiceNumberPrefix,
+                                invoiceNumberTemplate,
+                                cancellationToken);
                         }
 
                         db.Invoices.Add(invoice);
@@ -7349,7 +7377,7 @@ public class InvoiceService(
                     {
                         scope.Complete();
                         createdInvoice = attemptInvoice;
-                        createdOrders = attemptOrders;
+                        createdOrders = manualOrders;
                     }
 
                     break;
@@ -7362,12 +7390,22 @@ public class InvoiceService(
                         invoiceNumberPrefix,
                         attempt + 1,
                         MaxInvoiceNumberRetryAttempts);
+                    hasOwnNumber = false;
 
                     if (attempt == MaxInvoiceNumberRetryAttempts - 1)
                     {
                         result = OperationResult<CreateManualOrderResultDto>.Fail(
                             "Unable to generate a unique invoice number due to concurrent updates. Please try again.");
                     }
+                }
+                catch (Exception ex) when (
+                    createdInvoice == null && attempt < MaxInvoiceNumberRetryAttempts - 1 && TransientDatabaseRetry.IsSqlServerDeadlock(ex))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Creating a manual order lost to another write (attempt {Attempt}/{MaxAttempts}). Retrying on a fresh scope.",
+                        attempt + 1,
+                        MaxInvoiceNumberRetryAttempts);
                 }
             }
         }
@@ -8806,20 +8844,50 @@ public class InvoiceService(
     /// <inheritdoc />
     public async Task<bool> TryPublishDeferredInvoiceNotificationsAsync(Guid invoiceId, CancellationToken cancellationToken = default)
     {
+        // As a whole after the release of the invoice lock, not only the notifications: the basket is deleted after them
+        return HeldLock.TryHoldBack(PublishHeldBackAsync) || await PublishAsync();
+
+        Task<bool> PublishAsync() => DeferredNotificationLocks.ExecuteAsync(
+            invoiceId,
+            () => PublishDeferredInvoiceNotificationsLockedAsync(invoiceId),
+            CancellationToken.None,
+            goOnWhenBusy: logger);
+
+        async Task PublishHeldBackAsync()
+        {
+            try
+            {
+                await PublishAsync();
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing deferred notifications for invoice {InvoiceId} after the release of a lock.", invoiceId);
+            }
+        }
+    }
+
+    private async Task<bool> PublishDeferredInvoiceNotificationsLockedAsync(Guid invoiceId)
+    {
         // Post-payment deferred notifications must complete even if the caller's HTTP request
         // disconnects after payment commit.
         var postCommitCt = CancellationToken.None;
-        using var invoiceLock = await AcquireDeferredNotificationLockAsync(invoiceId, postCommitCt);
 
         // Atomically claim the publish flag across nodes via conditional SQL update (CAS on ExtendedData)
         // BEFORE publishing notifications so concurrent return-URL and webhook calls on any node
         // cannot double-send emails or webhooks.
-        var claimed = false;
         var isNothingToSend = false;
         UnfinishedWork? interrupted = null;
-        using (var claimScope = efCoreScopeProvider.CreateScope())
+
+        // When this fails nothing is marked yet, so nobody would announce the order later
+        var claimed = await TransientDatabaseRetry.ExecuteAsync(
+            ClaimAsync, logger, $"Claiming the announcements of invoice {invoiceId}", postCommitCt);
+
+        async Task<bool> ClaimAsync()
         {
-            claimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
+            isNothingToSend = false;
+            interrupted = null;
+            using var claimScope = efCoreScopeProvider.CreateScope();
+            var isClaimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
             {
                 for (var attempt = 0; attempt < 3; attempt++)
                 {
@@ -8868,6 +8936,7 @@ public class InvoiceService(
                 return false;
             });
             claimScope.Complete();
+            return isClaimed;
         }
 
         if (!claimed)

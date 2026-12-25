@@ -9,10 +9,11 @@ namespace Merchello.Core.Notifications.Product;
 /// </summary>
 /// <remarks>
 /// Common use cases:
-/// - Sync product data to external PIM or ERP systems
 /// - Validate pricing rules (margin requirements, price floors)
 /// - Auto-generate SEO metadata or slugs
 /// - Enforce product data consistency rules
+/// Unlike other notifications of this kind, handlers run inside the write transaction: keep them short, and do not call
+/// other systems from here. On SQLite nothing else can be saved while they run.
 /// </remarks>
 public class ProductSavingNotification(ProductRoot product)
     : MerchelloCancelableNotification<ProductRoot>(product)

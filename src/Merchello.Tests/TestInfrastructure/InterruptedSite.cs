@@ -20,6 +20,7 @@ using Merchello.Core.Webhooks.Handlers;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Tests.Checkout;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -43,10 +44,10 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
     private readonly IMerchelloNotificationPublisher _emailsOnly;
     private readonly IMerchelloNotificationPublisher _emailsAndWebhooks;
 
-    public InterruptedSite(ServiceTestFixture fixture)
+    public InterruptedSite(ServiceTestFixture fixture, params IInterceptor[] interceptors)
     {
         _fixture = fixture;
-        ScopeProvider = fixture.CreateScopeProvider(_outage);
+        ScopeProvider = fixture.CreateScopeProvider([_outage, .. interceptors]);
         _emailsOnly = CreatePublisher(hasWebhooks: false);
         _emailsAndWebhooks = CreatePublisher(hasWebhooks: true);
         Invoices = ActivatorUtilities.CreateInstance<InvoiceService>(fixture.ServiceProvider, this, ScopeProvider);

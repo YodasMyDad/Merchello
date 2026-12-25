@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.DraftOrders.Dtos;
@@ -10,6 +11,7 @@ using Merchello.Core.Locality.Dtos;
 using Merchello.Tests.Checkout;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Xunit;
 
@@ -44,6 +46,22 @@ public class EarlierExemptDraftInvoiceTests(ServiceTestFixture fixture) : IClass
         // The repair is stored, so the next edit is right as well.
         await EditAsync(invoiceId);
         (await LoadAsync(invoiceId)).Total.ShouldBe(200m);
+    }
+
+    /// <summary>On SQL Server, staff who save the quote at the same moment can make this read the victim of a deadlock.</summary>
+    [Fact]
+    public async Task Edit_KeepsTheQuotedTotal_WhenReadingTheQuoteLosesADeadlock()
+    {
+        using var store = await CreateStoreAsync();
+        var invoiceId = await CreateEarlierInvoiceAsync(store);
+        var deadlock = new DeadlockOnce("merchelloDraftOrders", "SELECT");
+        using var scope = fixture.CreateScope();
+        var edit = ActivatorUtilities.CreateInstance<InvoiceEditService>(
+            scope.ServiceProvider, InterceptedScopeProviderFactory.Create(fixture, deadlock));
+
+        (await edit.PreviewInvoiceEditAsync(invoiceId, CreateFreeGift()))!.Total.ShouldBe(200m);
+
+        deadlock.Count.ShouldBe(1);
     }
 
     [Theory]

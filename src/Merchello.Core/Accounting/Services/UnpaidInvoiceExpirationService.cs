@@ -226,10 +226,21 @@ public class UnpaidInvoiceExpirationService(
                 var orderChanges = new List<(Order Order, OrderStatus Before)>();
                 var cancelledThisInvoice = false;
 
-                using (var writeScope = efCoreScopeProvider.CreateScope())
+                await TransientDatabaseRetry.ExecuteAsync(
+                    CancelAsync, logger, $"Expiring unpaid invoice {candidateId}", cancellationToken, retriesSqliteLocks: false);
+
+                async Task CancelAsync()
                 {
+                    // A deadlock has undone everything that the try before it did
+                    invoiceStockReleases.Clear();
+                    voidedGiftCards.Clear();
+                    orderChanges.Clear();
+                    cancelledThisInvoice = false;
+                    using var writeScope = efCoreScopeProvider.CreateScope();
                     cancelledThisInvoice = await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        // A payment that another server is saving is seen below, or waits and then reopens the invoice
+                        await OrderRowLock.AcquireInvoiceAsync(db, candidateId, cancellationToken);
                         var invoice = await db.Invoices
                             .Include(i => i.Payments)
                             .Include(i => i.Orders!)

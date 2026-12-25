@@ -15,6 +15,7 @@ using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
@@ -632,6 +633,7 @@ internal static class CheckoutGiftCardHelper
             return;
         }
 
+        RequestLock.StartFollowUp();
         await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
         {
             foreach (var entry in redeemedTracker)
@@ -719,6 +721,7 @@ internal static class CheckoutGiftCardHelper
         Guid invoiceId,
         CancellationToken ct)
     {
+        RequestLock.StartFollowUp();
         await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
         {
             // Never reverse gift cards on an invoice that is already fully settled/paid (e.g. 100% gift-card order)

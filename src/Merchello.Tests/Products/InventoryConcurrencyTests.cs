@@ -381,6 +381,10 @@ public class InventoryConcurrencyTests
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: StressAvailableStock, trackStock: true);
         await dataBuilder.SaveChangesAsync();
 
+        // A scope opens its connection without async, so 600 first logins at once leave no thread for the requests that
+        // have a connection already. That is a cold start, not a deadlock.
+        await SqlServerConnectionPool.FillAsync(_fixture);
+
         // Act: Fire 600 concurrent reservations
         var results = await ConcurrentTestHelper.RunWithResultTrackingAsync(
             StressConcurrentReservationCount,

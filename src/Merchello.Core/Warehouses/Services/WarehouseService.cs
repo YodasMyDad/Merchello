@@ -1878,9 +1878,8 @@ public class WarehouseService(
 
         if (result.Success && stockChanged)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, warehouseId, previousStock, stock, parameters.Reason ?? "Stock set manually"),
-                cancellationToken);
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, warehouseId, previousStock, stock, parameters.Reason ?? "Stock set manually"));
 
             if (isTracked && stock < previousStock)
             {
@@ -1891,7 +1890,7 @@ public class WarehouseService(
         // After scope completes, check if we need to reassign default
         if (shouldCheckDefaultReassignment && productRootId.HasValue)
         {
-            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+            await ChooseAvailableDefaultVariantAsync(productRootId.Value);
         }
 
         return result;
@@ -2097,14 +2096,12 @@ public class WarehouseService(
 
         if (result.Success && result.ResultObject)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(
-                    parameters.ProductId,
-                    parameters.WarehouseId,
-                    previousStock,
-                    updatedStock,
-                    parameters.Reason ?? "Manual stock adjustment"),
-                cancellationToken);
+            await PublishStockAdjustedAsync(new StockAdjustedNotification(
+                parameters.ProductId,
+                parameters.WarehouseId,
+                previousStock,
+                updatedStock,
+                parameters.Reason ?? "Manual stock adjustment"));
 
             if (isTracked && updatedStock < previousStock)
             {
@@ -2120,7 +2117,7 @@ public class WarehouseService(
         // After scope completes, check if we need to reassign default
         if (shouldCheckDefaultReassignment && productRootId.HasValue)
         {
-            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId.Value, cancellationToken);
+            await ChooseAvailableDefaultVariantAsync(productRootId.Value);
         }
 
         return result;
@@ -2384,12 +2381,10 @@ public class WarehouseService(
         if (result.Success && result.ResultObject)
         {
             var reason = string.IsNullOrWhiteSpace(parameters.Reason) ? "Warehouse stock transfer" : parameters.Reason.Trim();
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, fromWarehouseId, fromStockBefore, fromStockAfter, reason),
-                cancellationToken);
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(productId, toWarehouseId, toStockBefore, toStockAfter, reason),
-                cancellationToken);
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, fromWarehouseId, fromStockBefore, fromStockAfter, reason));
+            await PublishStockAdjustedAsync(
+                new StockAdjustedNotification(productId, toWarehouseId, toStockBefore, toStockAfter, reason));
 
             if (fromTracked)
             {
@@ -3696,6 +3691,37 @@ public class WarehouseService(
         scope.Complete();
 
         return result;
+    }
+
+    /// <summary>
+    /// Tells the handlers about a saved change. A failure must not reach the caller, who would take the change for not made.
+    /// </summary>
+    private async Task PublishStockAdjustedAsync(StockAdjustedNotification notification)
+    {
+        try
+        {
+            await notificationPublisher.PublishAsync(notification, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The stock of product {ProductId} was saved, but announcing it failed.", notification.ProductId);
+        }
+    }
+
+    /// <summary>
+    /// Runs after the stock is saved, so a failure must not reach the caller.
+    /// </summary>
+    private async Task ChooseAvailableDefaultVariantAsync(Guid productRootId)
+    {
+        try
+        {
+            await productService.EnsureDefaultVariantIsAvailableAsync(productRootId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex, "The stock was saved, but choosing an available default variant of product {ProductRootId} failed.", productRootId);
+        }
     }
 
     /// <summary>

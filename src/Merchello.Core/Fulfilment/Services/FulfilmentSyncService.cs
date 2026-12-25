@@ -990,14 +990,22 @@ public class FulfilmentSyncService(
 
         if (handled && stockAdjusted)
         {
-            await notificationPublisher.PublishAsync(
-                new StockAdjustedNotification(
-                    productId,
-                    warehouseId,
-                    stockBeforeAdjustment,
-                    stockAfterAdjustment,
-                    $"Fulfilment {syncMode} inventory sync ({providerKey})"),
-                cancellationToken);
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new StockAdjustedNotification(
+                        productId,
+                        warehouseId,
+                        stockBeforeAdjustment,
+                        stockAfterAdjustment,
+                        $"Fulfilment {syncMode} inventory sync ({providerKey})"),
+                    CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // The stock is saved, so the sync must not count it as failed
+                logger.LogError(ex, "The stock of product {ProductId} was synchronized, but announcing it failed.", productId);
+            }
         }
 
         return handled;

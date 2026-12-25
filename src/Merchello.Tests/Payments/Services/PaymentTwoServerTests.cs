@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
@@ -11,7 +10,6 @@ using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
@@ -95,33 +93,5 @@ public class PaymentTwoServerTests(SqlServerFixture server)
         await using var db = fixture.CreateDbContext();
         change(await db.Invoices.SingleAsync(i => i.Id == invoiceId));
         await db.SaveChangesAsync();
-    }
-
-    private sealed class BeforeCommand(string text, Func<Task> action) : DbCommandInterceptor
-    {
-        public int Runs { get; private set; }
-        public Task Other { get; private set; } = Task.CompletedTask;
-
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-        {
-            await RunAsync(command);
-            return result;
-        }
-
-        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            await RunAsync(command);
-            return result;
-        }
-
-        private async Task RunAsync(DbCommand command)
-        {
-            if (Runs == 0 && command.CommandText.Contains("UPDATE", StringComparison.Ordinal) && command.CommandText.Contains(text, StringComparison.Ordinal))
-            {
-                Runs++;
-                Other = OtherServer.RunAsync(action);
-                await Task.WhenAny(Other, Task.Delay(1500)); // it may have to wait for this scope
-            }
-        }
     }
 }

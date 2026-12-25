@@ -218,7 +218,7 @@ If the gateway took the money and the database refuses the row, the answer is `u
 - **Gift cards:** a gift card hold that was given back is not taken again silently. If the gateway payment does not cover the total, the invoice shows a balance due.
 - **Duplicates:** the same transaction is recorded once, and adds one note.
 - **Locks:** the write scope first locks every invoice of the basket (`LockInvoiceAndBasketAsync`), then does all its reads, then writes once. Keep that order: on SQL Server, two payments that each read `merchelloPayments` after inserting their own row deadlock, and the money is then not recorded. Load the locked invoices with `LoadEachAsync`: a query by basket can read the whole table and wait for other baskets.
-- **Deadlocks:** SQL Server can still end any transaction. `RecordPaymentAsync` then runs again as a whole, at most 5 times (`TransientDatabaseRetry`). Notifications go out after the commit, and `PaymentCreatingNotification` only once.
+- **Deadlocks:** SQL Server can still end any transaction. `RecordPaymentAsync` then runs again as a whole, at most 5 times (`TransientDatabaseRetry`). Notifications go out after the commit, and `PaymentCreatingNotification` only once. Captures, voids, refunds, disputes and failures are saved the same way (`SaveWithRetryAsync`, `RecordSentRefundAsync`). The gateway is asked before that, so never again by a retry.
 - **Captures:** an authorization that is captured after the invoice was cancelled is kept as captured, with a note.
 - **Deleted invoices:** the invoice is saved as not deleted before `ApplyAsync` reads the basket. Its open orders become cancelled, because deleting has given their stock back. A webhook for a payment that is recorded already changes nothing.
 

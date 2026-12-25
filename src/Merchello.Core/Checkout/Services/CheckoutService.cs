@@ -4272,8 +4272,28 @@ public partial class CheckoutService(
 
         try
         {
-            using (var scope = efCoreScopeProvider.CreateScope())
+            var isInserting = false;
+            try
             {
+                if (!await TrySaveAsync())
+                {
+                    return false;
+                }
+            }
+            catch (DbUpdateException ex) when (isInserting && ex is not DbUpdateConcurrencyException && !TransientDatabaseRetry.IsTransient(ex))
+            {
+                if (!await ExistsAsync())
+                {
+                    throw;
+                }
+
+                // Two requests added the same new basket. For the caller that is a change like any other.
+                throw new DbUpdateConcurrencyException($"Basket {basket.Id} was added by another request at the same moment.", ex);
+            }
+
+            async Task<bool> TrySaveAsync()
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
                 var isSaved = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
                     if (canSaveAsync != null && !await canSaveAsync(db))
@@ -4298,16 +4318,23 @@ public partial class CheckoutService(
                     }
                     else
                     {
+                        isInserting = true;
                         await AddNewBasketAsync(db, basket, cancellationToken);
                         basketCreated = true;
                     }
+
                     return true;
                 });
                 scope.Complete();
-                if (!isSaved)
-                {
-                    return false;
-                }
+                return isSaved;
+            }
+
+            async Task<bool> ExistsAsync()
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var exists = await scope.ExecuteWithContextAsync(db => db.Baskets.AnyAsync(b => b.Id == basket.Id, cancellationToken));
+                scope.Complete();
+                return exists;
             }
 
             if (basketCreated)

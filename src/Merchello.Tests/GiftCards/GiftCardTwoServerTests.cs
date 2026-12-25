@@ -1,14 +1,12 @@
-using System.Collections.Immutable;
-using System.Reflection;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
-using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Services;
+using Merchello.Tests.Payments.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -63,7 +61,7 @@ public class GiftCardTwoServerTests(ServiceTestFixture fixture) : PurchasedGiftC
         work.Insert(round % 6, async s => (await s.GetRequiredService<IPaymentService>().RecordManualRefundAsync(
             new RecordManualRefundParameters { PaymentId = paymentId, Amount = 150m, Reason = "Fraud" })).Success.ShouldBeTrue());
 
-        await Task.WhenAll(work.Select(w => Task.Run(() => OnItsOwnServerAsync(invoice.Id, async () =>
+        await Task.WhenAll(work.Select(w => Task.Run(() => OnItsOwnServerAsync(async () =>
         {
             using var scope = Fixture.CreateScope();
             await w(scope.ServiceProvider);
@@ -94,7 +92,7 @@ public class GiftCardTwoServerTests(ServiceTestFixture fixture) : PurchasedGiftC
             await db.SaveChangesAsync();
         }
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => OnItsOwnServerAsync(invoice.Id, async () =>
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => OnItsOwnServerAsync(async () =>
         {
             using var scope = Fixture.CreateScope();
             await scope.ServiceProvider.GetRequiredService<IPurchasedGiftCardService>().IssueAsync(invoice.Id);
@@ -129,7 +127,7 @@ public class GiftCardTwoServerTests(ServiceTestFixture fixture) : PurchasedGiftC
         }
 
         var entry = new CheckoutGiftCardHelper.RedeemedGiftCardEntry(card.Id, 30m, null, reference);
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(n => Task.Run(() => OnItsOwnServerAsync(invoice.Id, async () =>
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(n => Task.Run(() => OnItsOwnServerAsync(async () =>
         {
             using var scope = Fixture.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<IGiftCardService>();
@@ -150,21 +148,8 @@ public class GiftCardTwoServerTests(ServiceTestFixture fixture) : PurchasedGiftC
     }
 
     /// <summary>
-    /// The lock per invoice is in memory, so it does nothing between servers. Telling it that it is already held gives
-    /// this work what another server has: only the database.
+    /// The lock per invoice is in memory, so it does nothing between servers. There is only the database.
     /// </summary>
-    private static async Task OnItsOwnServerAsync(Guid invoiceId, Func<Task> work, bool twoServers = true)
-    {
-        if (!twoServers)
-        {
-            await work();
-            return;
-        }
-
-        var locks = typeof(InvoicePaymentLocks);
-        var held = (AsyncLocal<ImmutableHashSet<int>?>)locks.GetField("HeldStripes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-        var stripe = (int)locks.GetMethod("GetStripe", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [invoiceId])!;
-        held.Value = ImmutableHashSet.Create(stripe);
-        await work();
-    }
+    private static Task OnItsOwnServerAsync(Func<Task> work, bool twoServers = true) =>
+        twoServers ? OtherServer.RunAsync(work) : work();
 }

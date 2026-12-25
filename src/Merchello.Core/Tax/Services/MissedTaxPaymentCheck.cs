@@ -81,7 +81,7 @@ internal sealed class MissedTaxPaymentCheck(
         var lastHandledUtc = DateTime.MinValue;
         while (from < until)
         {
-            var batch = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+            var batch = await TransientDatabaseRetry.ExecuteAsync(
                 () => GetPaymentsAsync(from, until, skip, cancellationToken),
                 logger,
                 "load payments that the tax provider may have missed",
@@ -201,7 +201,7 @@ internal sealed class MissedTaxPaymentCheck(
     internal sealed record CapturedPayment(Payment Payment, Guid? StoreId, Dictionary<string, object> ExtendedData);
 
     private Task<T> UseKeyValuesAsync<T>(Func<IKeyValueService, T> use, CancellationToken cancellationToken) =>
-        HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+        TransientDatabaseRetry.ExecuteAsync(
             () =>
             {
                 using var scope = serviceScopeFactory.CreateScope();

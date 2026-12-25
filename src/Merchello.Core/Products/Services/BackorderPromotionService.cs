@@ -15,9 +15,11 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Products.Services;
 
 /// <summary>
-/// FIFO backorder promotion coordinator. Runs per-warehouse under a striped warehouse lock and
-/// serializes stock snapshot reads with <see cref="InventoryService"/> stock locks so concurrent
-/// stock adjustments, reservations, or releases never over-commit physical inventory or violate FIFO order.
+/// FIFO backorder promotion coordinator. Serializes stock snapshot reads with <see cref="InventoryService"/> stock locks so
+/// concurrent stock adjustments, reservations, or releases never over-commit physical inventory or violate FIFO order.
+/// Two promotions may run at the same time, here or on another server. Both then pick the same first order, and the status
+/// change goes through once. No lock is held around that change: it needs the invoice lock, and whoever has that one may
+/// be promoting orders too.
 /// A backordered order already holds a reservation and waits for the items behind it. An order a late payment reopened
 /// may hold none: <see cref="IInvoiceService.UpdateOrderStatusAsync"/> only lets it go on once it has reserved free stock for it.
 /// </summary>
@@ -27,12 +29,6 @@ public class BackorderPromotionService(
     ILogger<BackorderPromotionService> logger,
     IPaymentService? paymentService = null) : IBackorderPromotionService
 {
-    private static readonly SemaphoreSlim[] WarehouseLocks =
-        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static SemaphoreSlim GetWarehouseLock(Guid warehouseId) =>
-        WarehouseLocks[(warehouseId.GetHashCode() & int.MaxValue) % WarehouseLocks.Length];
-
     public async Task<int> PromoteAwaitingStockOrdersAsync(
         Guid productId,
         Guid warehouseId,
@@ -43,123 +39,155 @@ public class BackorderPromotionService(
             return 0;
         }
 
-        var warehouseLock = GetWarehouseLock(warehouseId);
-        await warehouseLock.WaitAsync(cancellationToken);
-        try
+        var promotedCount = 0;
+        var attemptedOrderIds = new HashSet<Guid>();
+        var filterProductId = productId;
+
+        while (!cancellationToken.IsCancellationRequested)
         {
-            var promotedCount = 0;
-            var attemptedOrderIds = new HashSet<Guid>();
-            var filterProductId = productId;
-
-            while (!cancellationToken.IsCancellationRequested)
+            // Phase 1: Discover candidate product IDs demanded by awaiting-stock orders at this warehouse
+            // so we can acquire matching InventoryService stock locks in canonical sorted order.
+            var (hasWaitingOrders, candidateProductIds) = await ReadAgainAfterDeadlockAsync(
+                () => DiscoverCandidateProductIdsAsync(warehouseId, cancellationToken), warehouseId, cancellationToken);
+            if (!hasWaitingOrders)
             {
-                // Phase 1: Discover candidate product IDs demanded by awaiting-stock orders at this warehouse
-                // so we can acquire matching InventoryService stock locks in canonical sorted order.
-                var (hasWaitingOrders, candidateProductIds) = await DiscoverCandidateProductIdsAsync(warehouseId, cancellationToken);
-                if (!hasWaitingOrders)
-                {
-                    break;
-                }
+                break;
+            }
 
-                if (filterProductId != Guid.Empty && !candidateProductIds.Contains(filterProductId))
-                {
-                    break;
-                }
+            if (filterProductId != Guid.Empty && !candidateProductIds.Contains(filterProductId))
+            {
+                break;
+            }
 
-                // Phase 2: Acquire InventoryService stock locks in sorted order and re-verify live physical stock
-                // and strict FIFO eligibility immediately before EACH single order promotion.
-                // Releasing stock locks before calling UpdateOrderStatusAsync (which takes InvoicePaymentLocks)
-                // preserves global lock hierarchy (zero StockLocks <-> InvoicePaymentLocks cycle), while re-verifying
-                // per order eliminates multi-order TOCTOU drift if concurrent stock adjustments occur mid-batch.
-                Guid? nextOrderId = null;
-                for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
+            // Phase 2: Acquire InventoryService stock locks in sorted order and re-verify live physical stock
+            // and strict FIFO eligibility immediately before EACH single order promotion.
+            // Releasing stock locks before calling UpdateOrderStatusAsync (which takes InvoicePaymentLocks)
+            // preserves global lock hierarchy (zero StockLocks <-> InvoicePaymentLocks cycle), while re-verifying
+            // per order eliminates multi-order TOCTOU drift if concurrent stock adjustments occur mid-batch.
+            Guid? nextOrderId = null;
+            for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
+            {
+                var stockLocks = InventoryService.GetSortedStockLocks(candidateProductIds, warehouseId);
+                var acquiredStockLocks = 0;
+                HashSet<Guid>? missingProductIds = null;
+                try
                 {
-                    var stockLocks = InventoryService.GetSortedStockLocks(candidateProductIds, warehouseId);
-                    var acquiredStockLocks = 0;
-                    HashSet<Guid>? missingProductIds = null;
-                    try
+                    foreach (var sem in stockLocks)
                     {
-                        foreach (var sem in stockLocks)
-                        {
-                            await sem.WaitAsync(cancellationToken);
-                            acquiredStockLocks++;
-                        }
+                        await sem.WaitAsync(cancellationToken);
+                        acquiredStockLocks++;
+                    }
 
-                        var eval = await EvaluateNextPromotableOrderLockedAsync(
+                    var eval = await ReadAgainAfterDeadlockAsync(
+                        () => EvaluateNextPromotableOrderLockedAsync(
                             warehouseId,
                             filterProductId,
                             candidateProductIds,
                             attemptedOrderIds,
-                            cancellationToken);
-
-                        if (eval.MissingProductIds is { Count: > 0 })
-                        {
-                            missingProductIds = eval.MissingProductIds;
-                        }
-                        else
-                        {
-                            nextOrderId = eval.NextOrderId;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        for (var i = acquiredStockLocks - 1; i >= 0; i--)
-                        {
-                            stockLocks[i].Release();
-                        }
-                    }
-
-                    if (missingProductIds != null)
-                    {
-                        candidateProductIds.UnionWith(missingProductIds);
-                    }
-                }
-
-                if (!nextOrderId.HasValue)
-                {
-                    break;
-                }
-
-                // Once we have verified the replenished product is demanded and started promoting,
-                // subsequent loop iterations evaluate all awaiting orders at this warehouse.
-                filterProductId = Guid.Empty;
-                attemptedOrderIds.Add(nextOrderId.Value);
-
-                var updateResult = await invoiceService.UpdateOrderStatusAsync(
-                    new UpdateOrderStatusParameters
-                    {
-                        OrderId = nextOrderId.Value,
-                        NewStatus = OrderStatus.ReadyToFulfill,
-                        ExpectedCurrentStatus = OrderStatus.AwaitingStock,
-                        InternalReason = "Stock replenished — promoted from backorder queue (FIFO)"
-                    },
-                    cancellationToken);
-
-                if (updateResult.Success)
-                {
-                    promotedCount++;
-                    logger.LogInformation(
-                        "Promoted backordered order {OrderId} from AwaitingStock to ReadyToFulfill at warehouse {WarehouseId}.",
-                        nextOrderId.Value,
-                        warehouseId);
-                }
-                else
-                {
-                    logger.LogWarning(
-                        "Failed to promote backordered order {OrderId} at warehouse {WarehouseId}: {Error}",
-                        nextOrderId.Value,
+                            cancellationToken),
                         warehouseId,
-                        updateResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
+                        cancellationToken);
+
+                    if (eval.MissingProductIds is { Count: > 0 })
+                    {
+                        missingProductIds = eval.MissingProductIds;
+                    }
+                    else
+                    {
+                        nextOrderId = eval.NextOrderId;
+                        break;
+                    }
+                }
+                finally
+                {
+                    for (var i = acquiredStockLocks - 1; i >= 0; i--)
+                    {
+                        stockLocks[i].Release();
+                    }
+                }
+
+                if (missingProductIds != null)
+                {
+                    candidateProductIds.UnionWith(missingProductIds);
                 }
             }
 
-            return promotedCount;
+            if (!nextOrderId.HasValue)
+            {
+                break;
+            }
+
+            // Once we have verified the replenished product is demanded and started promoting,
+            // subsequent loop iterations evaluate all awaiting orders at this warehouse.
+            filterProductId = Guid.Empty;
+            attemptedOrderIds.Add(nextOrderId.Value);
+
+            var updateResult = await invoiceService.UpdateOrderStatusAsync(
+                new UpdateOrderStatusParameters
+                {
+                    OrderId = nextOrderId.Value,
+                    NewStatus = OrderStatus.ReadyToFulfill,
+                    ExpectedCurrentStatus = OrderStatus.AwaitingStock,
+                    InternalReason = "Stock replenished — promoted from backorder queue (FIFO)"
+                },
+                cancellationToken);
+
+            if (updateResult.ResultObject)
+            {
+                promotedCount++;
+                logger.LogInformation(
+                    "Promoted backordered order {OrderId} from AwaitingStock to ReadyToFulfill at warehouse {WarehouseId}.",
+                    nextOrderId.Value,
+                    warehouseId);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Failed to promote backordered order {OrderId} at warehouse {WarehouseId}: {Error}",
+                    nextOrderId.Value,
+                    warehouseId,
+                    updateResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
+            }
         }
-        finally
+
+        return promotedCount;
+    }
+
+    /// <summary>
+    /// On SQL Server these queries can lose a deadlock against somebody who changes the orders. Without another try, an order
+    /// that is in stock would keep waiting.
+    /// </summary>
+    private async Task<T> ReadAgainAfterDeadlockAsync<T>(Func<Task<T>> read, Guid warehouseId, CancellationToken cancellationToken)
+    {
+        T result = default!;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () => result = await read(),
+            logger,
+            $"Reading the orders that wait for stock at warehouse {warehouseId}",
+            cancellationToken,
+            retriesSqliteLocks: false);
+        return result;
+    }
+
+    /// <summary>
+    /// The invoices that are not cancelled or deleted. Always a query of its own: one that joins them to the orders holds an
+    /// order while it waits for its invoice, and that deadlocks on SQL Server with a cancellation.
+    /// </summary>
+    private static async Task<List<T>> ReadOpenInvoicesAsync<T>(
+        MerchelloDbContext db,
+        IEnumerable<Guid> invoiceIds,
+        Func<IQueryable<Invoice>, IQueryable<T>> shape,
+        CancellationToken cancellationToken)
+    {
+        const int maxParameters = 500;
+        List<T> open = [];
+        foreach (var ids in invoiceIds.Distinct().Chunk(maxParameters))
         {
-            warehouseLock.Release();
+            open.AddRange(await shape(db.Invoices.AsNoTracking().Where(i => ids.Contains(i.Id) && !i.IsCancelled && !i.IsDeleted))
+                .ToListAsync(cancellationToken));
         }
+
+        return open;
     }
 
     /// <summary>
@@ -180,10 +208,7 @@ public class BackorderPromotionService(
                     li.Quantity > 0 &&
                     li.Order != null &&
                     li.Order.WarehouseId == warehouseId &&
-                    li.Order.Status == OrderStatus.AwaitingStock &&
-                    li.Order.Invoice != null &&
-                    !li.Order.Invoice.IsCancelled &&
-                    !li.Order.Invoice.IsDeleted)
+                    li.Order.Status == OrderStatus.AwaitingStock)
                 .Select(li => li.ProductId!.Value)
                 .Distinct()
                 .ToListAsync(cancellationToken);
@@ -205,12 +230,9 @@ public class BackorderPromotionService(
                 }
             }
 
+            // Without a look at the invoice: a join of orders and invoices can deadlock with a cancellation
             var hasWaitingOrders = resolved.Count > 0 || await db.Orders.AnyAsync(
-                o => o.WarehouseId == warehouseId &&
-                     o.Status == OrderStatus.AwaitingStock &&
-                     !o.Invoice!.IsCancelled &&
-                     !o.Invoice!.IsDeleted,
-                cancellationToken);
+                o => o.WarehouseId == warehouseId && o.Status == OrderStatus.AwaitingStock, cancellationToken);
             return (hasWaitingOrders, resolved);
         });
         discoverScope.Complete();
@@ -232,18 +254,20 @@ public class BackorderPromotionService(
                 .AsNoTracking()
                 .Include(o => o.LineItems)
                 .Include(o => o.Shipments)
-                .Include(o => o.Invoice)
-                    .ThenInclude(i => i!.Payments)
                 .AsSplitQuery()
-                .Where(o =>
-                    o.WarehouseId == warehouseId &&
-                    o.Status == OrderStatus.AwaitingStock &&
-                    o.Invoice != null &&
-                    !o.Invoice.IsCancelled &&
-                    !o.Invoice.IsDeleted)
+                .Where(o => o.WarehouseId == warehouseId && o.Status == OrderStatus.AwaitingStock)
                 .OrderBy(o => o.DateCreated)
                 .ThenBy(o => o.Id)
                 .ToListAsync(cancellationToken);
+            var openInvoices = (await ReadOpenInvoicesAsync(
+                    db, awaitingOrders.Select(o => o.InvoiceId), invoices => invoices.Include(i => i.Payments).AsSplitQuery(), cancellationToken))
+                .ToDictionary(i => i.Id);
+            foreach (var order in awaitingOrders)
+            {
+                order.Invoice = openInvoices.GetValueOrDefault(order.InvoiceId);
+            }
+
+            awaitingOrders.RemoveAll(o => o.Invoice == null);
 
             if (awaitingOrders.Count == 0)
             {
@@ -359,14 +383,13 @@ public class BackorderPromotionService(
                          li.Order.Status == OrderStatus.ReadyToFulfill ||
                          li.Order.Status == OrderStatus.Processing ||
                          li.Order.Status == OrderStatus.OnHold ||
-                         li.Order.Status == OrderStatus.FulfilmentFailed) &&
-                        li.Order.Invoice != null &&
-                        !li.Order.Invoice.IsCancelled &&
-                        !li.Order.Invoice.IsDeleted)
-                    .Select(li => new { li.Id, ProductId = li.ProductId!.Value, li.Quantity, li.Order!.Status, li.Order.ExtendedData })
+                         li.Order.Status == OrderStatus.FulfilmentFailed))
+                    .Select(li => new { li.Id, ProductId = li.ProductId!.Value, li.Quantity, li.Order!.Status, li.Order.ExtendedData, li.Order.InvoiceId })
                     .ToListAsync(cancellationToken);
+                var openInvoiceIds = (await ReadOpenInvoicesAsync(
+                    db, nonAwaitingLines.Select(l => l.InvoiceId), invoices => invoices.Select(i => i.Id), cancellationToken)).ToHashSet();
 
-                foreach (var line in nonAwaitingLines)
+                foreach (var line in nonAwaitingLines.Where(l => openInvoiceIds.Contains(l.InvoiceId)))
                 {
                     if (!bundleComponentCache.TryGetValue(line.ProductId, out var comps))
                     {

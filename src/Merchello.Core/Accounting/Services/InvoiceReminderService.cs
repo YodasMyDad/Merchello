@@ -45,7 +45,7 @@ public class InvoiceReminderService(
 
         // Phase 1 (read scope): Push unsettled-invoice filtering into SQL so historical fully paid and refunded
         // invoices are never hydrated with Payments/Orders/LineItems into memory.
-        var candidateInvoiceIds = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        var candidateInvoiceIds = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
             var ids = await scope.ExecuteWithContextAsync(async db =>
@@ -117,7 +117,7 @@ public class InvoiceReminderService(
             List<Invoice> batchInvoices;
             try
             {
-                batchInvoices = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+                batchInvoices = await TransientDatabaseRetry.ExecuteAsync(async () =>
                 {
                     using var batchScope = efCoreScopeProvider.CreateScope();
                     var rows = await batchScope.ExecuteWithContextAsync(async db =>
@@ -217,11 +217,13 @@ public class InvoiceReminderService(
         var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
 
         // Persist reminder tracking BEFORE publishing external notification so SQLite retries never duplicate emails/webhooks
-        var claimed = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        var claimed = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
             var didClaim = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
+                // Another server can be about to send the same reminder
+                await OrderRowLock.AcquireInvoiceAsync(db, invoice.Id, cancellationToken);
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)
                 {
@@ -296,11 +298,13 @@ public class InvoiceReminderService(
         var sentTimestamp = now.ToString("O", CultureInfo.InvariantCulture);
 
         // Persist overdue reminder tracking BEFORE publishing external notification so SQLite retries never duplicate emails/webhooks
-        var claimedReminderNumber = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+        var claimedReminderNumber = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var writeScope = efCoreScopeProvider.CreateScope();
             var nextNumber = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
+                // Another server can be about to send the same reminder
+                await OrderRowLock.AcquireInvoiceAsync(db, invoice.Id, cancellationToken);
                 var trackedInvoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoice.Id, cancellationToken);
                 if (trackedInvoice == null)
                 {

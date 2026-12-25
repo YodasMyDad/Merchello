@@ -133,6 +133,38 @@ public class InterruptedAnnouncementTests : IClassFixture<ServiceTestFixture>
         await ShouldBeDoneAsync(invoice.Id);
     }
 
+    /// <summary>The first write claims the order, before there is a mark that the job could find. The second removes the mark.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AWriteLosesADeadlock_TheOrderIsAnnouncedOnce_AtOnce(int write)
+    {
+        var invoice = await CreateOrderAsync();
+        var deadlock = new DeadlockOnce("merchelloInvoices", occurrence: write);
+        var site = new InterruptedSite(_fixture, deadlock);
+
+        (await site.Invoices.TryPublishDeferredInvoiceNotificationsAsync(invoice.Id)).ShouldBeTrue();
+
+        deadlock.Count.ShouldBe(1);
+        site.Published.ShouldBe(Notifications);
+        (await _site.GetOutboxAsync()).ShouldBe(Announced);
+        await ShouldBeDoneAsync(invoice.Id);
+    }
+
+    [Fact]
+    public async Task TheJobLosesADeadlockWhileItLooks_ItStillAnnouncesTheOrder()
+    {
+        var invoice = await InterruptAsync();
+        var deadlock = new DeadlockOnce("LIKE", "SELECT");
+        var site = new InterruptedSite(_fixture, deadlock);
+
+        await site.RunJobAsync();
+
+        deadlock.Count.ShouldBe(1);
+        (await _site.GetOutboxAsync()).ShouldBe(Announced);
+        await ShouldBeDoneAsync(invoice.Id);
+    }
+
     [Fact]
     public async Task TwoServersRunTheJobAtOnce_ItIsAnnouncedOnce()
     {

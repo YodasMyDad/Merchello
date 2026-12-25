@@ -64,6 +64,7 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Calculators;
 using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.DraftOrders.Handlers;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services;
@@ -244,6 +245,9 @@ public class ServiceTestFixture : IDisposable
     // Configurable shipping quote service mock for basket shipping quote testing.
     private Mock<IShippingQuoteService> _shippingQuoteServiceMock = null!;
 
+    /// <summary>Notification handlers of the customer's own site. Only <see cref="SiteHandlersFixture"/> runs them.</summary>
+    private protected SiteHandlers SiteHandlers => _serviceProvider.GetRequiredService<SiteHandlers>();
+
     public MerchelloDbContext DbContext { get; private set; } = null!;
     public IServiceProvider ServiceProvider => _rootTestScope.ServiceProvider;
 
@@ -285,7 +289,7 @@ public class ServiceTestFixture : IDisposable
     {
     }
 
-    private protected ServiceTestFixture(TestDatabase database)
+    private protected ServiceTestFixture(TestDatabase database, bool hasSiteHandlers = false)
     {
         _database = database;
 
@@ -424,8 +428,14 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
         RegisterNotificationHandler<GiftCardRefundClawbackHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
+        RegisterNotificationHandler<DraftOrderCheckoutCompletionHandler>(services);
         RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
         RegisterNotificationHandler<ProductUrlHistoryNotificationHandler>(services);
+        services.AddSingleton<SiteHandlers>();
+        if (hasSiteHandlers)
+        {
+            services.AddTransient(typeof(INotificationAsyncHandler<>), typeof(SiteHandler<>));
+        }
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();
@@ -1150,6 +1160,8 @@ public class ServiceTestFixture : IDisposable
     /// </summary>
     public void ResetMocks()
     {
+        SiteHandlers.Clear();
+
         // Reset exchange rate cache to default 1:1 rates
         _exchangeRateCacheMock.Reset();
         _exchangeRateCacheMock
@@ -1391,7 +1403,7 @@ public class ServiceTestFixture : IDisposable
         var other => throw new InvalidOperationException($"{DatabaseVariable} must be 'sqlite' or 'sqlserver', not '{other}'.")
     };
 
-    private static TestDatabase CreateDefaultDatabase() => UsesSqlServer ? new SqlServerTestDatabase() : new SqliteTestDatabase();
+    private protected static TestDatabase CreateDefaultDatabase() => UsesSqlServer ? new SqlServerTestDatabase() : new SqliteTestDatabase();
 
     private sealed class FixtureOrderGroupingStrategyResolver(IServiceScopeFactory scopeFactory)
         : IOrderGroupingStrategyResolver, IDisposable

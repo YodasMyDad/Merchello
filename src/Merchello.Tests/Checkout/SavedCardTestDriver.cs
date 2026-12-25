@@ -3,6 +3,7 @@ using Merchello.Core;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Factories;
@@ -34,10 +35,12 @@ internal sealed class SavedCardTestDriver
 
     private readonly ServiceTestFixture _fixture;
     private readonly CheckoutPaymentTestDriver _shopper;
+    private readonly IGiftCardService? _giftCards;
     private CheckoutSavedPaymentService? _checkout;
 
-    internal SavedCardTestDriver(ServiceTestFixture fixture, CheckoutPaymentTestDriver shopper, IPaymentProvider gateway)
+    internal SavedCardTestDriver(ServiceTestFixture fixture, CheckoutPaymentTestDriver shopper, IPaymentProvider gateway, IGiftCardService? giftCards = null)
     {
+        _giftCards = giftCards;
         _fixture = fixture;
         _shopper = shopper;
         fixture.PaymentProviderManagerMock
@@ -161,6 +164,7 @@ internal sealed class SavedCardTestDriver
                 _fixture.MockHttpContext,
                 NullLogger<CheckoutPaymentGuardService>.Instance),
             NullLogger<CheckoutSavedPaymentService>.Instance,
-            _shopper.Sessions);
+            _shopper.Sessions,
+            giftCardService: _giftCards);
     }
 }

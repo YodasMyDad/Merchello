@@ -212,7 +212,7 @@ public class QuotePaymentTests : IClassFixture<ServiceTestFixture>
         {
             BasketId = basketId, BillingAddress = address, ShippingAddress = basket.ShippingAddress, SelectedShippingOptions = session.SelectedShippingOptions,
             SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias, SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias
-        });
+        }, suppressNotifications: true);
         made.Success.ShouldBeTrue(string.Join("; ", made.Messages.Select(x => x.Message)));
         _fixture.DbContext.ChangeTracker.Clear();
         return made.ResultObject!;

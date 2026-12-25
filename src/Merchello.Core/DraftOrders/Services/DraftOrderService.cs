@@ -2010,107 +2010,120 @@ public partial class DraftOrderService(
         // concurrent ConvertToInvoiceAsync pinning ReserveInventoryUntilUtc can never be raced.
         foreach (var draftId in allCandidateIds)
         {
-            var expiredDraft = await DraftOrderLocks.ExecuteLockedAsync(draftId, async () =>
+            try
             {
-                DraftOrder? expiredLinkDraft = null;
-                DraftOrder? holdToRelease = null;
-                var read = await GetByIdAsync(draftId, ct);
-                if (read == null)
-                {
-                    return null;
-                }
-
-                using (var scope = efCoreScopeProvider.CreateScope())
-                {
-                    var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        var checkNow = DateTime.UtcNow;
-                        DraftOrder? linkSnapshot = null;
-                        DraftOrder? holdSnapshot = null;
-
-                        // A buyer who is paying when the link expires finishes the order
-                        var (_, _, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
-                            db, db.DraftOrders.AsNoTracking().ApplyStoreScope(storeContext, d => d.StoreId), read, GetConvertedInvoicePaymentState, cancelsInvoice: false, ct);
-                        if (linkSet.Contains(draftId) && checkoutProblem == null)
-                        {
-                            var linkRows = await db.DraftOrders
-                                .ApplyStoreScope(storeContext, d => d.StoreId)
-                                .Where(x => x.Id == draftId &&
-                                            x.Status == DraftOrderStatus.LinkSent &&
-                                            x.PaymentLinkExpiresAtUtc != null &&
-                                            x.PaymentLinkExpiresAtUtc <= checkNow)
-                                .ExecuteUpdateAsync(s => s
-                                    .SetProperty(x => x.Status, DraftOrderStatus.Expired)
-                                    .SetProperty(x => x.PaymentLinkToken, (string?)null)
-                                    .SetProperty(x => x.PaymentLinkUrl, (string?)null)
-                                    .SetProperty(x => x.DateUpdated, checkNow), ct);
-                            if (linkRows > 0)
-                            {
-                                linkSnapshot = await db.DraftOrders
-                                    .AsNoTracking()
-                                    .Include(d => d.LineItems)
-                                    .AsSplitQuery()
-                                    .FirstOrDefaultAsync(d => d.Id == draftId, ct);
-                            }
-                        }
-
-                        if (holdSet.Contains(draftId))
-                        {
-                            var holdRows = await db.DraftOrders
-                                .ApplyStoreScope(storeContext, d => d.StoreId)
-                                .Where(x => x.Id == draftId &&
-                                            x.ReserveInventory &&
-                                            x.ReserveInventoryUntilUtc != null &&
-                                            x.ReserveInventoryUntilUtc <= checkNow &&
-                                            (x.Status == DraftOrderStatus.Open ||
-                                             x.Status == DraftOrderStatus.LinkSent ||
-                                             x.Status == DraftOrderStatus.Expired))
-                                .ExecuteUpdateAsync(s => s
-                                    .SetProperty(x => x.ReserveInventory, false)
-                                    .SetProperty(x => x.ReserveInventoryUntilUtc, (DateTime?)null)
-                                    .SetProperty(x => x.DateUpdated, checkNow), ct);
-                            if (holdRows > 0)
-                            {
-                                holdSnapshot = linkSnapshot ?? await db.DraftOrders
-                                    .AsNoTracking()
-                                    .Include(d => d.LineItems)
-                                    .AsSplitQuery()
-                                    .FirstOrDefaultAsync(d => d.Id == draftId, ct);
-                            }
-                        }
-
-                        return (linkSnapshot, holdSnapshot);
-                    });
-                    scope.Complete();
-                    (expiredLinkDraft, holdToRelease) = outcome;
-                }
-
-                if (holdToRelease != null)
-                {
-                    await ReleaseDraftInventoryAsync(holdToRelease, ct);
-                    affectedDraftIds.Add(draftId);
-                }
-
-                if (expiredLinkDraft != null)
-                {
-                    affectedDraftIds.Add(draftId);
-                }
-
-                return expiredLinkDraft;
-            }, ct);
-
-            if (expiredDraft != null)
+                await DraftOrderLocks.ExecuteLockedAsync(draftId, () => ExpireAsync(draftId), ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                expiredDrafts.Add(expiredDraft);
+                // The others are still expired and announced. When this one was not saved, the next run tries again.
+                logger.LogError(ex, "Expiring draft order {DraftOrderId} failed.", draftId);
             }
         }
 
         foreach (var d in expiredDrafts)
         {
-            await notificationPublisher.PublishAsync(new DraftOrderExpiredNotification(d), ct);
+            try
+            {
+                await notificationPublisher.PublishAsync(new DraftOrderExpiredNotification(d), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Draft order {DraftOrderId} has expired, but announcing it failed.", d.Id);
+            }
         }
 
         return affectedDraftIds.Count;
+
+        async Task ExpireAsync(Guid draftId)
+        {
+            DraftOrder? expiredLinkDraft = null;
+            DraftOrder? holdToRelease = null;
+            var read = await GetByIdAsync(draftId, ct);
+            if (read == null)
+            {
+                return;
+            }
+
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var outcome = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var checkNow = DateTime.UtcNow;
+                    DraftOrder? linkSnapshot = null;
+                    DraftOrder? holdSnapshot = null;
+
+                    // A buyer who is paying when the link expires finishes the order
+                    var (_, _, checkoutProblem) = await DraftOrderCheckoutGuard.LockAsync(
+                        db, db.DraftOrders.AsNoTracking().ApplyStoreScope(storeContext, d => d.StoreId), read, GetConvertedInvoicePaymentState, cancelsInvoice: false, ct);
+                    if (linkSet.Contains(draftId) && checkoutProblem == null)
+                    {
+                        var linkRows = await db.DraftOrders
+                            .ApplyStoreScope(storeContext, d => d.StoreId)
+                            .Where(x => x.Id == draftId &&
+                                        x.Status == DraftOrderStatus.LinkSent &&
+                                        x.PaymentLinkExpiresAtUtc != null &&
+                                        x.PaymentLinkExpiresAtUtc <= checkNow)
+                            .ExecuteUpdateAsync(s => s
+                                .SetProperty(x => x.Status, DraftOrderStatus.Expired)
+                                .SetProperty(x => x.PaymentLinkToken, (string?)null)
+                                .SetProperty(x => x.PaymentLinkUrl, (string?)null)
+                                .SetProperty(x => x.DateUpdated, checkNow), ct);
+                        if (linkRows > 0)
+                        {
+                            linkSnapshot = await db.DraftOrders
+                                .AsNoTracking()
+                                .Include(d => d.LineItems)
+                                .AsSplitQuery()
+                                .FirstOrDefaultAsync(d => d.Id == draftId, ct);
+                        }
+                    }
+
+                    if (holdSet.Contains(draftId))
+                    {
+                        var holdRows = await db.DraftOrders
+                            .ApplyStoreScope(storeContext, d => d.StoreId)
+                            .Where(x => x.Id == draftId &&
+                                        x.ReserveInventory &&
+                                        x.ReserveInventoryUntilUtc != null &&
+                                        x.ReserveInventoryUntilUtc <= checkNow &&
+                                        (x.Status == DraftOrderStatus.Open ||
+                                         x.Status == DraftOrderStatus.LinkSent ||
+                                         x.Status == DraftOrderStatus.Expired))
+                            .ExecuteUpdateAsync(s => s
+                                .SetProperty(x => x.ReserveInventory, false)
+                                .SetProperty(x => x.ReserveInventoryUntilUtc, (DateTime?)null)
+                                .SetProperty(x => x.DateUpdated, checkNow), ct);
+                        if (holdRows > 0)
+                        {
+                            holdSnapshot = linkSnapshot ?? await db.DraftOrders
+                                .AsNoTracking()
+                                .Include(d => d.LineItems)
+                                .AsSplitQuery()
+                                .FirstOrDefaultAsync(d => d.Id == draftId, ct);
+                        }
+                    }
+
+                    return (linkSnapshot, holdSnapshot);
+                });
+                scope.Complete();
+                (expiredLinkDraft, holdToRelease) = outcome;
+            }, logger, $"Expiring draft order {draftId}", ct);
+
+            // Saved from here on, so nothing may keep it from being announced
+            if (expiredLinkDraft != null)
+            {
+                expiredDrafts.Add(expiredLinkDraft);
+                affectedDraftIds.Add(draftId);
+            }
+
+            if (holdToRelease != null)
+            {
+                affectedDraftIds.Add(draftId);
+                await ReleaseDraftInventoryAsync(holdToRelease, CancellationToken.None);
+            }
+        }
     }
 
     public async Task<RenderedDocumentResult?> RenderQuotePdfAsync(Guid id, CancellationToken ct = default)

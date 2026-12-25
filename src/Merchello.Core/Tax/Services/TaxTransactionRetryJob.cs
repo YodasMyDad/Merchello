@@ -116,7 +116,7 @@ public class TaxTransactionRetryJob(
 
     internal async Task RetryDueInvoicesAsync(DateTime nowUtc, CancellationToken cancellationToken)
     {
-        var due = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+        var due = await TransientDatabaseRetry.ExecuteAsync(
             () => GetDueInvoicesAsync(nowUtc, cancellationToken),
             logger,
             "load invoices with tax provider transactions to retry",

@@ -372,26 +372,31 @@ internal sealed class SubscriptionRenewalFollowUp(
         return status;
     }
 
-    private async Task<OrderStatus> UpdateOrderAsync(Guid orderId, Action<Order> update)
-    {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var status = await scope.ExecuteWriteWithContextAsync(async db =>
-        {
-            await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
-            var order = await db.Orders.Include(o => o.LineItems).FirstOrDefaultAsync(o => o.Id == orderId);
-            if (order == null)
+    private Task<OrderStatus> UpdateOrderAsync(Guid orderId, Action<Order> update) =>
+        TransientDatabaseRetry.ExecuteAsync(
+            async () =>
             {
-                return OrderStatus.Cancelled;
-            }
+                using var scope = efCoreScopeProvider.CreateScope();
+                var status = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    await OrderRowLock.AcquireAsync(db, orderId, CancellationToken.None);
+                    var order = await db.Orders.Include(o => o.LineItems).FirstOrDefaultAsync(o => o.Id == orderId);
+                    if (order == null)
+                    {
+                        return OrderStatus.Cancelled;
+                    }
 
-            update(order);
-            order.DateUpdated = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-            return order.Status;
-        });
-        scope.Complete();
-        return status;
-    }
+                    update(order);
+                    order.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync();
+                    return order.Status;
+                });
+                scope.Complete();
+                return status;
+            },
+            logger,
+            $"Saving the stock check of renewal order {orderId}",
+            CancellationToken.None);
 
     private async Task DeliverDownloadsAsync(Invoice invoice, Guid subscriptionId, bool isRepeat)
     {

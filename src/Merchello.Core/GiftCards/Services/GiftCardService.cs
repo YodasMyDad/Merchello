@@ -1684,8 +1684,10 @@ public partial class GiftCardService(
                     try
                     {
                         (GiftCard Card, decimal PreviousBalance)? expiredEntry = null;
-                        using (var scope = efCoreScopeProvider.CreateScope())
+                        await TransientDatabaseRetry.ExecuteAsync(async () =>
                         {
+                            expiredEntry = null;
+                            using var scope = efCoreScopeProvider.CreateScope();
                             var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
@@ -1721,7 +1723,7 @@ public partial class GiftCardService(
                             {
                                 scope.Complete();
                             }
-                        }
+                        }, logger, $"Expiring gift card {cardId}", cancellationToken);
 
                         if (expiredEntry.HasValue)
                         {
@@ -1737,11 +1739,11 @@ public partial class GiftCardService(
                             cardId,
                             attempt + 1);
                     }
-                    catch (DbUpdateConcurrencyException ex)
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
                         logger.LogWarning(
                             ex,
-                            "Skipping gift card {GiftCardId} expiration after repeated concurrency conflicts; remaining batch continues.",
+                            "Skipping gift card {GiftCardId} expiration for now, because it could not be saved; remaining batch continues.",
                             cardId);
                         break;
                     }
@@ -1759,8 +1761,10 @@ public partial class GiftCardService(
                     try
                     {
                         (GiftCard Card, int DaysLeft)? expiringEntry = null;
-                        using (var scope = efCoreScopeProvider.CreateScope())
+                        await TransientDatabaseRetry.ExecuteAsync(async () =>
                         {
+                            expiringEntry = null;
+                            using var scope = efCoreScopeProvider.CreateScope();
                             var committed = await scope.ExecuteWriteWithContextAsync(async db =>
                             {
                                 var card = await ApplyStoreFilter(db.GiftCards)
@@ -1794,7 +1798,7 @@ public partial class GiftCardService(
                             {
                                 scope.Complete();
                             }
-                        }
+                        }, logger, $"Marking the expiry warning of gift card {cardId}", cancellationToken);
 
                         if (expiringEntry.HasValue)
                         {
@@ -1810,11 +1814,11 @@ public partial class GiftCardService(
                             cardId,
                             attempt + 1);
                     }
-                    catch (DbUpdateConcurrencyException ex)
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
                         logger.LogWarning(
                             ex,
-                            "Skipping expiry warning on gift card {GiftCardId} after repeated concurrency conflicts; remaining batch continues.",
+                            "Skipping expiry warning on gift card {GiftCardId} for now, because it could not be saved; remaining batch continues.",
                             cardId);
                         break;
                     }

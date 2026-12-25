@@ -16,6 +16,7 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -710,65 +711,6 @@ public class CheckoutSavedPaymentService(
 
         var redeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
         var savedChargeAmount = invoice.Total;
-        if (giftCardService != null && session != null && session.AppliedGiftCards.Count > 0)
-        {
-            var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
-                giftCardService,
-                paymentService,
-                invoice,
-                session,
-                redeemedGiftCards,
-                customer.Id,
-                cancellationToken).UnlessCancelledAsync(invoiceService, invoiceId);
-            if (!gcOutcome.Success)
-            {
-                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                    giftCardService,
-                    paymentService,
-                    logger,
-                    invoiceId,
-                    redeemedGiftCards,
-                    CancellationToken.None);
-                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
-                {
-                    Success = false,
-                    InvoiceId = invoiceId,
-                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
-                });
-            }
-
-            savedChargeAmount = gcOutcome.RemainingBalanceDue;
-            if (savedChargeAmount <= 0m && !isSavedSubscriptionOrder)
-            {
-                await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
-                guardService.SetConfirmationToken(invoiceId);
-                guardService.ClearBasketCookieAndSession(invoice.BasketId);
-
-                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
-                {
-                    Success = true,
-                    InvoiceId = invoiceId,
-                    PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
-                    TransactionId = $"gc-full-{invoiceId:N}",
-                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor?.HttpContext, $"confirmation/{invoiceId}"),
-                    HasPostPurchaseOffers = false
-                });
-            }
-            // When isSavedSubscriptionOrder && savedChargeAmount <= 0m, fall through to the
-            // $0 vaulted-method settlement block below using the customer's selected savedMethod.
-        }
-        else
-        {
-            var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
-            {
-                Payments = invoice.Payments ?? [],
-                InvoiceTotal = invoice.Total,
-                CurrencyCode = invoice.CurrencyCode,
-                StoreCurrencyCode = invoice.StoreCurrencyCode
-            });
-            savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
-        }
-
         var effectiveIdempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             ? request.IdempotencyKey.Trim()
             : $"saved:{invoiceId:N}:{request.SavedPaymentMethodId:N}";
@@ -783,10 +725,79 @@ public class CheckoutSavedPaymentService(
         string transactionId = string.Empty;
         var primaryPaymentCommitted = false;
         var isCharged = false;
-        var earlyLockedResult = await InvoicePaymentLocks.ExecuteLockedAsync<CheckoutApiResult?>(invoiceId, async () =>
-        {
+        var isPaidByGiftCards = false;
+        var hasLock = false;
+        CheckoutApiResult? earlyLockedResult;
         try
         {
+            // The gift cards are redeemed inside the lock: a payment that gives up waiting has then taken nothing
+            earlyLockedResult = await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, PayLockedAsync, cancellationToken);
+        }
+        catch (LockBusyException ex) when (!hasLock)
+        {
+            logger.LogWarning(ex, "Saved payment for invoice {InvoiceId} was not started: another request keeps the order busy.", invoiceId);
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = invoiceId,
+                Status = UnconfirmedPaymentResults.NotChargedStatus,
+                ErrorMessage = ex.Message
+            });
+        }
+
+        async Task<CheckoutApiResult?> PayLockedAsync()
+        {
+        hasLock = true;
+        try
+        {
+            if (giftCardService != null && session != null && session.AppliedGiftCards.Count > 0)
+            {
+                var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                    giftCardService,
+                    paymentService,
+                    invoice,
+                    session,
+                    redeemedGiftCards,
+                    customer.Id,
+                    cancellationToken).UnlessCancelledAsync(invoiceService, invoiceId);
+                if (!gcOutcome.Success)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoiceId,
+                        redeemedGiftCards,
+                        CancellationToken.None);
+                    return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card redemption failed."
+                    });
+                }
+
+                savedChargeAmount = gcOutcome.RemainingBalanceDue;
+                if (savedChargeAmount <= 0m && !isSavedSubscriptionOrder)
+                {
+                    isPaidByGiftCards = true;
+                    return null;
+                }
+                // When isSavedSubscriptionOrder && savedChargeAmount <= 0m, fall through to the
+                // $0 vaulted-method settlement block below using the customer's selected savedMethod.
+            }
+            else
+            {
+                var savedPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = invoice.Payments ?? [],
+                    InvoiceTotal = invoice.Total,
+                    CurrencyCode = invoice.CurrencyCode,
+                    StoreCurrencyCode = invoice.StoreCurrencyCode
+                });
+                savedChargeAmount = savedPaymentStatus.BalanceDue > 0m ? savedPaymentStatus.BalanceDue : invoice.Total;
+            }
+
             // $0 upfront balance on a subscription order (free trial, 100%-off promo, or gift-card-covered upfront charges)
             // with an existing saved payment method: record a $0 settled payment referencing the vaulted method
             // without sending a $0 charge to the gateway.
@@ -1092,11 +1103,28 @@ public class CheckoutSavedPaymentService(
             throw;
         }
         return null;
-        }, cancellationToken);
+        }
 
         if (earlyLockedResult != null)
         {
             return earlyLockedResult;
+        }
+
+        if (isPaidByGiftCards)
+        {
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
+            guardService.SetConfirmationToken(invoiceId);
+            guardService.ClearBasketCookieAndSession(invoice.BasketId);
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = true,
+                InvoiceId = invoiceId,
+                PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
+                TransactionId = $"gc-full-{invoiceId:N}",
+                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor?.HttpContext, $"confirmation/{invoiceId}"),
+                HasPostPurchaseOffers = false
+            });
         }
 
         if (!recordResult.Success || recordResult.ResultObject == null)

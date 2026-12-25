@@ -32,6 +32,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -4238,13 +4239,18 @@ public class ReturnService(
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
-    private static Task<IDisposable> AcquireReturnLockAsync(Guid returnId, CancellationToken ct)
-        => AcquireKeyedLockAsync(ReturnLocks, ReturnLockGate, returnId, ct);
+    /// <summary>
+    /// Waits as long as other work that must not be given up early. A site's handler that changes the return it was called
+    /// for would otherwise wait for itself forever.
+    /// </summary>
+    internal static Task<IDisposable> AcquireReturnLockAsync(Guid returnId, CancellationToken ct, TimeSpan? limit = null)
+        => AcquireKeyedLockAsync(ReturnLocks, ReturnLockGate, returnId, limit ?? RequestLock.FollowUpLimit, ct);
 
     private static async Task<IDisposable> AcquireKeyedLockAsync(
         ConcurrentDictionary<Guid, RefCountedSemaphore> lockMap,
         object gate,
         Guid key,
+        TimeSpan limit,
         CancellationToken ct)
     {
         RefCountedSemaphore entry;
@@ -4261,7 +4267,10 @@ public class ReturnService(
 
         try
         {
-            await entry.Semaphore.WaitAsync(ct);
+            if (!await entry.Semaphore.WaitAsync(limit, ct))
+            {
+                throw new LockBusyException();
+            }
         }
         catch
         {

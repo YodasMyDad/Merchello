@@ -10,6 +10,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services;
@@ -119,6 +120,62 @@ public class LowStockAlertTests : IClassFixture<ServiceTestFixture>
         await using var db = _fixture.CreateDbContext();
         (await db.ProductWarehouses.SingleAsync(pw => pw.ProductId == small.Id)).Stock.ShouldBe(0);
         (await db.Products.SingleAsync(p => p.ProductRootId == root.Id && p.Default)).Id.ShouldBe(large.Id);
+    }
+
+    /// <summary>The caller leaves as soon as the stock is saved, and the handler fails. Everything after it still happens.</summary>
+    [Theory]
+    [InlineData("set")]
+    [InlineData("adjust")]
+    [InlineData("transfer")]
+    [InlineData("variant")]
+    public async Task AFailedAnnouncement_LeavesTheSavedChange(string change)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var main = data.CreateWarehouse("Main", "GB");
+        var other = data.CreateWarehouse("Other", "GB");
+        var root = data.CreateProductRoot("Mug");
+        data.AddWarehouseToProductRoot(root, main);
+        var small = data.CreateProduct("Small", root, 10m);
+        data.CreateProductWarehouse(small, main, stock: 2);
+        var large = data.CreateProduct("Large", root, 12m, isDefault: false);
+        data.CreateProductWarehouse(large, main, stock: 9);
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        using var caller = new CancellationTokenSource();
+        List<object> published = [];
+        var publisher = new Mock<IMerchelloNotificationPublisher>();
+        publisher.Setup(p => p.PublishAsync(It.IsAny<StockAdjustedNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<StockAdjustedNotification, CancellationToken>((n, _) =>
+            {
+                published.Add(n);
+                caller.Cancel();
+            })
+            .ThrowsAsync(new InvalidOperationException("The handler failed."));
+        publisher.Setup(p => p.PublishAsync(It.IsAny<LowStockNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<LowStockNotification, CancellationToken>((n, _) => published.Add(n))
+            .Returns(Task.CompletedTask);
+        var warehouses = ActivatorUtilities.CreateInstance<WarehouseService>(_fixture.ServiceProvider, publisher.Object);
+        var products = ActivatorUtilities.CreateInstance<ProductService>(_fixture.ServiceProvider, publisher.Object);
+
+        var result = change switch
+        {
+            "variant" => await products.UpdateVariantStock(
+                new UpdateVariantStockParameters { VariantId = small.Id, WarehouseId = main.Id, Stock = 0 }, caller.Token),
+            "set" => await warehouses.SetProductStock(new SetProductStockParameters { ProductId = small.Id, WarehouseId = main.Id, Stock = 0 }, caller.Token),
+            "adjust" => await warehouses.AdjustStock(new StockAdjustmentParameters { ProductId = small.Id, WarehouseId = main.Id, Adjustment = -2 }, caller.Token),
+            _ => await warehouses.TransferStock(
+                new TransferStockParameters { ProductId = small.Id, FromWarehouseId = main.Id, ToWarehouseId = other.Id, Quantity = 2 }, caller.Token)
+        };
+
+        result.Success.ShouldBeTrue();
+        published.OfType<StockAdjustedNotification>().Count().ShouldBe(change == "transfer" ? 2 : 1);
+        published.OfType<LowStockNotification>().Count().ShouldBe(change == "variant" ? 0 : 1); // that one never warns
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductWarehouses.SingleAsync(pw => pw.ProductId == small.Id && pw.WarehouseId == main.Id)).Stock.ShouldBe(0);
+        if (change != "transfer") // moved stock is still for sale
+        {
+            (await db.Products.SingleAsync(p => p.ProductRootId == root.Id && p.Default)).Id.ShouldBe(large.Id);
+        }
     }
 
     /// <summary>

@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Order;
@@ -44,9 +44,6 @@ public class InvoiceTimelineHandler(
       INotificationAsyncHandler<ReturnRefundedNotification>,
       INotificationAsyncHandler<ReturnStatusChangedNotification>
 {
-    private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> InvoiceLocks = new();
-    private static readonly object InvoiceLockGate = new();
-
     public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
     {
         try
@@ -470,12 +467,23 @@ public class InvoiceTimelineHandler(
     {
         try
         {
-            // Serialize read-modify-write on Invoice.Notes JSON per invoice to prevent lost timeline updates
-            using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, cancellationToken);
+            await TransientDatabaseRetry.ExecuteAsync(
+                AddAsync, logger, $"Adding a timeline entry to invoice {invoiceId}", cancellationToken, retriesSqliteLocks: false);
+            logger.LogDebug("Added timeline entry for Invoice {InvoiceId}: {Description}", invoiceId, description);
+        }
+        catch (Exception ex)
+        {
+            // Don't let timeline failures break the main operation
+            logger.LogWarning(ex, "Failed to add timeline entry for Invoice {InvoiceId}: {Description}", invoiceId, description);
+        }
 
+        async Task AddAsync()
+        {
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                // All notes are in one column, so whoever adds one must have read the last one, on every server
+                await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
                 var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken);
                 if (invoice == null)
                 {
@@ -497,89 +505,6 @@ public class InvoiceTimelineHandler(
                 return true;
             });
             scope.Complete();
-
-            logger.LogDebug("Added timeline entry for Invoice {InvoiceId}: {Description}", invoiceId, description);
-        }
-        catch (Exception ex)
-        {
-            // Don't let timeline failures break the main operation
-            logger.LogWarning(ex, "Failed to add timeline entry for Invoice {InvoiceId}: {Description}", invoiceId, description);
-        }
-    }
-
-    private static async Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
-    {
-        RefCountedSemaphore entry;
-        lock (InvoiceLockGate)
-        {
-            if (!InvoiceLocks.TryGetValue(invoiceId, out entry!))
-            {
-                entry = new RefCountedSemaphore();
-                InvoiceLocks[invoiceId] = entry;
-            }
-
-            entry.RefCount++;
-        }
-
-        try
-        {
-            await entry.Semaphore.WaitAsync(ct);
-        }
-        catch
-        {
-            ReleaseInvoiceLock(invoiceId, entry, releaseSemaphore: false);
-            throw;
-        }
-
-        return new InvoiceLockReleaser(invoiceId, entry);
-    }
-
-    private static void ReleaseInvoiceLock(Guid invoiceId, RefCountedSemaphore entry, bool releaseSemaphore)
-    {
-        if (releaseSemaphore)
-        {
-            entry.Semaphore.Release();
-        }
-
-        bool shouldDispose;
-        lock (InvoiceLockGate)
-        {
-            entry.RefCount--;
-            if (entry.RefCount == 0 &&
-                InvoiceLocks.TryGetValue(invoiceId, out var current) &&
-                ReferenceEquals(current, entry))
-            {
-                InvoiceLocks.TryRemove(invoiceId, out _);
-                shouldDispose = true;
-            }
-            else
-            {
-                shouldDispose = false;
-            }
-        }
-
-        if (shouldDispose)
-        {
-            entry.Semaphore.Dispose();
-        }
-    }
-
-    private sealed class RefCountedSemaphore
-    {
-        public SemaphoreSlim Semaphore { get; } = new(1, 1);
-        public int RefCount;
-    }
-
-    private sealed class InvoiceLockReleaser(Guid invoiceId, RefCountedSemaphore entry) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                ReleaseInvoiceLock(invoiceId, entry, releaseSemaphore: true);
-            }
         }
     }
 }

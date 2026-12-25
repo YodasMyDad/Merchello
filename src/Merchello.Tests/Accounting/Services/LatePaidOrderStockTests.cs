@@ -10,6 +10,7 @@ using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Factories;
@@ -38,12 +39,12 @@ namespace Merchello.Tests.Accounting.Services;
 /// items that are reserved for somebody else.
 /// </summary>
 [Collection("Integration Tests")]
-public class LatePaidOrderStockTests : IClassFixture<ServiceTestFixture>
+public class LatePaidOrderStockTests : IClassFixture<SiteHandlersFixture>
 {
-    private readonly ServiceTestFixture _fixture;
+    private readonly SiteHandlersFixture _fixture;
     private Guid _warehouseId;
 
-    public LatePaidOrderStockTests(ServiceTestFixture fixture)
+    public LatePaidOrderStockTests(SiteHandlersFixture fixture)
     {
         _fixture = fixture;
         _fixture.ResetDatabase();
@@ -361,6 +362,22 @@ public class LatePaidOrderStockTests : IClassFixture<ServiceTestFixture>
         (await Invoices.UpdateOrderStatusAsync(new UpdateOrderStatusParameters { OrderId = late.Id, NewStatus = status })).Success.ShouldBeTrue();
         (await StatusAsync(late)).ShouldBe(status);
         (await StockAsync(product)).ShouldBe((2, 2));
+    }
+
+    [Fact]
+    public async Task LateOrder_ThatIsOpenAgain_IsAnnouncedOnce()
+    {
+        List<(Guid OrderId, OrderStatus Before, OrderStatus After)> announced = [];
+        _fixture.Handlers.On<OrderStatusChangedNotification>(n =>
+        {
+            announced.Add((n.Order.Id, n.OldStatus, n.NewStatus));
+            return Task.CompletedTask;
+        });
+        var product = await SeedProductAsync("A", stock: 3);
+
+        var late = await CreateLatePaidOrderAsync((product, 1));
+
+        announced.ShouldBe([(late.Id, OrderStatus.Cancelled, OrderStatus.OnHold)]);
     }
 
     /// <summary>A late authorization that is voided leaves an unpaid order, which expires like any other.</summary>

@@ -273,15 +273,21 @@ public partial class InvoiceEditService(
             return;
         }
 
-        DraftOrder? draft;
-        using (var scope = efCoreScopeProvider.CreateScope())
-        {
-            draft = await scope.ExecuteWithContextAsync(async db => await db.DraftOrders
-                .AsNoTracking()
-                .Include(d => d.LineItems)
-                .FirstOrDefaultAsync(d => d.Id == draftId && d.ConvertedInvoiceId == invoice.Id, cancellationToken));
-            scope.Complete();
-        }
+        DraftOrder? draft = null;
+        await TransientDatabaseRetry.ExecuteAsync(
+            async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                draft = await scope.ExecuteWithContextAsync(async db => await db.DraftOrders
+                    .AsNoTracking()
+                    .Include(d => d.LineItems)
+                    .FirstOrDefaultAsync(d => d.Id == draftId && d.ConvertedInvoiceId == invoice.Id, cancellationToken));
+                scope.Complete();
+            },
+            logger,
+            $"Reading the draft order of invoice {invoice.Id}",
+            cancellationToken,
+            retriesSqliteLocks: false);
 
         if (draft is not { TaxExempt: true } ||
             draft.LineItems.Count != pricedLines.Count ||

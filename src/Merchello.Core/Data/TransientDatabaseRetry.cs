@@ -60,6 +60,22 @@ internal static class TransientDatabaseRetry
         }
     }
 
+    /// <summary>
+    /// The same for an operation with a result.
+    /// </summary>
+    internal static async Task<T> ExecuteAsync<T>(
+        Func<Task<T>> operation,
+        ILogger logger,
+        string operationName,
+        CancellationToken cancellationToken,
+        bool retriesSqliteLocks = true)
+    {
+        var result = default(T)!;
+        Func<Task> runAsync = async () => result = await operation();
+        await ExecuteAsync(runAsync, logger, operationName, cancellationToken, retriesSqliteLocks);
+        return result;
+    }
+
     internal static bool IsTransient(Exception exception) =>
         IsSqlServerDeadlock(exception) || HostedServiceRuntimeGate.IsTransientSqliteLockException(exception);
 

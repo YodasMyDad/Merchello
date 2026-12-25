@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -239,27 +240,29 @@ public class MerchelloDbContext : DbContext
     {
         MarkOrdersSeenBeforeSent();
         UpdateConcurrencyTokens();
-        await KeepInvoiceDataOfOthersAsync(cancellationToken);
+        await KeepEntriesOfOthersAsync(cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     /// <summary>
-    /// An invoice remembers in its extended data that a payment was sent to the gateway. On SQL Server another server can save
-    /// that after this one read the invoice, and writing the old value back would let the shopper be charged twice. On SQLite
-    /// a write scope keeps every other writer out.
+    /// Extended data and invoice notes are each saved as one value. On SQL Server another server can save its own entries
+    /// after this one read the row, and writing the old value back would lose them: a payment that was sent to the gateway,
+    /// what a fulfilment provider was sent, or a staff note. So the row is locked, read again, and only the changes made
+    /// here are saved. On SQLite a write scope keeps every other writer out.
     /// </summary>
-    private async Task KeepInvoiceDataOfOthersAsync(CancellationToken cancellationToken)
+    private async Task KeepEntriesOfOthersAsync(CancellationToken cancellationToken)
     {
         if (!OrderRowLock.IsSqlServer(this))
         {
             return;
         }
 
-        // Everybody locks invoices in this order
+        // Everybody locks invoices before orders, and each of them in this order
         foreach (var entry in ChangeTracker.Entries<Invoice>().Where(entry => entry.State == EntityState.Modified).OrderBy(entry => entry.Entity.Id).ToList())
         {
-            var before = entry.Property(i => i.ExtendedData).OriginalValue;
-            if (before == null || entry.Entity.ExtendedData == null || entry.Property(i => i.ExtendedData).Metadata.GetValueComparer().Equals(before, entry.Entity.ExtendedData))
+            var extendedData = entry.Property(i => i.ExtendedData);
+            var notes = entry.Property(i => i.Notes);
+            if (!IsChanged(extendedData) && !IsChanged(notes))
             {
                 continue;
             }
@@ -268,14 +271,52 @@ public class MerchelloDbContext : DbContext
             var saved = await Invoices
                 .AsNoTracking()
                 .Where(i => i.Id == entry.Entity.Id)
-                .Select(i => i.ExtendedData)
+                .Select(i => new { i.ExtendedData, i.Notes })
                 .FirstOrDefaultAsync(cancellationToken);
             if (saved != null)
             {
-                entry.Entity.ExtendedData = ExtendedDataMerger.Merge(saved, before, entry.Entity.ExtendedData);
-                // When this save is repeated, the entries of others must not look like changes made here
-                entry.Property(i => i.ExtendedData).OriginalValue = saved;
+                KeepSaved(extendedData, saved.ExtendedData, ExtendedDataMerger.Merge);
+                KeepSaved(notes, saved.Notes, InvoiceNoteMerger.Merge);
             }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Order>().Where(entry => entry.State == EntityState.Modified).OrderBy(entry => entry.Entity.Id).ToList())
+        {
+            var extendedData = entry.Property(o => o.ExtendedData);
+            if (!IsChanged(extendedData))
+            {
+                continue;
+            }
+
+            await OrderRowLock.AcquireOrderAsync(this, entry.Entity.Id, cancellationToken);
+            var saved = await Orders
+                .AsNoTracking()
+                .Where(o => o.Id == entry.Entity.Id)
+                .Select(o => o.ExtendedData)
+                .FirstOrDefaultAsync(cancellationToken);
+            KeepSaved(extendedData, saved, ExtendedDataMerger.Merge);
+        }
+
+        static bool IsChanged<TEntity, TValue>(PropertyEntry<TEntity, TValue> property)
+            where TEntity : class
+            where TValue : class =>
+            property.OriginalValue is { } before &&
+            property.CurrentValue is { } after &&
+            !property.Metadata.GetValueComparer().Equals(before, after);
+
+        static void KeepSaved<TEntity, TValue>(PropertyEntry<TEntity, TValue> property, TValue? saved, Func<TValue, TValue, TValue, TValue> merge)
+            where TEntity : class
+            where TValue : class
+        {
+            if (saved == null || !IsChanged(property))
+            {
+                return;
+            }
+
+            property.CurrentValue = merge(saved, property.OriginalValue, property.CurrentValue);
+
+            // When this save is repeated, the entries of others must not look like changes made here
+            property.OriginalValue = saved;
         }
     }
 

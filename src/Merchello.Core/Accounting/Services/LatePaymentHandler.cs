@@ -248,13 +248,20 @@ internal static class LatePaymentHandler
     /// Runs inside the transaction that records the payment, and before the first write in it: on SQL Server two payments
     /// that each read after they have written deadlock. Does nothing for an ordinary first payment.
     /// </summary>
+    /// <param name="db">The database context.</param>
+    /// <param name="invoiceId">The invoice that is paid.</param>
+    /// <param name="payment">The payment.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="heldOrders">Gets the orders that are now on hold, to announce once the transaction commits.</param>
     /// <returns>The stock a reopened invoice needs, to reserve once the transaction commits.</returns>
     internal static async Task<IReadOnlyList<InvoiceService.StockReleaseItem>> ApplyAsync(
         MerchelloDbContext db,
         Guid invoiceId,
         Payment payment,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        List<(Order Order, OrderStatus Before)>? heldOrders = null)
     {
         if (payment.Amount <= 0m ||
             string.Equals(payment.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase))
@@ -291,7 +298,7 @@ internal static class LatePaymentHandler
         {
             var otherIsLive = others.Any(i => !i.IsCancelled && IsPaidOrConfirmed(i));
             neededStock = WasCancelledByCheckout(invoice) && !otherIsLive
-                ? await ReopenOnHoldAsync(db, invoice, orders, others, payment, nowUtc, cancellationToken)
+                ? await ReopenOnHoldAsync(db, invoice, orders, others, payment, nowUtc, heldOrders, cancellationToken)
                 : KeepCancelled(invoice, payment, nowUtc);
             logger.LogWarning(
                 "Payment {TransactionId} via {Provider} arrived for cancelled invoice {InvoiceId}. It is recorded; invoice reopened on hold: {IsReopened}.",
@@ -305,7 +312,8 @@ internal static class LatePaymentHandler
             // Two open orders for one basket: the one paid last waits for staff so both cannot ship.
             HoldOrders(
                 orders.Where(o => o.Status is OrderStatus.Pending or OrderStatus.AwaitingStock or OrderStatus.ReadyToFulfill),
-                nowUtc);
+                nowUtc,
+                heldOrders);
         }
 
         if (otherPaid != null)
@@ -413,6 +421,7 @@ internal static class LatePaymentHandler
         List<Invoice> others,
         Payment payment,
         DateTime nowUtc,
+        List<(Order Order, OrderStatus Before)>? heldOrders,
         CancellationToken cancellationToken)
     {
         var reason = invoice.CancellationReason;
@@ -439,7 +448,7 @@ internal static class LatePaymentHandler
         invoice.ExtendedData.Remove(Constants.ExtendedDataKeys.CancelledByExpirationJob);
         invoice.ExtendedData[Constants.ExtendedDataKeys.LatePaymentAfterExpiration] = true;
         MarkReceived(invoice, nowUtc);
-        HoldOrders(reopenedOrders, nowUtc);
+        HoldOrders(reopenedOrders, nowUtc, heldOrders);
 
         var note = $"{DescribePayment(payment)} was confirmed after this invoice was cancelled ({TrimReason(reason)}). " +
                    "The invoice is open again and its orders are on hold. Check the address, items, stock and balance due before you release them.";
@@ -479,10 +488,11 @@ internal static class LatePaymentHandler
         !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
         invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished);
 
-    private static void HoldOrders(IEnumerable<Order> orders, DateTime nowUtc)
+    private static void HoldOrders(IEnumerable<Order> orders, DateTime nowUtc, List<(Order Order, OrderStatus Before)>? heldOrders)
     {
         foreach (var order in orders)
         {
+            heldOrders?.Add((order, order.Status));
             OrderHoldState.SetStatus(order, OrderStatus.OnHold);
             order.ExtendedData[LatePaymentHoldKey] = true;
             order.CancellationReason = null;

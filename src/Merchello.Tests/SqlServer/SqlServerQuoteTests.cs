@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using System.Data.Common;
-using System.Reflection;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -9,6 +7,7 @@ using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Tests.DraftOrders;
+using Merchello.Tests.Payments.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -126,15 +125,7 @@ public class SqlServerQuoteTests : IDisposable
             });
         }
 
-        await Task.WhenAll(actions.Select(action => Task.Run(async () =>
-        {
-            if (areOnManyServers)
-            {
-                BeAnotherServer();
-            }
-
-            await action();
-        })));
+        await Task.WhenAll(actions.Select(action => areOnManyServers ? OtherServer.RunAsync(action) : Task.Run(action)));
 
         failures.ShouldBeEmpty();
         await using var db = _fixture.CreateDbContext();
@@ -191,11 +182,7 @@ public class SqlServerQuoteTests : IDisposable
                     await AttemptAsync(services => services.GetRequiredService<IDraftOrderService>().GetByIdAsync(draft.Id));
                 }
             }));
-            var buyer = Task.Run(async () =>
-            {
-                BeAnotherServer();
-                await AttemptAsync(services => _store.TryPlaceOrderAsync(basket, services: services));
-            });
+            var buyer = OtherServer.RunAsync(() => AttemptAsync(services => _store.TryPlaceOrderAsync(basket, services: services)));
             await Task.Delay(round % 20 * 5);
             await AttemptAsync(services => services.GetRequiredService<IDraftOrderService>().DeleteAsync(draft.Id));
             await deleted.CancelAsync();
@@ -236,17 +223,6 @@ public class SqlServerQuoteTests : IDisposable
         })).Success;
     }
 
-    /// <summary>The locks of this process do not exist on another server, so act as if they are all held already.</summary>
-    private static void BeAnotherServer()
-    {
-        foreach (var name in new[] { "DraftOrders.Services.DraftOrderLocks", "Checkout.Services.BasketCheckoutLocks", "Payments.Services.InvoicePaymentLocks" })
-        {
-            var locks = typeof(InvoiceService).Assembly.GetType($"Merchello.Core.{name}", throwOnError: true)!;
-            var held = (AsyncLocal<ImmutableHashSet<int>?>)locks.GetField("HeldStripes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-            held.Value = [.. Enumerable.Range(0, 512)];
-        }
-    }
-
     /// <summary>Does something on another server, just before this one updates a table for the first time.</summary>
     private sealed class BeforeUpdateOf(string table, Func<Task<bool>> work) : DbCommandInterceptor
     {
@@ -262,15 +238,7 @@ public class SqlServerQuoteTests : IDisposable
                 command.CommandText.Contains(table, StringComparison.Ordinal))
             {
                 _isStarted = true;
-                using (ExecutionContext.SuppressFlow())
-                {
-                    Work = Task.Run(() =>
-                    {
-                        BeAnotherServer();
-                        return work();
-                    });
-                }
-
+                Work = OtherServer.RunAsync(work);
                 await Task.WhenAny(Work, Task.Delay(TimeSpan.FromSeconds(8), cancellationToken));
             }
 

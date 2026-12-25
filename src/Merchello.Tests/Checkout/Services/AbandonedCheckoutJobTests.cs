@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Collections.Concurrent;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
@@ -345,6 +346,34 @@ public class AbandonedCheckoutJobTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
+    public async Task Detect_LosesADeadlock_StillAnnouncesEachCheckoutOnce()
+    {
+        var stale = Enumerable.Range(0, 3).Select(i => AddCheckout($"stale{i}@example.com", AbandonedCheckoutStatus.Active).Id).ToList();
+        await SaveAsync();
+        var deadlock = new DeadlockOnce("merchelloAbandonedCheckouts", occurrence: 2);
+
+        await CreateService(deadlock).DetectAbandonedCheckoutsAsync(TimeSpan.FromHours(1));
+
+        deadlock.Count.ShouldBe(1);
+        _published.ShouldBe(stale, ignoreOrder: true);
+    }
+
+    /// <summary>The claim of a reminder loses it. Without another try nobody would send that one until the next run.</summary>
+    [Fact]
+    public async Task Send_LosesADeadlock_StillSendsEachReminderOnce()
+    {
+        AddEmailConfiguration();
+        var due = Enumerable.Range(0, 3).Select(i => AddCheckout($"due{i}@example.com").Id).ToList();
+        await SaveAsync();
+        var deadlock = new DeadlockOnce("merchelloAbandonedCheckouts");
+
+        await CreateService(deadlock).SendScheduledRecoveryEmailsAsync();
+
+        deadlock.Count.ShouldBe(1);
+        _published.ShouldBe(due, ignoreOrder: true);
+    }
+
+    [Fact]
     public async Task Expire_ReadsNoCheckout()
     {
         for (var i = 0; i < 20; i++)
@@ -363,8 +392,8 @@ public class AbandonedCheckoutJobTests : IClassFixture<ServiceTestFixture>
         (await LoadAsync(recent.Id)).Status.ShouldBe(AbandonedCheckoutStatus.Abandoned);
     }
 
-    private AbandonedCheckoutService CreateService() => new(
-        InterceptedScopeProviderFactory.Create(_fixture, _rows),
+    private AbandonedCheckoutService CreateService(params IInterceptor[] interceptors) => new(
+        InterceptedScopeProviderFactory.Create(_fixture, [_rows, .. interceptors]),
         CreatePublisher(),
         Options.Create(new AbandonedCheckoutSettings()),
         _fixture.GetService<IOptions<MerchelloSettings>>(),

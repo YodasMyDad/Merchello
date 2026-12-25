@@ -88,6 +88,7 @@ internal static class OrderStatusChangePublisher
         OrderStatusChangeSource.Superseded => "Replaced by a newer checkout attempt",
         OrderStatusChangeSource.DraftOrderChanged => "Staff changed the draft order or made the order themselves",
         OrderStatusChangeSource.Resync => "Updated from the source store",
+        OrderStatusChangeSource.LatePayment => "A late or second payment came in",
         _ => null
     };
 }

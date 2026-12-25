@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Text.Json;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -15,6 +16,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
@@ -216,17 +218,50 @@ public class ProductCatalogOpsService(
         ProductRoot? clonedRoot = null;
         List<(Guid VariantId, Guid WarehouseId, int Stock, int? ReorderPoint, int? ReorderQuantity)> stockToInitialize = [];
 
-        // Phase 2: Short write scope serialized by CloneLock so concurrent clones never generate duplicate SKUs or RootUrls
-        bool saved;
-        await CloneLock.WaitAsync(cancellationToken);
-        try
+        // Phase 2: build the copy, let handlers see it while no lock or transaction is open, then save it. Another product
+        // may take the name in between. The copy is then built again.
+        const int maxAttempts = 3;
+        TaxGroup? taxGroup = null;
+        ProductType? productType = null;
+        List<ProductCollection> collections = [];
+        List<ProductFilter> filters = [];
+        List<ShippingOption> shippingOptions = [];
+        var uniqueRootSlug = string.Empty;
+        List<string> uniqueSkus = [];
+        bool? saved = null;
+        for (var attempt = 1; saved == null; attempt++)
         {
-            using (var writeScope = efCoreScopeProvider.CreateScope())
+            stockToInitialize.Clear();
+            uniqueSkus.Clear();
+            if (!await BuildAsync() || clonedRoot == null)
             {
-                saved = await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                return result;
+            }
+
+            // Publish cancelable creating notification
+            var creatingNotification = new ProductCreatingNotification(clonedRoot);
+            if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
             {
-                var taxGroup = await db.TaxGroups.FindAsync([source.TaxGroupId], cancellationToken);
-                var productType = await db.ProductTypes.FindAsync([source.ProductTypeId], cancellationToken);
+                result.AddErrorMessage(creatingNotification.CancelReason ?? "Product cloning was cancelled.");
+                return result;
+            }
+
+            saved = await SaveAsync(clonedRoot);
+            if (saved == null && attempt == maxAttempts)
+            {
+                result.AddErrorMessage("Another product with the same name or SKU was added at the same moment. Please try again.");
+                return result;
+            }
+        }
+
+        async Task<bool> BuildAsync()
+        {
+            using (var buildScope = efCoreScopeProvider.CreateScope())
+            {
+                var isBuilt = await buildScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                taxGroup = await db.TaxGroups.FindAsync([source.TaxGroupId], cancellationToken);
+                productType = await db.ProductTypes.FindAsync([source.ProductTypeId], cancellationToken);
                 if (taxGroup == null || productType == null)
                 {
                     result.AddErrorMessage("Source product references a missing tax group or product type.");
@@ -239,10 +274,10 @@ public class ProductCatalogOpsService(
                 {
                     baseRootSlug = $"{source.RootUrl ?? "product"}-copy";
                 }
-                var uniqueRootSlug = await GenerateUniqueRootSlugAsync(db, baseRootSlug, cancellationToken);
+                uniqueRootSlug = await GenerateUniqueRootSlugAsync(db, baseRootSlug, cancellationToken);
 
                 // Collections (copy only Manual collections; Automated collections materialize via ProductCreatedNotification)
-                List<ProductCollection> collections = [];
+                collections = [];
                 if (parameters.CopyCollections && source.Collections.Count > 0)
                 {
                     var collectionIds = source.Collections
@@ -433,6 +468,8 @@ public class ProductCatalogOpsService(
                 var shippingOptionsById = allShippingOptionIds.Count > 0
                     ? await db.ShippingOptions.Where(so => allShippingOptionIds.Contains(so.Id)).ToDictionaryAsync(so => so.Id, cancellationToken)
                     : [];
+                filters = [.. filtersById.Values];
+                shippingOptions = [.. shippingOptionsById.Values];
 
                 // Reserve unique SKUs and variant URLs across targeted DB prefix matches + in-flight batch
                 var usedSkus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -453,6 +490,7 @@ public class ProductCatalogOpsService(
                         ? newRootName
                         : (srcVariant.Name ?? newRootName);
                     var uniqueSku = GenerateUniqueSku(srcVariant.Sku, skuSuffix, usedSkus);
+                    uniqueSkus.Add(uniqueSku);
                     var baseVariantSlug = isSingleVariant
                         ? uniqueRootSlug
                         : slugHelper.GenerateSlug($"{newRootName}-{srcVariant.Name}");
@@ -584,14 +622,31 @@ public class ProductCatalogOpsService(
                     clonedRoot.Products.Add(clonedVariant);
                 }
 
-                // Publish cancelable creating notification
-                var creatingNotification = new ProductCreatingNotification(clonedRoot);
-                if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+                return true;
+            });
+                buildScope.Complete();
+                return isBuilt;
+            }
+        }
+
+        // Null when another product has taken the name or a SKU. CloneLock lets one copy at a time check and save.
+        async Task<bool?> SaveAsync(ProductRoot clonedRoot)
+        {
+            await CloneLock.WaitAsync(cancellationToken);
+            try
+            {
+                using var writeScope = efCoreScopeProvider.CreateScope();
+                var isSaved = await writeScope.ExecuteWriteWithContextAsync<bool?>(async db =>
+            {
+                if (await db.RootProducts.AnyAsync(r => r.RootUrl == uniqueRootSlug, cancellationToken) ||
+                    await db.Products.AnyAsync(p => p.Sku != null && uniqueSkus.Contains(p.Sku), cancellationToken))
                 {
-                    result.AddErrorMessage(creatingNotification.CancelReason ?? "Product cloning was cancelled.");
-                    return false;
+                    return null;
                 }
 
+                // These exist already, only the product is new
+                object[] existing = [taxGroup!, productType!, .. collections, .. filters, .. shippingOptions];
+                db.AttachRange(existing);
                 db.RootProducts.Add(clonedRoot);
 
                 if (collections.Count > 0)
@@ -620,18 +675,20 @@ public class ProductCatalogOpsService(
                 return result.Success;
             });
 
-                if (saved && result.Success)
+                if (isSaved == true && result.Success)
                 {
                     writeScope.Complete();
                 }
+
+                return isSaved;
+            }
+            finally
+            {
+                CloneLock.Release();
             }
         }
-        finally
-        {
-            CloneLock.Release();
-        }
 
-        if (!saved || !result.Success || clonedRoot == null)
+        if (saved != true || !result.Success || clonedRoot == null)
         {
             return result;
         }
