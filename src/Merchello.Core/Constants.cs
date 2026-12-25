@@ -259,6 +259,7 @@ public static class Constants
         public const string SubscriptionPendingRenewalChange = "SubscriptionPendingRenewalChange";
         public const string SubscriptionReplacedRenewalTerms = "SubscriptionReplacedRenewalTerms";
         public const string SubscriptionWithdrawnRenewalChanges = "SubscriptionWithdrawnRenewalChanges";
+        public const string SubscriptionCheckedUnitAmount = "SubscriptionCheckedUnitAmount";
         public const string SubscriptionSellingPlanId = "SubscriptionSellingPlanId";
         public const string SubscriptionSellingPlanName = "SubscriptionSellingPlanName";
         public const string SubscriptionSellingPlanDiscountType = "SubscriptionSellingPlanDiscountType";

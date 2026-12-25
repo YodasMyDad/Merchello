@@ -89,6 +89,44 @@ public class PaymentSessionCheckTests(ServiceTestFixture fixture) : IClassFixtur
         (invoice.BillingAddress.AddressOne, invoice.ShippingAddress.AddressOne).ShouldBe(("9 Other Street", "9 Other Street"));
     }
 
+    [Fact]
+    public async Task AnOrderToCollect_KeepsItsInvoice_UntilTheShopOrTheShopperChanges()
+    {
+        await _shopper.StartCheckoutAsync();
+        var first = await _shopper.AddPickupShopAsync("First Shop", "1 King Street");
+        var second = await _shopper.AddPickupShopAsync("Second Shop", "2 King Street");
+        await _shopper.ChoosePickupAsync(first);
+        var atFirst = await OpenAsync();
+        (await OpenAsync()).ShouldBe(atFirst);
+
+        await _shopper.ChoosePickupAsync(second);
+        var atSecond = await OpenAsync();
+        atSecond.ShouldNotBe(atFirst);
+        (await OpenAsync()).ShouldBe(atSecond);
+
+        var session = await _shopper.Sessions.GetSessionAsync(_shopper.BasketId);
+        var billing = QuoteBuyer.Copy(session.BillingAddress);
+        billing.AddressOne = "9 Other Street";
+        await _shopper.Sessions.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = _shopper.BasketId,
+            Billing = billing,
+            PreservePickupShippingAddress = true
+        });
+        var forAnother = await OpenAsync();
+        forAnother.ShouldNotBe(atSecond);
+
+        await _shopper.ChoosePickupAsync(null);
+        (await OpenAsync()).ShouldNotBe(forAnother);
+
+        async Task<Guid> OpenAsync()
+        {
+            var form = await _shopper.OpenPaymentFormAsync();
+            form.Success.ShouldBeTrue(form.ErrorMessage);
+            return form.InvoiceId!.Value;
+        }
+    }
+
     /// <summary>
     /// The page takes a refusal of type Redirect that names a provider as "this method is now a redirect", and hides it.
     /// </summary>

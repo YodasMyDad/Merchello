@@ -101,7 +101,7 @@ Earlier versions could save the price of all items together as the price of one 
 
 - Click **Sync** on Braintree subscriptions with a quantity above 1. Merchello then takes the amount that Braintree really charges.
 - Until then, the quantity of such a subscription cannot be changed. The customer is asked to contact you, and the log shows both amounts.
-- When the quantity was already changed, Braintree itself charges the wrong amount. **Sync** cannot see that, so the quantity stays locked. Compare the subscription with its first order, refund what was too much, and let the customer subscribe again.
+- When the quantity was already changed, Braintree itself charges the wrong amount. **Sync** cannot see that, so the quantity stays locked. (A price that you raised at Braintree yourself is accepted with **Sync**, also when it is exactly two or three times the old one. If an earlier version had already taken over such a price, it is accepted only when the quantity was never changed.) Compare the subscription with its first order, refund what was too much, and let the customer subscribe again.
 
 ## Paid Subscriptions That Were Not Set Up
 

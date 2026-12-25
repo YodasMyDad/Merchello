@@ -1530,7 +1530,7 @@ public partial class ProductSyncService(
                 PreviousPrice = isOnSale ? compareAt : null,
                 Images = images.GetValueOrDefault(row.RowNumber)
             };
-            isComplete &= await SaveVariantAsync(state, handle, root.Id, variant, fields, row.RowNumber, cancellationToken);
+            isComplete &= await SaveVariantAsync(state, handle, root.Id, variant, fields, row.RowNumber, cancellationToken, isNew: true);
         }
 
         foreach (var variant in newVariants.Where(x => !matches.Values.Any(m => m.Id == x.Id)))
@@ -1550,13 +1550,26 @@ public partial class ProductSyncService(
         UpdateVariantDto fields,
         int rowNumber,
         CancellationToken cancellationToken,
-        bool canWait = true)
+        bool canWait = true,
+        bool isNew = false)
     {
         var result = await productService.UpdateVariant(rootId, variant.Id, fields, cancellationToken);
-        if (!result.Success && canWait && fields.Sku != null)
+        var sku = fields.Sku;
+        if (!result.Success && canWait && sku != null)
         {
-            state.VariantsWaitingForSku.Add((handle, rootId, variant, fields, rowNumber));
-            return true;
+            if (isNew)
+            {
+                // It is in the shop already. Without this it has the price of another variant until it gets its SKU.
+                fields.Sku = null;
+                result = await productService.UpdateVariant(rootId, variant.Id, fields, cancellationToken);
+                fields.Sku = sku;
+            }
+
+            if (!isNew || result.Success)
+            {
+                state.VariantsWaitingForSku.Add((handle, rootId, variant, fields, rowNumber));
+                return true;
+            }
         }
 
         return result.Success ||

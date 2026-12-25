@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Yn prosesu eich archeb...",
   "checkout.saveAddressesError": "Methu cadw cyfeiriadau.",
   "checkout.saveShippingError": "Methu cadw dewisiadau cludo.",
+  "checkout.shippingCountryUnavailable": "Ni allwn ddanfon i'r wlad yn y cyfeiriad hwnnw sydd wedi'i gadw.",
   "checkout.completeFreeOrderError": "Methu cwblhau archeb am ddim.",
   "checkout.paymentFailedMessage": "Methodd y taliad.",
   "checkout.initiatePaymentError": "Methu cychwyn y taliad.",

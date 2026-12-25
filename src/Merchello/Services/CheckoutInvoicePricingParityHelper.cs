@@ -4,6 +4,8 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Services;
 
@@ -56,11 +58,23 @@ internal static class CheckoutInvoicePricingParityHelper
               QuoteBuyer.AreSame(invoice.BillingAddress, session.BillingAddress) &&
               QuoteBuyer.AreSame(invoice.ShippingAddress, session.ShippingAddress)
             : IsEntered(session.BillingAddress, invoice.BillingAddress) &&
-              IsEntered(session.ShippingAddress, invoice.ShippingAddress);
+              (IsEntered(session.ShippingAddress, invoice.ShippingAddress) || IsPickupAtSameLocation(invoice, session));
         return isForThisBuyer ? invoice : null;
 
         // An expired session has no address, and a digital order needs no delivery address
         static bool IsEntered(Address entered, Address used) => !QuoteBuyer.HasContent(entered) || QuoteBuyer.AreSame(entered, used);
+    }
+
+    /// <summary>
+    /// The delivery address of a pickup order is the shop's, which the invoice and the session do not write the same way.
+    /// </summary>
+    private static bool IsPickupAtSameLocation(Invoice invoice, CheckoutSession session)
+    {
+        var selected = session.SelectedShippingOptions.Values.Distinct().ToList();
+        return selected.Count == 1 &&
+               SelectionKeyExtensions.TryParseLocalPickup(selected[0], out var warehouseId) &&
+               invoice.Orders is { Count: > 0 } orders &&
+               orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup && o.ShippingServiceCode == warehouseId.ToString("N"));
     }
 
     /// <summary>

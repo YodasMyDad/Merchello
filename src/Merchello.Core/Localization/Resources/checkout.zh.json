@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "正在处理您的订单...",
   "checkout.saveAddressesError": "无法保存地址。",
   "checkout.saveShippingError": "无法保存配送选择。",
+  "checkout.shippingCountryUnavailable": "我们无法配送至该已保存地址所在的国家/地区。",
   "checkout.completeFreeOrderError": "无法完成免费订单。",
   "checkout.paymentFailedMessage": "支付失败。",
   "checkout.initiatePaymentError": "无法发起支付。",

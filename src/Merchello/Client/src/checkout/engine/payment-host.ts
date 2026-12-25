@@ -12,7 +12,9 @@ import type {
   PaymentHostApi,
   PaymentSubmitOptions,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
+import { withAssetVersion } from "../utils/asset-version.js";
 import { runCharge } from "../utils/charge-result.js";
 import { loadScript } from "../utils/script-loader.js";
 import { escapeHtml, isValidRedirectUrl, safeRedirect, sanitizeCssColor, sanitizeIconHtml } from "../utils/security.js";
@@ -76,6 +78,7 @@ export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
   flushPendingCheckoutData?: () => Promise<boolean>;
+  describeWidgetRefusal?: (refusal: WidgetOrderRefusal) => Promise<string | null>;
   beginExternalSubmit?: () => boolean;
   endExternalSubmit?: () => void;
 }
@@ -147,6 +150,10 @@ export class PaymentHost implements PaymentHostApi {
     return true;
   }
 
+  public async describeWidgetRefusal(refusal: WidgetOrderRefusal): Promise<string | null> {
+    return this._callbacks.describeWidgetRefusal?.(refusal) ?? null;
+  }
+
   public beginExternalSubmit(): boolean {
     if (typeof this._callbacks.beginExternalSubmit === "function") {
       const acquired = this._callbacks.beginExternalSubmit();
@@ -181,7 +188,7 @@ export class PaymentHost implements PaymentHostApi {
   }
 
   public loadScript(src: string): Promise<void> {
-    return loadScript(src);
+    return loadScript(withAssetVersion(src));
   }
 
   public async handlePaymentFlow(

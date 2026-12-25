@@ -266,6 +266,25 @@ describe("payment gate", () => {
     expect(engine.state.paymentError).toContain("couldn't save your latest changes");
   });
 
+  it("no PayPal button makes an order while the order notes cannot be saved, and the page says why", async () => {
+    const rendered = stubPayPal();
+    start(IntegrationType.Widget);
+    await engine.initializeSelectedPaymentForm();
+    const standard = await renderPayPalStandard(rendered);
+    const express = await renderPayPalExpress(rendered);
+    const save = vi.spyOn(api, "saveOrderNotes").mockResolvedValue({ success: false, message: "Too long." } as never);
+    engine.setDeliveryInstructions("Leave with the neighbour");
+
+    await expect(express.createOrder!()).rejects.toThrow("couldn't save your latest changes");
+    await expect(standard.button.createOrder!()).rejects.toThrow("couldn't save your latest changes");
+    expect(server.log).not.toContain("express-order");
+    expect(engine.state.paymentError).toContain("Too long.");
+
+    save.mockResolvedValue({ success: true } as never);
+    await expect(express.createOrder!()).resolves.toBe("PAYPAL-1");
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ deliveryInstructions: "Leave with the neighbour" }));
+  });
+
   it("never charges a session when the shopper corrects the postcode while it is being checked", async () => {
     start(IntegrationType.HostedFields);
     await engine.initializeSelectedPaymentForm();

@@ -87,6 +87,8 @@ An import compares each cell with what an export would write today. A cell that 
 
 **Numbers.** `12.50`, `12,50`, `1,250.00` and `1.250,00` are all read correctly. One value can be read two ways: a single comma with exactly three digits after it (`1,250`) is read as one thousand two hundred and fifty. A single dot is always a decimal point (`1.250` is one and a quarter), as in Merchello and Shopify exports. The preview shows a warning with the value that will be used. A number that cannot be read is an error on that row and is never read as 0.
 
+**Codes that a spreadsheet changed.** Spreadsheets shorten long barcodes (`5.01235E+12`) and remove the `0` at the start of a postal code or HS code. The preview shows a warning for a barcode, HS code or postal code that cannot be right. The import still takes it over as it is.
+
 **Text that starts with `=`, `+`, `-` or `@`.** Exports put an apostrophe in front so that a spreadsheet does not run it as a formula. The import takes it off again and keeps an apostrophe that you typed yourself.
 
 **ID columns.** Exports have columns such as `Merchello Product ID` and `Merchello Variant ID`. Leave them as they are: they find the right record when two share a handle or SKU, or when you edit a SKU. They are optional, and files without them still work. To make a copy of a product, copy its rows and give them a new handle. Without the ID columns, a row that fits two products, or a shipping rate that fits two options or warehouses with the same name, is skipped with a message instead of changing one of them.

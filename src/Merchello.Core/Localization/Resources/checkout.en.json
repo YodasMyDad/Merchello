@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Processing your order...",
   "checkout.saveAddressesError": "Unable to save addresses.",
   "checkout.saveShippingError": "Unable to save shipping selections.",
+  "checkout.shippingCountryUnavailable": "We are unable to ship to the country on that saved address.",
   "checkout.completeFreeOrderError": "Unable to complete free order.",
   "checkout.paymentFailedMessage": "Payment failed.",
   "checkout.initiatePaymentError": "Unable to initiate payment.",

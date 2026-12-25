@@ -213,6 +213,21 @@ public class BraintreeSubscriptionTests
         next.SubscriptionData!.ProviderInvoiceId.ShouldNotBe(first.SubscriptionData.ProviderInvoiceId);
     }
 
+    [Theory]
+    [InlineData(-30, WebhookEventType.SubscriptionRenewed)]
+    [InlineData(0, WebhookEventType.SubscriptionRenewed)]
+    [InlineData(1, WebhookEventType.SubscriptionRenewed)] // Already the next day where the merchant is
+    [InlineData(7, WebhookEventType.Unknown)]
+    public async Task ASkippedBilling_BeforeTheFirstBillingDate_IsNoRenewal(int daysUntilFirstBilling, WebhookEventType expected)
+    {
+        var notification = Notify(WebhookKind.SUBSCRIPTION_BILLING_SKIPPED);
+        Mock.Get(notification.Subscription).SetupGet(s => s.FirstBillingDate).Returns(DateTime.UtcNow.Date.AddDays(daysUntilFirstBilling));
+
+        var result = await _provider.ProcessBraintreeNotificationAsync(notification);
+
+        (result.Success, result.EventType).ShouldBe((true, expected));
+    }
+
     private static WebhookNotification Notify(WebhookKind kind, int cycle = 1)
     {
         var subscription = Mock.Get(Made("sub_1", 20m));

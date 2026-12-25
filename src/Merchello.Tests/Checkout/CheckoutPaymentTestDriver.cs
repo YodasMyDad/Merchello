@@ -185,6 +185,38 @@ internal sealed class CheckoutPaymentTestDriver
         _fixture.DbContext.ChangeTracker.Clear();
     }
 
+    /// <summary>
+    /// Adds a shop that has the product and where the shopper can collect the order.
+    /// </summary>
+    internal async Task<Guid> AddPickupShopAsync(string name, string street)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var shop = builder.CreateWarehouse(name, "GB");
+        shop.AllowLocalPickup = true;
+        (shop.Address.AddressOne, shop.Address.TownCity, shop.Address.PostalCode) = (street, "London", "WC2E 8JS");
+        builder.AddServiceRegion(shop, "GB");
+        var product = await _fixture.DbContext.Products.Include(p => p.ProductRoot).SingleAsync();
+        builder.AddWarehouseToProductRoot(product.ProductRoot, shop);
+        builder.CreateProductWarehouse(product, shop, stock: 5, trackStock: true);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        return shop.Id;
+    }
+
+    /// <summary>Collects the order at a shop, or has it delivered again without one.</summary>
+    internal async Task ChoosePickupAsync(Guid? shopId)
+    {
+        var result = await _checkout.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
+        {
+            Basket = await GetBasketAsync(),
+            Session = await Sessions.GetSessionAsync(BasketId),
+            FulfillmentMode = shopId == null ? "ship" : "pickup",
+            PickupWarehouseId = shopId
+        });
+        result.Success.ShouldBeTrue(result.Messages.FirstOrDefault()?.Message);
+        _fixture.DbContext.ChangeTracker.Clear();
+    }
+
     internal async Task ChangeQuantityAsync(int quantity)
     {
         var basket = await GetBasketAsync();

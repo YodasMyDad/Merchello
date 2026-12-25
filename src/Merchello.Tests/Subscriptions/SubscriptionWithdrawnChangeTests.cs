@@ -201,6 +201,65 @@ public class SubscriptionWithdrawnChangeTests : IClassFixture<ServiceTestFixture
         ShouldSend(await site.RenewAsync(subscription, 34m), 3);
     }
 
+    // The customer never used the link, and never asked for anything else
+    [Theory]
+    [InlineData(1, OrderStatus.OnHold)]
+    [InlineData(100, OrderStatus.ReadyToFulfill)]
+    public async Task AnApprovalThatNeverCame_IsOnlyInDoubtForSomeTime(int daysAgo, OrderStatus expected)
+    {
+        var (site, subscription) = await SubscribeAsync();
+        await ChangeAsync(site, subscription, 3);
+        await ChangeSavedAsync(saved => Age(saved, daysAgo));
+
+        (await site.RenewAsync(subscription, 7m)).Orders!.Single().Status.ShouldBe(expected);
+
+        // The customer can still use it
+        ShouldSend(await site.RenewAsync(subscription, 34m), 3);
+    }
+
+    // The store raised the price at PayPal in the meantime. The subscription is from before the delivery terms were kept.
+    [Theory]
+    [InlineData(1, 11, OrderStatus.OnHold)]
+    [InlineData(200, 11, OrderStatus.ReadyToFulfill)]
+    [InlineData(200, 10, OrderStatus.ReadyToFulfill)]
+    public async Task AnotherPrice_AfterAnApprovalThatNeverCame_IsOnlyInDoubtForSomeTime(int daysAgo, int paid, OrderStatus expected)
+    {
+        var (site, subscription) = await SubscribeAsync();
+        await ChangeSavedAsync(saved => { saved.Remove("SubscriptionRenewalShipping"); saved.Remove("LinePricesIncludeTax"); });
+        await ChangeAsync(site, subscription, 3);
+        await ChangeSavedAsync(saved => Age(saved, daysAgo));
+
+        (await site.RenewAsync(subscription, paid)).Orders!.Single().Status.ShouldBe(expected);
+    }
+
+    // Version 2.14.2 and older kept only the quantity, without a date
+    [Fact]
+    public async Task AnApprovalFromAnOlderVersion_IsDatedByTheFirstRenewal()
+    {
+        var (site, subscription) = await SubscribeAsync();
+        await ChangeAsync(site, subscription, 3);
+        await ChangeSavedAsync(saved => saved.Remove("SubscriptionPendingRenewalChange"));
+
+        (await site.RenewAsync(subscription, 7m)).Orders!.Single().Status.ShouldBe(OrderStatus.OnHold);
+        await ChangeSavedAsync(saved => Age(saved, 100));
+
+        (await site.RenewAsync(subscription, 7m)).Orders!.Single().Status.ShouldBe(OrderStatus.ReadyToFulfill);
+    }
+
+    private static void Age(Dictionary<string, object> saved, int days) =>
+        saved["SubscriptionPendingRenewalChange"] = saved["SubscriptionPendingRenewalChange"].ToString()!.Replace(
+            DateTime.UtcNow.ToString("yyyy-MM-dd"), DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-dd"));
+
+    private async Task ChangeSavedAsync(Action<Dictionary<string, object>> change)
+    {
+        await using var db = _fixture.CreateDbContext();
+        var saved = await db.Subscriptions.SingleAsync();
+        var data = new Dictionary<string, object>(saved.ExtendedData);
+        change(data);
+        saved.ExtendedData = data;
+        await db.SaveChangesAsync();
+    }
+
     // Stripe and Braintree: the answer got lost, and the customer went back to the old quantity
     [Theory]
     [InlineData(true)]

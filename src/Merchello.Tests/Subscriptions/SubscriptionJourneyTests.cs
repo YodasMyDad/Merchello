@@ -575,10 +575,10 @@ public class SubscriptionJourneyTests(ServiceTestFixture fixture, ITestOutputHel
             saved.PausedAt += past;
             saved.ExtendedData = saved.ExtendedData.ToDictionary(
                 item => item.Key,
-                item => item.Key is "SubscriptionReplacedRenewalTerms" or "SubscriptionWithdrawnRenewalChanges"
+                item => item.Key is "SubscriptionReplacedRenewalTerms" or "SubscriptionWithdrawnRenewalChanges" or "SubscriptionPendingRenewalChange"
                     ? Regex.Replace(
                         item.Value.ToString()!,
-                        "(?<=\"(?:ReplacedAtUtc|WithdrawnAtUtc)\":\")[^\"]+",
+                        "(?<=\"(?:ReplacedAtUtc|WithdrawnAtUtc|RequestedAtUtc)\":\")[^\"]+",
                         match => (DateTime.Parse(match.Value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind) + past).ToString("O"))
                     : item.Value);
             await db.SaveChangesAsync();

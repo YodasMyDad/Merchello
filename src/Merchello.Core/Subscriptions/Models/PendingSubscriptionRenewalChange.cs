@@ -36,6 +36,11 @@ internal sealed record PendingSubscriptionRenewalChange
     public Dictionary<string, string?> ShippingDetails { get; init; } = [];
 
     /// <summary>
+    /// When the customer asked for the change. For one from an older version: when the first renewal after the upgrade came.
+    /// </summary>
+    public DateTime? RequestedAtUtc { get; init; }
+
+    /// <summary>
     /// When the customer asked for something else instead. The approval link they were given may still work.
     /// </summary>
     public DateTime? WithdrawnAtUtc { get; init; }

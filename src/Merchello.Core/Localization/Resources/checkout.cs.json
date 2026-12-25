@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Zpracování vaší objednávky...",
   "checkout.saveAddressesError": "Nepodařilo se uložit adresy.",
   "checkout.saveShippingError": "Nepodařilo se uložit výběr dopravy.",
+  "checkout.shippingCountryUnavailable": "Do země uvedené v této uložené adrese nedoručujeme.",
   "checkout.completeFreeOrderError": "Nepodařilo se dokončit bezplatnou objednávku.",
   "checkout.paymentFailedMessage": "Platba selhala.",
   "checkout.initiatePaymentError": "Nepodařilo se zahájit platbu.",

@@ -8,6 +8,7 @@ import type {
   PaymentTokenizeResult,
 } from "../types/payment-adapter.types.js";
 import {
+  describeWidgetRefusal,
   fetchWithTimeout,
   formatFixedSdkAmount,
   getCurrencyDecimalPlaces,
@@ -104,6 +105,8 @@ interface ShopPayCreateOrderResponse {
   sourceIdentifier?: string;
   sdkConfiguration?: Record<string, unknown>;
   errorMessage?: string;
+  errorMessageKey?: string | null;
+  formattedTotal?: string | null;
 }
 
 interface ShopPayCaptureOrderResultDto extends ProcessPaymentResultDto {
@@ -298,7 +301,7 @@ async function resolveSessionRequestPayload(
     resolvedToken;
 
   if (!response.ok || !data.success || !resolvedToken || !resolvedCheckoutUrl) {
-    throw new Error(data.errorMessage || "Failed to create Shop Pay payment session.");
+    throw new Error(await describeWidgetRefusal(data, "Failed to create Shop Pay payment session."));
   }
 
   if (!session.invoiceId && data.invoiceId) {

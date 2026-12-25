@@ -1770,6 +1770,37 @@ public class MolliePaymentProviderTests : IDisposable
         lines[0].GetProperty("vatAmount").GetProperty("value").GetString().ShouldBe("21.00");
     }
 
+    /// <summary>Mollie works the VAT out again from the rate it gets and refuses the payment when the amount differs.</summary>
+    [Theory]
+    [InlineData("8.875", "200.00", "16.30", "8.88", "16.31")]
+    [InlineData("8.875", "1088.75", "88.75", "8.88", "88.80")]
+    [InlineData("21", "100.00", "17.36", "21.00", "17.36")]
+    [InlineData("0", "50.00", "0", "0.00", "0.00")]
+    public async Task CreatePaymentSessionAsync_KlarnaLineVat_MatchesTheRateThatIsSent(
+        string taxRate, string total, string tax, string sentRate, string sentVat)
+    {
+        var amount = decimal.Parse(total, CultureInfo.InvariantCulture);
+        var root = await CaptureKlarnaRequestAsync(
+            amount,
+            taxAmount: null,
+            orderLines:
+            [
+                new PaymentRequestLineItem
+                {
+                    Name = "Lamp",
+                    UnitPrice = amount,
+                    TotalAmount = amount,
+                    TaxAmount = decimal.Parse(tax, CultureInfo.InvariantCulture),
+                    TaxRate = decimal.Parse(taxRate, CultureInfo.InvariantCulture)
+                }
+            ]);
+
+        var line = root.GetProperty("lines")[0];
+        line.GetProperty("vatRate").GetString().ShouldBe(sentRate);
+        line.GetProperty("vatAmount").GetProperty("value").GetString().ShouldBe(sentVat);
+        line.GetProperty("totalAmount").GetProperty("value").GetString().ShouldBe(total);
+    }
+
     [Theory]
     [InlineData("+31 6 1234-5678", "+31612345678")]
     [InlineData("0612345678", null)]

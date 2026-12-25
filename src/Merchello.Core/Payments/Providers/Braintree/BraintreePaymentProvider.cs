@@ -1750,6 +1750,15 @@ public partial class BraintreePaymentProvider(
             case WebhookKind.SUBSCRIPTION_CHARGED_SUCCESSFULLY:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed);
 
+            // Braintree does not say whether it sends this in a trial, but no renewal starts before the first billing date.
+            // That is a date in the merchant's time zone, so it can be a day later than the time of the event.
+            case WebhookKind.SUBSCRIPTION_BILLING_SKIPPED
+                when notification.Subscription?.FirstBillingDate > (notification.Timestamp ?? DateTime.UtcNow).AddDays(1):
+                return WebhookProcessingResult.Successful(
+                    WebhookEventType.Unknown,
+                    transactionId: notification.Subscription.Id,
+                    eventId: BuildNotificationEventId(notification, notification.Subscription.Id));
+
             // A discount or a credit covers this period
             case WebhookKind.SUBSCRIPTION_BILLING_SKIPPED:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionRenewed, isFree: true);

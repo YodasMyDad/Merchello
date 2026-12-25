@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Siparişiniz işleniyor...",
   "checkout.saveAddressesError": "Adresler kaydedilemedi.",
   "checkout.saveShippingError": "Kargo seçimleri kaydedilemedi.",
+  "checkout.shippingCountryUnavailable": "Bu kayıtlı adresteki ülkeye gönderim yapamıyoruz.",
   "checkout.completeFreeOrderError": "Ücretsiz sipariş tamamlanamadı.",
   "checkout.paymentFailedMessage": "Ödeme başarısız oldu.",
   "checkout.initiatePaymentError": "Ödeme başlatılamadı.",

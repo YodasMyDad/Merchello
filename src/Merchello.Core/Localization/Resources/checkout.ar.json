@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "جارٍ معالجة طلبك...",
   "checkout.saveAddressesError": "تعذّر حفظ العناوين.",
   "checkout.saveShippingError": "تعذّر حفظ اختيارات الشحن.",
+  "checkout.shippingCountryUnavailable": "لا يمكننا الشحن إلى الدولة الواردة في هذا العنوان المحفوظ.",
   "checkout.completeFreeOrderError": "تعذّر إتمام الطلب المجاني.",
   "checkout.paymentFailedMessage": "فشل الدفع.",
   "checkout.initiatePaymentError": "تعذّر بدء عملية الدفع.",

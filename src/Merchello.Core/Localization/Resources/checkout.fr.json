@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Traitement de votre commande...",
   "checkout.saveAddressesError": "Impossible d'enregistrer les adresses.",
   "checkout.saveShippingError": "Impossible d'enregistrer les choix de livraison.",
+  "checkout.shippingCountryUnavailable": "Nous ne pouvons pas livrer dans le pays de cette adresse enregistrée.",
   "checkout.completeFreeOrderError": "Impossible de finaliser la commande gratuite.",
   "checkout.paymentFailedMessage": "Le paiement a échoué.",
   "checkout.initiatePaymentError": "Impossible d'initier le paiement.",

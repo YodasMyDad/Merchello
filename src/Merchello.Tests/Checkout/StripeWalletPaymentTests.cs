@@ -180,6 +180,32 @@ public class StripeWalletPaymentTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>
+    /// The browser paid for an order, but the request that follows fails before that order is found. The payment belongs to the
+    /// order, so it is not given back: the return page finishes the order.
+    /// </summary>
+    [Fact]
+    public async Task RequestFailsBeforeTheOrderIsFound_ThePaymentStaysWithItsOrder()
+    {
+        await Shopper.StartCheckoutAsync();
+        var intent = await _express.CreateIntentAsync(100m);
+        _stripe.Settle(Get(intent.PaymentIntentId), "succeeded");
+        var invoices = new Mock<IInvoiceService>();
+        invoices.Setup(i => i.GetInvoiceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+
+        _express.InvoicesOverride = invoices.Object;
+        var answer = await _express.PayAsync("stripe", intent.PaymentIntentId!);
+        _express.InvoicesOverride = null;
+
+        answer.Success.ShouldBeFalse();
+        _stripe.Refunds.ShouldBeEmpty();
+        Get(intent.PaymentIntentId)["status"]!.GetValue<string>().ShouldBe("succeeded");
+        var back = await Shopper.ReturnAsync(intent.InvoiceId!.Value, intent.PaymentIntentId!);
+        back.Success.ShouldBeTrue(back.Message);
+        (await Shopper.LoadAsync(intent.InvoiceId.Value)).Payments.ShouldHaveSingleItem().Amount.ShouldBe(100m);
+        (await Shopper.Holds.GetPaymentHoldAsync()).IsHeld.ShouldBeFalse();
+    }
+
+    /// <summary>
     /// The bank declines the card in the first tab. The shopper presses Pay again and is busy with 3D Secure when Stripe's
     /// event about the decline arrives. Then another tab pays.
     /// </summary>

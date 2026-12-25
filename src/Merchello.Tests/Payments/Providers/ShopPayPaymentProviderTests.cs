@@ -383,7 +383,13 @@ public class ShopPayPaymentProviderTests
 
         var handler = new StubHttpMessageHandler(async (req, _) =>
         {
-            capturedBody = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            var body = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+            if (body?.Contains("shopPayPaymentRequestReceipt(") == true)
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, "{}"); // The order is looked up after the charge
+            }
+
+            capturedBody = body;
             capturedIdempotencyHeader = req.Headers.TryGetValues("Idempotency-Key", out var vals)
                 ? vals.SingleOrDefault()
                 : null;
@@ -442,6 +448,36 @@ public class ShopPayPaymentProviderTests
         pr.GetProperty("total").GetProperty("amount").GetString().ShouldBe("75.00");
         pr.GetProperty("paymentMethod").GetString().ShouldBe("""{"type":"shop_pay"}""");
         vars.TryGetProperty("paymentMethodData", out _).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The answer to a charge and its webhook name the same Shopify order. A lookup that fails leaves the charge as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"data":{"shopPayPaymentRequestReceipt":{"order":{"id":"gid://shopify/Order/9001002003"}}}}""", true)]
+    [InlineData("""{"data":{"shopPayPaymentRequestReceipt":{"order":null}}}""", false)]
+    [InlineData(null, false)]
+    public async Task ACharge_HasTheSameReferenceAsItsWebhook(string? lookup, bool isFound)
+    {
+        var provider = CreateProvider(new StubHttpMessageHandler(async (request, _) =>
+            (await request.Content!.ReadAsStringAsync()).Contains("shopPayPaymentRequestReceipt(")
+                ? StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, lookup ?? throw new HttpRequestException("No connection."))
+                : StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {"data":{"shopPayPaymentRequestSessionSubmit":{"paymentRequestReceipt":{"token":"rcpt_1","processingStatusType":"COMPLETED"},"userErrors":[]}}}
+                    """)));
+        await provider.ConfigureAsync(CreateConfig());
+
+        var charge = await provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(), ProviderAlias = "shoppay", SessionId = "sp_sess_abc", Amount = 75m, CurrencyCode = "USD"
+        });
+        var webhook = await provider.ProcessWebhookAsync(
+            """{"id":9001002003,"checkout_token":"chk_1","currency":"USD","total_price":"75.00"}""",
+            new Dictionary<string, string> { ["X-Shopify-Topic"] = "orders/paid" });
+
+        (charge.Status, charge.TransactionId).ShouldBe((PaymentResultStatus.Completed, "rcpt_1"));
+        (webhook.TransactionId, webhook.GatewayReference).ShouldBe(("chk_1", "gid://shopify/Order/9001002003"));
+        charge.GatewayReference.ShouldBe(isFound ? webhook.GatewayReference : null);
     }
 
     [Fact]

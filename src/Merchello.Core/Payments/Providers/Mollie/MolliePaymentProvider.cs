@@ -2085,8 +2085,8 @@ public partial class MolliePaymentProvider(
                 Quantity = Math.Max(1, line.Quantity),
                 UnitPrice = BuildMollieAmount(line.UnitPrice, currencyCode),
                 TotalAmount = BuildMollieAmount(line.TotalAmount, currencyCode),
-                VatRate = line.TaxRate.ToString("F2", CultureInfo.InvariantCulture),
-                VatAmount = BuildMollieAmount(line.TaxAmount, currencyCode),
+                VatRate = FormatMollieVatRate(line.TaxRate),
+                VatAmount = BuildMollieVatAmount(line.TotalAmount, line.TaxRate, currencyCode),
                 Sku = TruncateSku(line.Sku)
             });
         }
@@ -2107,12 +2107,26 @@ public partial class MolliePaymentProvider(
             Quantity = 1,
             UnitPrice = BuildMollieAmount(amount, request.Currency),
             TotalAmount = BuildMollieAmount(amount, request.Currency),
-            VatRate = vatRate?.ToString("F2", CultureInfo.InvariantCulture),
-            // Mollie checks vatAmount against totalAmount and vatRate, so it is derived from the rounded rate.
-            VatAmount = vatRate.HasValue
-                ? BuildMollieAmount(amount * vatRate.Value / (100m + vatRate.Value), request.Currency)
-                : null
+            VatRate = vatRate.HasValue ? FormatMollieVatRate(vatRate.Value) : null,
+            VatAmount = vatRate.HasValue ? BuildMollieVatAmount(amount, vatRate.Value, request.Currency) : null
         };
+    }
+
+    // Mollie documents rates with 2 decimals only, such as "21.00", and does not say whether it takes more
+    private static decimal RoundMollieVatRate(decimal vatRate) => Math.Round(vatRate, 2, MidpointRounding.AwayFromZero);
+
+    private static string FormatMollieVatRate(decimal vatRate) =>
+        RoundMollieVatRate(vatRate).ToString("F2", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Mollie refuses a vatAmount other than totalAmount × (vatRate / (100 + vatRate)), so it is worked out from the rate that
+    /// is sent. It can differ a little from the tax on the invoice, for a rate such as 8.875. The amount to pay does not change.
+    /// https://docs.mollie.com/reference/create-payment
+    /// </summary>
+    private MollieAmount BuildMollieVatAmount(decimal totalAmount, decimal vatRate, string currencyCode)
+    {
+        var rate = RoundMollieVatRate(vatRate);
+        return BuildMollieAmount(totalAmount * rate / (100m + rate), currencyCode);
     }
 
     private static string? TruncateSku(string? sku)

@@ -258,6 +258,12 @@ public class DataSyncValidator(
             }
         }
 
+        AddTextIssues("VariantBarcode", (_, raw) => DataSyncTextCellCheck.FindBarcodeProblem(raw), row => ProductImportReader.Barcode(row));
+        AddTextIssues("HsCode", (_, raw) => DataSyncTextCellCheck.FindHsCodeProblem(raw));
+        AddTextIssues("AddressPostalCode", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("AddressCountryCode")));
+        AddTextIssues("BillingZip", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("BillingCountry")));
+        AddTextIssues("ShippingZip", (row, raw) => DataSyncTextCellCheck.FindPostalCodeProblem(raw, row.Get("ShippingCountry")));
+
         if (entityType == DataSyncEntityType.Products)
         {
             foreach (var (_, priceHeader, compareAtHeader) in ProductDataSyncProcessor.DetectMarketPriceColumns(document.Headers))
@@ -348,6 +354,26 @@ public class DataSyncValidator(
                     AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, $"invalid_{field.DataType}",
                         $"{field.Label}: '{raw}' cannot be read and is ignored. Use {expected}.",
                         rowNumber: row.RowNumber, field: field.Key, rawValue: raw);
+                }
+            }
+        }
+
+        void AddTextIssues(string key, Func<DataSyncMappedRow, string, string?> findProblem, Func<DataSyncMappedRow, string?>? read = null)
+        {
+            if (schema.FirstOrDefault(f => f.Key == key) is not { } field)
+            {
+                return;
+            }
+
+            foreach (var row in rows)
+            {
+                // An apostrophe at the start only tells a spreadsheet that the cell is text
+                var raw = (read != null ? read(row) : row.Get(key))?.TrimStart('\'').Trim();
+                if (!string.IsNullOrEmpty(raw) && findProblem(row, raw) is { } problem)
+                {
+                    AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "unlikely_text",
+                        $"{field.Label}: '{raw}' {problem}. It is imported as it is.",
+                        rowNumber: row.RowNumber, field: key, rawValue: raw);
                 }
             }
         }

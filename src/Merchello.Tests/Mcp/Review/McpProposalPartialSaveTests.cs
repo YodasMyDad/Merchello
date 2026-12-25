@@ -51,12 +51,17 @@ public class McpProposalPartialSaveTests(MerchelloHttpFixture site)
     public async Task NewProductWithVariants_StaysADraft()
     {
         var sku = $"P-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+        await SeedAsync(d =>
+        {
+            d.CreateTaxGroup(_name, 20m);
+            d.CreateProductType(_name);
+        });
 
         var error = await StoppedAsync(
             McpActionKind.CreateProduct,
             new
             {
-                rootName = _name, sku, price = 5m,
+                rootName = _name, sku, price = 5m, taxGroupName = _name, productTypeName = _name,
                 options = new[] { new { name = "Size", isVariant = true, values = new[] { new { name = "Small" }, new { name = "Large" } } } }
             },
             proposal => _host.ApplyAsync<IProductService>(proposal, nameof(IProductService.UpdateVariant), () => throw new TimeoutException()));
@@ -66,7 +71,7 @@ public class McpProposalPartialSaveTests(MerchelloHttpFixture site)
         (await _host.QueryAsync(db => db.RootProducts.Where(r => r.RootName == _name).Select(r => r.Status).SingleAsync())).ShouldBe(ProductStatus.Draft);
 
         // Asking again would make the product twice
-        var again = await _host.StageAsync(McpActionKind.CreateProduct, new { rootName = _name, price = 5m });
+        var again = await _host.StageAsync(McpActionKind.CreateProduct, new { rootName = _name, price = 5m, taxGroupName = _name, productTypeName = _name });
         again.Preview!.Warnings.ShouldContain(w => w.Contains("stopped halfway") && w.Contains(_name));
     }
 

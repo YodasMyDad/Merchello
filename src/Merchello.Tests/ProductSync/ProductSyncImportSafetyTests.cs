@@ -135,6 +135,27 @@ public class ProductSyncImportSafetyTests : IClassFixture<ServiceTestFixture>
         variants.Where(v => variantIds.Contains(v.Id)).ShouldAllBe(v => v.Price == 10m && v.AvailableForPurchase);
     }
 
+    /// <summary>
+    /// The new variant is in the shop before the import knows whether another product gives the SKU up.
+    /// </summary>
+    [Fact]
+    public async Task ANewVariant_WithASkuThatNoProductGivesUp_HasThePriceOfTheFile_AndIsReported()
+    {
+        var (rootId, variantIds) = await SeedShirtAsync(builder => builder.CreateProduct("Other", builder.CreateProductRoot("Other"), 5m).Sku = "TAKEN");
+        var csv = await _runner.ExportAsync(ProductSyncProfile.ShopifyStrict);
+        csv += "shirt,,,,,,,TRUE,,Green,,S,,,TAKEN,,,,,,30,40\r\n";
+
+        var (_, issues) = await _runner.ImportAsync(csv);
+
+        issues.Select(i => i.Code).ShouldBe(["update_variant_failed"], Describe(issues));
+        await using var db = _fixture.CreateDbContext();
+        var added = await db.Products.AsNoTracking().Where(p => p.ProductRootId == rootId && !variantIds.Contains(p.Id)).ToListAsync();
+        // Green in S and in M. M is not in the file.
+        var green = added.Single(v => v.AvailableForPurchase);
+        (green.Price, green.PreviousPrice, green.OnSale).ShouldBe((30m, (decimal?)40m, true));
+        green.Sku.ShouldNotBe("TAKEN");
+    }
+
     [Fact]
     public async Task AnOptionTheProductDoesNotHave_IsAnError_AndKeepsTheVariants()
     {

@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Przetwarzanie zamówienia...",
   "checkout.saveAddressesError": "Nie udało się zapisać adresów.",
   "checkout.saveShippingError": "Nie udało się zapisać wybranych metod dostawy.",
+  "checkout.shippingCountryUnavailable": "Nie możemy wysłać zamówienia do kraju podanego w tym zapisanym adresie.",
   "checkout.completeFreeOrderError": "Nie udało się sfinalizować bezpłatnego zamówienia.",
   "checkout.paymentFailedMessage": "Płatność nie powiodła się.",
   "checkout.initiatePaymentError": "Nie udało się zainicjować płatności.",

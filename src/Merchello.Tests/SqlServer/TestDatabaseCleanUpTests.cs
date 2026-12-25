@@ -60,14 +60,14 @@ public class TestDatabaseCleanUpTests
             using (var owner = new SqlConnection(database.ConnectionString))
             {
                 owner.Open();
-                Execute(owner, $"ALTER DATABASE [{safeName}] MODIFY NAME = [{name}];");
+                SqlServerTestServer.Execute(owner, $"ALTER DATABASE [{safeName}] MODIFY NAME = [{name}];");
                 TestDatabaseName.IsAbandoned(name, TimeSpan.Zero).ShouldBeTrue();
 
                 SqlServerTestServer.DropAbandonedDatabases();
 
                 using var command = new SqlCommand("SELECT DB_NAME();", owner);
                 command.ExecuteScalar().ShouldBe(name);
-                Execute(owner, $"ALTER DATABASE [{name}] MODIFY NAME = [{safeName}];");
+                SqlServerTestServer.Execute(owner, $"ALTER DATABASE [{name}] MODIFY NAME = [{safeName}];");
             }
 
             // The connection that marks a database as in use belongs to CreateDatabase, not to the test.
@@ -78,11 +78,46 @@ public class TestDatabaseCleanUpTests
             SqlServerTestServer.DropDatabase(database.ConnectionString);
             SqlServerTestServer.DropDatabase(server.ConnectionString);
         }
+    }
 
-        static void Execute(SqlConnection connection, string sql)
+    /// <summary>Each of the two has a row that the other needs. SQL Server ends the one that is not marked as important.</summary>
+    [SqlServerFact]
+    [Trait("Category", SqlServerTestCollection.Category)]
+    public async Task Command_that_loses_a_deadlock_is_run_again()
+    {
+        var database = SqlServerTestServer.CreateDatabase();
+        try
         {
-            using var command = new SqlCommand(sql, connection);
-            command.ExecuteNonQuery();
+            await using var winner = new SqlConnection(database);
+            await using var loser = new SqlConnection(database);
+            await winner.OpenAsync();
+            await loser.OpenAsync();
+            SqlServerTestServer.Execute(winner, "CREATE TABLE Counters (Id int PRIMARY KEY, Changes int NOT NULL); INSERT INTO Counters VALUES (1, 0), (2, 0);");
+            SqlServerTestServer.Execute(winner, "SET DEADLOCK_PRIORITY HIGH; BEGIN TRANSACTION; UPDATE Counters SET Changes += 1 WHERE Id = 1;");
+
+            var command = Task.Run(() => SqlServerTestServer.Execute(
+                loser,
+                "BEGIN TRANSACTION; UPDATE Counters SET Changes += 1 WHERE Id = 2; UPDATE Counters SET Changes += 1 WHERE Id = 1; COMMIT;"));
+            SqlServerTestServer.Execute(
+                winner,
+                $"""
+                DECLARE @tries int = 0;
+                WHILE @tries < 600 AND NOT EXISTS (SELECT 1 FROM sys.dm_exec_requests WHERE session_id = {loser.ServerProcessId} AND blocking_session_id = @@SPID)
+                BEGIN
+                    WAITFOR DELAY '00:00:00.1';
+                    SET @tries += 1;
+                END
+                UPDATE Counters SET Changes += 1 WHERE Id = 2;
+                COMMIT;
+                """);
+            await command.WaitAsync(TimeSpan.FromMinutes(1));
+
+            await using var changes = new SqlCommand("SELECT SUM(Changes) FROM Counters;", winner);
+            (await changes.ExecuteScalarAsync()).ShouldBe(4);
+        }
+        finally
+        {
+            SqlServerTestServer.DropDatabase(database);
         }
     }
 

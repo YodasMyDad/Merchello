@@ -245,6 +245,16 @@ public class PaymentFeature5AuditRegressionTests
         var result = response.Payload.ShouldBeOfType<CreateWidgetOrderResultDto>();
         result.Success.ShouldBeFalse();
         result.ErrorMessage!.ShouldContain(isRefused ? "Your order total is now" : "Made for this buyer");
+        result.ErrorMessageKey.ShouldBe(isRefused ? "checkout.totalChangedPayAgain" : null);
+        if (isRefused)
+        {
+            result.ErrorMessage!.ShouldContain(result.FormattedTotal.ShouldNotBeNull());
+        }
+        else
+        {
+            result.FormattedTotal.ShouldBeNull();
+        }
+
         harness.SessionService.Verify(
             s => s.SaveQuoteTotalRefusedAsync(basket.Id, 130m, null, It.IsAny<CancellationToken>()), isRefused ? Times.Once() : Times.Never());
     }

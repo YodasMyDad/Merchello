@@ -53,6 +53,9 @@ internal sealed class ExpressCheckoutTestDriver(ServiceTestFixture fixture)
     /// <summary>Replaces the payment service, for what goes wrong after the charge.</summary>
     internal IPaymentService? PaymentsOverride { get; set; }
 
+    /// <summary>Replaces the invoice service, for what goes wrong before the order is found.</summary>
+    internal IInvoiceService? InvoicesOverride { get; set; }
+
     internal static Mock<IPaymentProvider> CreateGateway(string alias)
     {
         var gateway = new Mock<IPaymentProvider>();
@@ -232,7 +235,7 @@ internal sealed class ExpressCheckoutTestDriver(ServiceTestFixture fixture)
             fixture.PaymentProviderManagerMock.Object,
             payments,
             fixture.GetService<ISavedPaymentMethodService>(),
-            Shopper.Invoices,
+            InvoicesOverride ?? Shopper.Invoices,
             fixture.GetService<ICheckoutService>(),
             Shopper.Sessions,
             fixture.GetService<IBasketCalculationService>(),

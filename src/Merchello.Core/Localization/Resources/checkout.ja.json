@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "ご注文を処理しています...",
   "checkout.saveAddressesError": "住所を保存できませんでした。",
   "checkout.saveShippingError": "配送方法の選択を保存できませんでした。",
+  "checkout.shippingCountryUnavailable": "この保存済みの住所の国には配送できません。",
   "checkout.completeFreeOrderError": "無料注文を完了できませんでした。",
   "checkout.paymentFailedMessage": "お支払いに失敗しました。",
   "checkout.initiatePaymentError": "お支払いを開始できませんでした。",

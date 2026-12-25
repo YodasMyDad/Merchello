@@ -199,6 +199,8 @@ public partial class ShopPayPaymentProvider(
         }
         """;
 
+    private static readonly TimeSpan OrderLookupTimeout = TimeSpan.FromSeconds(5);
+
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(UrlSecurityValidator.CreateSafeSocketsHttpHandler())
     {
         Timeout = TimeSpan.FromSeconds(30)
@@ -635,7 +637,14 @@ public partial class ShopPayPaymentProvider(
 
                 return normalizedStatus switch
                 {
-                    "COMPLETED" => PaymentResult.Completed(receiptToken, amount),
+                    "COMPLETED" => new PaymentResult
+                    {
+                        Success = true,
+                        TransactionId = receiptToken,
+                        GatewayReference = await FindOrderIdAsync(config, receiptToken, cancellationToken),
+                        Amount = amount,
+                        Status = PaymentResultStatus.Completed
+                    },
                     // "ready" is only queued: Shopify has not authorised the payment yet. "action required" means
                     // the Shop Pay window runs 3D Secure itself once the submission has been accepted.
                     "READY" or "PENDING" or "PROCESSING" or "ACTION_REQUIRED" =>
@@ -939,6 +948,49 @@ public partial class ShopPayPaymentProvider(
         {
             logger.LogError(ex, "Error refunding Shop Pay receipt {TransactionId}", request.TransactionId);
             return RefundResult.Failure(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The Shopify order of a charge. The webhook names it too, so that both are known to be about the same payment. The
+    /// shopper has paid already, so a lookup that fails or takes long must not change that.
+    /// </summary>
+    private async Task<string?> FindOrderIdAsync(ShopPayConfig config, string receiptToken, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(config.AdminAccessToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(OrderLookupTimeout);
+            var (_, document, _, _) = await SendGraphQlAsync(
+                endpointUrl: BuildAdminGraphQlUrl(config),
+                accessTokenHeaderName: "X-Shopify-Access-Token",
+                accessToken: config.AdminAccessToken,
+                graphQlRequest: new ShopPayGraphQlRequest
+                {
+                    Query = ReceiptLookupQuery,
+                    Variables = new Dictionary<string, object?> { ["token"] = receiptToken }
+                },
+                idempotencyKey: null,
+                cancellationToken: timeout.Token);
+            using (document)
+            {
+                return document != null &&
+                       TryGetObjectProperty(document.RootElement, "data", out var data) &&
+                       TryGetObjectProperty(data, "shopPayPaymentRequestReceipt", out var receipt) &&
+                       TryGetObjectProperty(receipt, "order", out var order)
+                    ? GetStringProperty(order, "id")
+                    : null;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not look up the Shopify order of Shop Pay payment {ReceiptToken}.", receiptToken);
+            return null;
         }
     }
 
@@ -1263,13 +1315,19 @@ public partial class ShopPayPaymentProvider(
             ? webhookId
             : $"{topic}:{transactionId}";
 
-        return WebhookProcessingResult.Successful(
-            eventType: eventType,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = eventType,
+            EventId = eventId,
+            TransactionId = transactionId,
+            GatewayReference = (order.AdminGraphqlApiId ?? ExtractJsonIdString(order.Id)) is { Length: > 0 } orderId
+                ? NormalizeShopifyGid(orderId, "Order")
+                : null,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency
+        };
     }
 
     private static (decimal? Amount, string? Currency) ResolveOrderWebhookMoney(ShopPayWebhookOrder order)

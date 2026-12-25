@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Obrada vaše narudžbe...",
   "checkout.saveAddressesError": "Nije moguće sačuvati adrese.",
   "checkout.saveShippingError": "Nije moguće sačuvati odabire dostave.",
+  "checkout.shippingCountryUnavailable": "Ne možemo izvršiti dostavu u državu iz te sačuvane adrese.",
   "checkout.completeFreeOrderError": "Nije moguće završiti besplatnu narudžbu.",
   "checkout.paymentFailedMessage": "Plaćanje nije uspjelo.",
   "checkout.initiatePaymentError": "Nije moguće pokrenuti plaćanje.",

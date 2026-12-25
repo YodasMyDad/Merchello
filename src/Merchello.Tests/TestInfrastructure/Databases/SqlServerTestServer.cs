@@ -19,6 +19,8 @@ internal static class SqlServerTestServer
 {
     public const string ConnectionStringVariable = "MERCHELLO_TEST_SQLSERVER";
 
+    private const int DeadlockVictim = 1205;
+
     private const string DefaultConnectionString = "Server=localhost;Integrated Security=True;TrustServerCertificate=True";
 
     private static readonly SetUpRetry Retry = new(attempts: 3, pause: TimeSpan.FromSeconds(5));
@@ -208,10 +210,30 @@ internal static class SqlServerTestServer
     {
         using var connection = new SqlConnection(BuildConnectionString("master"));
         connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.CommandTimeout = 120;
-        command.ExecuteNonQuery();
+        Execute(connection, sql);
+    }
+
+    /// <summary>
+    /// Runs a command that makes, renames or drops a database. On a busy server it can lose a deadlock to one of another test
+    /// run. SQL Server then undid it, so it is run again.
+    /// </summary>
+    internal static void Execute(SqlConnection connection, string sql)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.CommandTimeout = 120;
+                command.ExecuteNonQuery();
+                return;
+            }
+            catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < 5)
+            {
+                Thread.Sleep(TimeSpan.FromMilliseconds(200 * attempt));
+            }
+        }
     }
 
     private static string BuildConnectionString(string databaseName)

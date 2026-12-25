@@ -302,7 +302,7 @@ internal static class GdprDataManifest
             "On the customer record, whose ExtendedData is emptied."),
         ("BillingAddressJson ShippingAddressJson LineItemsSnapshotJson", "On an abandoned checkout, whose ExtendedData is emptied."),
         ("ApprovalRedirectUrl SubscriptionInitialLineItemId SubscriptionLastPaymentFailedAtUtc SubscriptionLastPaymentFailureReason " +
-         "SubscriptionPaymentFailureCount SubscriptionPendingQuantity SubscriptionPendingRenewalChange SubscriptionReplacedRenewalTerms SubscriptionWithdrawnRenewalChanges SubscriptionShippingCost SubscriptionShippingOptionId SubscriptionShippingProviderKey " +
+         "SubscriptionPaymentFailureCount SubscriptionPendingQuantity SubscriptionPendingRenewalChange SubscriptionReplacedRenewalTerms SubscriptionWithdrawnRenewalChanges SubscriptionCheckedUnitAmount SubscriptionShippingCost SubscriptionShippingOptionId SubscriptionShippingProviderKey " +
          "SubscriptionShippingServiceCode SubscriptionShippingServiceName SubscriptionTaxIncludedInRenewal SubscriptionWarehouseId",
             "On a subscription, whose ExtendedData is emptied."),
         ("SubscriptionBillingInterval SubscriptionBillingIntervalCount SubscriptionIsZeroUpfrontTrial SubscriptionRecurringPresentmentUnitAmount " +

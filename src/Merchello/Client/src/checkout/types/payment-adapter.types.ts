@@ -252,6 +252,8 @@ export interface PaymentHostApi {
   getVaultSettings(): VaultSettings;
   getCustomerContext(): PaymentCustomerContext;
   flushPendingCheckoutData?(): Promise<boolean>;
+  /** Why the server made no order for a widget, in the shopper's language. A changed total is then also on the page. */
+  describeWidgetRefusal?(refusal: WidgetOrderRefusal): Promise<string | null>;
   /**
    * Acquires the checkout submission lock when a widget-owned payment flow (PayPal, Shop Pay, Braintree local)
    * initiates capture/confirmation outside CheckoutEngine.submitOrder(). Returns false if another submission is active.
@@ -279,6 +281,13 @@ export interface PaymentHostApi {
   clearErrors(): void;
   getMethodIcon(method: PaymentMethodDto): string;
   getMethodStyle(method: PaymentMethodDto, isSelected?: boolean): string;
+}
+
+export interface WidgetOrderRefusal {
+  errorMessage?: string | null;
+  errorMessageKey?: string | null;
+  /** The new total, when the order was refused because of it. */
+  formattedTotal?: string | null;
 }
 
 export interface MerchelloCheckoutPublicApi {

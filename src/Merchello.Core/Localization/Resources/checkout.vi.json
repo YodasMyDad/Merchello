@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Đang xử lý đơn hàng của bạn...",
   "checkout.saveAddressesError": "Không thể lưu địa chỉ.",
   "checkout.saveShippingError": "Không thể lưu các lựa chọn vận chuyển.",
+  "checkout.shippingCountryUnavailable": "Chúng tôi không thể giao hàng đến quốc gia trong địa chỉ đã lưu đó.",
   "checkout.completeFreeOrderError": "Không thể hoàn tất đơn hàng miễn phí.",
   "checkout.paymentFailedMessage": "Thanh toán thất bại.",
   "checkout.initiatePaymentError": "Không thể bắt đầu thanh toán.",

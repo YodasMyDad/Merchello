@@ -1,7 +1,7 @@
 @model MerchelloBackInStockViewModel
 @if (Model.IncludeScript)
 {
-    <script type="module" src="/App_Plugins/Merchello/js/storefront/back-in-stock.js"></script>
+    <script type="module" src="/App_Plugins/Merchello/js/storefront/back-in-stock.js?v=@MerchelloAssets.Version"></script>
 }
 <merchello-back-in-stock class="@Model.CssClass"
                          product-id="@(Model.ProductId == Guid.Empty ? null : Model.ProductId.ToString())"

@@ -182,10 +182,9 @@ export class MerchelloReviewsCarouselElement extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this._dir = resolveWidgetDirection(this.culture);
-    void this._loadLocalization();
-    void this._loadData();
   }
 
+  /** The first update reports every property as changed, so this also loads the data the first time. */
   override updated(changed: Map<PropertyKey, unknown>): void {
     if (changed.has("culture")) {
       this._dir = resolveWidgetDirection(this.culture);

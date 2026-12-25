@@ -14,6 +14,7 @@ import {
   resolveExpressContainerUsesTwoColumns,
   shouldSpanOddLastExpressWrapper,
 } from "../utils/express-layout.js";
+import { withAssetVersion } from "../utils/asset-version.js";
 import { loadScript } from "../utils/script-loader.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -284,7 +285,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
         if (method.sdkUrl) urlsToLoad.add(method.sdkUrl);
       }
       if (urlsToLoad.size > 0) {
-        await Promise.allSettled([...urlsToLoad].map((url) => loadScript(url)));
+        await Promise.allSettled([...urlsToLoad].map((url) => loadScript(withAssetVersion(url))));
       }
       if (requestId !== this._renderRequestId) return;
 

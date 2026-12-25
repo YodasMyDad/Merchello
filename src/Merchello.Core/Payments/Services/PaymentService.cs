@@ -1164,6 +1164,21 @@ public class PaymentService(
                         }
                     }
 
+                    // Without its Admin API, Shop Pay's answer to the charge does not have the reference that its webhook uses
+                    Payment? possibleDuplicate = null;
+                    if (existingPayment == null && !isWebhook && string.IsNullOrEmpty(gatewayReference) &&
+                        IsAlias(parameters.ProviderAlias, "shoppay"))
+                    {
+                        possibleDuplicate = PaymentGatewayReferences.FindPossibleDuplicate(
+                            invoice,
+                            await db.Payments
+                                .Where(p => p.InvoiceId == parameters.InvoiceId &&
+                                            p.PaymentType == PaymentType.Payment &&
+                                            p.PaymentProviderAlias == parameters.ProviderAlias)
+                                .ToListAsync(cancellationToken),
+                            roundedPaymentAmount);
+                    }
+
                     if (existingPayment != null)
                     {
                         if (existingPayment.InvoiceId != parameters.InvoiceId)
@@ -1349,7 +1364,11 @@ public class PaymentService(
                         TestModePayments.Add(await db.Invoices.FirstAsync(i => i.Id == parameters.InvoiceId, cancellationToken), payment.Id);
                     }
 
-                    if (IsGatewayMoney(parameters) && !IsChargeForAddedItem(invoice, idempotencyKey, parameters.TransactionId, gatewayReference))
+                    if (possibleDuplicate != null)
+                    {
+                        await NotePossibleDuplicateAsync(db, invoice.Id, payment, possibleDuplicate, cancellationToken);
+                    }
+                    else if (IsGatewayMoney(parameters) && !IsChargeForAddedItem(invoice, idempotencyKey, parameters.TransactionId, gatewayReference))
                     {
                         await NoteSecondPaymentAsync(db, invoice.Id, payment, gatewayReference ?? parameters.TransactionId, cancellationToken);
                     }
@@ -5349,6 +5368,32 @@ public class PaymentService(
             invoice.Id,
             payment.PaymentProviderAlias,
             reference);
+    }
+
+    /// <summary>
+    /// Tells staff that a payment may be on the order twice, because the gateway did not say which charge its webhook was for.
+    /// </summary>
+    private async Task NotePossibleDuplicateAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        Payment payment,
+        Payment fromWebhook,
+        CancellationToken cancellationToken)
+    {
+        var invoice = await db.Invoices.FirstAsync(i => i.Id == invoiceId, cancellationToken);
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = DateTime.UtcNow,
+            Author = "System",
+            VisibleToCustomer = false,
+            Description = $"{payment.PaymentProviderAlias} payments {fromWebhook.TransactionId} and {payment.TransactionId} are both {_currencyService.FormatAmount(payment.Amount, invoice.CurrencyCode)}. They can be two charges, or one charge that was reported twice. Look at the payment provider before you send or refund this order."
+        });
+        logger.LogWarning(
+            "Invoice {InvoiceId} has two {Provider} payments of the same amount, {First} and {Second}, that may be one charge.",
+            invoiceId,
+            payment.PaymentProviderAlias,
+            fromWebhook.TransactionId,
+            payment.TransactionId);
     }
 
     private decimal GetSmallestUnit(string currencyCode) =>

@@ -896,20 +896,47 @@ public partial class TrueLayerPaymentProvider(
 
         var config = _config;
         var completeOnExecuted = config?.CompleteOnExecuted ?? false;
+        var isCompleted = eventType == "payment_settled" ||
+            (completeOnExecuted && eventType is "payment_executed" or "payment_creditable");
+
+        // TrueLayer signs the webhooks of all its customers with the same keys, so a valid signature does not say whose
+        // payment this is. Only our own payments can be read with our credentials.
+        TrueLayerPaymentResponse? payment = null;
+        if (!skipValidation &&
+            config is { IsConfigured: true } &&
+            !string.IsNullOrWhiteSpace(paymentId) &&
+            (isCompleted || eventType is "payment_failed" or "payment_reversed"))
+        {
+            var accessToken = await GetAccessTokenAsync(config, cancellationToken);
+            if (string.IsNullOrWhiteSpace(accessToken))
+            {
+                return WebhookProcessingResult.Failure("Failed to authenticate with TrueLayer.");
+            }
+
+            (payment, var lookupError, _, var statusCode) = await GetPaymentAsync(config, accessToken, paymentId, cancellationToken);
+            if (payment is null && statusCode == HttpStatusCode.NotFound && !isCompleted)
+            {
+                logger.LogWarning(
+                    "Ignoring TrueLayer event {EventType} for payment {PaymentId}: it is not a payment of this TrueLayer account.",
+                    eventType,
+                    paymentId);
+                return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: paymentId, eventId: eventId);
+            }
+
+            if (payment is null)
+            {
+                return WebhookProcessingResult.Failure(lookupError ?? $"Unable to read TrueLayer payment '{paymentId}'.");
+            }
+
+            invoiceId = ExtractInvoiceId(payment.Metadata) ?? invoiceId;
+        }
 
         switch (eventType)
         {
             case "payment_settled":
             case "payment_executed" when completeOnExecuted:
             case "payment_creditable" when completeOnExecuted:
-                return await HandlePaymentCompletedWebhookAsync(
-                    config,
-                    webhookEvent,
-                    paymentId,
-                    invoiceId,
-                    eventId,
-                    skipValidation,
-                    cancellationToken);
+                return HandlePaymentCompletedWebhook(webhookEvent, payment, paymentId, invoiceId, eventId);
 
             case "payment_executed":
             case "payment_creditable":
@@ -966,49 +993,24 @@ public partial class TrueLayerPaymentProvider(
         }
     }
 
-    private async Task<WebhookProcessingResult> HandlePaymentCompletedWebhookAsync(
-        TrueLayerConfig? config,
+    private WebhookProcessingResult HandlePaymentCompletedWebhook(
         TrueLayerWebhookEvent webhookEvent,
+        TrueLayerPaymentResponse? payment,
         string? paymentId,
         Guid? invoiceId,
-        string? eventId,
-        bool skipValidation,
-        CancellationToken cancellationToken)
+        string? eventId)
     {
         if (string.IsNullOrWhiteSpace(paymentId))
         {
             return WebhookProcessingResult.Failure("TrueLayer payment webhook is missing payment_id.");
         }
 
-        var currency = webhookEvent.Currency?.Trim().ToUpperInvariant();
-        decimal? amount = webhookEvent.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency)
-            ? FromMinorUnits(webhookEvent.AmountInMinor.Value, currency)
+        // TrueLayer v3 webhook payloads typically omit amount_in_minor and currency.
+        var currency = (payment?.Currency ?? webhookEvent.Currency)?.Trim().ToUpperInvariant();
+        var amountInMinor = payment?.AmountInMinor ?? webhookEvent.AmountInMinor;
+        decimal? amount = amountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency)
+            ? FromMinorUnits(amountInMinor.Value, currency)
             : null;
-
-        // TrueLayer v3 webhook payloads typically omit amount_in_minor and currency; hydrate authoritatively from GET /v3/payments/{id}.
-        if ((!amount.HasValue || !invoiceId.HasValue || string.IsNullOrWhiteSpace(currency)) &&
-            !skipValidation &&
-            config is { IsConfigured: true })
-        {
-            var accessToken = await GetAccessTokenAsync(config, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(accessToken))
-            {
-                var (payment, errorMessage, _, _) = await GetPaymentAsync(config, accessToken, paymentId, cancellationToken);
-                if (payment is null)
-                {
-                    return WebhookProcessingResult.Failure(
-                        errorMessage ?? $"Unable to hydrate TrueLayer payment '{paymentId}' for webhook reconciliation.");
-                }
-
-                currency ??= payment.Currency?.Trim().ToUpperInvariant();
-                if (!amount.HasValue && payment.AmountInMinor.HasValue && !string.IsNullOrWhiteSpace(currency))
-                {
-                    amount = FromMinorUnits(payment.AmountInMinor.Value, currency);
-                }
-
-                invoiceId ??= ExtractInvoiceId(payment.Metadata);
-            }
-        }
 
         if (!amount.HasValue)
         {

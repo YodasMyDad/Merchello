@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Behandler ordren din...",
   "checkout.saveAddressesError": "Kunne ikke lagre adresser.",
   "checkout.saveShippingError": "Kunne ikke lagre leveringsvalg.",
+  "checkout.shippingCountryUnavailable": "Vi kan ikke sende til landet i den lagrede adressen.",
   "checkout.completeFreeOrderError": "Kunne ikke fullføre gratis ordre.",
   "checkout.paymentFailedMessage": "Betaling mislyktes.",
   "checkout.initiatePaymentError": "Kunne ikke starte betalingen.",

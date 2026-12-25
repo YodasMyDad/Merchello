@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Behandlar din beställning...",
   "checkout.saveAddressesError": "Kunde inte spara adresser.",
   "checkout.saveShippingError": "Kunde inte spara fraktval.",
+  "checkout.shippingCountryUnavailable": "Vi kan inte leverera till landet i den sparade adressen.",
   "checkout.completeFreeOrderError": "Kunde inte slutföra kostnadsfri beställning.",
   "checkout.paymentFailedMessage": "Betalningen misslyckades.",
   "checkout.initiatePaymentError": "Kunde inte initiera betalningen.",

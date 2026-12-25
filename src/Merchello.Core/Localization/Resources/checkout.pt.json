@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "A processar a sua encomenda...",
   "checkout.saveAddressesError": "Não foi possível guardar as moradas.",
   "checkout.saveShippingError": "Não foi possível guardar as seleções de envio.",
+  "checkout.shippingCountryUnavailable": "Não é possível enviar para o país dessa morada guardada.",
   "checkout.completeFreeOrderError": "Não foi possível concluir a encomenda gratuita.",
   "checkout.paymentFailedMessage": "O pagamento falhou.",
   "checkout.initiatePaymentError": "Não foi possível iniciar o pagamento.",

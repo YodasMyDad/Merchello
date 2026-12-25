@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Behandler din ordre...",
   "checkout.saveAddressesError": "Kunne ikke gemme adresser.",
   "checkout.saveShippingError": "Kunne ikke gemme leveringsvalg.",
+  "checkout.shippingCountryUnavailable": "Vi kan ikke levere til landet i den gemte adresse.",
   "checkout.completeFreeOrderError": "Kunne ikke gennemføre gratis ordre.",
   "checkout.paymentFailedMessage": "Betaling mislykkedes.",
   "checkout.initiatePaymentError": "Kunne ikke starte betaling.",

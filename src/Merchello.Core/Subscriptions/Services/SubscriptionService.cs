@@ -97,6 +97,9 @@ public class SubscriptionService(
     private const int MaxInvoiceNumberRetryAttempts = 5;
     private const int MaxShippingAddressJsonLength = 2000;
 
+    // Also finds the entries of earlier versions, see WasQuantityChangedAsync
+    private const string QuantityAuditDescription = "Subscription quantity updated";
+
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> InvoiceNumberLocks =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -1455,7 +1458,7 @@ public class SubscriptionService(
 
             await LogSubscriptionAuditAsync(
                 updated,
-                "Subscription quantity updated",
+                QuantityAuditDescription,
                 $"Subscription quantity changed from {previousQuantity} to {quantity}.",
                 new Dictionary<string, object> { ["previousQuantity"] = previousQuantity, ["newQuantity"] = quantity });
 
@@ -1517,7 +1520,7 @@ public class SubscriptionService(
             provider,
             new RenewalChange(quantity, existing.Amount, newTerms, ShippingAddress: null, ShippingDetails: []),
             sub => { },
-            "Subscription quantity updated",
+            QuantityAuditDescription,
             $"Subscription quantity changed from {existing.Quantity} to {quantity}.",
             new Dictionary<string, object> { ["previousQuantity"] = existing.Quantity, ["newQuantity"] = quantity },
             ct);
@@ -1746,7 +1749,7 @@ public class SubscriptionService(
     private void SetWaitingChange(Subscription sub, PendingSubscriptionRenewalChange change, string? approvalUrl)
     {
         SetAsideWaitingChange(sub, isUnclearAgain: string.IsNullOrWhiteSpace(approvalUrl));
-        sub.SetPendingRenewalChange(change);
+        sub.SetPendingRenewalChange(change with { RequestedAtUtc = DateTime.UtcNow });
         if (string.IsNullOrWhiteSpace(approvalUrl))
         {
             return;
@@ -1851,6 +1854,11 @@ public class SubscriptionService(
                 sub.CurrencyCode);
         }
 
+        if (pending is { RequestedAtUtc: null })
+        {
+            sub.SetPendingRenewalChange(pending with { RequestedAtUtc = now });
+        }
+
         return pending == null;
 
         bool IsSamePlan(PendingSubscriptionRenewalChange change) =>
@@ -1914,8 +1922,13 @@ public class SubscriptionService(
         var known = await provider.GetProviderSubscriptionAsync(existing.ProviderSubscriptionId, ct);
         var isKnown = known is { Success: true, RenewalTotal: { } billed } &&
                       (billed == total || billed == GetWaitingChange(existing)?.RenewalTotal);
-        var soldFor = isKnown ? await GetSoldUnitAmountAsync(existing, ct) : null;
-        if (isKnown && !(soldFor > 0m && existing.Amount >= soldFor * 2m && existing.Amount % soldFor.Value == 0m))
+        if (isKnown && IsCheckedPrice(existing))
+        {
+            return false;
+        }
+
+        var soldFor = isKnown ? (await GetSoldItemAsync(existing, ct))?.UnitAmount : null;
+        if (isKnown && !IsMultiple(existing.Amount, soldFor))
         {
             return false;
         }
@@ -1931,7 +1944,65 @@ public class SubscriptionService(
         return true;
     }
 
-    private async Task<decimal?> GetSoldUnitAmountAsync(Subscription existing, CancellationToken ct)
+    /// <summary>
+    /// The provider charges 2, 3, ... times what the subscription was sold for. The mistake of an earlier version only reached
+    /// the provider together with a new quantity. So the store raised the price itself when the price was right before this, or
+    /// when the quantity never changed. The price is then no longer in doubt.
+    /// </summary>
+    private async Task ConfirmRaisedPriceAsync(Subscription before, decimal unitAmount, CancellationToken ct)
+    {
+        if ((unitAmount == before.Amount && IsCheckedPrice(before)) ||
+            await GetSoldItemAsync(before, ct) is not { } sold ||
+            !IsMultiple(unitAmount, sold.UnitAmount) ||
+            (IsMultiple(before.Amount, sold.UnitAmount) &&
+             !IsCheckedPrice(before) &&
+             (before.Quantity != sold.Quantity || await WasQuantityChangedAsync(before.Id, ct))))
+        {
+            return;
+        }
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var sub = await db.Subscriptions
+                    .ApplyStoreScope(storeContext, s => s.StoreId)
+                    .FirstOrDefaultAsync(s => s.Id == before.Id, ct);
+                if (sub != null)
+                {
+                    sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionCheckedUnitAmount] = FormatUnitAmount(unitAmount);
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                }
+
+                return true;
+            });
+            scope.Complete();
+        }
+    }
+
+    private static bool IsCheckedPrice(Subscription subscription) =>
+        GetExtendedString(subscription, Constants.ExtendedDataKeys.SubscriptionCheckedUnitAmount) == FormatUnitAmount(subscription.Amount);
+
+    private async Task<bool> WasQuantityChangedAsync(Guid subscriptionId, CancellationToken ct)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var isChanged = await scope.ExecuteWithContextAsync(async db =>
+            await db.AuditTrailEntries.AnyAsync(
+                entry => entry.EntityType == "Subscription" &&
+                         entry.EntityId == subscriptionId &&
+                         entry.ActionDescription!.StartsWith(QuantityAuditDescription),
+                ct));
+        scope.Complete();
+        return isChanged;
+    }
+
+    private static bool IsMultiple(decimal unitAmount, decimal? soldFor) =>
+        soldFor > 0m && unitAmount >= soldFor * 2m && unitAmount % soldFor.Value == 0m;
+
+    private static string FormatUnitAmount(decimal unitAmount) => unitAmount.ToString("0.####", CultureInfo.InvariantCulture);
+
+    private async Task<(decimal UnitAmount, int Quantity)?> GetSoldItemAsync(Subscription existing, CancellationToken ct)
     {
         Invoice? invoice;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1959,7 +2030,9 @@ public class SubscriptionService(
             : SubscriptionRenewalQuoteService.GetSubscriptionLines(invoice).Where(item => item.Line.ProductId == existing.ProductId).ToList();
         try
         {
-            return sold.Count > 0 ? (await _renewalQuotes.QuoteLineAsync(invoice!, sold[0].Order, sold[0].Line, ct)).UnitAmount : null;
+            return sold.Count > 0
+                ? ((await _renewalQuotes.QuoteLineAsync(invoice!, sold[0].Order, sold[0].Line, ct)).UnitAmount, sold[0].Line.Quantity)
+                : null;
         }
         catch (InvalidOperationException ex)
         {
@@ -4696,13 +4769,15 @@ public class SubscriptionService(
         }
 
         // What the provider charges is what counts, as long as it is the price of a whole number of items
-        decimal? unitAmount = null;
+        decimal? billedUnitAmount = null;
         if (providerRes.RenewalTotal is > 0m && !existing.IsBilledAsOneAmount() && GetWaitingChange(existing) == null)
         {
             var quantity = Math.Max(1, existing.Quantity);
             var share = currencyService.Round(providerRes.RenewalTotal.Value / quantity, existing.CurrencyCode);
-            unitAmount = share * quantity == providerRes.RenewalTotal && share != existing.Amount ? share : null;
+            billedUnitAmount = share * quantity == providerRes.RenewalTotal ? share : null;
         }
+
+        var unitAmount = billedUnitAmount == existing.Amount ? null : billedUnitAmount;
 
         var webhookData = new SubscriptionWebhookData
         {
@@ -4728,6 +4803,11 @@ public class SubscriptionService(
                 result.Messages.Add(msg);
             }
             return result;
+        }
+
+        if (billedUnitAmount.HasValue && subProvider.SubscriptionCapabilities.ReportsRenewalTotal)
+        {
+            await ConfirmRaisedPriceAsync(existing, billedUnitAmount.Value, ct);
         }
 
         // Preserve any freshly returned approval redirect URL when still awaiting buyer approval

@@ -39,6 +39,23 @@ internal static class PaymentGatewayReferences
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// A payment of the same amount that only a webhook has told us about, stored under the webhook's reference. The
+    /// amount does not prove that it is the payment that checkout now has the answer to, so never treat the two as one.
+    /// </summary>
+    internal static Payment? FindPossibleDuplicate(Invoice invoice, IEnumerable<Payment> payments, decimal amount)
+    {
+        var references = Read(invoice);
+        return payments
+            .Where(p => p.PaymentSuccess &&
+                        p.Amount == amount &&
+                        p.WebhookEventId != null &&
+                        p.IdempotencyKey == null &&
+                        references.ContainsValue(p.Id))
+            .OrderBy(p => p.DateCreated)
+            .FirstOrDefault();
+    }
+
     internal static void Save(Invoice invoice, string gatewayReference, Guid paymentId)
     {
         var references = Read(invoice);

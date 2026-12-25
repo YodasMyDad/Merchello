@@ -457,6 +457,33 @@ describe("Shop Pay Payment Adapter", () => {
     delete window.MerchelloPayment;
   });
 
+  it.each([
+    ["the text of the checkout", { describeWidgetRefusal: async (): Promise<string> => "Gesamtbetrag jetzt $112.00" }, "Gesamtbetrag jetzt $112.00"],
+    ["the server's text when the checkout has none", {}, "Your order total is now $112.00."],
+    ["the server's text when the checkout fails", { describeWidgetRefusal: () => Promise.reject(new Error("offline")) }, "Your order total is now $112.00."],
+  ])("shows %s when the server makes no order", async (_name, checkout, expected) => {
+    const harness = createMockShopPayHarness();
+    vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: false, errorMessage: "Your order total is now $112.00.", errorMessageKey: "checkout.totalChangedPayAgain", formattedTotal: "$112.00" }),
+    }));
+    window.MerchelloPayment = { getVaultSettings: () => ({}), getCustomerContext: () => ({}), ...checkout } as never;
+    const container = document.body.appendChild(document.createElement("div"));
+    await shopPayPaymentAdapter.render(container, createBaseSession({
+      sessionId: null,
+      sdkConfiguration: { shopId: 12345678, clientId: "shoppay-client-abc", amount: 25, currency: "USD", debug: false },
+    }));
+
+    harness.dispatch("sessionrequested");
+    await flushMicrotasks();
+
+    expect(harness.completeSessionRequestMock).not.toHaveBeenCalled();
+    expect(container.querySelector("#shoppay-errors")?.textContent).toBe(expected);
+    delete window.MerchelloPayment;
+  });
+
   it("continues to the return page when the shopper closes the window after submitting", async () => {
     const harness = createMockShopPayHarness();
     vi.stubGlobal("ShopPay", { PaymentRequest: harness.sdk });

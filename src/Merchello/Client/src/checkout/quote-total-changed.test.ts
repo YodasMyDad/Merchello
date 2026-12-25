@@ -173,6 +173,18 @@ describe("a quote whose total changed outside this page", () => {
     expect(card.textContent).not.toContain("$14.28");
   });
 
+  it("shows it, in the shopper's language, when a widget gets no order", async () => {
+    start(IntegrationType.Widget, 105);
+    await engine.initializeSelectedPaymentForm();
+
+    expect(await host.describeWidgetRefusal({ ...REFUSED, formattedTotal: "$112.00" })).toBe(NEW_TOTAL);
+
+    expect(engine.state.basket.displayTotal).toBe(112);
+    expect(engine.getPaymentCustomerContext().quoteTotal).toBe(112);
+    expect(await host.describeWidgetRefusal({ errorMessage: "Out of stock" })).toBe("Out of stock");
+    expect(await host.describeWidgetRefusal({})).toBeNull();
+  });
+
   it("shows the total for the address in the wallet when an express wallet is refused", async () => {
     start(IntegrationType.Redirect, 105);
     vi.spyOn(api, "processExpressCheckout").mockResolvedValue({ ...REFUSED, formattedTotal: "$119.00" } as never);

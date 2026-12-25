@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "מעבד את הזמנתך...",
   "checkout.saveAddressesError": "לא ניתן לשמור את הכתובות.",
   "checkout.saveShippingError": "לא ניתן לשמור את בחירות המשלוח.",
+  "checkout.shippingCountryUnavailable": "איננו יכולים לשלוח למדינה שבכתובת השמורה הזו.",
   "checkout.completeFreeOrderError": "לא ניתן להשלים הזמנה ללא עלות.",
   "checkout.paymentFailedMessage": "התשלום נכשל.",
   "checkout.initiatePaymentError": "לא ניתן להתחיל את התשלום.",

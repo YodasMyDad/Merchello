@@ -2759,7 +2759,13 @@ public partial class CheckoutExpressPaymentService(
 
             if (await QuoteTotalGuard.GetChangeAsync(basket, session, checkoutSessionService, currencyService, cancellationToken) is { } totalChange)
             {
-                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto { Success = false, ErrorMessage = totalChange });
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = totalChange,
+                    ErrorMessageKey = QuoteTotalGuard.MessageKey,
+                    FormattedTotal = QuoteTotalGuard.FormatTotal(basket, currencyService)
+                });
             }
 
             var existingInvoice = CheckoutInvoicePricingParityHelper.ForThisBuyer(

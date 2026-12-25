@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Обработка вашего заказа...",
   "checkout.saveAddressesError": "Не удалось сохранить адреса.",
   "checkout.saveShippingError": "Не удалось сохранить выбранные способы доставки.",
+  "checkout.shippingCountryUnavailable": "Мы не можем доставить заказ в страну, указанную в этом сохранённом адресе.",
   "checkout.completeFreeOrderError": "Не удалось завершить оформление бесплатного заказа.",
   "checkout.paymentFailedMessage": "Оплата не удалась.",
   "checkout.initiatePaymentError": "Не удалось инициировать платёж.",

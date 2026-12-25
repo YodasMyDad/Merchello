@@ -28,6 +28,16 @@ public class CreateWidgetOrderResultDto
     public string? ErrorMessage { get; set; }
 
     /// <summary>
+    /// Checkout translation key for <see cref="ErrorMessage"/>, when there is one.
+    /// </summary>
+    public string? ErrorMessageKey { get; set; }
+
+    /// <summary>
+    /// The new total, when the order was refused because the shopper has not seen it.
+    /// </summary>
+    public string? FormattedTotal { get; set; }
+
+    /// <summary>
     /// Correlation ID for error tracking and support troubleshooting.
     /// Populated when Success is false.
     /// </summary>

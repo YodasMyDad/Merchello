@@ -39,6 +39,7 @@ import type {
   PaymentAddressContext,
   PaymentCustomerContext,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
 import { emitCheckoutEvent, ensureCheckoutPublicApi } from "./analytics-bridge.js";
 import { IntegrationType, PaymentHost, installGlobalPaymentHost } from "./payment-host.js";
@@ -552,6 +553,7 @@ export class CheckoutEngine extends EventTarget {
       }),
       getCustomerContext: (): PaymentCustomerContext => this.getPaymentCustomerContext(),
       flushPendingCheckoutData: (): Promise<boolean> => this._prepareWalletPayment(),
+      describeWidgetRefusal: (refusal): Promise<string | null> => this._describeWidgetRefusal(refusal),
       beginExternalSubmit: (): boolean => this.beginExternalSubmit(),
       endExternalSubmit: (): void => this.endExternalSubmit(),
     });
@@ -3592,6 +3594,14 @@ export class CheckoutEngine extends EventTarget {
 
   private _getSessionError(session: PaymentSessionResultDto): string {
     return session.errorMessage ? this._translateReason(session.errorMessage, session.errorMessageKey) : "";
+  }
+
+  private async _describeWidgetRefusal(refusal: WidgetOrderRefusal): Promise<string | null> {
+    if (refusal.errorMessageKey === TOTAL_CHANGED_KEY) {
+      await this.refreshStateFromServer();
+      return this._getTotalChangedMessage(refusal.formattedTotal);
+    }
+    return refusal.errorMessage ? this._translateReason(refusal.errorMessage, refusal.errorMessageKey) : null;
   }
 
   private _isPaymentFailureShown(): boolean {

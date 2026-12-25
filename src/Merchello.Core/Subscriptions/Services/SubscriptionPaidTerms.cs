@@ -68,7 +68,9 @@ internal sealed record SubscriptionPaidTerms(SubscriptionRenewalTerms Terms, str
         List<SubscriptionRenewalTerms> possible =
         [
             current,
-            .. subscription.GetPendingRenewalTerms() is { } pending ? [pending] : Array.Empty<SubscriptionRenewalTerms>(),
+            .. subscription.GetPendingRenewalTerms() is { } pending
+                ? [pending with { ReplacedAtUtc = subscription.GetPendingRenewalChange()?.RequestedAtUtc }]
+                : Array.Empty<SubscriptionRenewalTerms>(),
             .. subscription.GetReplacedRenewalTerms(now)
                 .Where(terms => data.CurrentPeriodStartUtc == null || IsReplacedSinceBilling(terms, subscription, data, now)),
             .. subscription.GetWithdrawnRenewalTerms().Where(terms => GetTotals(terms)[0] != GetTotals(current)[0])
@@ -155,7 +157,9 @@ internal sealed record SubscriptionPaidTerms(SubscriptionRenewalTerms Terms, str
             }
 
             var note = $"This renewal was paid with {Format(received)} instead of {Format(totals[0])}. The payment provider may have applied a discount or a credit.";
-            return received > 0m && received < totals[0] * HardlyPaidShare
+            // Version 2.14.2 and older could save Braintree's price for all items as the price of one
+            var isPriceOfAll = terms.Shipping == null && received == Round(terms.UnitAmount);
+            return received > 0m && received < totals[0] * HardlyPaidShare && !isPriceOfAll
                 ? new SubscriptionPaidTerms(
                     terms,
                     $"{note} That is less than a tenth of the price. Check at the payment provider whether it should be sent. {Unreserved}",

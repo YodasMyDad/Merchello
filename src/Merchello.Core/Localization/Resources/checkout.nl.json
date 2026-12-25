@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Je bestelling wordt verwerkt...",
   "checkout.saveAddressesError": "Kan adressen niet opslaan.",
   "checkout.saveShippingError": "Kan verzendkeuzes niet opslaan.",
+  "checkout.shippingCountryUnavailable": "We kunnen niet verzenden naar het land van dat opgeslagen adres.",
   "checkout.completeFreeOrderError": "Kan gratis bestelling niet afronden.",
   "checkout.paymentFailedMessage": "Betaling mislukt.",
   "checkout.initiatePaymentError": "Kan betaling niet starten.",

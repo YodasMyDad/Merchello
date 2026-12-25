@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Обробка вашого замовлення...",
   "checkout.saveAddressesError": "Не вдалося зберегти адреси.",
   "checkout.saveShippingError": "Не вдалося зберегти вибрану доставку.",
+  "checkout.shippingCountryUnavailable": "Ми не можемо доставити замовлення до країни, указаної в цій збереженій адресі.",
   "checkout.completeFreeOrderError": "Не вдалося завершити безкоштовне замовлення.",
   "checkout.paymentFailedMessage": "Помилка оплати.",
   "checkout.initiatePaymentError": "Не вдалося ініціювати платіж.",

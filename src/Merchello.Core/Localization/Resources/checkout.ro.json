@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Se procesează comanda dvs...",
   "checkout.saveAddressesError": "Nu s-au putut salva adresele.",
   "checkout.saveShippingError": "Nu s-au putut salva selecțiile de livrare.",
+  "checkout.shippingCountryUnavailable": "Nu putem livra în țara din acea adresă salvată.",
   "checkout.completeFreeOrderError": "Nu s-a putut finaliza comanda gratuită.",
   "checkout.paymentFailedMessage": "Plata a eșuat.",
   "checkout.initiatePaymentError": "Nu s-a putut iniția plata.",

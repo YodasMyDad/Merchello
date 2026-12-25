@@ -14,6 +14,7 @@ import type {
   ChargeTracking,
   PaymentCustomerContext,
   VaultSettings,
+  WidgetOrderRefusal,
 } from "../types/payment-adapter.types.js";
 import {
   formatFixedSdkAmount,
@@ -395,6 +396,17 @@ export function getVaultSettings(): VaultSettings {
       setAsDefaultMethod: false,
     }
   );
+}
+
+/** The message for a shopper whose widget got no order from the server. */
+export async function describeWidgetRefusal(
+  refusal: WidgetOrderRefusal | null | undefined,
+  fallbackError: string,
+): Promise<string> {
+  const described = refusal
+    ? await window.MerchelloPayment?.describeWidgetRefusal?.(refusal).catch(() => null)
+    : null;
+  return described || refusal?.errorMessage || fallbackError;
 }
 
 export function getCustomerContext(): PaymentCustomerContext | null {

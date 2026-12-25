@@ -628,7 +628,7 @@ else
 
 @section Scripts {
     <!-- Confirmation page protection (back button, cleanup) -->
-    <script src="~/App_Plugins/Merchello/js/checkout/confirmation.js"></script>
+    <script src="~/App_Plugins/Merchello/js/checkout/confirmation.js?v=@Merchello.Widgets.MerchelloAssets.Version"></script>
 
     @if (confirmation != null && !confirmation.IsCancelled && !confirmation.IsRefunded)
     {

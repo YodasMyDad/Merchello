@@ -16,6 +16,7 @@ import type {
 } from "../types/payment-adapter.types.js";
 import {
   describeExpressRefusal,
+  describeWidgetRefusal,
   fetchWithTimeout,
   getCustomerContext,
   getVaultSettings,
@@ -203,6 +204,8 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     paymentIntentId?: string;
     redirectUrl?: string;
     errorMessage?: string;
+    errorMessageKey?: string | null;
+    formattedTotal?: string | null;
   }>(response, `Failed to create PayPal order (${response.status}).`);
   const result = parsed.data;
   if (parsed.ok && result?.success && result.redirectUrl) {
@@ -215,7 +218,7 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
   }
   const orderId = result?.orderId || result?.paymentIntentId;
   if (!parsed.ok || !result?.success || !orderId) {
-    throw new Error(parsed.errorMessage || result?.errorMessage || "Failed to create PayPal order.");
+    throw new Error(parsed.errorMessage || (await describeWidgetRefusal(result, "Failed to create PayPal order.")));
   }
   if (!session.invoiceId && result.invoiceId) {
     session.invoiceId = result.invoiceId;

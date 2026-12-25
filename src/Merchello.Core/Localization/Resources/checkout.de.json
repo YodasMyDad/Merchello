@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Ihre Bestellung wird verarbeitet...",
   "checkout.saveAddressesError": "Adressen konnten nicht gespeichert werden.",
   "checkout.saveShippingError": "Versandauswahl konnte nicht gespeichert werden.",
+  "checkout.shippingCountryUnavailable": "In das Land dieser gespeicherten Adresse können wir nicht liefern.",
   "checkout.completeFreeOrderError": "Kostenlose Bestellung konnte nicht abgeschlossen werden.",
   "checkout.paymentFailedMessage": "Zahlung fehlgeschlagen.",
   "checkout.initiatePaymentError": "Zahlung konnte nicht eingeleitet werden.",

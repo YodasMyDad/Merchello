@@ -377,6 +377,7 @@
   "checkout.processingYourOrder": "Elaborazione dell'ordine...",
   "checkout.saveAddressesError": "Impossibile salvare gli indirizzi.",
   "checkout.saveShippingError": "Impossibile salvare le selezioni di spedizione.",
+  "checkout.shippingCountryUnavailable": "Non possiamo spedire nel Paese di questo indirizzo salvato.",
   "checkout.completeFreeOrderError": "Impossibile completare l'ordine gratuito.",
   "checkout.paymentFailedMessage": "Pagamento non riuscito.",
   "checkout.initiatePaymentError": "Impossibile avviare il pagamento.",
