@@ -3204,11 +3204,11 @@ public partial class BraintreePaymentProvider(
                 return mappedAccountId;
             }
 
-            if (!string.IsNullOrWhiteSpace(normalized))
-            {
-                errorMessage = $"No Braintree merchant account is configured for currency {normalized}. Configure it under Merchant Account IDs by Currency.";
-                return null;
-            }
+            // Each account takes one currency, so any account would charge the amount in a currency that nobody checked
+            errorMessage = string.IsNullOrWhiteSpace(normalized)
+                ? "Braintree can't tell which merchant account to use, because the payment has no currency."
+                : $"No Braintree merchant account is configured for currency {normalized}. Configure it under Merchant Account IDs by Currency.";
+            return null;
         }
 
         return _merchantAccountId;

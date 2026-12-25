@@ -6,9 +6,9 @@ using Merchello.Core.Payments.Services;
 namespace Merchello.Core.Checkout.Services;
 
 /// <summary>
-/// The payments of an order and what the customer still has to pay, for the confirmation and order status pages.
+/// The payments and refunds of an order and what the customer still has to pay, for the confirmation and order status pages.
 /// </summary>
-internal sealed record ShownPayments(List<ShownPaymentDto> Payments, string? PaymentMethod, decimal AmountDue)
+internal sealed record ShownPayments(List<ShownPaymentDto> Payments, string? PaymentMethod, decimal Refunded, decimal AmountDue)
 {
     /// <param name="invoice">The invoice with its payments.</param>
     /// <param name="status">What <c>CalculatePaymentStatus</c> says about them, or null when it cannot be asked.</param>
@@ -34,10 +34,13 @@ internal sealed record ShownPayments(List<ShownPaymentDto> Payments, string? Pay
         var methods = string.Join(", ", payments.Select(p => p.Label).Where(l => l.Length > 0).Distinct());
 
         // An approved amount that the shop has yet to capture is not asked for again
-        var isSettled = invoice.IsCancelled || status == null || InvoiceBalanceRule.IsSettled(status, invoice.Total);
+        var isSettled = invoice.IsCancelled || status == null || InvoiceBalanceRule.IsSettled(status);
         return new ShownPayments(
             payments,
             methods.Length > 0 ? methods : null,
+            (invoice.Payments ?? [])
+                .Where(p => p is { PaymentType: PaymentType.Refund or PaymentType.PartialRefund, PaymentSuccess: true })
+                .Sum(p => Math.Abs(p.Amount)),
             isSettled ? 0m : Math.Max(0m, status!.BalanceDue - status.TotalAuthorized));
     }
 }

@@ -252,23 +252,27 @@ public class InterruptedPaidOrderTests
     }
 
     /// <summary>
-    /// 40 of 50 paid and 5 paid back, and then an edit leaves 35. An edit starts nothing after a refund, so staff decide.
+    /// 45 of 50 paid and 5 paid back, and then an edit leaves 40. An edit starts nothing after a refund, so staff decide.
+    /// When only 40 was paid, 5 is still due, so ending a hold does not send it.
     /// </summary>
-    [Fact]
-    public async Task EditAfterAPartialRefundLeavesNothingToPay_IsSentWhenStaffEndAHold()
+    [Theory]
+    [InlineData(45, 1)]
+    [InlineData(40, 0)]
+    public async Task EditAfterAPartialRefundLeavesNothingToPay_IsSentWhenStaffEndAHold(int paid, int expected)
     {
         var order = await CreateOrderAsync();
-        var removal = await AddUnpaidLineAsync(order, 35m);
-        await PayAsync(order, PaidBy.Gateway, isInterrupted: false);
+        var removal = await AddUnpaidLineAsync(order, 40m);
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: false, amount: paid);
         await RefundAsync(order, 5m);
         (await EditAsync(order, removal)).ShouldBeTrue();
+        (await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == order.InvoiceId)).Total.ShouldBe(40m);
         await RunJobLaterAsync();
         _provider.SubmittedOrders.ShouldBeEmpty();
 
         await HoldAsync(order);
         await EndHoldAsync(order);
 
-        _provider.SubmittedOrders.Count.ShouldBe(1);
+        _provider.SubmittedOrders.Count.ShouldBe(expected);
     }
 
     /// <summary>The refund fails before or after the job has looked. The customer has paid, so the order goes out once.</summary>
@@ -415,6 +419,8 @@ public class InterruptedPaidOrderTests
         var payment = await _fixture.DbContext.Payments.AsNoTracking().SingleAsync(p => p.InvoiceId == order.InvoiceId);
         var refund = _fixture.GetService<PaymentFactory>().CreateRefund(
             payment, amount, "Customer asked", $"refund-{Guid.NewGuid():N}", "GBP", "GBP", null, isPartialRefund: amount < payment.Amount);
+        var invoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == order.InvoiceId);
+        await RefundedMoney.KeepAsync(_fixture.DbContext, _payments, invoice, refund, CancellationToken.None);
         _fixture.DbContext.Payments.Add(refund);
         await _fixture.DbContext.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();

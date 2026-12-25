@@ -18,6 +18,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -156,6 +157,12 @@ public class AbandonedCheckoutService(
         bool? acceptsMarketing,
         CancellationToken ct = default)
     {
+        if (AgentBasket.IsAgentBasket(basket))
+        {
+            // Its buyer hears from the agent. This is the only place where a record starts.
+            return;
+        }
+
         var abandonedSettings = await GetEffectiveAbandonedSettingsAsync(ct);
         if (!abandonedSettings.Enabled)
         {
@@ -1113,8 +1120,11 @@ public class AbandonedCheckoutService(
                     return null;
                 }
 
-                // Restore addresses and currency from the abandoned checkout snapshot
-                RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
+                // Restore addresses and currency from the abandoned checkout snapshot. What an agent filled in stays.
+                if (!AgentBasket.IsAgentBasket(existingBasket))
+                {
+                    RestoreAddressAndCurrencySnapshots(abandoned, existingBasket);
+                }
 
                 // Mark as recovered once (idempotent when link is reopened) while preserving DateAbandoned & RecoveryEmailsSent
                 if (abandoned.Status != AbandonedCheckoutStatus.Recovered)
@@ -1964,19 +1974,23 @@ public class AbandonedCheckoutService(
         }, "load configured recovery topics", ct);
 
     /// <summary>
-    /// Why the quote of a checkout can no longer be paid, by checkout id. Such a checkout gets no recovery email.
+    /// Why a checkout gets no recovery email because of its basket, by checkout id: the basket is of an agent, or a quote that
+    /// can no longer be paid.
     /// </summary>
     private async Task<Dictionary<Guid, string>> LoadQuoteProblemsAsync(
         IReadOnlyCollection<AbandonedCheckout> checkouts,
         CancellationToken ct)
     {
+        var problems = checkouts
+            .Where(checkout => AgentBasket.IsAgentBasket(checkout.Basket))
+            .ToDictionary(checkout => checkout.Id, _ => "This is the checkout of a shopping agent. The agent keeps its buyer informed.");
         var quotes = checkouts
             .Where(checkout => QuotedBasket.IsQuote(checkout.Basket))
             .Select(checkout => (checkout.Id, DraftOrderId: QuotedBasket.GetDraftOrderId(checkout.Basket)))
             .ToList();
         if (quotes.Count == 0)
         {
-            return [];
+            return problems;
         }
 
         var draftOrderIds = quotes.Where(quote => quote.DraftOrderId.HasValue).Select(quote => quote.DraftOrderId!.Value).Distinct().ToList();
@@ -1985,7 +1999,6 @@ public class AbandonedCheckoutService(
             .Where(draft => draftOrderIds.Contains(draft.Id))
             .ToDictionaryAsync(draft => draft.Id, ct), "load quotes of abandoned checkouts", ct);
 
-        var problems = new Dictionary<Guid, string>();
         foreach (var (checkoutId, draftOrderId) in quotes)
         {
             var draft = draftOrderId is { } id ? drafts.GetValueOrDefault(id) : null;

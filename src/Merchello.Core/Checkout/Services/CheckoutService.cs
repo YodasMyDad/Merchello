@@ -115,7 +115,7 @@ public partial class CheckoutService(
     IShippingProviderManager? shippingProviderManager = null,
     IOrderAttributionService? orderAttributionService = null,
     ISellingPlanService? sellingPlanService = null,
-    ITaxService? taxService = null) : ICheckoutService, IAgentCheckoutBuyerService
+    ITaxService? taxService = null) : ICheckoutService, IAgentCheckoutBuyerService, ILineQuantityService
 {
     private static readonly HashSet<string> ReservedExtendedDataKeys = new(
         typeof(Constants.ExtendedDataKeys)
@@ -2276,48 +2276,7 @@ public partial class CheckoutService(
 
                     // Note: Stock validation happens at order submission time via IInventoryService.
                     // The basket accepts any quantity; final validation occurs when creating the order.
-                    updatedLineItem.Quantity = quantity;
-
-                    // Re-resolve quantity-tiered Market / Fixed Price List / dynamic pricing
-                    if (updatedLineItem.LineItemType == LineItemType.Product &&
-                        updatedLineItem.ProductId.HasValue)
-                    {
-                        var prod = await productService.GetProduct(
-                            new Products.Services.Parameters.GetProductParameters
-                            {
-                                ProductId = updatedLineItem.ProductId.Value,
-                                IncludeProductRoot = true,
-                                NoTracking = true
-                            },
-                            cancellationToken);
-                        if (updatedLineItem.FrozenUnitPrice.HasValue)
-                        {
-                            await RepriceFrozenLineForQuantityAsync(
-                                basket,
-                                updatedLineItem,
-                                oldQuantity,
-                                prod,
-                                countryCode ?? basket.ShippingAddress?.CountryCode,
-                                cancellationToken);
-                        }
-                        else if (prod != null)
-                        {
-                            updatedLineItem.Amount = prod.GetEffectiveSalePricing().EffectivePrice;
-                            await ApplyResolvedUnitPriceAsync(
-                                basket,
-                                updatedLineItem,
-                                prod,
-                                countryCode ?? basket.ShippingAddress?.CountryCode,
-                                cancellationToken,
-                                isRefresh: true);
-                        }
-                    }
-
-                    // Keep linked add-on quantities synchronized with their parent product line item
-                    foreach (var addon in basket.LineItems.Where(li => li.IsAddonLinkedToParent(updatedLineItem)))
-                    {
-                        addon.Quantity = quantity;
-                    }
+                    await ((ILineQuantityService)this).SetQuantityAsync(basket, updatedLineItem, quantity, countryCode, cancellationToken);
 
                     basket.DateUpdated = DateTime.UtcNow;
                     await CalculateBasketAsync(
@@ -6956,7 +6915,10 @@ public partial class CheckoutService(
             visitorBasket = await FindOwnCartAsync(recovered, cancellationToken);
         }
 
-        var isAgentCheckout = AgentBasket.IsAgentBasket(recovered);
+        // Once the session of the agent has ended, nobody pays for that basket. The visitor gets an ordinary copy of it.
+        var isOfAgent = AgentBasket.IsAgentBasket(recovered);
+        var isAgentCheckout = isOfAgent && await IsAgentCheckoutOpenAsync(recovered.Id, cancellationToken);
+        var isOwnBasket = parameters.IsOwnBasket && isOfAgent == isAgentCheckout;
         if (isAgentCheckout && httpContextAccessor.HttpContext is { } currentRequest)
         {
             AgentBasket.RememberOwnCart(visitorBasket, currentRequest, _settings.Cookies, storeContext);
@@ -6970,7 +6932,7 @@ public partial class CheckoutService(
             visitorBasket = null;
         }
 
-        if (!parameters.IsOwnBasket &&
+        if (!isOwnBasket &&
             visitorBasket != null &&
             RecoveredItems.GetSourceBasketIds(visitorBasket).Contains(recovered.Id) &&
             await IsAnyBeingPaidAsync([visitorBasket.Id], cancellationToken))
@@ -6982,9 +6944,9 @@ public partial class CheckoutService(
         // A basket that is being paid is deleted with everything in it once the payment settles. So nothing goes into it,
         // and nothing that may be paid already goes out of it.
         var isSetAside = visitorBasket != null &&
-            await IsAnyBeingPaidAsync(parameters.IsOwnBasket ? [visitorBasket.Id, recovered.Id] : [visitorBasket.Id], cancellationToken);
+            await IsAnyBeingPaidAsync(isOwnBasket ? [visitorBasket.Id, recovered.Id] : [visitorBasket.Id], cancellationToken);
         var isVisitorsBasket = false;
-        if (parameters.IsOwnBasket)
+        if (isOwnBasket)
         {
             // The basket of a signed-in visitor is safe: their next request merges the recovered one into it.
             if (visitorBasket != null && !isSetAside && visitorBasket.CustomerId == recovered.CustomerId)
@@ -7028,6 +6990,16 @@ public partial class CheckoutService(
             IsVisitorsBasket = isVisitorsBasket,
             HasSetAsideBasket = isSetAside
         };
+    }
+
+    private async Task<bool> IsAgentCheckoutOpenAsync(Guid basketId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var session = await scope.ExecuteWithContextAsync(async db => await db.ProtocolSessions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == basketId, cancellationToken));
+        scope.Complete();
+        return session != null && AgentBasket.IsOpen(session);
     }
 
     private async Task<bool> IsAnyBeingPaidAsync(IReadOnlyCollection<Guid> basketIds, CancellationToken cancellationToken)
@@ -7387,6 +7359,7 @@ public partial class CheckoutService(
         foreach (var item in sourceBasket.LineItems)
         {
             var clone = lineItemFactory.CloneForBasketAdd(item, item.Quantity);
+            AgentBasket.ForgetAgent(clone);
             idMap[item.Id] = clone.Id;
             clonedItems.Add(clone);
         }
@@ -7460,6 +7433,58 @@ public partial class CheckoutService(
             cancellationToken,
             forceCountryResolution: !string.IsNullOrWhiteSpace(normalizedCountry),
             repriceFrozenLines: countryChanged || currencyChanged);
+    }
+
+    /// <inheritdoc />
+    async Task ILineQuantityService.SetQuantityAsync(
+        Basket basket,
+        LineItem line,
+        int quantity,
+        string? countryCode,
+        CancellationToken cancellationToken)
+    {
+        var previousQuantity = line.Quantity;
+        line.Quantity = quantity;
+
+        // Re-resolve quantity-tiered Market / Fixed Price List / dynamic pricing
+        if (line is { LineItemType: LineItemType.Product, ProductId: { } productId })
+        {
+            var product = await productService.GetProduct(
+                new Products.Services.Parameters.GetProductParameters
+                {
+                    ProductId = productId,
+                    IncludeProductRoot = true,
+                    NoTracking = true
+                },
+                cancellationToken);
+            if (line.FrozenUnitPrice.HasValue)
+            {
+                await RepriceFrozenLineForQuantityAsync(
+                    basket,
+                    line,
+                    previousQuantity,
+                    product,
+                    countryCode ?? basket.ShippingAddress?.CountryCode,
+                    cancellationToken);
+            }
+            else if (product != null)
+            {
+                line.Amount = product.GetEffectiveSalePricing().EffectivePrice;
+                await ApplyResolvedUnitPriceAsync(
+                    basket,
+                    line,
+                    product,
+                    countryCode ?? basket.ShippingAddress?.CountryCode,
+                    cancellationToken,
+                    isRefresh: true);
+            }
+        }
+
+        // Keep linked add-on quantities synchronized with their parent product line item
+        foreach (var addon in basket.LineItems.Where(li => li.IsAddonLinkedToParent(line)))
+        {
+            addon.Quantity = quantity;
+        }
     }
 
     /// <inheritdoc />
@@ -7905,6 +7930,12 @@ public partial class CheckoutService(
 
     public async Task<List<string>> RefreshRecoveredBasketAsync(Basket basket, CancellationToken cancellationToken = default)
     {
+        if (AgentBasket.IsAgentBasket(basket))
+        {
+            // The agent can still pay for it, at the total it was shown
+            return [];
+        }
+
         if (QuotedBasket.IsQuote(basket))
         {
             if (httpContextAccessor.HttpContext is { } httpContext &&

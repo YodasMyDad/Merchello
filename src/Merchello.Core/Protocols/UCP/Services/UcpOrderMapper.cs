@@ -87,7 +87,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         var expectations = BuildExpectations(invoice, orders);
         var events = BuildFulfillmentEvents(orders);
         var adjustments = BuildAdjustments(invoice, currency);
-        var totals = BuildOrderTotals(invoice, orders, currency);
+        var totals = BuildOrderTotals(invoice, currency);
 
         var permalinkUrl = StoreUrlHelper.BuildStorefrontUrl(publicBaseUrl, $"/order/{invoice.Id}");
 
@@ -247,93 +247,10 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         return adjustments;
     }
 
-    private List<object> BuildOrderTotals(Invoice invoice, IReadOnlyList<Order> orders, string currency)
-    {
-        var subtotalMinor = currencyService.ToMinorUnits(invoice.SubTotal, currency);
-        var discountMinor = Math.Abs(currencyService.ToMinorUnits(invoice.Discount, currency));
-        var shippingMinor = currencyService.ToMinorUnits(orders.Sum(o => o.ShippingCost), currency);
-        var effectivePaymentFee = invoice.PaymentFee ?? orders
-            .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.LineItemType == LineItemType.PaymentFee)
-            .Sum(li => li.Amount * li.Quantity);
-        var feeMinor = currencyService.ToMinorUnits(effectivePaymentFee, currency);
-        var taxMinor = currencyService.ToMinorUnits(invoice.Tax, currency);
-        var totalMinor = currencyService.ToMinorUnits(invoice.Total, currency);
-
-        // Ensure sum(non-total) == total without double-taxing tax-inclusive (gross) invoices
-        var computed = subtotalMinor - discountMinor + shippingMinor + feeMinor + taxMinor;
-        if (invoice.PricesIncludeTax && computed > totalMinor)
-        {
-            var excess = computed - totalMinor;
-            if (shippingMinor > 0 &&
-                invoice.ExtendedData != null &&
-                invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
-                decimal.TryParse(rateObj.UnwrapJsonElement()?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var shipRate) &&
-                shipRate > 0m)
-            {
-                var netShip = Math.Round(shippingMinor / (1m + (shipRate / 100m)), 0, MidpointRounding.AwayFromZero);
-                var embeddedShipVat = Math.Max(0L, shippingMinor - (long)netShip);
-                if (embeddedShipVat > 0 && excess >= embeddedShipVat)
-                {
-                    var reduceShip = Math.Min(excess, Math.Min(embeddedShipVat, shippingMinor));
-                    shippingMinor -= reduceShip;
-                    excess -= reduceShip;
-                }
-            }
-
-            var reduceSubtotal = Math.Min(excess, subtotalMinor);
-            subtotalMinor -= reduceSubtotal;
-            excess -= reduceSubtotal;
-            if (excess > 0 && shippingMinor > 0)
-            {
-                var reduceShipping = Math.Min(excess, shippingMinor);
-                shippingMinor -= reduceShipping;
-            }
-
-            computed = subtotalMinor - discountMinor + shippingMinor + feeMinor + taxMinor;
-        }
-
-        if (computed != totalMinor)
-        {
-            var drift = totalMinor - computed;
-            if (Math.Abs(drift) <= 2 && taxMinor + drift >= 0)
-            {
-                taxMinor += drift;
-            }
-            else
-            {
-                totalMinor = Math.Max(0L, computed);
-            }
-        }
-
-        var totals = new List<object>
-        {
-            new { type = "subtotal", amount = subtotalMinor }
-        };
-
-        if (discountMinor > 0)
-        {
-            totals.Add(new { type = "discount", amount = -discountMinor });
-        }
-
-        if (shippingMinor > 0)
-        {
-            totals.Add(new { type = "fulfillment", amount = shippingMinor });
-        }
-
-        if (feeMinor > 0)
-        {
-            totals.Add(new { type = "fee", amount = feeMinor });
-        }
-
-        if (taxMinor > 0)
-        {
-            totals.Add(new { type = "tax", amount = taxMinor });
-        }
-
-        totals.Add(new { type = "total", amount = totalMinor });
-        return totals;
-    }
+    /// <summary>The same rows as in the completed checkout.</summary>
+    private List<object> BuildOrderTotals(Invoice invoice, string currency) =>
+        [.. UcpCompletedCheckout.MapTotals(invoice, currency, currencyService).Breakdown!
+            .Select(row => new { type = row.Type, amount = row.Amount, display_text = row.Label })];
 
     private static int GetFulfilledQuantity(LineItem lineItem, IReadOnlyList<Order> orders)
     {

@@ -25,8 +25,6 @@ namespace Merchello.Tests.SqlServer;
 [Trait("Category", SqlServerTestCollection.Category)]
 public class OutboundDeliveryLockTests(SqlServerFixture fixture)
 {
-    private const int SqlServerLockTimeout = 1222;
-
     [SqlServerTheory]
     [InlineData(OutboundDeliveryType.UcpWebhook)]
     [InlineData(OutboundDeliveryType.Webhook)]
@@ -95,8 +93,9 @@ public class OutboundDeliveryLockTests(SqlServerFixture fixture)
 
         await using var locks = await SqlServerLockWatcher.StartAsync(other);
         using var eventScope = services.CreateScope();
+        var eventId = Guid.NewGuid();
         var storing = Task.Run(() => eventScope.ServiceProvider.GetRequiredService<IUcpWebhookDeliveryService>()
-            .QueueAsync(Guid.NewGuid(), invoice, "order.updated", UcpTestAgent.Url, "{}"));
+            .QueueAsync(eventId, invoice, "order.updated", UcpTestAgent.Url, "{}"));
         await locks.WaitForFirstAsync();
 
         using var paymentScope = services.CreateScope();
@@ -108,9 +107,12 @@ public class OutboundDeliveryLockTests(SqlServerFixture fixture)
         payment.Success.ShouldBeTrue();
         locks.MostWaiting.ShouldBe(1, "only the event may wait, not the payment");
 
-        // The event gives up by itself while the other server still holds its lock, so that the request goes on.
-        var error = await Should.ThrowAsync<Exception>(storing);
-        error.GetBaseException().ShouldBeOfType<SqlException>().Number.ShouldBe(SqlServerLockTimeout);
+        // The event stops waiting while the other server still holds its lock, so that the request goes on, and it is kept
+        // for the job.
+        (await storing).ShouldBeTrue();
+        await using var db = services.CreateDbContext();
+        (await db.OutboundDeliveries.AsNoTracking().Where(d => d.Id == eventId).Select(d => new { d.Status, d.RequestBody }).SingleAsync())
+            .ShouldBe(new { Status = OutboundDeliveryStatus.Pending, RequestBody = (string?)null });
     }
 
     /// <summary>

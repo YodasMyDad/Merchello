@@ -4050,6 +4050,12 @@ public class InvoiceService(
     }
 
     /// <inheritdoc />
+    public async Task<bool> NeedsSignInForPurchaseOrderAsync(string? billingEmail, CancellationToken cancellationToken = default) =>
+        !string.IsNullOrWhiteSpace(billingEmail) &&
+        await customerService.GetByEmailAsync(billingEmail, cancellationToken) is { } customer &&
+        PurchaseOrderAccount.NeedsSignIn(customer);
+
+    /// <inheritdoc />
     public async Task<PaymentHold?> GetPaymentHoldAsync(Guid basketId, CancellationToken cancellationToken = default)
     {
         if (basketId == Guid.Empty)

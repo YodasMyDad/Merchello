@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
@@ -711,6 +712,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloOrders_refundAmountCurrencyLabel", "Refund Amount (%0%)", payment.currencyCode)}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="amount"
                     label=${localizeTerm(
                       this,

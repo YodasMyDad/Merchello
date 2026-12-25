@@ -65,6 +65,7 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "CheckoutService",
         "BasketCalculationService",
         "CheckoutDiscountService",
+        "PresentmentTotalsService",
         "CheckoutPaymentsOrchestrationService",
         "CheckoutSavedPaymentService",
         "CheckoutExpressPaymentService",

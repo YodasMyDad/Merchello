@@ -330,6 +330,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Return.ReturnRefundedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, Core.Tax.Handlers.FailedRefundTaxNoteHandler>();
 
@@ -343,6 +344,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, UcpOrderWebhookHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, UcpOrderWebhookHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, UcpOrderWebhookHandler>();
 
         // =====================================================
         // Email Handlers

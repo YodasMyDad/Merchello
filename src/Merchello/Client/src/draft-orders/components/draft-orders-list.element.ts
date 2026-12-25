@@ -2427,7 +2427,6 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           <uui-table>
             <uui-table-head>
               <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_itemNamePlaceholder", "Item Name")}</uui-table-head-cell>
-              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
               <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloDraftOrders_qtyPlaceholder", "Qty")}</uui-table-head-cell>
               <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloDraftOrders_unitPricePlaceholder", "Unit Price")}</uui-table-head-cell>
               <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
@@ -2435,8 +2434,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             ${draft.lineItems.map(
               (li) => html`
                 <uui-table-row>
-                  <uui-table-cell>${li.name}</uui-table-cell>
-                  <uui-table-cell class="nowrap-col">${li.sku || "—"}</uui-table-cell>
+                  <uui-table-cell>
+                    ${li.name}
+                    ${li.sku ? html`<div class="item-sku">${li.sku}</div>` : nothing}
+                  </uui-table-cell>
                   <uui-table-cell class="numeric-col">${formatNumber(li.quantity)}</uui-table-cell>
                   <uui-table-cell class="numeric-col">${formatCurrency(li.unitPrice, draft.currencyCode, draft.currencySymbol)}</uui-table-cell>
                   <uui-table-cell class="numeric-col">
@@ -2541,6 +2542,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .link-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--uui-color-surface-alt); border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); word-break: break-all; }
       .link-box-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
       .detail-items-table { margin: 8px 0 12px; }
+      .item-sku { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); overflow-wrap: anywhere; }
       .row { display: flex; gap: 8px; align-items: center; }
       .empty, .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); }
     `,

@@ -432,6 +432,8 @@ public class OrderConfirmationService(
             Shipments = shipments,
             PaymentMethod = shownPayments.PaymentMethod,
             Payments = shownPayments.Payments,
+            RefundedAmount = shownPayments.Refunded,
+            FormattedRefundedAmount = currencyService.FormatAmount(shownPayments.Refunded, currencyCode),
             AmountDue = shownPayments.AmountDue,
             FormattedAmountDue = currencyService.FormatAmount(shownPayments.AmountDue, currencyCode),
             PurchaseOrder = invoice.PurchaseOrder,

@@ -110,4 +110,11 @@ public interface ICheckoutInvoiceService
     /// </summary>
     /// <returns>True when the invoice was cancelled, false when it was kept.</returns>
     Task<CrudResult<bool>> CancelUnpaidInvoiceAsync(Guid invoiceId, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether a purchase order for this billing email needs a sign-in, because the address belongs to a customer with an
+    /// account or with payment terms. Anybody can type an email address, so it does not prove who orders.
+    /// </summary>
+    Task<bool> NeedsSignInForPurchaseOrderAsync(string? billingEmail, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
 }

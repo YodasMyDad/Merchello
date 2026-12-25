@@ -1,11 +1,13 @@
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Braintree;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Payments;
 using Merchello.Core.Protocols.Payments.Interfaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Shouldly;
 using Xunit;
@@ -55,6 +57,21 @@ public class PaymentHandlerExporterTests
         var handlers = await _exporter.ExportHandlersAsync("ucp");
 
         handlers.Count.ShouldBe(isOffered ? 1 : 0);
+    }
+
+    /// <summary>
+    /// A nonce of Braintree is made with the shop's own client token, and 3-D Secure needs the buyer in the browser. An
+    /// agent has neither, so it would only hear of that when it pays.
+    /// </summary>
+    [Fact]
+    public async Task ExportHandlersAsync_Braintree_IsNotOfferedToAgents()
+    {
+        var braintree = new BraintreePaymentProvider(NullLogger<BraintreePaymentProvider>.Instance);
+        SetupProvider(braintree);
+        SetupMethods([.. braintree.GetAvailablePaymentMethods()
+            .Select(m => CreatePaymentMethod("braintree", m.Alias, m.DisplayName, m.IntegrationType))]);
+
+        (await _exporter.ExportHandlersAsync("ucp")).ShouldBeEmpty();
     }
 
     [Fact]

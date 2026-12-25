@@ -1075,6 +1075,36 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     restockModal.remove();
   });
 
+  it("does not offer to put an item back in stock that came back as faulty", async () => {
+    const line = (id: string, returnReasonName: string): object => ({
+      id,
+      originalLineItemId: `o-${id}`,
+      name: "Linen Shirt",
+      quantityRequested: 1,
+      quantityReceived: 0,
+      quantityRestocked: 0,
+      refundAmount: 50,
+      condition: ReturnLineItemCondition.Unknown,
+      shouldRestock: true,
+      isOrderShipped: true,
+      returnReasonId: "rr",
+      returnReasonName,
+    });
+    const modal = new MerchelloReceiveReturnModalElement();
+    modal.data = {
+      returnData: makeReturnDetail({
+        lineItems: [line("faulty", "Defective or faulty"), line("fit", "Wrong size or fit")] as never,
+      }),
+    };
+    document.body.appendChild(modal);
+    await modal.updateComplete;
+
+    const boxes = Array.from(modal.shadowRoot!.querySelectorAll(".items-list uui-checkbox"));
+    expect(boxes.map((box) => box.hasAttribute("checked"))).toEqual([false, true]);
+    expect(boxes.map((box) => box.hasAttribute("disabled"))).toEqual([true, false]);
+    modal.remove();
+  });
+
   it("P2-03: return-reasons-tab renders inline error + Retry on failure (not fake empty state) and includes reason name in row ARIA labels", async () => {
     apiMocks.getReturnReasons.mockResolvedValueOnce({ error: { message: "API 500" } });
     const el = new MerchelloReturnReasonsTabElement();

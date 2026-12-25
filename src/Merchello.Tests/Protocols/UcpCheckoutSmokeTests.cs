@@ -89,7 +89,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
 
             var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
-                ["reference"] = "TEST-REF"
+                ["purchaseOrderNumber"] = "TEST-REF"
             });
 
             _fixture.MockHttpContext.ClearSession();
@@ -173,7 +173,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
 
             var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
-                ["reference"] = "PENDING-REF"
+                ["purchaseOrderNumber"] = "PENDING-REF"
             });
 
             var completeResponse = await _adapter.CompleteSessionAsync(sessionId, completeRequest, agentIdentity);
@@ -260,7 +260,7 @@ public class UcpCheckoutSmokeTests : IClassFixture<ServiceTestFixture>
 
             var completeRequest = BuildCompleteRequest("manual:purchaseorder", "form", new Dictionary<string, object>
             {
-                ["reference"] = "DIGITAL-REF"
+                ["purchaseOrderNumber"] = "DIGITAL-REF"
             });
 
             // A guest could never download what they paid for, so the shop's checkout page takes over.

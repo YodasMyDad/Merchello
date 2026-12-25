@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { CancelInvoiceModalData, CancelInvoiceModalValue } from "@orders/modals/cancel-invoice-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -136,6 +137,7 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
                   ${localizeTerm(this, "merchelloOrders_cancellationReasonLabel", "Reason for Cancellation")}
                 </uui-label>
                 <uui-textarea
+                  ${umbFocus()}
                   id="reason"
                   label=${localizeTerm(this, "merchelloOrders_cancellationReasonAriaLabel", "Reason for cancellation")}
                   .value=${this._reason}

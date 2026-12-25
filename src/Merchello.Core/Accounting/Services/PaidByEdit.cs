@@ -4,6 +4,7 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +15,7 @@ namespace Merchello.Core.Accounting.Services;
 
 /// <summary>
 /// Finds out whether a change to an order made it fully paid, and then starts what a payment would have started.
-/// Everything that lowers the total of an existing invoice uses this.
+/// Everything that changes the total of an existing invoice uses this.
 /// </summary>
 internal static class PaidByEdit
 {
@@ -38,6 +39,7 @@ internal static class PaidByEdit
         var payments = await db.Payments.AsNoTracking().Where(p => p.InvoiceId == invoice.Id).ToListAsync(cancellationToken);
         var wasPaid = IsPaid(invoice, payments, totalBefore, paymentService);
         var isPaid = IsPaid(invoice, payments, invoice.Total, paymentService);
+        await RefundedMoney.KeepAfterEditAsync(db, paymentService, invoice, payments, totalBefore, cancellationToken);
         if (wasPaid && !isPaid)
         {
             invoice.ExtendedData[Constants.ExtendedDataKeys.PaidBeforeEdit] = true;

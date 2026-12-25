@@ -9,6 +9,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -438,10 +439,15 @@ public class TaxProviderEndsAtWhatTheShopKeepsTests : IClassFixture<ServiceTestF
             PaymentType = type,
             DateCreated = DateTime.UtcNow
         };
-        await ChangeAsync(db =>
+        await ChangeAsync(async db =>
         {
+            if (type != PaymentType.Payment)
+            {
+                var invoice = await db.Invoices.SingleAsync(i => i.Id == _invoice.Id);
+                await RefundedMoney.KeepAsync(db, _fixture.GetService<IPaymentService>(), invoice, payment, CancellationToken.None);
+            }
+
             db.Payments.Add(payment);
-            return Task.CompletedTask;
         });
         return payment;
     }

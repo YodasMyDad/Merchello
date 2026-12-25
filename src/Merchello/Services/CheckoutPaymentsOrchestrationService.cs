@@ -3307,7 +3307,7 @@ public class CheckoutPaymentsOrchestrationService(
             if (!string.IsNullOrWhiteSpace(poBillingEmail))
             {
                 var poCustomer = await customerService.GetByEmailAsync(poBillingEmail, cancellationToken);
-                if (poCustomer != null && (poCustomer.MemberKey.HasValue || poCustomer.HasAccountTerms))
+                if (poCustomer != null && PurchaseOrderAccount.NeedsSignIn(poCustomer))
                 {
                     var currentMember = await memberManager.GetCurrentMemberAsync();
                     // The basket of a quote stays the merchant's, also after the buyer signs in. The sign-in proves who pays.

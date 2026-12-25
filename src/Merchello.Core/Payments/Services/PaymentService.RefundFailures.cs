@@ -359,6 +359,7 @@ public partial class PaymentService
             refund.AmountInStoreCurrency = inStoreCurrency - failed.AmountInStoreCurrency;
         }
 
+        RefundedMoney.Divide(refund, failed);
         refund.Amount += amount;
         refund.PaymentType = PaymentType.PartialRefund;
         refund.TransactionId = string.Join(',', otherParts);

@@ -1,6 +1,11 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Protocols.Authentication;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
@@ -20,6 +25,50 @@ internal static class UcpCompletedCheckout
     /// </summary>
     public static bool IsPlaced(Invoice invoice) =>
         invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished);
+
+    /// <summary>
+    /// Whether the money for the whole invoice was received, or is held by the gateway.
+    /// </summary>
+    public static bool IsPaid(Invoice invoice, IPaymentService paymentService)
+    {
+        var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments ?? [],
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        });
+        return status.Status == InvoicePaymentStatus.Paid ||
+               (invoice.Total > 0m && status.NetPayment + status.TotalAuthorized >= invoice.Total);
+    }
+
+    /// <summary>
+    /// The order of a session that somebody started to pay, once it is placed. An order that was paid but never announced
+    /// is announced now: staff recorded the payment, or the process stopped after the payment was saved.
+    /// </summary>
+    public static async Task<Invoice?> FindPlacedOrderAsync(
+        IInvoiceService invoiceService,
+        IPaymentService paymentService,
+        ProtocolSession session,
+        CancellationToken ct)
+    {
+        if (await invoiceService.GetPaidInvoiceForBasketAsync(session.Id, ct) is not { } paid)
+        {
+            return null;
+        }
+
+        if (!IsPlaced(paid))
+        {
+            // The number of a purchase order is no sign: it is saved before anybody knows whether the order can be placed
+            if (!paid.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AcceptedWithoutPayment) && !IsPaid(paid, paymentService))
+            {
+                return null;
+            }
+
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(paid.Id, CancellationToken.None);
+        }
+
+        return await invoiceService.GetInvoiceAsync(paid.Id, ct) is { } invoice && IsPlaced(invoice) ? invoice : null;
+    }
 
     /// <summary>
     /// Completes a session whose order was paid without a request of the agent, and tells the rest of the shop once.
@@ -74,14 +123,21 @@ internal static class UcpCompletedCheckout
         var subtotal = ToMinorUnits(invoice.SubTotal, currency, currencyService);
         var discount = Math.Abs(ToMinorUnits(invoice.Discount, currency, currencyService));
         var shipping = ToMinorUnits(invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m, currency, currencyService);
-        var fee = ToMinorUnits(invoice.PaymentFee ?? 0m, currency, currencyService);
+        var fee = ToMinorUnits(invoice.PaymentFee ?? invoice.Orders?
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.LineItemType == LineItemType.PaymentFee)
+            .Sum(li => li.Amount * li.Quantity) ?? 0m, currency, currencyService);
         var tax = ToMinorUnits(invoice.Tax, currency, currencyService);
         var total = ToMinorUnits(invoice.Total, currency, currencyService);
 
         var computed = subtotal - discount + shipping + fee + tax;
-        if (invoice.PricesIncludeTax && computed > total)
+        var (adjustment, totalBefore) = AdjustmentAfterTax.TakeOff(
+            currencyService == null ? 0L : ToMinorUnits(InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService), currency, currencyService),
+            total,
+            invoice.PricesIncludeTax ? computed - tax : computed);
+        if (invoice.PricesIncludeTax && computed > totalBefore)
         {
-            var excess = computed - total;
+            var excess = computed - totalBefore;
             if (shipping > 0 &&
                 invoice.ExtendedData != null &&
                 invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
@@ -110,17 +166,15 @@ internal static class UcpCompletedCheckout
             computed = subtotal - discount + shipping + fee + tax;
         }
 
-        if (computed != total)
+        // The total is what is charged. The parts are rounded each, so they carry the difference.
+        var drift = totalBefore - computed;
+        if (tax + drift >= 0)
         {
-            var drift = total - computed;
-            if (Math.Abs(drift) <= 2 && tax + drift >= 0)
-            {
-                tax += drift;
-            }
-            else
-            {
-                total = Math.Max(0L, computed);
-            }
+            tax += drift;
+        }
+        else
+        {
+            discount -= drift;
         }
 
         var breakdown = new List<CheckoutTotalBreakdown>
@@ -131,6 +185,7 @@ internal static class UcpCompletedCheckout
         if (shipping > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fulfillment", Label = "Shipping", Amount = shipping });
         if (fee > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "fee", Label = "Payment Fee", Amount = fee });
         if (tax > 0) breakdown.Add(new CheckoutTotalBreakdown { Type = "tax", Label = "Tax", Amount = tax });
+        AdjustmentAfterTax.AddRow(breakdown, adjustment);
         breakdown.Add(new CheckoutTotalBreakdown { Type = "total", Label = "Total", Amount = total });
 
         return new CheckoutTotalsState
@@ -140,6 +195,7 @@ internal static class UcpCompletedCheckout
             Fulfillment = shipping,
             Fee = fee,
             Tax = tax,
+            Adjustment = adjustment,
             Total = total,
             Currency = currency,
             Breakdown = breakdown

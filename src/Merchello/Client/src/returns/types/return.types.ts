@@ -409,6 +409,17 @@ export interface ReturnQueryParams {
   pageSize?: number;
 }
 
+/**
+ * The condition to offer first when a returned item arrives. The seeded return reasons for damaged and
+ * faulty items (`ReturnFactory.DefaultReasonDefinitions`) carry no code, so their name decides.
+ */
+export function getExpectedReturnCondition(returnReasonName?: string | null): ReturnLineItemCondition {
+  const reason = (returnReasonName ?? "").toLowerCase();
+  if (/defect|fault/.test(reason)) return ReturnLineItemCondition.Defective;
+  if (reason.includes("damaged")) return ReturnLineItemCondition.Damaged;
+  return ReturnLineItemCondition.New;
+}
+
 export function isConditionResellable(condition: ReturnLineItemCondition): boolean {
   return (
     condition === ReturnLineItemCondition.New ||

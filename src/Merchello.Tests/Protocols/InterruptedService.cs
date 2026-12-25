@@ -12,16 +12,21 @@ internal class InterruptedService<TService> : DispatchProxy where TService : cla
     private string[] _methods = [];
     private Func<Task>? _interruption;
     private bool _isAfter;
+    private Func<bool>? _isNow;
 
     /// <summary>Interrupts right before the first call of one of the methods.</summary>
     public static TService Create(TService service, Func<Task> interruption, params string[] methods) =>
         Create(service, interruption, isAfter: false, methods);
 
-    /// <summary>Interrupts right after the first call of an asynchronous method.</summary>
-    public static TService CreateAfter(TService service, Func<Task> interruption, string method) =>
-        Create(service, interruption, isAfter: true, [method]);
+    /// <summary>Interrupts right before the first call of one of the methods for which the condition is true.</summary>
+    public static TService CreateWhen(TService service, Func<Task> interruption, Func<bool> isNow, params string[] methods) =>
+        Create(service, interruption, isAfter: false, methods, isNow);
 
-    private static TService Create(TService service, Func<Task> interruption, bool isAfter, string[] methods)
+    /// <summary>Interrupts right after the first call of an asynchronous method, or after the call that is chosen.</summary>
+    public static TService CreateAfter(TService service, Func<Task> interruption, string method, Func<bool>? isNow = null) =>
+        Create(service, interruption, isAfter: true, [method], isNow);
+
+    private static TService Create(TService service, Func<Task> interruption, bool isAfter, string[] methods, Func<bool>? isNow = null)
     {
         var proxy = Create<TService, InterruptedService<TService>>();
         var interrupted = (InterruptedService<TService>)(object)proxy;
@@ -29,12 +34,13 @@ internal class InterruptedService<TService> : DispatchProxy where TService : cla
         interrupted._methods = methods;
         interrupted._interruption = interruption;
         interrupted._isAfter = isAfter;
+        interrupted._isNow = isNow;
         return proxy;
     }
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
-        if (_interruption is { } interruption && _methods.Contains(targetMethod!.Name))
+        if (_interruption is { } interruption && _methods.Contains(targetMethod!.Name) && _isNow?.Invoke() != false)
         {
             _interruption = null;
             object? result = null;

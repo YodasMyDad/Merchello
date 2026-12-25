@@ -1,5 +1,6 @@
 import { html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { OrderListItemDto, PaymentDto } from "@orders/types/order.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -200,6 +201,7 @@ export class MerchelloPaymentPickerModalElement extends UmbModalBaseElement<
       </p>
       <div class="toolbar">
         <uui-input
+          ${umbFocus()}
           type="search"
           label=${localizeTerm(this, "merchelloAutomate_searchInvoices", "Search invoices")}
           placeholder=${localizeTerm(this, "merchelloAutomate_searchInvoicesPlaceholder", "Search by invoice number, customer name, or email...")}

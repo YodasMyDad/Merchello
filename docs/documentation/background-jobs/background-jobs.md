@@ -19,7 +19,7 @@ Merchello registers **31 hosted `BackgroundService` workers** in [`MerchelloBuil
 | Job | Schedule / Interval | Config Section | Responsibility |
 | --- | --- | --- | --- |
 | `StartupRecoveryJob` | Once after `15s`; only when the database migrations failed at start-up: again after `15s` to `5m`, for up to an hour | — | Repeats Merchello's start-up steps after failed database migrations, for example because the database was locked or not reachable yet. After an hour it logs a critical error and stops; solve the cause and restart the site. On a normal start it does nothing |
-| `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Sends pending and retries failed emails, webhooks & UCP order events (isolated, at most 60s each per run); purges expired delivery logs hourly |
+| `OutboundDeliveryJob` | `DeliveryIntervalSeconds` (`10s`, min `5s`) | `Merchello:Webhooks`, `Merchello:Email` | Sends pending and retries failed emails, webhooks & UCP order events (isolated, at most 60s each per run); completes paid orders of AI agents that nobody completed, for example after a restart; purges expired delivery logs hourly |
 | `FulfilmentPollingJob` | `PollingIntervalMinutes` (`15m`) | `Merchello:Fulfilment` | Polls 3PL providers for order/shipment status updates |
 | `FulfilmentRetryJob` | Fixed `1m` | `Merchello:Fulfilment` | Retries failed 3PL order submissions with configured backoff |
 | `FulfilmentCleanupJob` | Fixed `24h` | `Merchello:Fulfilment` | Purges expired `FulfilmentSyncLog` and `FulfilmentWebhookLog` rows |

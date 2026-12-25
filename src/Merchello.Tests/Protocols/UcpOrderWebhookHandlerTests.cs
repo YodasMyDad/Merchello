@@ -424,6 +424,7 @@ public class UcpOrderWebhookHandlerTests : IDisposable
                 {
                     isFirst = false;
                     invoice.Tax = 20m;
+                    invoice.Total = invoice.SubTotal + 20m;
                     await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Pending, OrderStatus.Processing), CancellationToken.None);
                 }
 
@@ -433,7 +434,7 @@ public class UcpOrderWebhookHandlerTests : IDisposable
         await _handler.HandleAsync(new OrderStatusChangedNotification(order, OrderStatus.Processing, OrderStatus.Shipped), CancellationToken.None);
 
         _mockHandler.CapturedRequestBodies.Count.ShouldBe(2);
-        _mockHandler.CapturedRequestBodies.ShouldAllBe(body => body.Contains("""{"type":"tax","amount":2000}"""));
+        _mockHandler.CapturedRequestBodies.ShouldAllBe(body => body.Contains("""{"type":"tax","amount":2000,"""));
         _mockHandler.CapturedRequestBodies[1].ShouldContain("order.shipped");
     }
 

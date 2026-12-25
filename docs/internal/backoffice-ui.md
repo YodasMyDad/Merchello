@@ -10,7 +10,7 @@ Source of truth for native Umbraco v17/v18/v19 backoffice UI in `src/Merchello/C
 
 ## 2. Layout, Forms & UUI Accessibility
 
-- **`umb-workspace-editor`:** Entity editing shell (header, action menu, tabs, footer, workspace-view routes from `meta.pathname` + `''` + `**`). Use `.enforceNoFooter=${true}` (Lit property binding, **never** bare HTML attribute `enforceNoFooter`).
+- **`umb-workspace-editor`:** Entity editing shell (header, action menu, tabs, footer, workspace-view routes from `meta.pathname` + `''` + `**`). Use `.enforceNoFooter=${true}` (Lit property binding, **never** bare HTML attribute `enforceNoFooter`). It shows slotted content only when **no** `workspaceView` is registered for the workspace; a detail page routed beside a list view must use `umb-body-layout` instead, or its form stays invisible (guarded by `collection-detail.form.test.ts`).
 - **`umb-body-layout`:** Section views, collections, complex modals (`main-no-padding`, `header-transparent`, `header-fit-height`, `header-no-padding`).
 - **Sidebar modal footer pinning (`shared/styles/modal-layout.styles.ts`):** Every sidebar modal MUST include `modalLayoutStyles` (`:host { display: block; height: 100%; }`) so `slot="actions"` pins to drawer bottom.
 - **`uui-box` & `umb-property-layout`:** Stack `uui-box` with `margin-top: var(--uui-size-layout-1)`. Use `umb-property-layout` for workspace rows (`slot="editor"`, `orientation="vertical"` when stacked); use `uui-form-layout-item` inside `slot="editor"` only for nested grouped controls.

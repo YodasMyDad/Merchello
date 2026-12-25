@@ -4,6 +4,7 @@ using Merchello.Core.Email;
 using Merchello.Core.Email.Services;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -165,6 +166,11 @@ public class OutboundDeliveryJob(
                         ct);
                 }
 
+                await RunPassAsync(
+                    "kept UCP webhook",
+                    () => ActivatorUtilities.CreateInstance<UcpOrderWebhookHandler>(sp).CompleteKeptEventsAsync(MaxPassDuration, ct),
+                    ct);
+                await RunPassAsync("paid UCP order", () => ActivatorUtilities.CreateInstance<UcpLatePaidOrders>(sp).FinishAsync(ct), ct);
                 await RunPassAsync("UCP webhook", () => sp.GetService<IUcpWebhookDeliveryService>()?.ProcessPendingAsync(ct), ct);
             },
             stoppingToken);

@@ -17,6 +17,6 @@ internal static class PaymentForDelivery
     public static bool IsSettled(PaymentStatusDetails? payment, Order order, decimal invoiceTotal) =>
         payment?.Status == InvoicePaymentStatus.Paid ||
         (payment is { Status: InvoicePaymentStatus.PartiallyRefunded, HasActiveDispute: false } &&
-         (LatePaymentHandler.WasHeldForLatePayment(order) ? payment.BalanceDue <= 0m : payment.TotalPaid >= invoiceTotal) &&
+         (LatePaymentHandler.WasHeldForLatePayment(order) ? payment.NetPayment >= invoiceTotal : payment.BalanceDue <= 0m) &&
          order.LineItems?.Any(FulfilmentService.IsShippableLineItem) == true);
 }
