@@ -260,7 +260,7 @@
 <mj-section>
   <mj-column>
     <mj-text>
-      If you have any questions about this order, please contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }@if (!string.IsNullOrEmpty(Model.Store.Phone)) { <text> or call @Model.Store.Phone</text> }.
+      If you have any questions about this order, please contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }@if (!string.IsNullOrEmpty(Model.Store.Phone)) { <text> or call @Model.Store.Phone</text> }.
     </mj-text>
   </mj-column>
 </mj-section>

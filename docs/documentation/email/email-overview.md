@@ -107,6 +107,16 @@ Merchello ships **39 selectable, responsive MJML `.cshtml` templates** in the Nu
 - **Discovery & Host Overrides:** `IEmailTemplateDiscoveryService` merges RCL views (`BuiltIn`) with host `/Views/Emails/` (recursive, excluding `_*.cshtml` partials and `Shared/`). Default [`EmailSettings.TemplateViewLocations`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/EmailSettings.cs) searches `/Views/Emails/{0}.cshtml` first (`SiteOverride` / `SiteCustom`), then `/App_Plugins/Merchello/Views/Emails/{0}.cshtml`. Templates expose `ModelTypeName` and `CompatibleTopics` so the picker warns on mismatches.
 - **Razor + MJML & Preview:** Strongly typed to `EmailModel<TNotification>` and compiled by [`IMjmlCompiler`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Email/Services/MjmlCompiler.cs). Mix `@Html.Mjml()` helpers (`Merchello.Email.Extensions`: `Header`, `Footer(store, unsubscribeUrl)`, `Button`, `OrderSummary`, `InvoiceLineItemsTable`, `LineItemsTable`, `AbandonedCartItems`, `UpsellSuggestions`) with raw MJML. Use `InvoiceLineItemsTable(items, invoice)` for the lines of an order or shipment: it shows each price the way the invoice totals do, also when the invoice holds prices with and without tax. `LineItemsTable` shows the prices as they are stored. Relative `/media/...` store logos resolve against Store `WebsiteUrl`, and `Footer()` renders Store `Address` (`AddressOne`, `AddressTwo`, `TownCity`, `PostalCode`, `Country`). Preview unsaved drafts via `POST /umbraco/api/v1/emails/preview-draft` (`ISampleNotificationFactory`) and configure theme colors/fonts under **Merchello → Configuration → Store Settings → Email Branding**.
 
+!!! warning "Code directly after a word is printed, not run"
+    Razor takes `word@word` for an email address. `contact us@if (…) { … }` therefore reaches the customer as text. Put the code in `@{ … }`, or a value in `@( … )`:
+
+    ```cshtml
+    contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at @Model.Store.Email</text> } }.
+    Order@(Model.Notification.Invoice.InvoiceNumber)
+    ```
+
+    The templates that Merchello shipped before this was fixed have this fault. If you copied one to `/Views/Emails/`, search your copies for `[a-z]@if` and make the same change.
+
 !!! note "Path containment & isolated rendering"
     [`EmailRazorViewRenderer`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Email/Services/EmailRazorViewRenderer.cs) enforces strict `.cshtml` containment inside `TemplateViewLocations` (blocking `..`/`.` traversal, backslashes, and drive prefixes), renders in an **isolated `DefaultHttpContext`** with a no-op in-memory `TempData` provider so live `RouteData`/`TempData`/cookies are untouched, and **fails closed** on MJML errors so raw `<mjml>` markup is never sent.
 

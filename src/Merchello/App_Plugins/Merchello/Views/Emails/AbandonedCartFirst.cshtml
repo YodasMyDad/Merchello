@@ -51,7 +51,7 @@
 <mj-section>
   <mj-column>
     <mj-text font-size="12px" color="#777777">
-      Availability and pricing are confirmed when you return to checkout. If you have any questions or need assistance, we're here to help@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      Availability and pricing are confirmed when you return to checkout. If you have any questions or need assistance, we're here to help@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>

@@ -56,7 +56,7 @@
   <mj-column>
     <mj-text font-size="12px" color="#777777">
       If you've decided not to purchase, no action is needed — we won't send any further reminders for this cart.
-      Questions? Contact us@if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> }.
+      Questions? Contact us@{ if (!string.IsNullOrEmpty(Model.Store.Email)) { <text> at <a href="mailto:@Model.Store.Email">@Model.Store.Email</a></text> } }.
     </mj-text>
   </mj-column>
 </mj-section>
