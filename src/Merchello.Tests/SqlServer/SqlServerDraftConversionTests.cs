@@ -1,14 +1,12 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
-using System.Reflection;
 using Merchello.Core.Accounting.Models;
-using Merchello.Core.Accounting.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Tests.DraftOrders;
+using Merchello.Tests.Payments.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -84,9 +82,8 @@ public class SqlServerDraftConversionTests : IDisposable
             }))
         };
 
-        await Task.WhenAll(actions.Select(action => (Action: action, Delay: random.Next(0, 60))).Select(x => Task.Run(async () =>
+        await Task.WhenAll(actions.Select(action => (Action: action, Delay: random.Next(0, 60))).Select(x => OtherServer.RunAsync(async () =>
         {
-            BeAnotherServer();
             await Task.Delay(x.Delay);
             try
             {
@@ -127,16 +124,5 @@ public class SqlServerDraftConversionTests : IDisposable
 
         async Task ConvertAsync(IServiceProvider services) =>
             await services.GetRequiredService<IDraftOrderService>().ConvertToInvoiceAsync(new ConvertDraftOrderParameters { DraftOrderId = draft.Id, MarkAsPaid = true });
-    }
-
-    /// <summary>The locks of this process do not exist on another server, so act as if they are all held already.</summary>
-    private static void BeAnotherServer()
-    {
-        foreach (var name in new[] { "DraftOrders.Services.DraftOrderLocks", "Checkout.Services.BasketCheckoutLocks", "Payments.Services.InvoicePaymentLocks" })
-        {
-            var locks = typeof(InvoiceService).Assembly.GetType($"Merchello.Core.{name}", throwOnError: true)!;
-            var held = (AsyncLocal<ImmutableHashSet<int>?>)locks.GetField("HeldStripes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-            held.Value = [.. Enumerable.Range(0, 512)];
-        }
     }
 }
