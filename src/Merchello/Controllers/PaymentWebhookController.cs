@@ -532,9 +532,9 @@ public class PaymentWebhookController(
                         }
 
                         PaymentResult? webhookPaymentResult = null;
-                        var hasVaultDetailsToSave = result.VaultedMethodDetails is { Success: true } &&
-                                                    !string.IsNullOrWhiteSpace(result.VaultedMethodDetails.ProviderMethodId);
-                        if (hasVaultDetailsToSave)
+                        var hasVaultDetails = result.VaultedMethodDetails is { Success: true } &&
+                                              !string.IsNullOrWhiteSpace(result.VaultedMethodDetails.ProviderMethodId);
+                        if (hasVaultDetails)
                         {
                             webhookPaymentResult = new PaymentResult
                             {
@@ -546,7 +546,9 @@ public class PaymentWebhookController(
                             };
                         }
 
-                        var deferNotificationForVaultSave = hasVaultDetailsToSave && savedPaymentMethodService != null;
+                        var deferNotificationForVaultSave = hasVaultDetails &&
+                                                            result.VaultedMethodDetails is { IsForOrderOnly: false } &&
+                                                            savedPaymentMethodService != null;
 
                         // Persist payment BEFORE vaulting/overwriting customer's default saved payment method so a
                         // rejected payment (cancelled/deleted invoice, currency mismatch, cancelled notification) never mutates saved cards.

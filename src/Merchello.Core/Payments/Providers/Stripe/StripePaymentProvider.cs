@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
@@ -13,6 +14,7 @@ using Merchello.Core.Subscriptions.Providers.Models;
 using Microsoft.Extensions.Logging;
 using Stripe;
 using Stripe.Checkout;
+using PaymentLinkService = Stripe.PaymentLinkService;
 
 namespace Merchello.Core.Payments.Providers.Stripe;
 
@@ -1009,6 +1011,32 @@ public partial class StripePaymentProvider(
         return $"{url}{separator}invoiceId={invoiceId}&provider={Uri.EscapeDataString(Metadata.Alias)}&sessionId={{CHECKOUT_SESSION_ID}}";
     }
 
+    private const string KeptForMetadataKey = "merchelloMethodKeptFor";
+    private const string KeptForOrder = "order";
+    private const string CustomerMetadataKey = "merchelloCustomerId";
+    private const string OrderMetadataKey = "merchelloInvoiceId";
+
+    private static bool IsKeptForOrder(Dictionary<string, string>? metadata) =>
+        metadata?.GetValueOrDefault(KeptForMetadataKey) == KeptForOrder;
+
+    /// <summary>
+    /// The card that Stripe kept with this payment for the renewals of its order. Only the payment knows it: the buyer has
+    /// no account here that it could be looked up in.
+    /// </summary>
+    private static VaultConfirmResult? GetMethodKeptForOrder(PaymentIntent? paymentIntent) =>
+        paymentIntent != null &&
+        IsKeptForOrder(paymentIntent.Metadata) &&
+        !string.IsNullOrWhiteSpace(paymentIntent.PaymentMethodId) &&
+        !string.IsNullOrWhiteSpace(paymentIntent.CustomerId)
+            ? new VaultConfirmResult
+            {
+                Success = true,
+                ProviderMethodId = paymentIntent.PaymentMethodId,
+                ProviderCustomerId = paymentIntent.CustomerId,
+                IsForOrderOnly = true
+            }
+            : null;
+
     /// <summary>
     /// Builds metadata dictionary for Stripe objects.
     /// </summary>
@@ -1032,6 +1060,11 @@ public partial class StripePaymentProvider(
             {
                 metadata[kvp.Key] = kvp.Value;
             }
+        }
+
+        if (request.SavePaymentMethod && OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId))
+        {
+            metadata[KeptForMetadataKey] = KeptForOrder;
         }
 
         return metadata;
@@ -1311,6 +1344,8 @@ public partial class StripePaymentProvider(
                 }
             }
 
+            vaultDetails ??= GetMethodKeptForOrder(paymentIntent);
+
             if (status == "succeeded")
             {
                 var receivedMinorUnits = paymentIntent.AmountReceived > 0
@@ -1394,7 +1429,8 @@ public partial class StripePaymentProvider(
                         request.CustomerId.Value,
                         request.CustomerEmail,
                         request.CustomerName,
-                        cancellationToken);
+                        cancellationToken,
+                        OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId));
 
                 var isAttachedToCustomer = true;
 
@@ -1434,6 +1470,7 @@ public partial class StripePaymentProvider(
                         Success = true,
                         ProviderMethodId = paymentMethod.Id,
                         ProviderCustomerId = stripeCustomerId,
+                        IsForOrderOnly = IsKeptForOrder(paymentIntent.Metadata) || OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId),
                         MethodType = card != null ? SavedPaymentMethodType.Card : SavedPaymentMethodType.Other,
                         CardBrand = card?.Brand,
                         Last4 = card?.Last4,
@@ -2851,7 +2888,7 @@ public partial class StripePaymentProvider(
                         riskScoreSource: authChargeInfo.RiskScoreSource,
                         eventId: stripeEvent.Id,
                         currencyCode: session.Currency,
-                        isAuthorizedOnly: true);
+                        isAuthorizedOnly: true).WithVaultedMethod(GetMethodKeptForOrder(authChargeInfo.PaymentIntent));
                 }
             }
 
@@ -2884,7 +2921,7 @@ public partial class StripePaymentProvider(
             riskScoreSource: chargeInfo.RiskScoreSource,
             eventId: stripeEvent.Id,
             currencyCode: session.Currency,
-            isAuthorizedOnly: isAuthorizedOnly);
+            isAuthorizedOnly: isAuthorizedOnly).WithVaultedMethod(GetMethodKeptForOrder(chargeInfo.PaymentIntent));
     }
 
     private WebhookProcessingResult HandleCheckoutSessionAsyncPaymentFailed(Event stripeEvent)
@@ -2992,7 +3029,8 @@ public partial class StripePaymentProvider(
             SettlementAmount = chargeInfo.SettlementAmount,
             RiskScore = chargeInfo.RiskScore,
             RiskScoreSource = chargeInfo.RiskScoreSource,
-            RefundEntries = refunds
+            RefundEntries = refunds,
+            VaultedMethodDetails = GetMethodKeptForOrder(paymentIntent)
         };
     }
 
@@ -3022,7 +3060,7 @@ public partial class StripePaymentProvider(
             amount: ConvertFromStripeAmount(capturableMinorUnits, paymentIntent.Currency),
             eventId: stripeEvent.Id,
             currencyCode: paymentIntent.Currency,
-            isAuthorizedOnly: true);
+            isAuthorizedOnly: true).WithVaultedMethod(GetMethodKeptForOrder(paymentIntent));
     }
 
     private WebhookProcessingResult HandlePaymentIntentFailed(Event stripeEvent)
@@ -4010,12 +4048,19 @@ public partial class StripePaymentProvider(
                     customerId != Guid.Empty &&
                     !string.IsNullOrWhiteSpace(request.CustomerEmail))
                 {
+                    var isForOrder = OrderPaymentMethod.IsForOrder(customerId, request.InvoiceId);
                     options.Customer = await GetOrCreateStripeCustomerAsync(
                         client,
                         customerId,
                         request.CustomerEmail,
                         request.CustomerName,
-                        cancellationToken);
+                        cancellationToken,
+                        isForOrder);
+                    if (isForOrder || IsKeptForOrder(paymentIntent.Metadata))
+                    {
+                        // An empty value removes the key
+                        options.Metadata = new Dictionary<string, string> { [KeptForMetadataKey] = isForOrder ? KeptForOrder : string.Empty };
+                    }
                 }
             }
             else
@@ -4759,22 +4804,25 @@ public partial class StripePaymentProvider(
     }
 
     /// <summary>
-    /// Gets or creates a Stripe Customer for the given Merchello customer.
-    /// Never overwrites an existing non-matching merchelloCustomerId metadata value and skips deleted customers.
+    /// Gets or creates a Stripe Customer for the given Merchello customer, or for one order.
+    /// A Stripe customer without our ID is never used because its email address matches: anybody can type an address, and
+    /// Stripe may show the cards it keeps.
     /// </summary>
     private async Task<string> GetOrCreateStripeCustomerAsync(
         StripeClient client,
-        Guid merchelloCustomerId,
+        Guid ownerId,
         string email,
         string? name,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isForOrder = false)
     {
         var customerService = new CustomerService(client);
+        var ownerKey = isForOrder ? OrderMetadataKey : CustomerMetadataKey;
 
-        // Search for existing customer by Merchello ID in metadata
+        // Search for existing customer by our ID in metadata
         var searchResults = await customerService.SearchAsync(new CustomerSearchOptions
         {
-            Query = $"metadata['merchelloCustomerId']:'{merchelloCustomerId}'"
+            Query = $"metadata['{ownerKey}']:'{ownerId}'"
         }, cancellationToken: cancellationToken);
 
         var matchedByMetadata = searchResults.Data.FirstOrDefault(c => c.Deleted != true);
@@ -4783,43 +4831,20 @@ public partial class StripePaymentProvider(
             return matchedByMetadata.Id;
         }
 
-        // Also try listing by exact email match (avoids Stripe search DSL injection)
+        // Stripe's search can be a minute behind, a list is not
         var emailCustomers = await customerService.ListAsync(new CustomerListOptions
         {
             Email = email,
             Limit = 10
         }, cancellationToken: cancellationToken);
 
-        foreach (var candidate in emailCustomers.Data)
+        var matchedByEmail = emailCustomers.Data.FirstOrDefault(c =>
+            c.Deleted != true &&
+            Guid.TryParse(c.Metadata?.GetValueOrDefault(ownerKey), out var existingOwnerId) &&
+            existingOwnerId == ownerId);
+        if (matchedByEmail is not null)
         {
-            if (candidate.Deleted == true)
-            {
-                continue;
-            }
-
-            if (candidate.Metadata != null &&
-                candidate.Metadata.TryGetValue("merchelloCustomerId", out var existingMerchelloId) &&
-                !string.IsNullOrWhiteSpace(existingMerchelloId))
-            {
-                // Already matches this exact Merchello customer
-                if (Guid.TryParse(existingMerchelloId, out var parsedId) && parsedId == merchelloCustomerId)
-                {
-                    return candidate.Id;
-                }
-
-                // Belongs to a different Merchello customer — never overwrite or hijack
-                continue;
-            }
-
-            // Unlinked Stripe customer matching email — safe to link
-            await customerService.UpdateAsync(candidate.Id, new CustomerUpdateOptions
-            {
-                Metadata = new Dictionary<string, string>
-                {
-                    ["merchelloCustomerId"] = merchelloCustomerId.ToString()
-                }
-            }, cancellationToken: cancellationToken);
-            return candidate.Id;
+            return matchedByEmail.Id;
         }
 
         // Create new customer
@@ -4829,7 +4854,7 @@ public partial class StripePaymentProvider(
             Name = name,
             Metadata = new Dictionary<string, string>
             {
-                ["merchelloCustomerId"] = merchelloCustomerId.ToString(),
+                [ownerKey] = ownerId.ToString(),
                 ["source"] = "merchello"
             }
         }, cancellationToken: cancellationToken);
@@ -4857,28 +4882,12 @@ public partial class StripePaymentProvider(
                 request.CustomerId.Value,
                 request.CustomerEmail,
                 request.CustomerName,
-                cancellationToken);
+                cancellationToken,
+                OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId));
         }
 
+        // Nobody says whose it is, so it is always a new one
         var customerService = new CustomerService(client);
-        var emailCustomers = await customerService.ListAsync(new CustomerListOptions
-        {
-            Email = request.CustomerEmail,
-            Limit = 10
-        }, cancellationToken: cancellationToken);
-
-        // Only reuse a non-deleted Stripe customer that is NOT bound to a specific Merchello customer
-        var reusableGuestCustomer = emailCustomers.Data.FirstOrDefault(c =>
-            c.Deleted != true &&
-            (c.Metadata == null ||
-             !c.Metadata.TryGetValue("merchelloCustomerId", out var existingId) ||
-             string.IsNullOrWhiteSpace(existingId)));
-
-        if (reusableGuestCustomer is not null)
-        {
-            return reusableGuestCustomer.Id;
-        }
-
         var newCustomer = await customerService.CreateAsync(new CustomerCreateOptions
         {
             Email = request.CustomerEmail,
@@ -5650,6 +5659,7 @@ public partial class StripePaymentProvider(
                 Success = true,
                 ProviderMethodId = paymentMethod.Id,
                 ProviderCustomerId = stripeCustomerId,
+                IsForOrderOnly = IsKeptForOrder(setupIntent.Metadata),
                 MethodType = card != null ? SavedPaymentMethodType.Card : SavedPaymentMethodType.Other,
                 CardBrand = card?.Brand,
                 Last4 = card?.Last4,
@@ -5751,7 +5761,8 @@ public partial class StripePaymentProvider(
                     request.CustomerId.Value,
                     request.CustomerEmail,
                     request.CustomerName,
-                    cancellationToken);
+                    cancellationToken,
+                    OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId));
 
             var paymentMethodService = new PaymentMethodService(client);
             var paymentMethod = setupIntent.PaymentMethod as PaymentMethod;
@@ -5785,6 +5796,7 @@ public partial class StripePaymentProvider(
                 Success = true,
                 ProviderMethodId = paymentMethod.Id,
                 ProviderCustomerId = stripeCustomerId,
+                IsForOrderOnly = IsKeptForOrder(setupIntent.Metadata) || OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId),
                 MethodType = card != null ? SavedPaymentMethodType.Card : SavedPaymentMethodType.Other,
                 CardBrand = card?.Brand,
                 Last4 = card?.Last4,

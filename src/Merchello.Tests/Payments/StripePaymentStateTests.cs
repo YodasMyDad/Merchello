@@ -1,8 +1,12 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Providers.Stripe;
+using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Shouldly;
 using EventUtility = Stripe.EventUtility;
 using Xunit;
@@ -60,9 +64,44 @@ public class StripePaymentStateTests(ServiceTestFixture fixture) : IClassFixture
         (await _harness.LoadAsync(_invoice)).Payments!.ShouldHaveSingleItem().PaymentSuccess.ShouldBeTrue();
     }
 
-    private Task<int> PostFailureAsync()
+    [Theory]
+    [InlineData("payment_intent.succeeded", "succeeded", true)]
+    [InlineData("payment_intent.succeeded", "succeeded", false)]
+    [InlineData("payment_intent.amount_capturable_updated", "requires_capture", true)]
+    public async Task ACardKeptForOneOrder_ComesWithItsPayment_AndIsSavedForNobody(string eventType, string status, bool isKeptForOrder)
     {
-        var payload = $$$"""{"id":"evt_1","object":"event","api_version":"2025-01-01","type":"payment_intent.payment_failed","data":{"object":{{{Intent("requires_payment_method")}}}}}""";
+        var saved = new Mock<ISavedPaymentMethodService>(MockBehavior.Strict);
+        _harness.SavedMethods = saved.Object;
+        _invoice = await _harness.CreateInvoiceAsync();
+        var intent = JsonNode.Parse(Intent(status))!;
+        intent["id"] = "pi_2";
+        intent["amount_received"] = status == "succeeded" ? 10000 : 0;
+        intent["amount_capturable"] = status == "succeeded" ? 0 : 10000;
+        intent["customer"] = "cus_order";
+        intent["payment_method"] = "pm_order";
+        if (isKeptForOrder)
+        {
+            intent["metadata"]!["merchelloMethodKeptFor"] = "order";
+        }
+
+        _harness.Gateway = _ => GatewayWebhookHarness.Json(intent.ToJsonString());
+        _harness.Published.Published.Clear();
+
+        (await PostAsync(eventType, intent.ToJsonString())).ShouldBe(200);
+
+        var payment = _harness.Published.Published.OfType<PaymentCreatedNotification>().ShouldHaveSingleItem().Payment;
+        payment.TransactionId.ShouldBe("pi_2");
+        var card = payment.PaymentResult?.VaultedMethodDetails;
+        card?.ProviderMethodId.ShouldBe("pm_order");
+        card?.ProviderCustomerId.ShouldBe("cus_order");
+        (card != null).ShouldBe(isKeptForOrder);
+    }
+
+    private Task<int> PostFailureAsync() => PostAsync("payment_intent.payment_failed", Intent("requires_payment_method"));
+
+    private Task<int> PostAsync(string eventType, string intent)
+    {
+        var payload = $$$"""{"id":"evt_1","object":"event","api_version":"2025-01-01","type":"{{{eventType}}}","data":{"object":{{{intent}}}}}""";
         return _harness.PostAsync(
             "stripe",
             payload,

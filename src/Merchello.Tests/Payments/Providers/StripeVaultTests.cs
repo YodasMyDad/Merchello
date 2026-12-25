@@ -229,6 +229,196 @@ public class StripeVaultTests
 
     #endregion
 
+    #region Whose Stripe customer
+
+    [Theory]
+    [InlineData("cards", true)]
+    [InlineData("cards", false)]
+    [InlineData("cards-hosted", true)]
+    [InlineData("cards-hosted", false)]
+    [InlineData("cards-elements", true)]
+    public async Task CreatePaymentSessionAsync_SavesForTheCustomer_OrForTheOrderWhenItGetsTheInvoiceId(string methodAlias, bool isForOrder)
+    {
+        var invoiceId = Guid.NewGuid();
+        var ownerId = isForOrder ? invoiceId : Guid.NewGuid();
+        // Stripe has customers with the same address: one without our ID and one of the account
+        using var harness = CreateCustomerHarness($$"""{ "id": "cus_account", "object": "customer", "metadata": { "merchelloCustomerId": "{{Guid.NewGuid()}}" } }""");
+        await harness.ConfigureAsync();
+
+        var result = await harness.Provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = invoiceId,
+            MethodAlias = methodAlias,
+            Amount = 10m,
+            Currency = "USD",
+            CustomerId = ownerId,
+            CustomerEmail = "account@example.com",
+            SavePaymentMethod = true,
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        var customer = ParseFormBody(harness.Handler.Requests.Single(r => r is { Method.Method: "POST", Uri.AbsolutePath: "/v1/customers" }).Body);
+        customer[isForOrder ? "metadata[merchelloInvoiceId]" : "metadata[merchelloCustomerId]"].ShouldBe(ownerId.ToString());
+        customer.ContainsKey(isForOrder ? "metadata[merchelloCustomerId]" : "metadata[merchelloInvoiceId]").ShouldBeFalse();
+        harness.Handler.Requests.ShouldNotContain(r => r.Uri.AbsolutePath.StartsWith("/v1/customers/cus_"));
+        var isRedirect = methodAlias == "cards";
+        var session = ParseFormBody(harness.Handler.Requests.Single(r => r.Uri.AbsolutePath == (isRedirect ? "/v1/checkout/sessions" : "/v1/payment_intents")).Body);
+        session["customer"].ShouldBe("cus_new");
+        session[isRedirect ? "payment_intent_data[setup_future_usage]" : "setup_future_usage"].ShouldBe("off_session");
+        session.GetValueOrDefault(isRedirect ? "payment_intent_data[metadata][merchelloMethodKeptFor]" : "metadata[merchelloMethodKeptFor]")
+            .ShouldBe(isForOrder ? "order" : null);
+    }
+
+    [Fact]
+    public async Task CreatePaymentSessionAsync_FindsTheCustomerOfTheAccount_BeforeStripeSearchKnowsIt()
+    {
+        var customerId = Guid.NewGuid();
+        using var harness = CreateCustomerHarness($$"""{ "id": "cus_account", "object": "customer", "metadata": { "merchelloCustomerId": "{{customerId}}" } }""");
+        await harness.ConfigureAsync();
+
+        await harness.Provider.CreatePaymentSessionAsync(new PaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            MethodAlias = "cards-hosted",
+            Amount = 10m,
+            Currency = "USD",
+            CustomerId = customerId,
+            CustomerEmail = "account@example.com",
+            SavePaymentMethod = true,
+            ReturnUrl = "https://example.com/return",
+            CancelUrl = "https://example.com/cancel"
+        });
+
+        ParseFormBody(harness.Handler.Requests.Single(r => r.Uri.AbsolutePath == "/v1/payment_intents").Body)["customer"].ShouldBe("cus_account");
+        harness.Handler.Requests.ShouldNotContain(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.StartsWith("/v1/customers"));
+    }
+
+    [Theory]
+    [InlineData(true, null, "order")]
+    [InlineData(false, "order", "")]
+    [InlineData(false, null, null)]
+    public async Task UpdatePaymentSessionVaultAsync_RemembersWhomTheCardIsKeptFor(bool isForOrder, string? before, string? after)
+    {
+        var invoiceId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        using var harness = CreateCustomerHarness(
+            $$"""{ "id": "cus_account", "object": "customer", "metadata": { "merchelloCustomerId": "{{customerId}}" } }""",
+            $$"""{ "invoiceId": "{{invoiceId}}"{{(before == null ? "" : $", \"merchelloMethodKeptFor\": \"{before}\"")}} }""");
+        await harness.ConfigureAsync();
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = "pi_1",
+            MethodAlias = "cards",
+            SavePaymentMethod = true,
+            CustomerId = isForOrder ? invoiceId : customerId,
+            CustomerEmail = "account@example.com"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        var update = ParseFormBody(harness.Handler.Requests.Single(r => r is { Method.Method: "POST", Uri.AbsolutePath: "/v1/payment_intents/pi_1" }).Body);
+        update["customer"].ShouldBe(isForOrder ? "cus_new" : "cus_account");
+        update.GetValueOrDefault("metadata[merchelloMethodKeptFor]").ShouldBe(after);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessPaymentAsync_SaysThatACardIsForOneOrderOnly(bool isKeptForOrder)
+    {
+        var invoiceId = Guid.NewGuid();
+        var customerId = isKeptForOrder ? invoiceId : Guid.NewGuid();
+        using var harness = CreateConfiguredHarness((req, _, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, req.RequestUri!.AbsolutePath.StartsWith("/v1/payment_methods")
+            ? """{ "id": "pm_1", "object": "payment_method", "type": "card", "customer": "cus_1", "card": { "brand": "visa", "last4": "4242", "exp_month": 1, "exp_year": 2040 } }"""
+            : $$"""
+              {
+                "id": "pi_1", "object": "payment_intent", "amount": 1000, "amount_received": 1000, "currency": "usd", "status": "succeeded",
+                "customer": "cus_1", "payment_method": "pm_1",
+                "metadata": { "invoiceId": "{{invoiceId}}"{{(isKeptForOrder ? ", \"merchelloMethodKeptFor\": \"order\"" : "")}} }
+              }
+              """)));
+        await harness.ConfigureAsync();
+
+        var result = await harness.Provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "stripe",
+            MethodAlias = "cards",
+            PaymentMethodToken = "pi_1",
+            Amount = 10m,
+            CurrencyCode = "USD",
+            CustomerId = customerId,
+            CustomerEmail = "account@example.com",
+            SavePaymentMethod = true
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        var card = result.VaultedMethodDetails.ShouldNotBeNull();
+        card.ProviderMethodId.ShouldBe("pm_1");
+        card.ProviderCustomerId.ShouldBe("cus_1");
+        card.IsForOrderOnly.ShouldBe(isKeptForOrder);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessPaymentAsync_OfAFreeTrial_SaysThatACardIsForOneOrderOnly(bool isKeptForOrder)
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateConfiguredHarness((_, _, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+            {
+              "id": "seti_1", "object": "setup_intent", "status": "succeeded", "customer": "cus_1",
+              "payment_method": { "id": "pm_1", "object": "payment_method", "type": "card", "customer": "cus_1", "card": { "brand": "visa", "last4": "4242", "exp_month": 1, "exp_year": 2040 } },
+              "metadata": { "invoiceId": "{{invoiceId}}"{{(isKeptForOrder ? ", \"merchelloMethodKeptFor\": \"order\"" : "")}} }
+            }
+            """)));
+        await harness.ConfigureAsync();
+
+        // The return knows only the customer of the order
+        var result = await harness.Provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = invoiceId,
+            ProviderAlias = "stripe",
+            MethodAlias = "cards",
+            PaymentMethodToken = "seti_1",
+            Amount = 0m,
+            CurrencyCode = "USD",
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "account@example.com",
+            SavePaymentMethod = true
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.VaultedMethodDetails.ShouldNotBeNull().IsForOrderOnly.ShouldBe(isKeptForOrder);
+    }
+
+    /// <summary>Search finds nothing. The list by email has a customer without our ID, and this one.</summary>
+    private static VaultHarness CreateCustomerHarness(string customerWithSameEmail, string intentMetadata = "{}") =>
+        CreateConfiguredHarness((req, _, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, (req.Method.Method, req.RequestUri!.AbsolutePath) switch
+        {
+            ("GET", "/v1/customers/search") => """{ "object": "search_result", "has_more": false, "data": [] }""",
+            ("GET", "/v1/customers") => $$"""
+                {
+                  "object": "list", "has_more": false,
+                  "data": [ { "id": "cus_without_id", "object": "customer", "metadata": {} }, {{customerWithSameEmail}} ]
+                }
+                """,
+            ("POST", "/v1/customers") => """{ "id": "cus_new", "object": "customer" }""",
+            ("POST", "/v1/checkout/sessions") => """{ "id": "cs_1", "object": "checkout.session", "url": "https://checkout.stripe.com/c/pay/cs_1" }""",
+            var (_, path) when path.StartsWith("/v1/payment_intents", StringComparison.Ordinal) => $$"""
+                {
+                  "id": "pi_1", "object": "payment_intent", "client_secret": "pi_1_secret_x", "amount": 1000, "currency": "usd",
+                  "status": "requires_payment_method", "metadata": {{intentMetadata}}
+                }
+                """,
+            var other => throw new InvalidOperationException($"Unexpected request: {other}")
+        })));
+
+    #endregion
+
     #region ConfirmVaultSetupAsync Tests
 
     [Fact]

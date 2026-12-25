@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Services.Interfaces;
@@ -53,16 +54,50 @@ public class PostPurchaseUpsellControllerTests
             .ShouldBeOfType<BadRequestObjectResult>().Value.ShouldBe("Declined.");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // Holds the cookie of the order, but typed the address of somebody else's account
+    public async Task GetUpsells_ShowsTheSavedCard_OnlyToTheSignedInAccountHolder(bool isAccountHolder)
+    {
+        var offers = new PostPurchaseUpsellsDto
+        {
+            InvoiceId = _invoiceId,
+            SavedPaymentMethod = new StorefrontSavedMethodDto { CardBrand = "Visa", Last4 = "4242" }
+        };
+        _service.Setup(x => x.GetAvailableUpsellsAsync(_invoiceId, It.IsAny<CancellationToken>())).ReturnsAsync(offers);
+
+        var answer = (await CreateController(isAccountHolder).GetUpsells(_invoiceId, CancellationToken.None)).Result;
+
+        if (isAccountHolder)
+        {
+            answer.ShouldBeOfType<OkObjectResult>().Value.ShouldBeSameAs(offers);
+        }
+        else
+        {
+            answer.ShouldBeOfType<NotFoundResult>();
+        }
+    }
+
     private async Task<IActionResult> AddAsync(AddOutcome outcome)
     {
         _service
             .Setup(x => x.AddToOrderAsync(It.IsAny<AddPostPurchaseUpsellParameters>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(outcome);
 
+        var result = await CreateController().AddToOrder(
+            _invoiceId,
+            new AddPostPurchaseUpsellDto { ProductId = Guid.NewGuid(), Quantity = 1, UpsellRuleId = Guid.NewGuid() },
+            CancellationToken.None);
+        return result.Result!;
+    }
+
+    private PostPurchaseUpsellController CreateController(bool isSignedIn = true)
+    {
         var memberKey = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var members = new Mock<IMemberManager>();
-        members.Setup(x => x.GetCurrentMemberAsync()).ReturnsAsync(new MemberIdentityUser(1) { Key = memberKey });
+        members.Setup(x => x.GetCurrentMemberAsync())
+            .ReturnsAsync(isSignedIn ? new MemberIdentityUser(1) { Key = memberKey } : null);
         var customers = new Mock<ICustomerService>();
         customers.Setup(x => x.GetByMemberKeyAsync(memberKey, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Customer { Id = customerId });
@@ -77,7 +112,7 @@ public class PostPurchaseUpsellControllerTests
         httpContext.Request.Headers.Cookie =
             $"{cookieName}={ConfirmationTokenHelper.CreateToken(dataProtection, _invoiceId)}";
 
-        var controller = new PostPurchaseUpsellController(
+        return new PostPurchaseUpsellController(
             _service.Object,
             Mock.Of<IMediaService>(),
             new MediaUrlGeneratorCollection(() => []),
@@ -89,11 +124,5 @@ public class PostPurchaseUpsellControllerTests
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
-
-        var result = await controller.AddToOrder(
-            _invoiceId,
-            new AddPostPurchaseUpsellDto { ProductId = Guid.NewGuid(), Quantity = 1, UpsellRuleId = Guid.NewGuid() },
-            CancellationToken.None);
-        return result.Result!;
     }
 }

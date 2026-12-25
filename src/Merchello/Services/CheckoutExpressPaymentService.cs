@@ -2639,13 +2639,9 @@ public partial class CheckoutExpressPaymentService(
                 && provider.Metadata.SupportsVaultedPayments
                 && provider.Setting?.IsVaultingEnabled == true;
 
-            if (shouldSavePaymentMethod)
+            if (shouldSavePaymentMethod && await memberManager.GetCurrentMemberAsync() == null)
             {
-                var member = await memberManager.GetCurrentMemberAsync();
-                if (member == null)
-                {
-                    shouldSavePaymentMethod = false;
-                }
+                shouldSavePaymentMethod = false;
             }
 
             var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
@@ -2827,6 +2823,15 @@ public partial class CheckoutExpressPaymentService(
 
             await checkoutSessionService.SetInvoiceIdAsync(basket.Id, invoice.Id, cancellationToken);
 
+            // Only now is it known whose order it is
+            var ownCustomerId = isGuestOnlyWidget
+                ? null
+                : await SignedInBuyer.FindOwnCustomerIdAsync(memberManager, customerService, invoice, cancellationToken);
+            if (ownCustomerId == null && !isWidgetSubscription)
+            {
+                shouldSavePaymentMethod = false;
+            }
+
             decimal? widgetAmountOverride = null;
             IReadOnlyList<CheckoutGiftCardHelper.GiftCardCoverage> giftCardCoverage = [];
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
@@ -2900,6 +2905,7 @@ public partial class CheckoutExpressPaymentService(
                     ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{baseUrl}{defaultReturnPath}", cancellationToken),
                     CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{baseUrl}{defaultCancelPath}", cancellationToken),
                     SavePaymentMethod = shouldSavePaymentMethod,
+                    SignedInCustomerId = ownCustomerId,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,
                     AmountOverride = widgetAmountOverride
@@ -3184,6 +3190,7 @@ public partial class CheckoutExpressPaymentService(
             }
 
             // Auto-enable vaulting when capturing a widget order containing subscription products
+            var isKeptForOrder = false;
             if (!shouldSavePaymentMethod &&
                 vaultingEnabled &&
                 isCaptureSubscription)
@@ -3192,11 +3199,9 @@ public partial class CheckoutExpressPaymentService(
                 if (subMember != null)
                 {
                     var subCustomer = await customerService.GetByMemberKeyAsync(subMember.Key, cancellationToken);
-                    if (subCustomer != null)
-                    {
-                        customerId = subCustomer.Id;
-                        shouldSavePaymentMethod = true;
-                    }
+                    customerId = subCustomer?.Id;
+                    isKeptForOrder = subCustomer == null;
+                    shouldSavePaymentMethod = true;
                 }
             }
 
@@ -3278,7 +3283,7 @@ public partial class CheckoutExpressPaymentService(
                 MethodAlias = methodAlias,
                 SessionId = request.OrderId,
                 Amount = widgetChargeAmount,
-                CustomerId = customerId,
+                CustomerId = OrderPaymentMethod.GetGatewayCustomerId(customerId, invoice.Id, isKeptForOrder),
                 CurrencyCode = invoice.CurrencyCode,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 CustomerName = invoice.BillingAddress?.Name,
@@ -3535,7 +3540,7 @@ public partial class CheckoutExpressPaymentService(
                         customerId.Value);
                 }
             }
-            else if (shouldSavePaymentMethod)
+            else if (shouldSavePaymentMethod && !isKeptForOrder)
             {
                 logger.LogDebug(
                     "SavePaymentMethod requested for provider {Provider}, but no vault details were returned.",

@@ -58,6 +58,9 @@ internal sealed class GatewayWebhookHarness
 
     public IHttpClientFactory Http { get; }
 
+    /// <summary>Where the shop saves the cards of its customers.</summary>
+    public ISavedPaymentMethodService? SavedMethods { get; set; }
+
     /// <summary>What the gateway's API answers.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage> Gateway { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
 
@@ -145,7 +148,8 @@ internal sealed class GatewayWebhookHarness
             Payments,
             _fixture.GetService<IInvoiceService>(),
             Security.Object,
-            NullLogger<PaymentWebhookController>.Instance)
+            NullLogger<PaymentWebhookController>.Instance,
+            savedPaymentMethodService: SavedMethods)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };

@@ -3012,7 +3012,9 @@ public class SubscriptionService(
                 !string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId) &&
                 !string.Equals(existing.ProviderCustomerId, savedMethod.ProviderCustomerId, StringComparison.Ordinal))
             {
-                result.AddErrorMessage("The selected payment method belongs to a different provider customer account.");
+                result.AddErrorMessage(
+                    "This payment method cannot pay for this subscription, because the payment provider keeps the subscription under another customer record. " +
+                    "That happens when it was bought before the buyer had an account. To use this payment method, cancel the subscription and start a new one.");
                 return result;
             }
 

@@ -170,7 +170,9 @@ public class WebhookProcessingResult
     /// <summary>
     /// Vaulted payment method details extracted from setup-mode / vault webhooks (e.g. Stripe Checkout mode=setup or setup_intent.succeeded).
     /// </summary>
-    public VaultConfirmResult? VaultedMethodDetails { get; init; }
+    public VaultConfirmResult? VaultedMethodDetails { get => _vaultedMethodDetails; init => _vaultedMethodDetails = value; }
+
+    private VaultConfirmResult? _vaultedMethodDetails;
 
     /// <summary>
     /// Creates a successful result.
@@ -260,6 +262,16 @@ public class WebhookProcessingResult
     {
         var copy = (WebhookProcessingResult)MemberwiseClone();
         copy._invoiceId = invoiceId;
+        return copy;
+    }
+
+    /// <summary>
+    /// The same event, with the payment method that the gateway kept.
+    /// </summary>
+    internal WebhookProcessingResult WithVaultedMethod(VaultConfirmResult? method)
+    {
+        var copy = (WebhookProcessingResult)MemberwiseClone();
+        copy._vaultedMethodDetails = method;
         return copy;
     }
 

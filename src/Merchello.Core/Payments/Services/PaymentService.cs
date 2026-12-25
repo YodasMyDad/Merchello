@@ -248,6 +248,9 @@ public partial class PaymentService(
 
         var orderLines = BuildPaymentRequestLineItems(invoice, sessionAmount);
 
+        var ownCustomerId = parameters.SignedInCustomerId == invoice.CustomerId && invoice.CustomerId != Guid.Empty
+            ? parameters.SignedInCustomerId
+            : null;
         var request = new PaymentRequest
         {
             InvoiceId = parameters.InvoiceId,
@@ -257,7 +260,7 @@ public partial class PaymentService(
             ReturnUrl = parameters.ReturnUrl,
             CancelUrl = parameters.CancelUrl,
             WebhookUrl = webhookUrl,
-            CustomerId = invoice.CustomerId,
+            CustomerId = OrderPaymentMethod.GetGatewayCustomerId(ownCustomerId, invoice.Id, parameters.SavePaymentMethod),
             CustomerEmail = parameters.CustomerEmail ?? invoice.BillingAddress?.Email,
             CustomerName = parameters.CustomerName ?? invoice.BillingAddress?.Name,
             Description = $"Payment for Invoice {invoice.InvoiceNumber}",

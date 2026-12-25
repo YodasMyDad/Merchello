@@ -118,9 +118,12 @@ public class McpMaintenanceService(
             var scrubbedProposals = await db.McpActionProposals
                 .Where(p => p.Status != McpProposalStatus.Pending &&
                             p.Status != McpProposalStatus.Executing &&
-                            p.DateUpdatedUtc <= cutoff90Days &&
-                            (p.PayloadJson != null || p.PreviewJson != null))
+                            // The payload of an older proposal can be gone already, and that changed its date
+                            (p.DateUpdatedUtc <= cutoff90Days ||
+                             (p.PayloadJson == null && p.PreviewJson == null && p.DateCreatedUtc <= cutoff90Days)) &&
+                            (p.PayloadJson != null || p.PreviewJson != null || p.Summary != string.Empty))
                 .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Summary, string.Empty)
                     .SetProperty(p => p.PayloadJson, (string?)null)
                     .SetProperty(p => p.PreviewJson, (string?)null)
                     .SetProperty(p => p.DateUpdatedUtc, now), ct);

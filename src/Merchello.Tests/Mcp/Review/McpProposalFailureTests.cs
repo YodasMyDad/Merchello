@@ -113,6 +113,31 @@ public class McpProposalFailureTests : IClassFixture<ServiceTestFixture>
         (await StageAgainAsync(engine, "Shop")).ShouldContain(w => w.Contains("stopped halfway"));
     }
 
+    [Theory]
+    [InlineData(McpProposalStatus.Executed, 100, true, "")]
+    [InlineData(McpProposalStatus.Executed, 100, false, "")] // An earlier version cleared the rest
+    [InlineData(McpProposalStatus.Executed, 80, true, "For Jane Doe")]
+    [InlineData(McpProposalStatus.Pending, 100, true, "For Jane Doe")]
+    public async Task AfterNinetyDays_TheSummaryIsClearedLikeThePayload(McpProposalStatus status, int ageInDays, bool hasPayload, string summary)
+    {
+        var (_, id) = await StageAsync(McpActionKind.Discount, "Shop", Steps(savedSteps: 0, last: Rejected("Refused.")));
+        var created = DateTime.UtcNow.AddDays(-ageInDays);
+        await _fixture.DbContext.McpActionProposals.Where(p => p.Id == id).ExecuteUpdateAsync(s => s
+            .SetProperty(p => p.Summary, "For Jane Doe")
+            .SetProperty(p => p.PayloadJson, hasPayload ? "{}" : null)
+            .SetProperty(p => p.PreviewJson, hasPayload ? "{}" : null)
+            .SetProperty(p => p.Status, status)
+            .SetProperty(p => p.ExpiresAtUtc, DateTime.UtcNow.AddDays(1))
+            .SetProperty(p => p.DateCreatedUtc, created)
+            .SetProperty(p => p.DateUpdatedUtc, hasPayload ? created : DateTime.UtcNow.AddDays(-1)));
+
+        await new McpMaintenanceService(_fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>()).RunCleanupAsync();
+
+        var proposal = await _fixture.DbContext.McpActionProposals.AsNoTracking().SingleAsync(p => p.Id == id);
+        proposal.Summary.ShouldBe(summary);
+        (proposal.PayloadJson == null).ShouldBe(summary.Length == 0);
+    }
+
     private async Task<(McpProposalTestEngine Engine, Guid Id)> StageAsync(
         McpActionKind kind,
         string name,

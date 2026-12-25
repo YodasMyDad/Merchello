@@ -7,6 +7,7 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
@@ -341,6 +342,18 @@ public class OrderConfirmationService(
         if (subscriptionService != null && !invoice.IsDeleted)
         {
             subscriptions = await subscriptionService.GetByInvoiceIdAsync(invoice.Id, cancellationToken);
+            foreach (var subscription in subscriptions)
+            {
+                // The buyer sees what they typed. The customer record can be somebody else's with the same address.
+                subscription.CustomerName = invoice.BillingAddress.Name ?? string.Empty;
+                subscription.CustomerEmail = invoice.BillingAddress.Email ?? string.Empty;
+                if (OrderPlacedWithoutAccount.IsMarked(invoice))
+                {
+                    subscription.ShippingAddress = null;
+                    subscription.SavedPaymentMethodId = null;
+                    subscription.SavedPaymentMethodLabel = null;
+                }
+            }
         }
 
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);

@@ -74,7 +74,8 @@ public class SubscriptionSetUpService(
         if (!payment.PaymentSuccess ||
             payment.InvoiceId == Guid.Empty ||
             payment.PaymentType != PaymentType.Payment ||
-            payment.CaptureStatus != PaymentCaptureStatus.Captured ||
+            payment.CaptureStatus is not (PaymentCaptureStatus.Captured or PaymentCaptureStatus.Authorized) ||
+            (payment.CaptureStatus == PaymentCaptureStatus.Authorized && payment.PaymentResult?.VaultedMethodDetails is not { Success: true }) ||
             NormalizeAlias(payment.PaymentProviderAlias) == Constants.PaymentProviders.Aliases.Zero)
         {
             return;
@@ -87,7 +88,15 @@ public class SubscriptionSetUpService(
                 async () =>
                 {
                     var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, ct);
-                    if (invoice != null)
+                    if (invoice != null && payment.CaptureStatus == PaymentCaptureStatus.Authorized)
+                    {
+                        // Staff capture it later, and nobody can say then which card it was
+                        if ((await GetMissingLinesAsync(invoice, ct)).Count > 0)
+                        {
+                            await KeepVaultedMethodAsync(invoice, payment, ct);
+                        }
+                    }
+                    else if (invoice != null)
                     {
                         await SetUpInvoiceAsync(invoice, payment, staffRequest: null, ct);
                     }

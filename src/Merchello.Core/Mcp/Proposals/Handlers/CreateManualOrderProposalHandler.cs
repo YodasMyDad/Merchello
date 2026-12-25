@@ -134,7 +134,7 @@ public class CreateManualOrderProposalHandler(
                 ActionKind = ActionKind,
                 Mode = Mode,
                 Title = $"Create Manual Order ({request.CustomItems.Count} item{(request.CustomItems.Count == 1 ? "" : "s")})",
-                Summary = $"Create manual order for {(request.BillingAddress.Name == null ? "customer" : McpProposalText.Quote(request.BillingAddress.Name))} (Est. total {estimate.Total:0.00} {currency}).",
+                Summary = $"Create manual order (Est. total {estimate.Total:0.00} {currency}).", // No name: erasure finds proposals by email address
                 PayloadJson = payloadJson,
                 Preview = preview,
                 TargetIds = [],

@@ -7,6 +7,7 @@ using System.Text.Json;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.PayPal.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Returns.Services;
 using Merchello.Core.Shared.Providers;
@@ -332,7 +333,8 @@ public partial class PayPalPaymentProvider(
                 request.ReturnUrl,
                 ("invoiceId", request.InvoiceId.ToString()),
                 ("provider", "paypal"),
-                ("vaultSetup", "true"));
+                ("vaultSetup", "true"),
+                ("keptFor", OrderPaymentMethod.IsForOrder(request.CustomerId, request.InvoiceId) ? "order" : "customer"));
             var vaultSetup = await CreateVaultSetupSessionAsync(
                 new VaultSetupRequest
                 {

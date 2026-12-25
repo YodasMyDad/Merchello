@@ -267,13 +267,11 @@ public class CheckoutPaymentsOrchestrationService(
             shouldSavePaymentMethod = false;
         }
 
-        if (shouldSavePaymentMethod)
+        var ownCustomerId = await FindOwnCustomerIdAsync(currentBasket, invoice, cancellationToken);
+        if (shouldSavePaymentMethod && ownCustomerId == null)
         {
-            var member = await memberManager.GetCurrentMemberAsync();
-            if (member == null)
-            {
-                shouldSavePaymentMethod = false;
-            }
+            // Somebody else's card is only kept for the renewals of this order
+            shouldSavePaymentMethod = isSubscriptionOrder && await memberManager.GetCurrentMemberAsync() != null;
         }
 
         if (invoice.Total <= 0m &&
@@ -300,6 +298,7 @@ public class CheckoutPaymentsOrchestrationService(
                 CancelUrl = request.CancelUrl,
                 WebhookUrl = trustedWebhookUrl,
                 SavePaymentMethod = shouldSavePaymentMethod,
+                SignedInCustomerId = ownCustomerId,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 CustomerName = invoice.BillingAddress?.Name
             },
@@ -765,29 +764,19 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                var confirmVaultRes = await savedPaymentMethodService.ConfirmSetupAsync(
-                    new ConfirmVaultSetupParameters
-                    {
-                        CustomerId = paypalInvoice.CustomerId,
-                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
-                        SetupSessionId = approvalTokenId,
-                        SetAsDefault = true,
-                        IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString()
-                    },
-                    cancellationToken);
-                if (!confirmVaultRes.Success || confirmVaultRes.ResultObject == null)
+                var (paypalMethod, savedPaypalId, confirmError) = await ConfirmPayPalSetupAsync(paypalInvoice, approvalTokenId, cancellationToken);
+                if (paypalMethod == null)
                 {
                     return new PaymentReturnResultDto
                     {
                         Success = false,
-                        Message = confirmVaultRes.Messages.FirstOrDefault()?.Message ?? "Unable to save PayPal payment method.",
+                        Message = confirmError ?? "Unable to save PayPal payment method.",
                         InvoiceId = paypalInvoice.Id
                     };
                 }
 
-                var savedPaypal = confirmVaultRes.ResultObject;
                 var postVaultCt = CancellationToken.None;
-                var vaultTxId = $"pp_vault_{savedPaypal.ProviderMethodId}";
+                var vaultTxId = $"pp_vault_{paypalMethod.ProviderMethodId}";
                 var tokenHash = Convert.ToHexString(
                     System.Security.Cryptography.SHA256.HashData(
                         System.Text.Encoding.UTF8.GetBytes($"{paypalInvoice.Id:N}:{approvalTokenId}")))[..24].ToLowerInvariant();
@@ -797,11 +786,11 @@ public class CheckoutPaymentsOrchestrationService(
                     {
                         InvoiceId = paypalInvoice.Id,
                         ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
-                        MethodDisplayName = savedPaypal.DisplayLabel,
+                        MethodDisplayName = paypalMethod.DisplayLabel,
                         TransactionId = vaultTxId,
                         IdempotencyKey = boundedIdempotencyKey,
                         Amount = 0m,
-                        Description = $"$0 subscription checkout (payment method on file: {savedPaypal.DisplayLabel})",
+                        Description = $"$0 subscription checkout (payment method on file: {paypalMethod.DisplayLabel})",
                         CaptureStatus = PaymentCaptureStatus.Captured,
                         PaymentResult = new PaymentResult
                         {
@@ -809,14 +798,7 @@ public class CheckoutPaymentsOrchestrationService(
                             TransactionId = vaultTxId,
                             Amount = 0m,
                             Status = PaymentResultStatus.Completed,
-                            VaultedMethodDetails = new VaultConfirmResult
-                            {
-                                Success = true,
-                                ProviderMethodId = savedPaypal.ProviderMethodId,
-                                ProviderCustomerId = savedPaypal.ProviderCustomerId,
-                                MethodType = savedPaypal.MethodType,
-                                DisplayLabel = savedPaypal.DisplayLabel
-                            }
+                            VaultedMethodDetails = paypalMethod
                         }
                     },
                     postVaultCt);
@@ -831,12 +813,12 @@ public class CheckoutPaymentsOrchestrationService(
                     };
                 }
 
-                if (subscriptionService != null)
+                if (subscriptionService != null && savedPaypalId.HasValue)
                 {
                     await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
                         paypalInvoice.Id,
-                        savedPaypal.Id,
-                        savedPaypal.ProviderCustomerId,
+                        savedPaypalId.Value,
+                        paypalMethod.ProviderCustomerId,
                         postVaultCt);
                 }
 
@@ -846,7 +828,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var ppRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
                     paypalInvoice.Id,
                     Core.Constants.PaymentProviders.Aliases.PayPal,
-                    savedPaypal.Id,
+                    savedPaypalId,
                     postVaultCt);
 
                 return new PaymentReturnResultDto
@@ -1732,6 +1714,13 @@ public class CheckoutPaymentsOrchestrationService(
                 basket.Id);
         }
 
+        // Only now is it known whose order it is
+        var ownCustomerId = await FindOwnCustomerIdAsync(basket, invoice, cancellationToken);
+        if (invoice != null && ownCustomerId == null && !isInitiateSubscriptionOrder)
+        {
+            shouldSavePaymentMethod = false;
+        }
+
         // Split-tender gift card handling for redirect, hosted-fields, widget, and invoice-backed DirectForm sessions
         decimal? sessionAmountOverride = null;
         IReadOnlyList<CheckoutGiftCardHelper.GiftCardCoverage> giftCardCoverage = [];
@@ -1899,6 +1888,7 @@ public class CheckoutPaymentsOrchestrationService(
                     CancelUrl = request.CancelUrl,
                     WebhookUrl = initiateWebhookUrl,
                     SavePaymentMethod = shouldSavePaymentMethod,
+                    SignedInCustomerId = ownCustomerId,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,
                     AmountOverride = sessionAmountOverride
@@ -2564,6 +2554,7 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Get customer ID if logged in (required for vaulting)
         Guid? customerId = null;
+        var isKeptForOrder = false;
         if (shouldSavePaymentMethod)
         {
             var member = await memberManager.GetCurrentMemberAsync();
@@ -2573,8 +2564,9 @@ public class CheckoutPaymentsOrchestrationService(
                 customerId = customer?.Id;
             }
 
-            // If customer not found, can't save payment method
-            if (!customerId.HasValue)
+            // If customer not found, can't save payment method. A subscription still needs it for its renewals.
+            isKeptForOrder = !customerId.HasValue && isProcessSubscription && member != null;
+            if (!customerId.HasValue && !isKeptForOrder)
             {
                 shouldSavePaymentMethod = false;
                 logger.LogDebug("SavePaymentMethod requested but customer not found. Skipping vault.");
@@ -2763,7 +2755,7 @@ public class CheckoutPaymentsOrchestrationService(
             Metadata = metadata,
             IdempotencyKey = request.IdempotencyKey,
             // Vault fields
-            CustomerId = customerId,
+            CustomerId = OrderPaymentMethod.GetGatewayCustomerId(customerId, invoice.Id, isKeptForOrder),
             CurrencyCode = invoice.CurrencyCode,
             CustomerEmail = invoice.BillingAddress?.Email,
             CustomerName = invoice.BillingAddress?.Name,
@@ -3069,7 +3061,7 @@ public class CheckoutPaymentsOrchestrationService(
                     customerId.Value);
             }
         }
-        else if (shouldSavePaymentMethod)
+        else if (shouldSavePaymentMethod && !isKeptForOrder)
         {
             logger.LogDebug(
                 "SavePaymentMethod requested for provider {Provider}, but no vault details were returned.",
@@ -4513,6 +4505,11 @@ public class CheckoutPaymentsOrchestrationService(
         }, cancellationToken);
     }
 
+    private async Task<Guid?> FindOwnCustomerIdAsync(Basket? basket, Invoice? invoice, CancellationToken cancellationToken) =>
+        await guardService.IsGuestOnlyCheckoutAsync(basket, invoice, cancellationToken: cancellationToken)
+            ? null
+            : await SignedInBuyer.FindOwnCustomerIdAsync(memberManager, customerService, invoice, cancellationToken);
+
     /// <summary>
     /// Applies the shopper's "save payment method" choice to the payment session that is already on screen, when the
     /// provider can do that without a new session. The invoice comes from the server-side checkout session (never
@@ -4572,11 +4569,11 @@ public class CheckoutPaymentsOrchestrationService(
         var shouldSavePaymentMethod = (request.SavePaymentMethod || guardService.BasketHasSubscriptionProducts(basket))
             && provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
-        if (shouldSavePaymentMethod &&
-            (await guardService.IsGuestOnlyCheckoutAsync(basket, invoice, cancellationToken: cancellationToken) ||
-             await memberManager.GetCurrentMemberAsync() == null))
+        var ownCustomerId = await FindOwnCustomerIdAsync(basket, invoice, cancellationToken);
+        if (shouldSavePaymentMethod && ownCustomerId == null)
         {
-            shouldSavePaymentMethod = false;
+            shouldSavePaymentMethod = guardService.BasketHasSubscriptionProducts(basket) &&
+                                      await memberManager.GetCurrentMemberAsync() != null;
         }
 
         PaymentSessionVaultUpdateResult result;
@@ -4589,7 +4586,7 @@ public class CheckoutPaymentsOrchestrationService(
                     SessionId = request.SessionId.Trim(),
                     MethodAlias = methodDefinition.Alias,
                     SavePaymentMethod = shouldSavePaymentMethod,
-                    CustomerId = invoice.CustomerId,
+                    CustomerId = OrderPaymentMethod.GetGatewayCustomerId(ownCustomerId, invoice.Id, shouldSavePaymentMethod),
                     CustomerEmail = string.IsNullOrWhiteSpace(session.BillingAddress.Email)
                         ? invoice.BillingAddress?.Email
                         : session.BillingAddress.Email,
@@ -5982,12 +5979,73 @@ public class CheckoutPaymentsOrchestrationService(
         }
     }
 
+    /// <summary>
+    /// Exchanges the approved PayPal set-up for a token. It is saved in the account only when the account shows the order;
+    /// otherwise only the subscription of this order gets it. PayPal refuses a set-up that was made for another owner.
+    /// </summary>
+    private async Task<(VaultConfirmResult? Method, Guid? SavedMethodId, string? Error)> ConfirmPayPalSetupAsync(
+        Invoice invoice,
+        string setupTokenId,
+        CancellationToken cancellationToken)
+    {
+        const string providerAlias = Core.Constants.PaymentProviders.Aliases.PayPal;
+        var isForOrder = string.Equals(CurrentHttpContext.Request.Query["keptFor"].FirstOrDefault(), "order", StringComparison.OrdinalIgnoreCase);
+        if (!isForOrder && (orderVisibilityService == null || !await orderVisibilityService.IsHiddenAsync(invoice, cancellationToken)))
+        {
+            var saved = await savedPaymentMethodService.ConfirmSetupAsync(
+                new ConfirmVaultSetupParameters
+                {
+                    CustomerId = invoice.CustomerId,
+                    ProviderAlias = providerAlias,
+                    SetupSessionId = setupTokenId,
+                    SetAsDefault = true,
+                    IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString()
+                },
+                cancellationToken);
+            return saved is { Success: true, ResultObject: { } method }
+                ? (new VaultConfirmResult
+                {
+                    Success = true,
+                    ProviderMethodId = method.ProviderMethodId,
+                    ProviderCustomerId = method.ProviderCustomerId,
+                    MethodType = method.MethodType,
+                    DisplayLabel = method.DisplayLabel
+                }, method.Id, null)
+                : (null, null, saved.Messages.FirstOrDefault()?.Message);
+        }
+
+        var provider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: true, cancellationToken);
+        if (provider is not { Metadata.SupportsVaultedPayments: true, Setting.IsVaultingEnabled: true })
+        {
+            return (null, null, null);
+        }
+
+        var confirmed = await provider.Provider.ConfirmVaultSetupAsync(
+            new VaultConfirmRequest
+            {
+                CustomerId = isForOrder ? invoice.Id : invoice.CustomerId,
+                SetupSessionId = setupTokenId
+            },
+            cancellationToken);
+        return confirmed is { Success: true } && !string.IsNullOrWhiteSpace(confirmed.ProviderMethodId)
+            ? (new VaultConfirmResult
+            {
+                Success = true,
+                ProviderMethodId = confirmed.ProviderMethodId,
+                ProviderCustomerId = confirmed.ProviderCustomerId,
+                MethodType = confirmed.MethodType,
+                DisplayLabel = confirmed.DisplayLabel,
+                IsForOrderOnly = true
+            }, null, null)
+            : (null, null, confirmed?.ErrorMessage);
+    }
+
     private async Task<Guid?> SaveReturnedStripeMethodAsync(
         Invoice invoice,
         VaultConfirmResult? vaultedMethod,
         CancellationToken cancellationToken)
     {
-        if (vaultedMethod is not { Success: true } || string.IsNullOrWhiteSpace(vaultedMethod.ProviderMethodId))
+        if (vaultedMethod is not { Success: true, IsForOrderOnly: false } || string.IsNullOrWhiteSpace(vaultedMethod.ProviderMethodId))
         {
             return null;
         }

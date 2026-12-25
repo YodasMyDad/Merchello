@@ -16,6 +16,7 @@ using Merchello.Core.Checkout.Factories;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Notifications;
@@ -211,6 +212,10 @@ public class PostPurchaseUpsellService(
         }
         else if (!isPendingVault)
         {
+            // The cards of the account are for its holder, not for anybody who types the address
+            if (OrderPlacedWithoutAccount.IsMarked(invoice))
+                return OperationResult<bool>.Fail("The account holder did not place this order.");
+
             var defaultMethod = await savedPaymentMethodService.GetDefaultPaymentMethodAsync(
                 invoice.CustomerId, ct);
 

@@ -82,6 +82,30 @@ public class SubscriptionOwnCardTests : IClassFixture<ServiceTestFixture>
         (await host.GetSubscriptionAsync(invoice)).SavedPaymentMethodId.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task TheCardOfAnAuthorizedPayment_IsUsed_WhenStaffCaptureItLater()
+    {
+        var (host, invoice, setUp) = await CreateAsync(hasAccount: true, isPlacedWithoutAccount: true);
+        var payment = await host.RecordPaymentAsync(invoice);
+        payment.CaptureStatus = PaymentCaptureStatus.Authorized;
+        payment.PaymentResult = new PaymentResult
+        {
+            Success = true,
+            VaultedMethodDetails = new VaultConfirmResult { Success = true, ProviderMethodId = OrderCard, ProviderCustomerId = "cus_order" }
+        };
+        await setUp.SetUpForPaymentAsync(payment);
+        host.Created.ShouldBeEmpty();
+
+        // The capture says nothing about the card
+        payment.CaptureStatus = PaymentCaptureStatus.Captured;
+        payment.PaymentResult = null;
+        await setUp.SetUpForPaymentAsync(payment);
+
+        var created = host.Created.ShouldHaveSingleItem();
+        created.ProviderPaymentMethodId.ShouldBe(OrderCard);
+        created.ProviderCustomerId.ShouldBe("cus_order");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -100,6 +124,43 @@ public class SubscriptionOwnCardTests : IClassFixture<ServiceTestFixture>
 
         renewal.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PlacedWithoutAccount).ShouldBe(isPlacedWithoutAccount);
         renewal.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.IsTaxExempt).ShouldBe(!isPlacedWithoutAccount);
+    }
+
+    [Theory]
+    [InlineData("cus_account", true)]
+    [InlineData("cus_order", false)] // Bought before the shop linked the member to the customer
+    public async Task ACardSavedInTheAccount_ReplacesTheCard_OnlyWithTheSameRecordAtTheProvider(string recordOfTheOrder, bool isReplaced)
+    {
+        var (host, invoice, setUp) = await CreateAsync(hasAccount: true, isPlacedWithoutAccount: true);
+        var payment = await host.RecordPaymentAsync(invoice);
+        payment.PaymentResult = new PaymentResult
+        {
+            Success = true,
+            VaultedMethodDetails = new VaultConfirmResult { Success = true, ProviderMethodId = OrderCard, ProviderCustomerId = recordOfTheOrder }
+        };
+        await setUp.SetUpForPaymentAsync(payment);
+        var subscription = await host.GetSubscriptionAsync(invoice);
+        var card = new SavedPaymentMethod
+        {
+            CustomerId = invoice.CustomerId,
+            ProviderAlias = SubscriptionRenewalTestHost.ProviderAlias,
+            ProviderCustomerId = "cus_account",
+            ProviderMethodId = AccountCard
+        };
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.SavedPaymentMethods.Add(card);
+            await db.SaveChangesAsync();
+        }
+
+        var result = await host.Subscriptions.UpdatePaymentMethodAsync(subscription.Id, card.Id);
+
+        result.Success.ShouldBe(isReplaced, string.Join("; ", result.Messages.Select(m => m.Message)));
+        (await host.GetSubscriptionAsync(invoice)).SavedPaymentMethodId.ShouldBe(isReplaced ? card.Id : null);
+        if (!isReplaced)
+        {
+            result.Messages.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain("cancel the subscription and start a new one");
+        }
     }
 
     private static async Task MarkAsync(MerchelloDbContext db, Guid invoiceId, bool isPlacedWithoutAccount)

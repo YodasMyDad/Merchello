@@ -247,6 +247,28 @@ public class PostPurchaseStaffActionTests : IClassFixture<ServiceTestFixture>
         invoice.Orders!.Single().Status.ShouldBe(OrderStatus.OnHold);
     }
 
+    [Theory]
+    [InlineData(true)] // Somebody typed the address of the account
+    [InlineData(false)] // Control: the account holder ordered
+    public async Task ACardOfTheAccount_IsOfferedOnlyForAnOrderOfTheAccountHolder(bool isPlacedWithoutAccount)
+    {
+        var s = await CreateScenarioAsync();
+        var service = _fixture.GetService<IPostPurchaseUpsellService>();
+        (await service.SkipUpsellsAsync(s.InvoiceId)).Success.ShouldBeTrue();
+        if (isPlacedWithoutAccount)
+            await UpdateExtendedDataAsync(s, d => d[Merchello.Core.Constants.ExtendedDataKeys.PlacedWithoutAccount] = true);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var opened = await service.InitializePostPurchaseAsync(
+            new InitializePostPurchaseParameters { InvoiceId = s.InvoiceId, ProviderAlias = "stripe" });
+
+        opened.Success.ShouldBe(!isPlacedWithoutAccount);
+        _fixture.DbContext.ChangeTracker.Clear();
+        var invoice = await GetInvoiceAsync(s);
+        invoice.ExtendedData.ContainsKey("PostPurchaseEligible").ShouldBe(!isPlacedWithoutAccount);
+        invoice.Orders!.Single().Status.ShouldBe(isPlacedWithoutAccount ? OrderStatus.ReadyToFulfill : OrderStatus.OnHold);
+    }
+
     [Fact]
     public async Task OpenWindow_OffersTheItem()
     {

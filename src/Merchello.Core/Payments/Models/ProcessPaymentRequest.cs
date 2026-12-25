@@ -144,7 +144,8 @@ public class ProcessPaymentRequest
     // =====================================================
 
     /// <summary>
-    /// The customer ID for this payment. Required for vaulting operations.
+    /// The customer ID for this payment. Required for vaulting operations. It is the invoice ID when the payment method is
+    /// saved for this order only, because the buyer is not the holder of the customer's account.
     /// </summary>
     public Guid? CustomerId { get; init; }
 
