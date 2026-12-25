@@ -807,19 +807,20 @@ public partial class MolliePaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Mollie is not configured.");
+            return RefundResult.Refused("Mollie is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for refund.");
+            return RefundResult.Refused("Transaction ID is required for refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var refundAmount = request.Amount;
@@ -832,7 +833,7 @@ public partial class MolliePaymentProvider(
                 var (payment, fetchError, fetchCode, _) = await FetchPaymentAsync(request.TransactionId, config, cancellationToken);
                 if (payment is null)
                 {
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         fetchError ?? "Failed to retrieve Mollie payment details for refund.",
                         fetchCode);
                 }
@@ -843,12 +844,12 @@ public partial class MolliePaymentProvider(
 
             if (string.IsNullOrWhiteSpace(currency))
             {
-                return RefundResult.Failure("Currency code is required for Mollie refunds.");
+                return RefundResult.Refused("Currency code is required for Mollie refunds.");
             }
 
             if (!refundAmount.HasValue || refundAmount.Value <= 0m)
             {
-                return RefundResult.Failure("Unable to determine a valid refund amount.");
+                return RefundResult.Refused("Unable to determine a valid refund amount.");
             }
 
             var isOAuthToken = IsOAuthOrOrgAccessToken(config.ApiKey);
@@ -869,6 +870,7 @@ public partial class MolliePaymentProvider(
                 : Guid.NewGuid().ToString();
             using var httpRequest = CreateHttpRequest(HttpMethod.Post, relativeUri, config.ApiKey, json, idempotencyKey);
 
+            isSent = true;
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -877,7 +879,7 @@ public partial class MolliePaymentProvider(
                 var (errorMessage, errorCode) = ParseErrorResponse(responseBody, response.StatusCode);
                 logger.LogWarning("Mollie refund failed for {TransactionId}: {StatusCode} - {Error}",
                     request.TransactionId, response.StatusCode, errorMessage);
-                return RefundResult.Failure(errorMessage, errorCode);
+                return RefundFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var refund = JsonSerializer.Deserialize<MollieRefundResponse>(responseBody, MollieJsonOptions.Default);
@@ -885,7 +887,7 @@ public partial class MolliePaymentProvider(
             {
                 logger.LogWarning("Mollie refund {RefundId} for {TransactionId} was returned with status {Status}",
                     refund?.Id, request.TransactionId, refund?.Status);
-                return RefundResult.Failure("Mollie could not complete the refund.", refund?.Status);
+                return RefundResult.Refused("Mollie could not complete the refund.", refund?.Status);
             }
 
             var refundedAmount = ParseMollieAmount(refund?.Amount?.Value) ?? refundAmount.Value;
@@ -903,12 +905,12 @@ public partial class MolliePaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error calling Mollie API while refunding payment {TransactionId}", request.TransactionId);
-            return RefundResult.Failure($"Network error communicating with Mollie: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with Mollie: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Mollie payment {TransactionId}", request.TransactionId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 
@@ -1189,16 +1191,27 @@ public partial class MolliePaymentProvider(
                     errorMessage ?? $"Failed to fetch Mollie payment '{resourceId}'.");
             }
 
-            if (FindFailedRefundToReport(payment) is { } failedRefund)
+            if (FindFailedRefundsToReport(payment) is [var newest, ..] failedRefunds)
             {
-                return WebhookProcessingResult.Successful(
-                    eventType: WebhookEventType.RefundFailed,
-                    transactionId: failedRefund.Id!,
-                    invoiceId: TryExtractInvoiceId(payment.Metadata),
-                    amount: ParseMollieAmount(failedRefund.Amount?.Value),
-                    eventId: $"{failedRefund.Id}:{failedRefund.Status?.Trim().ToLowerInvariant()}",
-                    currencyCode: failedRefund.Amount?.Currency,
-                    originalTransactionId: payment.Id ?? resourceId);
+                return new WebhookProcessingResult
+                {
+                    Success = true,
+                    EventType = WebhookEventType.RefundFailed,
+                    TransactionId = newest.Id,
+                    OriginalTransactionId = payment.Id ?? resourceId,
+                    InvoiceId = TryExtractInvoiceId(payment.Metadata),
+                    Amount = ParseMollieAmount(newest.Amount?.Value),
+                    CurrencyCode = newest.Amount?.Currency,
+                    EventId = string.Join(',', failedRefunds.Select(r => $"{r.Id}:{r.Status?.Trim().ToLowerInvariant()}")),
+                    RefundEntries = failedRefunds
+                        .Select(r => new WebhookRefundEntry
+                        {
+                            TransactionId = r.Id!,
+                            Amount = ParseMollieAmount(r.Amount?.Value) ?? 0m,
+                            CurrencyCode = r.Amount?.Currency
+                        })
+                        .ToList()
+                };
             }
 
             return MapPaymentToWebhookResult(payment, eventIdOverride: null, eventTypeHint: null);
@@ -1834,32 +1847,32 @@ public partial class MolliePaymentProvider(
     }
 
     /// <summary>
-    /// Mollie reports refund progress only by re-sending the payment ID, so a failed refund has to be looked for.
+    /// Mollie reports refund progress only by re-sending the payment ID, so failed refunds have to be looked for.
     /// Walks from the newest refund and stops at the first one created outside Merchello that did not fail,
     /// because that one still has to be recorded from amountRefunded.
     /// </summary>
-    private static MollieRefundResponse? FindFailedRefundToReport(MolliePaymentResponse payment)
+    private static List<MollieRefundResponse> FindFailedRefundsToReport(MolliePaymentResponse payment)
     {
         if (payment.Embedded?.Refunds is not { Count: > 0 } refunds ||
             ParseMollieAmount(payment.AmountChargedBack?.Value) is > 0m)
         {
-            return null;
+            return [];
         }
 
+        List<MollieRefundResponse> failed = [];
         foreach (var refund in refunds.OrderByDescending(r => r.CreatedAt, StringComparer.Ordinal))
         {
             if (IsFailedRefundStatus(refund.Status) && !string.IsNullOrWhiteSpace(refund.Id))
             {
-                return refund;
+                failed.Add(refund);
             }
-
-            if (!IsMerchelloRefund(refund))
+            else if (!IsMerchelloRefund(refund))
             {
-                return null;
+                break;
             }
         }
 
-        return null;
+        return failed;
     }
 
     private static bool IsFailedRefundStatus(string? status) =>

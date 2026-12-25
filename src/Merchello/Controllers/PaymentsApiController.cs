@@ -37,7 +37,8 @@ public class PaymentsApiController(
     IPaymentProviderManager paymentProviderManager,
     IRefundAuthorizationService? refundAuthorizationService = null,
     IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
-    IStoreContext? storeContext = null) : MerchelloApiControllerBase
+    IStoreContext? storeContext = null,
+    IUnconfirmedRefundService? unconfirmedRefundService = null) : MerchelloApiControllerBase
 {
     private readonly ICurrencyService _currencyService = currencyService;
     private readonly IPaymentProviderManager _paymentProviderManager = paymentProviderManager;
@@ -74,10 +75,15 @@ public class PaymentsApiController(
         var topLevelPayments = payments.Where(p =>
             p.PaymentType == PaymentType.Payment ||
             (p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback && !p.ParentPaymentId.HasValue));
+        var toAnswer = unconfirmedRefundService == null
+            ? null
+            : await unconfirmedRefundService.GetPaymentsToAnswerAsync(invoiceId, cancellationToken);
         var result = new List<PaymentDto>();
         foreach (var payment in topLevelPayments)
         {
-            result.Add(await MapToPaymentDtoAsync(payment, cancellationToken));
+            var dto = await MapToPaymentDtoAsync(payment, cancellationToken);
+            dto.HasUnconfirmedRefund = toAnswer?.Contains(payment.Id) == true;
+            result.Add(dto);
         }
 
         return Ok(result);
@@ -398,19 +404,60 @@ public class PaymentsApiController(
                 .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
             if (IsRefundAuthorizationError(errorMessage))
             {
-                var problem = new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Refund limit exceeded",
-                    Detail = errorMessage ?? "You are not authorized to issue a refund of this amount."
-                };
-                return StatusCode(StatusCodes.Status403Forbidden, problem);
+                return RefundLimitExceeded(errorMessage);
             }
 
             if (CrudError(result) is { } error) return error;
         }
 
         return Ok(await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken));
+    }
+
+    /// <summary>
+    /// Record what became of a refund that got no clear answer from the payment gateway, or send it again.
+    /// </summary>
+    [HttpPost("payments/{id:guid}/unconfirmed-refunds/{refundId:guid}/resolve")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.PaymentsRefund)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResolveUnconfirmedRefund(
+        Guid id,
+        Guid refundId,
+        [FromBody] ResolveUnconfirmedRefundDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+        if (scopeError != null)
+        {
+            return scopeError;
+        }
+
+        if (unconfirmedRefundService == null || refundAuthorizationService == null)
+        {
+            return Forbid();
+        }
+
+        if (currentUserPermissionService?.GetCurrentUser() is not { } currentUser)
+        {
+            return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+        }
+
+        var result = await unconfirmedRefundService.ResolveAsync(new ResolveUnconfirmedRefundParameters
+        {
+            PaymentId = id,
+            RefundId = refundId,
+            Action = request.Action,
+            AuthorizingUser = currentUser
+        }, cancellationToken);
+        var errorMessage = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message;
+        if (IsRefundAuthorizationError(errorMessage))
+        {
+            return RefundLimitExceeded(errorMessage);
+        }
+
+        return CrudError(result) ?? NoContent();
     }
 
     /// <summary>
@@ -440,7 +487,8 @@ public class PaymentsApiController(
         {
             PaymentId = id,
             Amount = request?.Amount,
-            Percentage = request?.Percentage
+            Percentage = request?.Percentage,
+            ViewingUser = currentUserPermissionService?.GetCurrentUser()
         }, cancellationToken);
 
         if (CrudError(result) is { } error) return error;
@@ -707,6 +755,14 @@ public class PaymentsApiController(
         // Provider can refund
         return (true, null, provider.Metadata.SupportsPartialRefunds);
     }
+
+    private ObjectResult RefundLimitExceeded(string? message) =>
+        StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+        {
+            Status = StatusCodes.Status403Forbidden,
+            Title = "Refund limit exceeded",
+            Detail = message ?? "You are not authorized to issue a refund of this amount."
+        });
 
     private static bool IsRefundAuthorizationError(string? message) =>
         !string.IsNullOrWhiteSpace(message) &&

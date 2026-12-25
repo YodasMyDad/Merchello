@@ -1,7 +1,9 @@
 using System.Net;
 using Merchello.Authorization.Services.Interfaces;
 using Merchello.Controllers;
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
@@ -155,6 +157,37 @@ public class ReturnsApiControllerTests : IClassFixture<ServiceTestFixture>
 
         static T Answer<T>(IActionResult response) where T : class =>
             response.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<T>();
+    }
+
+    /// <summary>
+    /// "The refund was not made" makes money refundable again, so it needs what the same answer on the order needs.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, StatusCodes.Status401Unauthorized)]
+    [InlineData(true, false, StatusCodes.Status403Forbidden)]
+    [InlineData(true, true, StatusCodes.Status200OK)]
+    public async Task CancelReturn_WithARefundThatWasNotMade_NeedsAUserWhoMayRefund(bool isSignedIn, bool mayRefund, int expected)
+    {
+        _fixture.ResetMocks();
+        FakeRefundGateway.Register(_fixture, "card").Answers.Enqueue(FakeRefundAnswer.LostAfterRefund);
+        var scenario = await new ReturnScenario(_fixture).ReceiveAsync(50m, [("card", 50m)]);
+        await scenario.RefundAsync();
+        var users = new Mock<IMerchelloCurrentUserPermissionService>();
+        users.Setup(s => s.GetCurrentUser()).Returns(isSignedIn ? RefundLimitedUser.Create("cap:100|invoice") : null);
+        users.Setup(s => s.HasPermission(MerchelloPermissions.Payments.Refund)).Returns(mayRefund);
+        var controller = new ReturnsApiController(
+            scenario.Returns,
+            _fixture.GetService<ICurrencyService>(),
+            refundAuthorizationService: _fixture.GetService<IRefundAuthorizationService>(),
+            currentUserPermissionService: users.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var response = await controller.CancelReturn(scenario.ReturnId, new CancelReturnDto { Reason = "Mistake", RefundsNotMade = [1] });
+
+        response.ShouldBeAssignableTo<ObjectResult>()!.StatusCode.ShouldBe(expected);
+        (await scenario.LoadAsync()).Status.ShouldBe(mayRefund ? ReturnStatus.Cancelled : ReturnStatus.Processing);
     }
 
     [Fact]

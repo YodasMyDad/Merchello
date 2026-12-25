@@ -64,6 +64,8 @@ export interface PaymentDto {
   refunds?: PaymentDto[];
   /** Calculated refundable amount (original amount minus existing refunds and lost chargebacks) */
   refundableAmount: number;
+  /** Staff have to answer a refund in the refund window, also when nothing is left to refund */
+  hasUnconfirmedRefund?: boolean;
   /** Total amount already refunded on this payment (excludes lost chargebacks) */
   refundedAmount?: number;
   /** Total amount reversed via lost chargebacks on this payment (excludes merchant refunds) */
@@ -209,6 +211,26 @@ export interface PreviewRefundRequestDto {
   percentage?: number;
 }
 
+/** A refund that was sent to a payment gateway and got no clear answer */
+export interface UnconfirmedRefundDto {
+  id: string;
+  /** The payment that may have been refunded */
+  paymentId: string;
+  providerAlias?: string | null;
+  amount: number;
+  formattedAmount?: string | null;
+  /** When it was first sent */
+  sentUtc: string;
+  /** The gateway is being asked at this moment, so there is nothing to decide yet */
+  isBeingSent: boolean;
+  /** The gateway still recognises the same request, so it can be sent again without paying twice */
+  canSendAgain: boolean;
+  /** A return sent it, so the answer is recorded on the return */
+  isReturnRefund: boolean;
+  /** The current user started it and has a refund limit, so someone else has to state that it was not made */
+  notRefundedNeedsColleague?: boolean;
+}
+
 /** Result of a refund preview calculation */
 export interface RefundPreviewDto {
   /** The payment ID being previewed */
@@ -245,6 +267,10 @@ export interface RefundPreviewDto {
   isRefundLimitExceeded?: boolean;
   /** Human-readable reason when the refund cap is exceeded */
   refundLimitExceededReason?: string | null;
+  /** Refunds of this order without a clear answer from the gateway: they count as refunded until staff answer */
+  unconfirmedRefunds?: UnconfirmedRefundDto[];
+  /** A return of this order whose refund may have been made, in words for staff */
+  unconfirmedReturn?: string | null;
 }
 
 /** Custom event detail for payment-recorded event */

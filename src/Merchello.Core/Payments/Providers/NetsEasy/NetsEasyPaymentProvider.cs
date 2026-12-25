@@ -631,30 +631,30 @@ public partial class NetsEasyPaymentProvider(
     {
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.SecretKey))
         {
-            return RefundResult.Failure("Nets Easy is not configured.");
+            return RefundResult.Refused("Nets Easy is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var refundAmount = request.Amount ?? request.OriginalAmount ?? 0m;
         if (refundAmount <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var currency = (request.CurrencyCode ?? "DKK").Trim().ToUpperInvariant();
         var minorAmount = currencyService.ToMinorUnits(refundAmount, currency);
         if (minorAmount <= 0)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var quantizedAmount = currencyService.FromMinorUnits(minorAmount, currency);
@@ -662,6 +662,7 @@ public partial class NetsEasyPaymentProvider(
             ? request.IdempotencyKey.Trim()
             : Guid.NewGuid().ToString("N");
         var refundReason = string.IsNullOrWhiteSpace(request.Reason) ? "Merchello refund" : request.Reason;
+        long refundedMinorTotal = 0;
 
         try
         {
@@ -714,12 +715,11 @@ public partial class NetsEasyPaymentProvider(
                     totalRemaining,
                     eligibleCharges.Count,
                     request.TransactionId);
-                return RefundResult.Failure("Requested refund exceeds remaining refundable amount across captured Nets Easy charges.");
+                return RefundResult.Refused("Requested refund exceeds remaining refundable amount across captured Nets Easy charges.");
             }
 
             var remainingToRefund = minorAmount;
             var refundedIds = new List<string>(eligibleCharges.Count);
-            long refundedMinorTotal = 0;
 
             foreach (var charge in eligibleCharges)
             {
@@ -758,10 +758,9 @@ public partial class NetsEasyPaymentProvider(
                         refundedMinorTotal,
                         string.Join(",", refundedIds),
                         TruncateForLog(sliceText));
-                    return RefundResult.Failure(
-                        refundedMinorTotal > 0
-                            ? $"Nets Easy split refund partially completed ({currencyService.FromMinorUnits(refundedMinorTotal, currency)} {currency} refunded; manual reconciliation required) before failing ({(int)sliceResponse.StatusCode})."
-                            : $"Nets Easy refund failed ({(int)sliceResponse.StatusCode}).");
+                    return refundedMinorTotal > 0
+                        ? RefundResult.Failure($"Nets Easy split refund partially completed ({currencyService.FromMinorUnits(refundedMinorTotal, currency)} {currency} refunded; manual reconciliation required) before failing ({(int)sliceResponse.StatusCode}).")
+                        : RefundFailure.FromStatus((int)sliceResponse.StatusCode, $"Nets Easy refund failed ({(int)sliceResponse.StatusCode}).");
                 }
 
                 using var sliceDoc = JsonDocument.Parse(sliceText);
@@ -788,7 +787,8 @@ public partial class NetsEasyPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Nets Easy charge {ChargeId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Nets Easy payment.");
+            const string message = "An unexpected error occurred while refunding the Nets Easy payment.";
+            return refundedMinorTotal > 0 ? RefundResult.Failure(message) : RefundFailure.FromException(ex, message, isSent: true);
         }
     }
 
@@ -1278,7 +1278,7 @@ public partial class NetsEasyPaymentProvider(
                 transactionId,
                 targetChargeId,
                 TruncateForLog(text));
-            return RefundResult.Failure($"Nets Easy refund failed ({(int)response.StatusCode}).");
+            return RefundFailure.FromStatus((int)response.StatusCode, $"Nets Easy refund failed ({(int)response.StatusCode}).");
         }
 
         using var doc = JsonDocument.Parse(text);

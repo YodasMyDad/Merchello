@@ -138,7 +138,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 - **Config:** `clientId`* (`sandbox-*` in Test Mode, validated on save), `clientSecret`*, `signingKeyId`* (`kid`), `privateKey`* (EC P-521 PEM), `merchantAccountId` (opt; auto-resolved by currency), `accountHolderName` (opt), `returnUri` (opt; sent exactly as entered), `settlementTrigger` (opt: `settled` default, or `executed` to mark orders paid before funds reach your Merchant Account).
 - **Methods:** `pay-by-bank` (`Redirect`). Accepts GBP, EUR, PLN, and NOK, subject to the Merchant Accounts on your TrueLayer contract. Hidden for subscription baskets. Customers need an email address or an international-format phone number.
 - **Return URI:** Register `https://your-site.com/checkout/return` in the TrueLayer Console. It must match exactly. If a banking app returns the customer in a different browser, checkout tells them not to pay again and the webhook completes the order.
-- **Webhooks:** `/umbraco/merchello/webhooks/payments/truelayer` (or `/{storeKey}`), verified with the ES512 `Tl-Signature` header against TrueLayer's published keys: `payment_settled`, `payment_executed`, `payment_creditable`, `payment_failed`, `refund_executed`, `refund_failed`.
+- **Webhooks:** `/umbraco/merchello/webhooks/payments/truelayer` (or `/{storeKey}`), verified with the ES512 `Tl-Signature` header against TrueLayer's published keys: `payment_settled`, `payment_executed`, `payment_creditable`, `payment_failed`, `refund_executed`, `refund_failed`, `payment_reversed` (TrueLayer sent a settled payment back; it is recorded as a refund).
 
 ### Quickpay
 **Alias:** `quickpay` · Quickpay API v10 (`Accept-Version: v10`, `?synchronized` capture/cancel/refund)

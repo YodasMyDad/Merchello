@@ -1084,8 +1084,12 @@ public class TrueLayerPaymentProviderTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData("payment_failed", HttpStatusCode.NotFound, true)]
+    [InlineData("payment_reversed", HttpStatusCode.NotFound, true)]
+    [InlineData("refund_failed", HttpStatusCode.NotFound, true)]
     [InlineData("payment_settled", HttpStatusCode.NotFound, false)]
     [InlineData("payment_failed", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("payment_reversed", HttpStatusCode.ServiceUnavailable, false)]
+    [InlineData("refund_failed", HttpStatusCode.ServiceUnavailable, false)]
     [InlineData("payment_settled", HttpStatusCode.ServiceUnavailable, false)]
     public async Task ProcessWebhookAsync_PaymentThatIsNotOurs_HasNoEffect(string eventType, HttpStatusCode lookup, bool isAcknowledged)
     {
@@ -1101,6 +1105,8 @@ public class TrueLayerPaymentProviderTests : IDisposable
 
     [Theory]
     [InlineData("payment_failed", WebhookEventType.PaymentFailed)]
+    [InlineData("payment_reversed", WebhookEventType.RefundCompleted)]
+    [InlineData("refund_failed", WebhookEventType.RefundFailed)]
     [InlineData("payment_settled", WebhookEventType.PaymentCompleted)]
     public async Task ProcessWebhookAsync_TakesTheInvoiceAndAmountFromOurOwnPayment(string eventType, WebhookEventType expected)
     {

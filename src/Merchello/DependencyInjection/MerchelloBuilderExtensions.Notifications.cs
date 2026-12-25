@@ -84,6 +84,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentVoidedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentFailedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, AuditTrailHandler>();
@@ -271,6 +272,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, GiftCardPurchaseFulfilmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<PaymentVoidedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, GiftCardRefundClawbackHandler>();
@@ -318,6 +321,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundFailedNotification, Core.Tax.Handlers.FailedRefundTaxNoteHandler>();
 
         // =====================================================
         // UCP Protocol Handlers

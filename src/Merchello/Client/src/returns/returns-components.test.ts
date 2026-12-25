@@ -892,6 +892,22 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     el.remove();
   });
 
+  it("shows an error of the preview once, also after staff try to refund", async () => {
+    const message = "This return was refunded to more than one payment.";
+    const { modal, submit } = await openManualPartModal();
+    const countAlerts = (): number =>
+      [...modal.shadowRoot!.querySelectorAll("[role='alert']")].filter((alert) => alert.textContent?.includes(message)).length;
+    apiMocks.previewReturnRefund.mockResolvedValue({ error: new Error(message) });
+
+    await submit();
+    await flush();
+    await modal.updateComplete;
+
+    expect(countAlerts()).toBe(1);
+    expect(apiMocks.processReturnRefund).not.toHaveBeenCalled();
+    modal.remove();
+  });
+
   it("shows the latest refunds when an answer about an old one is refused", async () => {
     const modal = new MerchelloProcessReturnRefundModalElement();
     modal.data = { returnData: unfinished };
@@ -919,6 +935,27 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     expect(select.options[0].selected).toBe(true);
     expect(apiMocks.processReturnRefund).not.toHaveBeenCalled();
     modal.remove();
+  });
+
+  it("does not let a user without the refund right say that the refund of a return was not made", async () => {
+    activePermissions.delete("Merchello.Payments.Refund");
+    workspaceState.returnData = { ...unfinished, canCancel: true, refundedAmount: 0 };
+    const el = new MerchelloReturnDetailElement();
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const buttons = () => Array.from(el.shadowRoot?.querySelectorAll("uui-button") ?? []);
+    buttons().find((b) => b.textContent?.trim() === "Cancel Return")!.click();
+    await el.updateComplete;
+    const reason = el.shadowRoot!.querySelector<HTMLInputElement>("#cancel-reason")!;
+    reason.value = "Customer kept item";
+    reason.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+
+    expect(el.shadowRoot!.querySelector("#cancel-refund-not-made")).toBeNull();
+    expect(el.shadowRoot!.querySelector("#cancel-needs-refund-permission")?.textContent).toContain("Payments.Refund");
+    const confirm = buttons().find((b) => b.textContent?.trim() === "Confirm Cancellation")!;
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    el.remove();
   });
 
   it("cancels a return with an unconfirmed refund only after staff checked the gateway", async () => {

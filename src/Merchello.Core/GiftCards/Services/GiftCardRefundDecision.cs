@@ -20,6 +20,11 @@ internal static class GiftCardRefundDecision
         value.UnwrapJsonElement() is string ids &&
         !refundIds.Except(ids.Split(',').Select(id => Guid.TryParse(id, out var refundId) ? refundId : Guid.Empty)).Any();
 
+    /// <summary>
+    /// Whether staff were asked about this card, or decided about it.
+    /// </summary>
+    public static bool Exists(GiftCard card) => card.ExtendedData.ContainsKey(Key);
+
     public static void Write(IDictionary<string, object> extendedData, IReadOnlyCollection<Guid> refundIds)
     {
         if (refundIds.Count == 0)

@@ -560,7 +560,7 @@ public class TaxTransactionLifecycleHandler(
 
                 break;
             case TaxProviderRequestKind.Return:
-                AddRecordedReturn(data, request.ReturnKey!, request.ReturnedBefore + request.Amount);
+                AddRecordedReturn(data, [request.ReturnKey!, .. request.FailedPartKeys], request.ReturnedBefore + request.Amount);
                 break;
             case TaxProviderRequestKind.Void when !request.IsCancellation:
                 data[TaxLifecycleExtendedDataKeys.AmendmentVoidedTransactionId] = request.TransactionId!;
@@ -1054,6 +1054,17 @@ public class TaxTransactionLifecycleHandler(
                 ?? (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken))?.ToList()
                 ?? [];
 
+            // It can have failed, in whole or in part, since the notification was made
+            if (payments.FirstOrDefault(p => p.Id == refundPayment.Id) is { } current)
+            {
+                if (!current.PaymentSuccess)
+                {
+                    return;
+                }
+
+                refundAmount = Math.Abs(current.Amount);
+            }
+
             // What has to be returned after this refund, less what was returned before. Refunds that fail later stay in the
             // second part, so the next refund uses their return.
             var sale = RecordedTaxSale.Read(invoice.ExtendedData) ?? CreateSale(invoice, summary);
@@ -1080,7 +1091,7 @@ public class TaxTransactionLifecycleHandler(
                     returned,
                     sale.Covered);
 
-                await RecordWithoutRequestAsync(invoice, data => AddRecordedReturn(data, refundPaymentKey, returned));
+                await RecordWithoutRequestAsync(invoice, data => AddRecordedReturn(data, [refundPaymentKey], returned));
                 return;
             }
 
@@ -1101,7 +1112,7 @@ public class TaxTransactionLifecycleHandler(
                     Kind = TaxProviderRequestKind.Return,
                     Subject = "a refund",
                     TransactionId = originalTransactionId,
-                    Reference = $"{invoice.InvoiceNumber}-refund-{refundPaymentKey[..12]}",
+                    Reference = FailedRefundTaxReturn.GetReference(invoice.ExtendedData, invoice.InvoiceNumber, refundPayment.Id, returned),
                     ReturnKey = refundPaymentKey,
                     DateUtc = refundPayment.DateCreated == default ? DateTime.UtcNow : refundPayment.DateCreated,
                     Sale = sale,
@@ -1218,10 +1229,10 @@ public class TaxTransactionLifecycleHandler(
             payments.Where(p => IsRefund(p) && recordedRefundIds.Contains(p.Id.ToString("N"))).Sum(p => Math.Abs(p.Amount)));
     }
 
-    private static void AddRecordedReturn(Dictionary<string, object> data, string key, decimal returnedTotal)
+    private static void AddRecordedReturn(Dictionary<string, object> data, IEnumerable<string> keys, decimal returnedTotal)
     {
         var ids = ParseRecordedRefundIds(data);
-        ids.Add(key);
+        ids.UnionWith(keys);
         data[Constants.ExtendedDataKeys.TaxProviderRefundedPaymentIds] = JsonSerializer.Serialize(ids);
         data[TaxLifecycleExtendedDataKeys.ReturnedTotal] = returnedTotal;
     }

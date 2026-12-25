@@ -724,17 +724,29 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                     ? html`
                         <uui-form-layout-item>
                           <p class="refund-note">${this._getUnconfirmedRefundNote()}</p>
-                          <uui-checkbox
-                            id="cancel-refund-not-made"
-                            label=${refundNotMadeLabel}
-                            .checked=${this._refundsNotMade.length > 0}
-                            @change=${(e: Event) =>
-                              (this._refundsNotMade = (e.target as HTMLInputElement).checked
-                                ? this._getUnconfirmedRefundNumbers()
-                                : [])}
-                          >
-                            ${refundNotMadeLabel}
-                          </uui-checkbox>
+                          ${this._canRefund
+                            ? html`
+                                <uui-checkbox
+                                  id="cancel-refund-not-made"
+                                  label=${refundNotMadeLabel}
+                                  .checked=${this._refundsNotMade.length > 0}
+                                  @change=${(e: Event) =>
+                                    (this._refundsNotMade = (e.target as HTMLInputElement).checked
+                                      ? this._getUnconfirmedRefundNumbers()
+                                      : [])}
+                                >
+                                  ${refundNotMadeLabel}
+                                </uui-checkbox>
+                              `
+                            : html`
+                                <p class="refund-note" id="cancel-needs-refund-permission">
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloReturns_cancelNeedsRefundPermission",
+                                    "Only someone with the Payments.Refund permission can say that it was not made, and cancel this return.",
+                                  )}
+                                </p>
+                              `}
                         </uui-form-layout-item>
                       `
                     : nothing}

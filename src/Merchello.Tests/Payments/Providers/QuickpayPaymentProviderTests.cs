@@ -767,7 +767,7 @@ public class QuickpayPaymentProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task CaptureRefundAndVoid_WhenOperationRemainsPending_ReturnsFailure()
+    public async Task CaptureAndVoid_WhenOperationRemainsPending_ReturnsFailure()
     {
         var captureHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
@@ -783,6 +783,24 @@ public class QuickpayPaymentProviderTests : IDisposable
         captureResult.Success.ShouldBeFalse();
         captureResult.ErrorCode.ShouldBe(PaymentCaptureErrorCodes.OutcomeUnknown, "a pending capture can still take the money");
 
+        var voidHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
+            {
+                "id": 99685196,
+                "currency": "DKK",
+                "operations": [
+                    { "id": 2, "type": "cancel", "amount": 4000, "pending": true, "qp_status_code": "20000" }
+                ]
+            }
+            """));
+        var voidProvider = await CreateConfiguredProviderAsync(voidHandler);
+        var voidResult = await voidProvider.VoidPaymentAsync("99685196");
+        voidResult.Success.ShouldBeFalse();
+        voidResult.ErrorCode.ShouldBe("operation_pending");
+    }
+
+    [Fact]
+    public async Task Refund_WhenOperationRemainsPending_IsAccepted()
+    {
         var refundHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
             {
                 "id": 99685196,
@@ -800,22 +818,9 @@ public class QuickpayPaymentProviderTests : IDisposable
             Amount = 40m,
             CurrencyCode = "DKK"
         });
-        refundResult.Success.ShouldBeFalse();
-        refundResult.ErrorCode.ShouldBe("operation_pending");
-
-        var voidHandler = new StubHttpMessageHandler((_, _) => JsonResponse(HttpStatusCode.Accepted, """
-            {
-                "id": 99685196,
-                "currency": "DKK",
-                "operations": [
-                    { "id": 2, "type": "cancel", "amount": 4000, "pending": true, "qp_status_code": "20000" }
-                ]
-            }
-            """));
-        var voidProvider = await CreateConfiguredProviderAsync(voidHandler);
-        var voidResult = await voidProvider.VoidPaymentAsync("99685196");
-        voidResult.Success.ShouldBeFalse();
-        voidResult.ErrorCode.ShouldBe("operation_pending");
+        refundResult.Success.ShouldBeTrue("Quickpay accepted it, and a second refund would pay twice");
+        refundResult.RefundTransactionId.ShouldNotBeNullOrWhiteSpace();
+        refundResult.AmountRefunded.ShouldBe(40m);
     }
 
     // =====================================================
@@ -964,7 +969,9 @@ public class QuickpayPaymentProviderTests : IDisposable
     [InlineData("authorize", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
     [InlineData("capture", true, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
     [InlineData("session", false, "40000", WebhookEventType.PaymentFailed, "99685196", null)]
-    [InlineData("refund", true, "40000", WebhookEventType.Unknown, "99685196", null)]
+    [InlineData("refund", true, "40000", WebhookEventType.RefundFailed, "99685196:10", "99685196")]
+    [InlineData("refund", true, "50000", WebhookEventType.RefundUnclear, "99685196:10", "99685196")]
+    [InlineData("refund", true, "50300", WebhookEventType.RefundUnclear, "99685196:10", "99685196")]
     [InlineData("cancel", true, "40000", WebhookEventType.Unknown, "99685196", null)]
     public async Task ProcessWebhookAsync_InspectsLatestCompletedOperation(
         string opType,

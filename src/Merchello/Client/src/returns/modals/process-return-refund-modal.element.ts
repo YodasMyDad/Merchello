@@ -848,7 +848,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
               `
             : nothing}
 
-          ${this._previewError
+          ${this._previewError && this._previewError !== this._errorMessage
             ? html`
                 <div class="warning-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>

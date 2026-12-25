@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Providers.WorldPay.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -1692,19 +1693,20 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("WorldPay is not configured.");
+            return RefundResult.Refused("WorldPay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for WorldPay refund.");
+            return RefundResult.Refused("Transaction ID is required for WorldPay refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var isFullRefund = !request.Amount.HasValue ||
@@ -1714,12 +1716,12 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
 
             if (!isFullRefund && string.IsNullOrWhiteSpace(request.CurrencyCode))
             {
-                return RefundResult.Failure("Currency code is required for WorldPay partial refund.");
+                return RefundResult.Refused("Currency code is required for WorldPay partial refund.");
             }
 
             if (await ResolveLinkDataAsync(config, request.TransactionId, "refund", cancellationToken) is not { } linkData)
             {
-                return RefundResult.Failure(NoLinkMessage);
+                return RefundResult.Refused(NoLinkMessage);
             }
 
             if (!isFullRefund)
@@ -1731,6 +1733,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                     reference,
                     value = CreateValue(request.Amount!.Value, request.CurrencyCode!)
                 });
+                isSent = true;
                 using var response = await SendAsync(httpRequest, cancellationToken);
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1744,7 +1747,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                         return RefundResult.Failure(UnknownRefundMessage, error?.ErrorName);
                     }
 
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         error?.Message ?? $"Partial refund failed with status {(int)response.StatusCode}",
                         error?.ErrorName);
                 }
@@ -1753,6 +1756,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
             }
 
             using var fullRefundRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "refunds"));
+            isSent = true;
             using var fullRefundResponse = await SendAsync(fullRefundRequest, cancellationToken);
             var fullRefundBody = await fullRefundResponse.Content.ReadAsStringAsync(cancellationToken);
             var refundedAmount = request.Amount ?? request.OriginalAmount ?? 0m;
@@ -1782,16 +1786,20 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 }
 
                 LogFailedResponse("cancellation in place of a refund", cancelResponse, cancelBody);
+                if (IsOutcomeUnknown(cancelResponse.StatusCode, TryDeserialize<WorldPayErrorResponse>(cancelBody)?.ErrorName))
+                {
+                    return RefundResult.Failure(UnknownRefundMessage);
+                }
             }
 
-            return RefundResult.Failure(
+            return RefundResult.Refused(
                 fullRefundError?.Message ?? $"Refund failed with status {(int)fullRefundResponse.StatusCode}",
                 fullRefundError?.ErrorName);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error refunding WorldPay payment");
-            return RefundResult.Failure(UnknownRefundMessage);
+            return RefundFailure.FromException(ex, UnknownRefundMessage, isSent);
         }
     }
 
@@ -2503,7 +2511,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
 
     // The payment ID is shared by every action on a payment, so it never identifies a refund
     private static string ResolveActionId(string responseBody) =>
-        NullIfWhiteSpace(TryDeserialize<WorldPayPaymentResponse>(responseBody)?.CommandId) ?? Guid.NewGuid().ToString("N");
+        NullIfWhiteSpace(TryDeserialize<WorldPayPaymentResponse>(responseBody)?.CommandId) ?? RefundTransactionIds.MakeUp();
 
     private static bool IsPotentiallyUnsettledError(
         HttpStatusCode statusCode,

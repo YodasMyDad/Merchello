@@ -44,7 +44,7 @@ public class ReturnRefundDecisionTests : IClassFixture<ServiceTestFixture>
         var result = await scenario.DecideAsync(UnconfirmedRefundAction.RecordAsRefunded);
 
         result.Success.ShouldBeFalse();
-        result.Messages.First().Message!.ShouldContain("Reload the return");
+        result.Messages.First().Message!.ShouldContain("Check the refunds of the return again");
         card.Requests.Count.ShouldBe(sent);
         (await scenario.LoadRefundsAsync()).ShouldBeEmpty();
     }

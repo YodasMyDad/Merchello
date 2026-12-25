@@ -111,7 +111,8 @@ public class WebhookProcessingResult
 
     /// <summary>
     /// Optional list of individual canonical refunds when a single charge-level refund webhook
-    /// (such as Stripe <c>charge.refunded</c>) covers multiple partial refunds.
+    /// (such as Stripe <c>charge.refunded</c>) covers multiple partial refunds, or the failed refunds when a RefundFailed
+    /// webhook covers more than one.
     /// </summary>
     public IReadOnlyList<WebhookRefundEntry>? RefundEntries { get; init; }
 
@@ -143,6 +144,18 @@ public class WebhookProcessingResult
     /// a payment that was recorded as voided counts again. Leave it false for the amount of a single capture.
     /// </summary>
     public bool IsCapturedTotal { get; init; }
+
+    /// <summary>
+    /// True when the gateway said that the payment was captured, but not for how much, so that <see cref="Amount"/> is the
+    /// amount of the whole order. The amount that Merchello asked for then counts, when that was less.
+    /// </summary>
+    public bool IsCapturedAmountUnknown { get; init; }
+
+    /// <summary>
+    /// True when a RefundCompleted webhook has no <see cref="Amount"/> because everything that is left of the payment went
+    /// back to the customer.
+    /// </summary>
+    public bool IsFullRefund { get; init; }
 
     /// <summary>
     /// Whether this webhook event was already processed (idempotency check).

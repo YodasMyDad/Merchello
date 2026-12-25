@@ -3,6 +3,7 @@ using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
@@ -172,7 +173,9 @@ public sealed class ProcessRefundAction(
                         StepRunErrorCategory.Authentication);
                 }
 
-                return FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
+                return result is PaymentRefundResult { IsOutcomeUnknown: true }
+                    ? FailWithUnknownOutcome(context, result, $"It is not known whether payment {paymentId} was refunded.")
+                    : FailFromCrudResult(context, result, $"Failed to refund payment {paymentId}.");
             }
 
             var refund = result.ResultObject;

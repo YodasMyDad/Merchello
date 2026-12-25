@@ -22,6 +22,8 @@ public partial class RevolutPaymentProvider : IPaymentCaptureProvider
         {
             "completed" when !string.IsNullOrWhiteSpace(currency) && ResolveCapturedMinorAmount(order) is > 0 and var captured =>
                 PaymentCaptureLookup.Captured(FromMinorUnits(captured, currency), order.Id),
+            // Revolut's order does not have to say how much was captured. An order can be captured once, so it was this.
+            "completed" when request.Amount is > 0m and var requested => PaymentCaptureLookup.Captured(requested, order.Id),
             "authorised" or "authorized" or "failed" or "cancelled" or "canceled" => PaymentCaptureLookup.Nothing,
             _ => PaymentCaptureLookup.Unknown
         };

@@ -101,9 +101,11 @@ A refund is **Not confirmed** when the gateway gave no answer that proves what h
 | --- | --- |
 | Not sure: send the same refund again | Sends the same amount with the same idempotency key. Only offered within 55 minutes of the first attempt, and for gateways that document that they do not pay the same key twice: Amazon Pay, Klarna, Kustom, Mollie, PayPal, Shop Pay, Stripe, TrueLayer and gift cards. |
 | It was refunded: only record it | Records the refund without calling the gateway. |
-| It was not refunded: make a new refund | Marks it as failed and sends a new refund with a new key. |
+| It was not refunded: make a new refund | Marks it as failed and sends a new refund with a new key. Someone with a refund limit cannot choose this for a refund that they started themselves: someone else who may refund payments has to. The same applies to cancelling the return with this answer. |
 
 For all other gateways (Braintree, Buckaroo, Nets Easy, Opayo, Quickpay, Revolut, WorldPay and custom providers that do not set `SupportsRefundIdempotency`) one of the last two answers is required, because a repeated request could be paid twice. The server enforces this for API clients too.
+
+An unconfirmed refund that version 2.14.2 or older left behind is linked only to a refund that the gateway itself reported, never to one that staff made on the order page. When nothing is left to refund on the order, you can cancel such a return without an answer.
 
 A repeat is always the same request as the first one, with the reason that was entered then. Once the customer's personal data is erased that reason is gone, so the refund cannot be sent again and needs one of the last two answers.
 
@@ -116,7 +118,7 @@ Processing the refund again sends only what is missing. If the gateway's webhook
 ### Cancelling a Return After a Refund
 
 - A return cannot be cancelled once any of its refund, or its store credit, was made. Finish the refund instead.
-- A return with a refund that is **Not confirmed** can only be cancelled when staff confirm that they checked the gateway and the refund was not made. API clients send the numbers of those refunds in `refundsNotMade`. If the return has other unconfirmed refunds by then, it is not cancelled.
+- A return with a refund that is **Not confirmed** can only be cancelled when staff confirm that they checked the gateway and the refund was not made. API clients send the numbers of those refunds in `refundsNotMade`. If the return has other unconfirmed refunds by then, it is not cancelled. This answer needs the **Payments.Refund** permission and a signed-in user, and it follows the same limit rule as above.
 - A refund made from the order page, or straight at the gateway, does not belong to the return. It does not block cancelling, but the return shows the amount and staff get a warning.
 
 ## Inspection & Warehouse Restocking

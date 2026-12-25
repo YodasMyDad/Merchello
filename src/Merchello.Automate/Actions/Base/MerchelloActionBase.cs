@@ -277,6 +277,17 @@ public abstract class MerchelloActionBase<TSettings, TOutput>(
     }
 
     /// <summary>
+    /// Fails a step that may have moved money. Automate retries most failures; <see cref="StepRunErrorCategory.Validation"/>
+    /// is one it does not retry, because a person has to check the payment gateway first.
+    /// </summary>
+    protected static ActionResult FailWithUnknownOutcome<T>(ActionContext context, CrudResult<T> result, string fallbackMessage)
+    {
+        var message = result.Messages.FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message ?? fallbackMessage;
+        context.LogError($"{message} This step is not repeated automatically.");
+        return FailOperation(message, StepRunErrorCategory.Validation);
+    }
+
+    /// <summary>
     /// Records what a service remarked on a success, for example that an earlier attempt had already done the work.
     /// </summary>
     protected static void LogWarnings<T>(ActionContext context, CrudResult<T> result)

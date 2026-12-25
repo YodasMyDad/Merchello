@@ -3,6 +3,7 @@ using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
@@ -176,12 +177,21 @@ internal sealed class ReturnScenario(ServiceTestFixture fixture)
         fixture.DbContext.ChangeTracker.Clear();
     }
 
-    /// <summary>What version 2.14.2 left behind when it stopped during a refund: a return in Processing without a plan.</summary>
-    public Task LeaveBehindByOlderVersionAsync(TimeSpan age, Guid? returnId = null) =>
-        fixture.DbContext.Returns.Where(r => r.Id == (returnId ?? ReturnId)).ExecuteUpdateAsync(s => s
+    /// <summary>
+    /// What version 2.14.2 left behind when it stopped during a refund: a return in Processing without a plan, and nothing
+    /// on the invoice about the refund that was sent.
+    /// </summary>
+    public async Task LeaveBehindByOlderVersionAsync(TimeSpan age, Guid? returnId = null)
+    {
+        await fixture.DbContext.Returns.Where(r => r.Id == (returnId ?? ReturnId)).ExecuteUpdateAsync(s => s
             .SetProperty(r => r.Status, ReturnStatus.Processing)
             .SetProperty(r => r.ExtendedData, new Dictionary<string, object>())
             .SetProperty(r => r.DateUpdated, DateTime.UtcNow - age));
+        fixture.DbContext.ChangeTracker.Clear();
+        (await fixture.DbContext.Invoices.SingleAsync(i => i.Id == Invoice.Id)).ExtendedData.Remove(RefundAttempts.Key);
+        await fixture.DbContext.SaveChangesAsync();
+        fixture.DbContext.ChangeTracker.Clear();
+    }
 
     /// <summary>The settlement that claimed the return stopped long ago.</summary>
     public Task ExpireClaimAsync() =>

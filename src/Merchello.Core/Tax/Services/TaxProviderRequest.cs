@@ -51,6 +51,9 @@ internal sealed record TaxProviderRequest
     /// <summary>What the return is remembered by: the refund payment, or the invoice for the rest at a cancellation.</summary>
     public string? ReturnKey { get; init; }
 
+    /// <summary>Parts of the refund that failed while there was no answer. The return is for them too.</summary>
+    public List<string> FailedPartKeys { get; init; } = [];
+
     /// <summary>
     /// The order changed while the provider worked on this. That change sent nothing, so the rest is sent after the answer.
     /// </summary>

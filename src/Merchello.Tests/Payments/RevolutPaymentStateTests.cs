@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Revolut;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -101,6 +103,53 @@ public class RevolutPaymentStateTests(ServiceTestFixture fixture) : IClassFixtur
         (await SendAsync("ORDER_COMPLETED")).ShouldBe(200);
 
         (await _harness.DescribeAsync(_invoice)).ShouldBe($"{OrderId} Captured 40");
+    }
+
+    /// <summary>
+    /// The order does not say how much was captured, and its amount is that of the whole order. An order can be captured
+    /// once, so it was the amount that staff asked for.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PartialCaptureWithALostAnswer_IsTheAmountThatWasAskedFor(bool isEventFirst)
+    {
+        var isCaptured = false;
+        var isLookUpDown = isEventFirst;
+        _harness.Gateway = request =>
+        {
+            isCaptured |= request.Method != HttpMethod.Get;
+            return request.Method == HttpMethod.Get && !(isLookUpDown && isCaptured)
+                ? Order(isCaptured ? "completed" : "authorised", "payment")
+                : GatewayWebhookHarness.Json("{}", HttpStatusCode.GatewayTimeout);
+        };
+        var payment = await _harness.RecordAsync(_invoice, "revolut", OrderId, PaymentCaptureStatus.Authorized);
+        await _harness.Payments.CapturePaymentAsync(new CapturePaymentParameters { PaymentId = payment.Id, Amount = 40m });
+        isLookUpDown = false;
+        if (!isEventFirst)
+        {
+            (await _harness.DescribeAsync(_invoice)).ShouldBe($"{OrderId} Captured 40", "the order says that it was captured");
+        }
+
+        (await SendAsync("ORDER_COMPLETED")).ShouldBe(200);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldBe($"{OrderId} Captured 40");
+        _harness.Calls.Count(c => c.StartsWith("POST")).ShouldBe(1);
+    }
+
+    /// <summary>Events can arrive in the wrong order. Revolut repeats one that gets an error, but the order stays cancelled.</summary>
+    [Theory]
+    [InlineData("cancelled", "ORDER_CANCELLED")]
+    [InlineData("failed", "ORDER_FAILED")]
+    public async Task AuthorizationThatArrivesAfterItsEnd_IsNotOpen(string state, string eventName)
+    {
+        Answer(state);
+        await SendAsync(eventName);
+
+        (await SendAsync("ORDER_AUTHORISED")).ShouldBe(200);
+        (await SendAsync("ORDER_AUTHORISED")).ShouldBe(200);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldNotContain("Authorized");
     }
 
     /// <summary>Order types besides "payment": payment_request, refund, chargeback, chargeback_reversal, credit_reimbursement.</summary>

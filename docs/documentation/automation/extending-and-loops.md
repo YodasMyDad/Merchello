@@ -92,6 +92,7 @@ Mutating actions (`Update Order Status`, `Set Order Custom Status`, `Cancel Invo
 - A loop over an empty list whose branches meet at `Process Refund` still refunds once, because the step also follows the loop. Put a condition before the loop if you do not want that.
 - A connection back to an earlier step refunds again each time the run comes to `Process Refund`. Laps that only wait for something do not count.
 - A retry of the same round uses the same key and does not refund again. It finds the refund that was made, also when nothing is left to refund or the refund cap has no room for more.
+- When the payment provider gives no clear answer, the step fails and is not retried, because a second request could move the money twice. Check the provider. For a refund, record the answer in the **Refund** window of the order.
 
 A key that you enter is used as it is. A fixed text means *once in total*, also inside a loop. For one refund per item, put something in it that differs per item, for example `refund-${loop.item.invoiceId}`.
 

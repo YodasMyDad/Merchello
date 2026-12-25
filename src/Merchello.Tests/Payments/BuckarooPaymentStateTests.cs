@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Buckaroo;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -69,6 +70,16 @@ public class BuckarooPaymentStateTests(ServiceTestFixture fixture) : IClassFixtu
         (await _harness.DescribeAsync(_invoice)).ShouldBe($"{Authorization} Voided 100");
     }
 
+    [Fact]
+    public async Task CancelAuthorizePush_BeforeTheAuthorization_LeavesNothingOpen()
+    {
+        (await PushAsync("CANCEL1", "I801", 3, credit: 100, relation: "cancel_authorize")).ShouldBe(200);
+
+        (await AuthorizeAsync()).ShouldBe(200);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldBe($"{Authorization} Voided 100");
+    }
+
     [Theory]
     [InlineData("C805", 1, "capture")]
     [InlineData("V201", 2, null)]
@@ -82,6 +93,24 @@ public class BuckarooPaymentStateTests(ServiceTestFixture fixture) : IClassFixtu
         (await AuthorizeAsync()).ShouldBe(200);
 
         (await _harness.DescribeAsync(_invoice)).ShouldBe("CAP1 Captured 100");
+    }
+
+    /// <summary>
+    /// The pushes of the authorization and its capture came in at the same moment. Neither found the other one on record, so
+    /// both were recorded. This is what each of them does after that.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthorizationAndCaptureAtTheSameMoment_LeaveNothingOpen(bool isAuthorizationLast)
+    {
+        await _harness.RecordAsync(_invoice, "buckaroo", "CAP1");
+        await _harness.RecordAsync(_invoice, "buckaroo", Authorization, PaymentCaptureStatus.Authorized);
+        Answer(("CAP1", 100, 190));
+
+        (await (isAuthorizationLast ? AuthorizeAsync() : PushAsync("CAP1", "V201", 2, debit: 100))).ShouldBe(200);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldBe($"{Authorization} Voided 100, CAP1 Captured 100");
     }
 
     [Theory]

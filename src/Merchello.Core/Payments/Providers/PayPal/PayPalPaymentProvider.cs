@@ -1649,9 +1649,10 @@ public partial class PayPalPaymentProvider(
     {
         if (_client is null)
         {
-            return RefundResult.Failure("PayPal is not configured.");
+            return RefundResult.Refused("PayPal is not configured.");
         }
 
+        var isSent = false;
         try
         {
             var paymentsController = _client.PaymentsController;
@@ -1686,7 +1687,7 @@ public partial class PayPalPaymentProvider(
 
                     if (string.IsNullOrWhiteSpace(refundCurrency))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             "Unable to determine currency for PayPal refund.");
                     }
 
@@ -1707,6 +1708,7 @@ public partial class PayPalPaymentProvider(
                 refundInput.Body = refundRequestBody;
             }
 
+            isSent = true;
             var response = await paymentsController.RefundCapturedPaymentAsync(refundInput, cancellationToken);
             var refund = response.Data;
 
@@ -1717,7 +1719,7 @@ public partial class PayPalPaymentProvider(
 
             if (refund.Status is RefundStatus.Failed or RefundStatus.Cancelled)
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"PayPal refund status was {refund.Status}.",
                     refund.Status.ToString());
             }
@@ -1745,13 +1747,13 @@ public partial class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return RefundResult.Failure(
-                errorMessage: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            return isSent
+                ? RefundFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString())
+                : RefundResult.Refused(ex.Message, ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 

@@ -30,6 +30,10 @@ public partial class KustomPaymentProvider(
     private const string RequestUriHeader = "X-Merchello-Internal-Request-Uri";
     private const string OrderStatusCallback = "ORDER_STATUS_CALLBACK";
 
+    // Kustom sends a webhook again for up to 3 days, and does not say that it signs it again. An old one can do no harm,
+    // because the order at Kustom decides: https://docs.kustom.co/contents/api/api-basics/webhooks
+    private const int MaxWebhookAgeSeconds = 4 * 24 * 60 * 60;
+
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(15),
@@ -608,19 +612,20 @@ public partial class KustomPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Kustom is not configured.");
+            return RefundResult.Refused("Kustom is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var resolvedCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -634,7 +639,7 @@ public partial class KustomPaymentProvider(
                 var order = await FetchOrderManagementDetailsAsync(config, request.TransactionId, cancellationToken);
                 if (!order.Success)
                 {
-                    return RefundResult.Failure(order.ErrorMessage ?? "Unable to retrieve Kustom order details for refund.");
+                    return RefundResult.Refused(order.ErrorMessage ?? "Unable to retrieve Kustom order details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(order.Currency)
@@ -651,7 +656,7 @@ public partial class KustomPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawRefundAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -659,6 +664,7 @@ public partial class KustomPaymentProvider(
                 ? request.IdempotencyKey.Trim()
                 : Guid.NewGuid().ToString("N");
 
+            isSent = true;
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
@@ -675,7 +681,7 @@ public partial class KustomPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(responseText));
-                return RefundResult.Failure($"Kustom refund failed ({(int)response.StatusCode}).");
+                return RefundFailure.FromStatus((int)response.StatusCode, $"Kustom refund failed ({(int)response.StatusCode}).");
             }
 
             var refundId = response.Headers.TryGetValues("Refund-Id", out var ids)
@@ -690,7 +696,7 @@ public partial class KustomPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Kustom order {OrderId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Kustom payment.");
+            return RefundFailure.FromException(ex, "An unexpected error occurred while refunding the Kustom payment.", isSent);
         }
     }
 
@@ -717,7 +723,7 @@ public partial class KustomPaymentProvider(
         }
 
         // Enforce Standard Webhooks signature verification:
-        // headers: webhook-id, webhook-timestamp (+/- 300s), webhook-signature ("v1,<base64> ...")
+        // headers: webhook-id, webhook-timestamp, webhook-signature ("v1,<base64> ...")
         if (!TryGetHeader(headers, "webhook-id", out var webhookId) ||
             !TryGetHeader(headers, "webhook-timestamp", out var webhookTimestamp) ||
             !TryGetHeader(headers, "webhook-signature", out var signatureHeader))
@@ -726,7 +732,7 @@ public partial class KustomPaymentProvider(
         }
 
         if (!long.TryParse(webhookTimestamp.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) ||
-            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) > 300)
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds is < -300 or > MaxWebhookAgeSeconds)
         {
             return false;
         }
@@ -865,7 +871,10 @@ public partial class KustomPaymentProvider(
                         invoiceId = fetchedInv;
                     }
                 }
-                else if (eventType == WebhookEventType.PaymentCompleted || endsPayment)
+                // Without the invoice, a refund that comes before its payment is on record would be lost
+                else if (eventType == WebhookEventType.PaymentCompleted ||
+                         endsPayment ||
+                         (eventType == WebhookEventType.RefundCompleted && !invoiceId.HasValue && !isSimulatedTestWebhook))
                 {
                     logger.LogWarning(
                         "Failing closed on Kustom {Event} webhook for order {OrderId}: authoritative order lookup failed ({Error}).",

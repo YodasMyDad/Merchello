@@ -327,7 +327,14 @@ public class AuditBatchB07GiftCardSecurityAndSplitTenderTests : IClassFixture<Se
             CancellationToken.None);
         (await giftCardService.GetGiftCardAsync(cardId))!.Status.ShouldBe(GiftCardStatus.Suspended);
 
-        // Invoice cancellation cancels the unspent card
+        // The store still has the money, so the card stays as it is
+        await clawbackHandler.HandleAsync(
+            new InvoiceCancelledNotification(invoice, "Cancelled by admin", 0),
+            CancellationToken.None);
+        (await giftCardService.GetGiftCardAsync(cardId))!.Status.ShouldBe(GiftCardStatus.Suspended);
+
+        // Invoice cancellation cancels the unspent card when no money is kept for it
+        await _fixture.DbContext.Payments.Where(p => p.Id == payment.Id).ExecuteUpdateAsync(p => p.SetProperty(x => x.PaymentSuccess, false));
         await clawbackHandler.HandleAsync(
             new InvoiceCancelledNotification(invoice, "Cancelled by admin", 0),
             CancellationToken.None);

@@ -105,6 +105,17 @@ internal static class TaxProviderLedger
     }
 
     /// <summary>
+    /// Part of a refund failed and got a record of its own, while the return for the whole refund has no answer.
+    /// </summary>
+    public static void AddFailedPart(Dictionary<string, object> data, string returnKey, string failedPartKey)
+    {
+        if (GetOpenRequest(data) is { } open && open.ReturnKey == returnKey)
+        {
+            Write(data, open with { FailedPartKeys = [.. open.FailedPartKeys, failedPartKey] });
+        }
+    }
+
+    /// <summary>
     /// Removes a request that was answered.
     /// </summary>
     /// <param name="hasOrderChanged">Whether there is more to send. The retry stays set then.</param>

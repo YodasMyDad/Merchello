@@ -21,7 +21,7 @@ internal static class PurchasedGiftCards
     /// <summary>
     /// Works out what is left to issue. Issues nothing itself.
     /// </summary>
-    /// <returns>Null when there is nothing to issue or to explain: every card exists, or the invoice is not paid in full.</returns>
+    /// <returns>Null when there is nothing to issue or to explain, for example when the invoice is not paid in full.</returns>
     public static async Task<PurchasedGiftCardPlan?> CreatePlanAsync(
         MerchelloDbContext db,
         Guid invoiceId,
@@ -52,13 +52,29 @@ internal static class PurchasedGiftCards
         var payments = invoice.Payments ?? [];
 
         // A later refund does not undo that the invoice was paid in full.
-        if (missing.Count == 0 ||
-            GetStatus(invoice, payments.Where(p => p.PaymentType == PaymentType.Payment), paymentService).Status != InvoicePaymentStatus.Paid)
+        if (GetStatus(invoice, payments.Where(p => p.PaymentType == PaymentType.Payment), paymentService).Status != InvoicePaymentStatus.Paid)
         {
             return null;
         }
 
         var status = GetStatus(invoice, payments, paymentService);
+        List<string> notes = [];
+        if (status.TotalRefunded + status.TotalChargedBack > 0m &&
+            !payments.Any(p => p.IsDisputed) &&
+            PurchasedGiftCardRefunds.GetKeptMoney(invoice, status, currencyService) >= invoice.Total)
+        {
+            notes.AddRange(bought
+                .Where(x => x.Order.Status != OrderStatus.Cancelled)
+                .Select(x => (x.Line, Units: issued[x.Line.Id].Count(card => IsTakenBack(card.Status))))
+                .Where(x => x.Units > 0)
+                .Select(x => $"{Describe(x.Line, x.Units)} was taken back after a refund, but the order is paid in full again. If the customer should get it, activate the card under Gift cards, or issue a new one there if it was cancelled."));
+        }
+
+        if (missing.Count == 0)
+        {
+            return notes.Count == 0 ? null : new PurchasedGiftCardPlan(invoice, [], [], 0m, [], notes);
+        }
+
         var returnedAs = PurchasedGiftCardRefunds.DescribeReturned(status);
         var refund = await PurchasedGiftCardRefunds.GetUnitsAsync(
             db,
@@ -77,7 +93,6 @@ internal static class PurchasedGiftCards
                     bought.Sum(x => GetPrice(x.Line) * issued[x.Line.Id].Count(card => !IsTakenBack(card.Status)));
         List<PurchasedGiftCard> toIssue = [];
         List<PurchasedGiftCard> unclear = [];
-        List<string> notes = [];
         foreach (var (order, line) in missing)
         {
             var used = issued[line.Id].ToList();

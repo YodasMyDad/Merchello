@@ -4,7 +4,8 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
-import { PaymentType, type RefundPreviewDto } from "@orders/types/order.types.js";
+import { PaymentType, type RefundPreviewDto, type UnconfirmedRefundDto } from "@orders/types/order.types.js";
+import { UnconfirmedRefundAction } from "@returns/types/return.types.js";
 import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -27,6 +28,8 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
   @state() private _quickAmountPercentages: number[] = [50];
   @state() private _preview: RefundPreviewDto | null = null;
+  @state() private _unconfirmedAnswers: Record<string, UnconfirmedRefundAction> = {};
+  @state() private _hasAnswered = false;
 
   #previewRequestId = 0;
   #amountPreviewTimer?: ReturnType<typeof setTimeout>;
@@ -68,7 +71,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     this._loadSettings();
 
     // Fetch initial refund preview to surface server-evaluated cap and store-currency conversion
-    if (payment?.id && defaultAmount > 0) {
+    if (payment?.id && (defaultAmount > 0 || payment.hasUnconfirmedRefund)) {
       void this._previewRefundAmount(payment.id, defaultAmount, false);
     }
   }
@@ -143,7 +146,8 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     this._amountInput = String(data.requestedAmount);
   }
 
-  private async _previewRefundAmount(paymentId: string, amount: number, showBusy: boolean): Promise<void> {
+  /** Returns whether the server answered */
+  private async _previewRefundAmount(paymentId: string, amount: number, showBusy: boolean): Promise<boolean> {
     const requestId = ++this.#previewRequestId;
     this._isPreviewPending = true;
     if (showBusy) {
@@ -151,7 +155,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
 
     const { data } = await MerchelloApi.previewRefund(paymentId, { amount });
-    if (!this.isConnected || requestId !== this.#previewRequestId) return;
+    if (!this.isConnected || requestId !== this.#previewRequestId) return false;
     this._isPreviewPending = false;
     if (showBusy) {
       this._isPreviewing = false;
@@ -161,6 +165,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       this._preview = data;
       this._effectiveRefundableAmount = data.refundableAmount;
     }
+    return Boolean(data);
   }
 
   private _handleAmountInput(e: Event): void {
@@ -222,7 +227,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isSaving || this._isPreviewing || this._isPreviewPending) return;
+    if (this._isSaving || this._isPreviewing || this._isPreviewPending || this._hasUnconfirmedRefund) return;
     const payment = this.data?.payment;
     if (!payment) return;
 
@@ -274,7 +279,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
     this.#lastAttemptFingerprint = payloadFingerprint;
 
-    const { error } = await MerchelloApi.processRefund(payment.id, {
+    const { error, statusCode } = await MerchelloApi.processRefund(payment.id, {
       amount: this._amount,
       reason: this._reason.trim(),
       isManualRefund: this._isManualRefund,
@@ -285,6 +290,13 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
     if (error) {
       this._errorMessage = error.message;
+      // Shows the question for staff when the gateway gave no clear answer
+      const isAnswered = await this._previewRefundAmount(payment.id, this._amount, false);
+      const isRefused = statusCode !== undefined && statusCode >= 400 && statusCode < 500;
+      if (isRefused && isAnswered && !this._hasUnconfirmedRefund) {
+        // That refund is over. The next try is a new one, and the server does not accept the old key for it.
+        this.#idempotencyKey = this.#generateIdempotencyKey();
+      }
       this._isSaving = false;
       return;
     }
@@ -292,6 +304,165 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     this._isSaving = false;
     this.value = { refunded: true };
     this.modalContext?.submit();
+  }
+
+  /** Whether earlier refunds have to be answered before anything else can be refunded */
+  private get _hasUnconfirmedRefund(): boolean {
+    return Boolean(this._preview?.unconfirmedRefunds?.length || this._preview?.unconfirmedReturn);
+  }
+
+  private async _handleResolve(refund: UnconfirmedRefundDto): Promise<void> {
+    const action = this._unconfirmedAnswers[refund.id];
+    const payment = this.data?.payment;
+    if (this._isSaving || !payment) return;
+    if (action === undefined) {
+      this._errorMessage = this._getChooseLabel();
+      return;
+    }
+
+    this._isSaving = true;
+    this._errorMessage = null;
+    const { error } = await MerchelloApi.resolveUnconfirmedRefund(refund.paymentId, refund.id, action);
+    if (!this.isConnected) return;
+
+    if (!error && action !== UnconfirmedRefundAction.TreatAsNotRefunded) {
+      this._isSaving = false;
+      this.value = { refunded: true };
+      this.modalContext?.submit();
+      return;
+    }
+
+    // A refund that was not made can be refunded now, and the totals that the window was opened with are old
+    if (!error) {
+      this._hasAnswered = true;
+      this.#idempotencyKey = this.#generateIdempotencyKey();
+    }
+    await this._previewRefund(payment.id);
+    if (!this.isConnected) return;
+    if (error) this._errorMessage = error.message;
+    this._isSaving = false;
+  }
+
+  private _getChooseLabel(): string {
+    return localizeTerm(this, "merchelloReturns_unconfirmedChoose", "Choose what the payment gateway shows");
+  }
+
+  private _renderUnconfirmedRefunds() {
+    return html`
+      <uui-box
+        headline=${localizeTerm(this, "merchelloOrders_unconfirmedRefundsHeading", "Refunds without a clear answer")}
+      >
+        ${this._preview?.unconfirmedRefunds?.length
+          ? html`<p class="unconfirmed-intro">
+              ${localizeTerm(
+                this,
+                "merchelloOrders_unconfirmedRefundsIntro",
+                "The payment gateway did not say whether this money went back. Check there, and record the answer here before you refund anything else.",
+              )}
+            </p>`
+          : nothing}
+        ${this._preview?.unconfirmedRefunds?.map((refund) => this._renderUnconfirmedRefund(refund))}
+        ${this._preview?.unconfirmedReturn ? html`<p role="status">${this._preview.unconfirmedReturn}</p>` : nothing}
+      </uui-box>
+    `;
+  }
+
+  private _renderUnconfirmedRefund(refund: UnconfirmedRefundDto) {
+    if (refund.isBeingSent) {
+      return html`<p role="status">
+        ${localizeTerm(
+          this,
+          "merchelloOrders_unconfirmedRefundBeingSent",
+          "A refund of %0% is being sent now. Wait two minutes, then open this window again.",
+          refund.formattedAmount,
+        )}
+      </p>`;
+    }
+
+    if (refund.isReturnRefund) {
+      return html`<p role="status">
+        ${localizeTerm(
+          this,
+          "merchelloOrders_unconfirmedRefundOnReturn",
+          "A refund of %0% belongs to a return. Record the answer on that return.",
+          refund.formattedAmount,
+        )}
+      </p>`;
+    }
+
+    const label = localizeTerm(
+      this,
+      "merchelloReturns_unconfirmedRefundQuestion",
+      "Refund of %0% to %1%: what does the payment gateway show?",
+      refund.formattedAmount,
+      refund.providerAlias || localizeTerm(this, "merchelloReturns_paymentLabel", "Payment"),
+    );
+    const answer = this._unconfirmedAnswers[refund.id];
+    const options = [
+      { name: this._getChooseLabel(), value: "", selected: answer === undefined },
+      ...(refund.canSendAgain
+        ? [
+            {
+              name: localizeTerm(this, "merchelloReturns_unconfirmedSendAgain", "Not sure: send the same refund again"),
+              value: String(UnconfirmedRefundAction.SendAgain),
+              selected: answer === UnconfirmedRefundAction.SendAgain,
+            },
+          ]
+        : []),
+      {
+        name: localizeTerm(this, "merchelloReturns_unconfirmedRecord", "It was refunded: only record it"),
+        value: String(UnconfirmedRefundAction.RecordAsRefunded),
+        selected: answer === UnconfirmedRefundAction.RecordAsRefunded,
+      },
+      ...(refund.notRefundedNeedsColleague
+        ? []
+        : [
+            {
+              name: localizeTerm(this, "merchelloReturns_unconfirmedNotMade", "It was not refunded: make a new refund"),
+              value: String(UnconfirmedRefundAction.TreatAsNotRefunded),
+              selected: answer === UnconfirmedRefundAction.TreatAsNotRefunded,
+            },
+          ]),
+    ];
+    const saveLabel = localizeTerm(this, "merchelloCommon_save", "Save");
+    return html`
+      <div class="unconfirmed-refund">
+        <uui-label for="unconfirmed-refund-${refund.id}">${label}</uui-label>
+        ${refund.notRefundedNeedsColleague
+          ? html`<p class="unconfirmed-intro">
+              ${localizeTerm(
+                this,
+                "merchelloOrders_unconfirmedRefundNeedsColleague",
+                "You started this refund, and what you may refund is limited. If it was not refunded, someone else who may refund payments has to record that.",
+              )}
+            </p>`
+          : nothing}
+        <uui-select
+          id="unconfirmed-refund-${refund.id}"
+          label=${label}
+          .options=${options}
+          ?disabled=${this._isSaving}
+          @change=${(e: Event) => {
+            const value = (e.target as HTMLSelectElement).value;
+            const { [refund.id]: _previous, ...others } = this._unconfirmedAnswers;
+            this._unconfirmedAnswers =
+              value === "" ? others : { ...others, [refund.id]: Number(value) as UnconfirmedRefundAction };
+            this._errorMessage = null;
+          }}
+        ></uui-select>
+        <uui-button
+          type="button"
+          look="primary"
+          color="positive"
+          label=${saveLabel}
+          .state=${this._isSaving ? "waiting" : undefined}
+          ?disabled=${this._isSaving || answer === undefined}
+          @click=${() => this._handleResolve(refund)}
+        >
+          ${saveLabel}
+        </uui-button>
+      </div>
+    `;
   }
 
   private _handleCancel(): void {
@@ -394,7 +565,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
               <span>${localizeTerm(this, "merchelloCommon_amount", "Amount")}:</span>
               <strong>${formatCurrency(payment.amount, payment.currencyCode, payment.currencySymbol)} (${payment.currencyCode})</strong>
             </div>
-            ${alreadyRefunded > 0
+            ${alreadyRefunded > 0 && !this._hasAnswered
               ? html`
                   <div class="info-row">
                     <span>${localizeTerm(this, "merchelloOrders_alreadyRefundedLabel", "Already Refunded:")}</span>
@@ -529,8 +700,10 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
               `
             : nothing}
 
+          ${this._hasUnconfirmedRefund ? this._renderUnconfirmedRefunds() : nothing}
+
           <!-- Refund Form -->
-          <uui-box>
+          <uui-box ?hidden=${this._hasUnconfirmedRefund}>
             <uui-form>
               <form id=${REFUND_FORM_ID} @submit=${this._handleSubmit}>
                 <uui-form-layout-item>
@@ -740,7 +913,7 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
           label=${submitLabel}
           look="primary"
           color="danger"
-          ?disabled=${this._isSaving || this._isPreviewing || this._isPreviewPending || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || isRefundLimitExceeded || !this._reason.trim()}
+          ?disabled=${this._hasUnconfirmedRefund || this._isSaving || this._isPreviewing || this._isPreviewPending || !Number.isFinite(this._amount) || this._amount <= 0 || exceedsRefundable || isRefundLimitExceeded || !this._reason.trim()}
         >
           ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : nothing}
           ${submitLabel}
@@ -765,6 +938,29 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
+    }
+
+    .unconfirmed-intro {
+      margin-top: 0;
+    }
+
+    .unconfirmed-refund {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--uui-size-space-3);
+    }
+
+    .unconfirmed-refund + .unconfirmed-refund {
+      margin-top: var(--uui-size-space-5);
+    }
+
+    .unconfirmed-refund uui-select {
+      width: 100%;
+    }
+
+    uui-box[hidden] {
+      display: none;
     }
 
     .suggested-amount-info {

@@ -269,12 +269,8 @@ public class PurchasedGiftCardLedgerTests(ServiceTestFixture fixture, ITestOutpu
             Fixture.DbContext.ChangeTracker.Clear();
             if (kind == "") continue;
             Seen(kind);
-            if (kind == "cancel" && (await GetOrdersAsync(invoice)).All(o => o.Status == OrderStatus.Cancelled))
-            {
-                // The invoice is cancelled with its last order, and its cards with it, as before.
-                Seen("invoice cancelled");
-                return (await GetCardsAsync(invoice)).Any(IsUsable) ? log + "=> USABLE CARD OF A CANCELLED INVOICE" : null;
-            }
+            // The invoice is cancelled with its last order. Its cards follow the money that was kept, like any other card.
+            var isInvoiceCancelled = kind == "cancel" && (await GetOrdersAsync(invoice)).All(o => o.Status == OrderStatus.Cancelled);
 
             var isLost = kind == "back" && log.ToString().TrimEnd().EndsWith("(again)") ? log.ToString().LastIndexOf("dispute-lost") > log.ToString().LastIndexOf("refund") : kind == "back" && log.ToString().LastIndexOf("dispute-lost") > log.ToString().LastIndexOf("refund");
             log.Append(kind is "pay" or "back" or "open" or "won" ? "" : $"{kind}{ids.IndexOf(order.Id)} ");
@@ -288,6 +284,12 @@ public class PurchasedGiftCardLedgerTests(ServiceTestFixture fixture, ITestOutpu
             if (await CheckAsync(invoice, total, pays, before, kind, touched, decided, hasDecision, back > backBefore, isLost) is { } problem)
             {
                 return $"{log}=> {problem}";
+            }
+
+            if (isInvoiceCancelled)
+            {
+                Seen("invoice cancelled");
+                return null;
             }
         }
 

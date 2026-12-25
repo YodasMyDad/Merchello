@@ -70,6 +70,8 @@ internal sealed class FakeRefundGateway
         {
             case FakeRefundAnswer.LostBeforeRefund:
                 throw new HttpRequestException("The connection was closed.");
+            case FakeRefundAnswer.Refused:
+                return RefundResult.Refused("The gateway refused this refund.");
             case FakeRefundAnswer.Failure:
                 return RefundResult.Failure("The gateway answered with an error.");
         }

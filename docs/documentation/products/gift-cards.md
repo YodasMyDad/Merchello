@@ -74,18 +74,22 @@ A customer can use a bought card only while you have the money for it: what was 
 
 | What happened | The card |
 | --- | --- |
-| All the money went back, in one or more steps, or the invoice was cancelled | Is taken back |
+| All the money went back, in one or more steps, or the invoice was cancelled and no money was kept | Is taken back |
+| The invoice was cancelled, but you still have the money | Works until you refund it, and a note says so |
 | The order with the card was cancelled, and its money was refunded, before or after | Is taken back. Until you refund the order, the customer can still use the card, and a note says so |
 | The order with the card was cancelled, and less was refunded than the card cost | Works. The refund was for something else |
 | The order with the card was cancelled, and a refund can have been for the card or for something else | Is suspended, and you decide |
 | A part was refunded, and the other items cost at least that much | Stays usable |
 | A part was refunded, and the other items cost less than that | Is suspended, and you decide |
 | A dispute was opened | Is suspended until the dispute ends |
-| The dispute was won, or lost for money that cannot be for the card | Is active again |
-| The dispute was lost for money that can be for the card or for something else | Stays suspended, and you decide |
+| The dispute was won, or lost while the money you kept still covers the card | Is active again |
+| The dispute was lost, and the money you kept does not cover the card | Is taken back when nothing is left. Otherwise it stays suspended, and you decide |
+| The gateway reports later that a captured payment was denied, and the other payments do not cover the card | Is suspended, and a note says so |
 
 - **Taken back** means cancelled. A card that was partly or fully spent is suspended instead: you cannot get the spent money back, and the note says how much it is.
 - **You decide** in one step: activate the card under **Gift Cards**, or leave it suspended. Merchello does not suspend it again for refunds that were made before you activated it, only for a new one. A refund that failed and is made again is a new one.
+- When exactly the price of a usable card was refunded, a note reminds you that the card still works.
+- An invoice that was refunded in full and is paid again gets no new card by itself. A note asks you to issue one.
 - A card that staff suspended, or that another open dispute suspended too, stays suspended when a dispute is won.
 
 ## Who Can See a Full Code

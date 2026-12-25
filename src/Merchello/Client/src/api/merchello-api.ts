@@ -62,6 +62,7 @@ import type {
   ReturnReasonDto,
   ReturnStatsDto,
   UpdateReturnReasonDto,
+  UnconfirmedRefundAction,
 } from "@returns/types/return.types.js";
 
 // Simple API service - no code generation needed
@@ -2405,6 +2406,10 @@ export const MerchelloApi = {
   /** Preview a refund calculation without processing it */
   previewRefund: (paymentId: string, data?: PreviewRefundRequestDto) =>
     apiPost<RefundPreviewDto>(`payments/${paymentId}/preview-refund`, data ?? {}),
+
+  /** Record what became of a refund without a clear answer, or send it again */
+  resolveUnconfirmedRefund: (paymentId: string, refundId: string, action: UnconfirmedRefundAction) =>
+    apiPost<void>(`payments/${paymentId}/unconfirmed-refunds/${refundId}/resolve`, { action }),
 
   /** Capture an authorized payment (full or partial) */
   capturePayment: (paymentId: string, data?: CapturePaymentDto) =>

@@ -573,6 +573,7 @@ public class PaymentWebhookController(
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus,
                                 IsCapturedTotal = result.IsCapturedTotal,
+                                IsCapturedAmountUnknown = result.IsCapturedAmountUnknown,
                                 AllowRecordOnExpiredInvoice = true,
                                 PaymentResult = webhookPaymentResult,
                                 Refunds = result.RefundEntries,
@@ -722,6 +723,7 @@ public class PaymentWebhookController(
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus,
                                 IsCapturedTotal = result.IsCapturedTotal,
+                                IsCapturedAmountUnknown = result.IsCapturedAmountUnknown,
                                 WebhookEventId = canBeLateCapture ? webhookEventId : null
                             },
                             postSettlementCt);
@@ -794,6 +796,16 @@ public class PaymentWebhookController(
                         unpaidInvoiceId,
                         result.Amount.HasValue ? "a transaction ID" : "an amount");
                     return ("The payment has no amount or transaction ID.", false);
+                }
+
+                try
+                {
+                    await VoidCapturedAuthorizationAsync(provider, providerAlias, result, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Could not find out what {Provider} transaction {TransactionId} belongs to.", providerAlias, result.TransactionId);
+                    return ("The related transactions could not be read.", false);
                 }
                 break;
 
@@ -953,7 +965,8 @@ public class PaymentWebhookController(
                             CurrencyCode = result.CurrencyCode,
                             WebhookEventId = webhookEventId,
                             Reason = result.Reason,
-                            IsCumulativeAmount = result.IsCumulativeRefundAmount
+                            IsCumulativeAmount = result.IsCumulativeRefundAmount,
+                            IsFullRefund = result.IsFullRefund
                         },
                         CancellationToken.None);
 
@@ -978,6 +991,7 @@ public class PaymentWebhookController(
                 break;
 
             case WebhookEventType.RefundFailed:
+            case WebhookEventType.RefundUnclear:
                 if (!string.IsNullOrWhiteSpace(result.TransactionId))
                 {
                     if (!await IsWebhookTargetInActiveStoreAsync(
@@ -988,20 +1002,29 @@ public class PaymentWebhookController(
                         return (null, true);
                     }
 
-                    var refundFailure = await paymentService.RecordWebhookRefundFailureAsync(
-                        new RecordWebhookRefundFailureParameters
-                        {
-                            ProviderAlias = providerAlias,
-                            RefundTransactionId = result.TransactionId,
-                            OriginalTransactionId = result.OriginalTransactionId,
-                            InvoiceId = result.InvoiceId,
-                            Reason = result.Reason
-                        },
-                        CancellationToken.None);
-
-                    if (!refundFailure.Success)
+                    var failedRefunds = result.RefundEntries is { Count: > 0 } entries
+                        ? entries.Select(e => (Id: e.TransactionId, Amount: e.Amount > 0m ? e.Amount : (decimal?)null, Reason: e.Reason ?? result.Reason))
+                        : [(Id: result.TransactionId, result.Amount, result.Reason)];
+                    foreach (var failedRefund in failedRefunds)
                     {
-                        return (refundFailure.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile refund failure.", false);
+                        var refundFailure = await paymentService.RecordWebhookRefundFailureAsync(
+                            new RecordWebhookRefundFailureParameters
+                            {
+                                ProviderAlias = providerAlias,
+                                RefundTransactionId = failedRefund.Id,
+                                OriginalTransactionId = result.OriginalTransactionId,
+                                InvoiceId = result.InvoiceId,
+                                Amount = failedRefund.Amount,
+                                IsOutcomeUnknown = result.EventType == WebhookEventType.RefundUnclear,
+                                WebhookEventId = result.EventId,
+                                Reason = failedRefund.Reason
+                            },
+                            CancellationToken.None);
+
+                        if (!refundFailure.Success)
+                        {
+                            return (refundFailure.Messages.FirstOrDefault()?.Message ?? "Failed to reconcile refund failure.", false);
+                        }
                     }
                 }
                 break;
@@ -1245,6 +1268,41 @@ public class PaymentWebhookController(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Closes an authorization that was recorded at the same moment as its capture. Each event looked for the other one
+    /// before that was on record, so the capture became a payment of its own.
+    /// </summary>
+    private async Task VoidCapturedAuthorizationAsync(
+        IPaymentProvider provider,
+        string providerAlias,
+        WebhookProcessingResult result,
+        CancellationToken cancellationToken)
+    {
+        var related = await FindRelatedPaymentAsync(provider, providerAlias, result, cancellationToken);
+        if (related == null)
+        {
+            return;
+        }
+
+        var authorization = result.IsAuthorizedOnly
+            ? await paymentService.GetPaymentByTransactionIdAsync(result.TransactionId!, cancellationToken)
+            : related;
+        if (authorization is not { PaymentType: PaymentType.Payment, CaptureStatus: PaymentCaptureStatus.Authorized } ||
+            authorization.InvoiceId != related.InvoiceId)
+        {
+            return;
+        }
+
+        await paymentService.VoidAuthorizationAsync(
+            new VoidPaymentParameters
+            {
+                PaymentId = authorization.Id,
+                IsManualVoid = true,
+                Reason = $"{providerAlias} captured this authorization as payment {(result.IsAuthorizedOnly ? related.TransactionId : result.TransactionId)}"
+            },
+            CancellationToken.None);
     }
 
     /// <summary>

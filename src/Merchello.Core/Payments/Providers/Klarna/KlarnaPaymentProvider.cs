@@ -821,19 +821,20 @@ public partial class KlarnaPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Klarna is not configured.");
+            return RefundResult.Refused("Klarna is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var resolvedCurrency = string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -847,7 +848,7 @@ public partial class KlarnaPaymentProvider(
                 var order = await FetchOrderManagementDetailsAsync(config, request.TransactionId, cancellationToken);
                 if (!order.Success)
                 {
-                    return RefundResult.Failure(order.ErrorMessage ?? "Unable to retrieve Klarna order details for refund.");
+                    return RefundResult.Refused(order.ErrorMessage ?? "Unable to retrieve Klarna order details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(order.Currency)
@@ -864,7 +865,7 @@ public partial class KlarnaPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawRefundAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -872,6 +873,7 @@ public partial class KlarnaPaymentProvider(
                 ? request.IdempotencyKey.Trim()
                 : Guid.NewGuid().ToString("N");
 
+            isSent = true;
             using var response = await SendAsync(
                 config,
                 HttpMethod.Post,
@@ -888,7 +890,7 @@ public partial class KlarnaPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(responseText));
-                return RefundResult.Failure($"Klarna refund failed ({(int)response.StatusCode}).");
+                return RefundFailure.FromStatus((int)response.StatusCode, $"Klarna refund failed ({(int)response.StatusCode}).");
             }
 
             var refundId = response.Headers.TryGetValues("Refund-Id", out var ids)
@@ -903,7 +905,7 @@ public partial class KlarnaPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Klarna order {OrderId}", request.TransactionId);
-            return RefundResult.Failure("An unexpected error occurred while refunding the Klarna payment.");
+            return RefundFailure.FromException(ex, "An unexpected error occurred while refunding the Klarna payment.", isSent);
         }
     }
 
@@ -1074,8 +1076,10 @@ public partial class KlarnaPaymentProvider(
                         invoiceId = fetchedInv;
                     }
                 }
+                // Without the invoice, a refund that comes before its payment is on record would be lost
                 else if (eventType == WebhookEventType.PaymentCompleted ||
                          endsPayment ||
+                         (eventType == WebhookEventType.RefundCompleted && !invoiceId.HasValue && !isSimulatedTestWebhook) ||
                          (trustedInvoiceId.HasValue && eventType != WebhookEventType.Unknown))
                 {
                     logger.LogWarning(

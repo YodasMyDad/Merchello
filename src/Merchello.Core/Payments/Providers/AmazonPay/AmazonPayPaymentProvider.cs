@@ -911,19 +911,20 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         var config = _config;
         if (config is null)
         {
-            return RefundResult.Failure("Amazon Pay is not configured.");
+            return RefundResult.Refused("Amazon Pay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Charge ID is required for Amazon Pay refund.");
+            return RefundResult.Refused("Charge ID is required for Amazon Pay refund.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
+        var isSent = false;
         try
         {
             var client = CreateClient(config);
@@ -945,7 +946,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         chargeId,
                         existingCharge.Status,
                         reason);
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         string.IsNullOrWhiteSpace(reason)
                             ? "Failed to retrieve Amazon Pay charge before refund."
                             : $"Failed to retrieve Amazon Pay charge: {reason}");
@@ -955,7 +956,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 {
                     if (!TryParseCurrency(request.CurrencyCode, out resolvedCurrency))
                     {
-                        return RefundResult.Failure($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
+                        return RefundResult.Refused($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
                     }
                 }
                 else
@@ -964,7 +965,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                         ?? existingCharge.ChargeAmount?.CurrencyCode;
                     if (!chargeCurrency.HasValue)
                     {
-                        return RefundResult.Failure("Could not determine currency for Amazon Pay refund.");
+                        return RefundResult.Refused("Could not determine currency for Amazon Pay refund.");
                     }
 
                     resolvedCurrency = chargeCurrency.Value;
@@ -987,7 +988,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             {
                 if (!TryParseCurrency(request.CurrencyCode, out resolvedCurrency))
                 {
-                    return RefundResult.Failure($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
+                    return RefundResult.Refused($"Unsupported currency for Amazon Pay: {request.CurrencyCode}");
                 }
 
                 resolvedAmount = request.Amount.Value;
@@ -995,14 +996,14 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
 
             if (!IsCurrencySupportedForRegion(config.Region, resolvedCurrency))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"Currency '{resolvedCurrency}' is not supported for Amazon Pay region '{config.Region}'.");
             }
 
             var roundedAmount = RoundAmount(resolvedAmount, resolvedCurrency.ToString());
             if (roundedAmount <= 0m)
             {
-                return RefundResult.Failure("Remaining refundable amount must be greater than zero.");
+                return RefundResult.Refused("Remaining refundable amount must be greater than zero.");
             }
 
             var refundRequest = new CreateRefundRequest(chargeId, roundedAmount, resolvedCurrency);
@@ -1017,6 +1018,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 ["x-amz-pay-idempotency-key"] = BuildAmazonPayIdempotencyKey(request.IdempotencyKey)
             };
 
+            isSent = true;
             var refundResponse = await Task.Run(
                 () => client.CreateRefund(refundRequest, headers),
                 cancellationToken);
@@ -1030,7 +1032,8 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     refundResponse.Status,
                     refundResponse.RequestId,
                     safeReason);
-                return RefundResult.Failure(
+                return RefundFailure.FromStatus(
+                    refundResponse.Status,
                     string.IsNullOrWhiteSpace(safeReason)
                         ? $"Amazon Pay refund failed (HTTP {refundResponse.Status})."
                         : $"Amazon Pay refund failed: {safeReason}");
@@ -1039,7 +1042,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             var state = refundResponse.StatusDetails?.State?.Trim().ToLowerInvariant();
             if (state == "declined")
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     refundResponse.StatusDetails?.ReasonDescription ?? "Amazon Pay declined the refund.",
                     refundResponse.StatusDetails?.ReasonCode);
             }
@@ -1051,7 +1054,7 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error refunding Amazon Pay charge {ChargeId}", request.TransactionId);
-            return RefundResult.Failure($"Amazon Pay refund error: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Amazon Pay refund error: {ex.Message}", isSent);
         }
     }
 

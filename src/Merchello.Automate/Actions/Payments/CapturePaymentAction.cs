@@ -2,6 +2,7 @@ using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Authorization;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,7 +63,9 @@ public sealed class CapturePaymentAction(
 
             if (!result.Success || result.ResultObject is null)
             {
-                return FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
+                return result is CapturePaymentResult { IsOutcomeUnknown: true }
+                    ? FailWithUnknownOutcome(context, result, $"It is not known whether payment {paymentId} was captured.")
+                    : FailFromCrudResult(context, result, $"Failed to capture payment {paymentId}.");
             }
 
             var payment = result.ResultObject;

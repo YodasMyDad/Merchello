@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -490,17 +491,44 @@ public class ReturnsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<ReturnDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CancelReturn(
         Guid id,
         [FromBody] CancelReturnDto dto,
         CancellationToken ct = default)
     {
+        var currentUser = currentUserPermissionService?.GetCurrentUser();
+        if (dto.RefundsNotMade is { Count: > 0 })
+        {
+            // This answer makes money refundable again, so it needs what the same answer on the order needs
+            if (refundAuthorizationService == null)
+            {
+                return Forbid();
+            }
+
+            if (currentUser == null)
+            {
+                return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+            }
+
+            if (!currentUserPermissionService!.HasPermission(MerchelloPermissions.Payments.Refund))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Refund permission required",
+                    Detail = "The refund of this return got no clear answer from the payment gateway. Someone who may refund payments has to state that it was not made, and cancel the return."
+                });
+            }
+        }
+
         var result = await returnService.CancelReturnAsync(new CancelReturnParameters
         {
             ReturnId = id,
             Reason = dto.Reason,
             RefundsNotMade = dto.RefundsNotMade ?? [],
+            AuthorizingUser = currentUser,
             CancelledBy = User?.Identity?.Name ?? "Backoffice",
             IsCustomerSelfService = false
         }, ct);

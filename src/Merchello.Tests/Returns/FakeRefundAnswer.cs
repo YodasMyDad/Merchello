@@ -7,6 +7,9 @@ internal enum FakeRefundAnswer
     /// <summary>The gateway reports an error. It does not say whether money moved.</summary>
     Failure,
 
+    /// <summary>The gateway refuses the refund: no money moved.</summary>
+    Refused,
+
     /// <summary>The refund is made, but the answer never arrives.</summary>
     LostAfterRefund,
 

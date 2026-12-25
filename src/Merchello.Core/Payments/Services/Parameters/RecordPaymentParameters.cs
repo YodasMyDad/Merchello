@@ -120,6 +120,11 @@ public class RecordPaymentParameters
     public bool IsCapturedTotal { get; init; }
 
     /// <summary>
+    /// See <see cref="WebhookProcessingResult.IsCapturedAmountUnknown"/>.
+    /// </summary>
+    public bool IsCapturedAmountUnknown { get; init; }
+
+    /// <summary>
     /// Optional non-persisted provider <see cref="PaymentResult"/> carried onto the created <see cref="Payment"/>
     /// before notifications fire (e.g., so subscription provisioning can read first-time vaulted payment tokens).
     /// </summary>

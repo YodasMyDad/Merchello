@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Extensions;
 
@@ -17,13 +18,19 @@ internal static class ReturnRefundPlans
     /// <summary>
     /// EmailNotificationHandler recognises the refunds of a return by this start.
     /// </summary>
-    private const string KeyPrefix = "return-refund-";
+    internal const string KeyPrefix = "return-refund-";
 
     /// <summary>
     /// The first refund keeps the key that every return had before refunds could be divided.
     /// </summary>
     public static string GetIdempotencyKey(Guid returnId, int number) =>
         number <= 1 ? $"{KeyPrefix}{returnId:N}" : $"{KeyPrefix}{returnId:N}-{number}";
+
+    /// <summary>
+    /// The keys of the refunds of this plan that were certainly not made: refused, or staff said so.
+    /// </summary>
+    public static List<string> GetKeysNotMade(Guid returnId, ReturnRefundPlan plan) =>
+        plan.Parts.Where(p => p.Status == ReturnRefundPartStatus.Failed).Select(p => GetIdempotencyKey(returnId, p.Number)).ToList();
 
     public static bool IsReturnRefund(Payment payment) =>
         payment.IdempotencyKey?.StartsWith(KeyPrefix, StringComparison.OrdinalIgnoreCase) == true;
@@ -41,7 +48,7 @@ internal static class ReturnRefundPlans
     /// The plans of all returns of an invoice. They are read together, because one recorded refund can settle only one
     /// refund of one return.
     /// </summary>
-    private static Dictionary<Guid, ReturnRefundPlan> LoadAll(IReadOnlyList<Return> returns, IEnumerable<Payment> payments)
+    private static Dictionary<Guid, ReturnRefundPlan> LoadAll(IReadOnlyList<Return> returns, IEnumerable<Payment> payments, Invoice? invoice = null)
     {
         var refunds = payments.Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund).ToList();
         Dictionary<Guid, ReturnRefundPlan> plans = [];
@@ -93,6 +100,16 @@ internal static class ReturnRefundPlans
             if (refund != null)
             {
                 Link(returnId, part, refund);
+            }
+        }
+
+        // The gateway said that it was not made. That refund is over: what is still owed is a new one, with a new key.
+        invoice ??= returns.Select(r => r.Invoice).FirstOrDefault(i => i != null);
+        foreach (var (returnId, part) in parts.Where(p => p.Part.Status == ReturnRefundPartStatus.Unconfirmed))
+        {
+            if (RefundAttempts.FindEnded(invoice, GetIdempotencyKey(returnId, part.Number)) != null)
+            {
+                part.Status = ReturnRefundPartStatus.Failed;
             }
         }
 
@@ -173,13 +190,15 @@ internal static class ReturnRefundPlans
     /// </summary>
     /// <param name="payments">All payments and refunds of the invoice.</param>
     /// <param name="returns">All returns of the invoice.</param>
+    /// <param name="invoice">The invoice, which knows the refunds that the gateway did not make.</param>
     /// <param name="exceptReturnId">A return to leave out.</param>
     public static Dictionary<Guid, decimal> GetUnconfirmedByPayment(
         IReadOnlyList<Payment> payments,
         IReadOnlyList<Return> returns,
+        Invoice? invoice,
         Guid? exceptReturnId = null)
     {
-        var plans = LoadAll(returns, payments);
+        var plans = LoadAll(returns, payments, invoice);
         return returns
             .Where(r => r.Id != exceptReturnId)
             .SelectMany(r => plans.TryGetValue(r.Id, out var plan)
@@ -232,6 +251,14 @@ internal static class ReturnRefundPlans
 
         return Write(ret, plan);
     }
+
+    /// <summary>
+    /// Whether staff were asked about this refund of the return, and the gateway itself said since then that it was not
+    /// made. The same answer of staff is then no news.
+    /// </summary>
+    public static bool IsKnownNotMade(Return ret, int number) =>
+        Read(ret)?.Parts.Any(p => p.Number == number && p.Status == ReturnRefundPartStatus.Unconfirmed) == true &&
+        RefundAttempts.FindEnded(ret.Invoice, GetIdempotencyKey(ret.Id, number)) is { State: RefundAttemptState.Refused };
 
     /// <summary>
     /// Whether this is the key of a second or later refund of a return.

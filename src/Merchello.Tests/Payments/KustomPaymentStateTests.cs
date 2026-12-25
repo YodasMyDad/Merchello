@@ -199,6 +199,30 @@ public class KustomPaymentStateTests(ServiceTestFixture fixture) : IClassFixture
         (await _harness.DescribeAsync(_invoice)).ShouldBe($"{OrderId} Captured 100");
     }
 
+    /// <summary>Its payment is not on record yet, and without the order nobody knows whose refund it is.</summary>
+    [Fact]
+    public async Task RefundBeforeThePayment_WhileTheLookupFails_IsAskedForAgain()
+    {
+        _harness.Gateway = _ => GatewayWebhookHarness.Json("{}", HttpStatusCode.ServiceUnavailable);
+
+        (await SendPortalEventAsync("refund.created")).ShouldBe(500);
+    }
+
+    /// <summary>Kustom retries for up to 3 days, and does not say that a retry is signed again.</summary>
+    [Theory]
+    [InlineData(0, 200)]
+    [InlineData(-72, 200)]
+    [InlineData(-120, 400)]
+    [InlineData(1, 400)]
+    public async Task PortalEvent_IsAcceptedAsLongAsKustomRetries(int hours, int expected)
+    {
+        Answer("CAPTURED", 100);
+
+        (await SendPortalEventAsync("capture.created", DateTimeOffset.UtcNow.AddHours(hours))).ShouldBe(expected);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldBe(expected == 200 ? $"{OrderId} Captured 100" : "");
+    }
+
     /// <summary>The options "pay now", "pay later" and "slice it" are gone. Orders that were opened with one are not.</summary>
     [Theory]
     [InlineData("pay-now")]
@@ -260,7 +284,7 @@ public class KustomPaymentStateTests(ServiceTestFixture fixture) : IClassFixture
         return $"https://shop.example/umbraco/merchello/webhooks/payments/kustom?invoice={reference}&token={token}&kustom_order_id={OrderId}";
     }
 
-    private Task<int> SendPortalEventAsync(string type)
+    private Task<int> SendPortalEventAsync(string type, DateTimeOffset? sent = null)
     {
         var id = $"evt_{++_events}";
         var payload = JsonSerializer.Serialize(new
@@ -276,7 +300,7 @@ public class KustomPaymentStateTests(ServiceTestFixture fixture) : IClassFixture
                 ["created_at"] = "2026-12-24T10:00:00Z"
             }
         });
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var timestamp = (sent ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString();
         KustomPaymentProvider.TryComputeStandardWebhookSignature(id, timestamp, payload, Secret, out var signature).ShouldBeTrue();
         return _harness.PostAsync("kustom", payload, new Dictionary<string, string>
         {

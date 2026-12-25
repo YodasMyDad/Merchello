@@ -18,7 +18,7 @@ namespace Merchello.Core.GiftCards.Services;
 /// was captured, minus refunds, minus lost disputes. An unknown payment is not money. How it went back makes no difference.
 /// </para>
 /// <list type="number">
-/// <item>Nothing is left: every card was refunded. The same when the invoice is cancelled.</item>
+/// <item>Nothing is left: every card was refunded.</item>
 /// <item>
 /// Something is left: first a record says what money went back for. A return is never for a card. A cancelled order whose
 /// value went back was refunded with all its cards. If less went back than a card cost, it was not for that card.
@@ -27,7 +27,8 @@ namespace Merchello.Core.GiftCards.Services;
 /// The rest can be for a card or for something else. For a card the customer could not use, because its order is
 /// cancelled or its payment was disputed, <see cref="PurchasedGiftCardRefunds"/> says whether it was refunded, was not, or
 /// that nobody can tell. A card that the customer could use was not refunded, as long as the other items cost that much.
-/// If they did not, nobody can tell which card it was.
+/// If they did not, nobody can tell which card it was. Only money that goes back can take a card from a customer: not a
+/// cancelled order or invoice, and not a dispute that the store has won.
 /// </item>
 /// <item>
 /// A refunded card is cancelled. Spent money cannot be taken back, so a spent card is suspended with its rest, and staff
@@ -81,12 +82,29 @@ internal static class PurchasedGiftCardReview
         var verdicts = open.ToDictionary(c => c.Id, _ => PurchasedGiftCardVerdict.Keep);
         var ofCancelledOrder = open.Where(c => GetOrder(c)?.Status == OrderStatus.Cancelled).Select(c => c.Id).ToHashSet();
 
+        HashSet<Guid> samePrice = [];
+
         // The end of the dispute decides about these cards. The bank may report a lost dispute that nobody saw open.
         var waiting = open.Where(IsWaitingForThisDispute).ToList();
         var isWaiting = waiting.Select(c => c.Id).ToHashSet();
-        if (trigger == PurchasedGiftCardReviewTrigger.InvoiceCancelled || (returned > 0m && status.NetPayment <= 0m))
+        if (trigger == PurchasedGiftCardReviewTrigger.PaymentDenied)
         {
-            foreach (var card in open.Where(c => trigger == PurchasedGiftCardReviewTrigger.InvoiceCancelled || !IsDecided(c)))
+            // The money was never there, so nobody could decide about it before. It can still come in, so nothing is final.
+            var usable = open.Where(IsUsable).ToList();
+            if (usable.Sum(GetLowestPrice) > PurchasedGiftCardRefunds.GetKeptMoney(invoice, status, currencyService))
+            {
+                foreach (var card in usable)
+                {
+                    verdicts[card.Id] = PurchasedGiftCardVerdict.Unclear;
+                }
+            }
+
+            return GetResult(0m);
+        }
+
+        if (status.NetPayment <= 0m && (returned > 0m || trigger == PurchasedGiftCardReviewTrigger.InvoiceCancelled))
+        {
+            foreach (var card in open.Where(c => !IsDecided(c)))
             {
                 verdicts[card.Id] = PurchasedGiftCardVerdict.Refunded;
             }
@@ -95,7 +113,11 @@ internal static class PurchasedGiftCardReview
             return GetResult(returned);
         }
 
-        if (returned <= 0m)
+        // The bank gave the money back, so the cards are what they were before. Staff have seen every refund already when
+        // they let the customer use a card.
+        var isUnchanged = trigger == PurchasedGiftCardReviewTrigger.DisputeWon &&
+            cards.Any(c => IsDecided(c) && (IsUsable(c) || GiftCardDisputeSuspension.IsSuspendedByDispute(c)));
+        if (returned <= 0m || isUnchanged)
         {
             Release(waiting);
             return GetResult(0m);
@@ -112,6 +134,7 @@ internal static class PurchasedGiftCardReview
             status,
             currencyService,
             ct);
+        var takesMoney = trigger is PurchasedGiftCardReviewTrigger.Refund or PurchasedGiftCardReviewTrigger.DisputeLost;
         var rounding = PurchasedGiftCardRefunds.GetGatewayRounding(invoice.Payments ?? [], invoice.CurrencyCode, currencyService);
         foreach (var card in open.Where(c => ofCancelledOrder.Contains(c.Id) && !IsDecided(c)))
         {
@@ -126,7 +149,13 @@ internal static class PurchasedGiftCardReview
             }
         }
 
-        foreach (var ofLine in waiting.Where(c => !ofCancelledOrder.Contains(c.Id) && !IsDecided(c)).ToLookup(c => c.SourceLineItemId))
+        // A lost dispute is not for an item, so it only takes the cards that the store has no money for
+        var isCoveredChargeback = trigger == PurchasedGiftCardReviewTrigger.DisputeLost &&
+            status.TotalRefunded <= 0m &&
+            IsCovered(cards.Where(IsInUse).Concat(waiting));
+        foreach (var ofLine in waiting
+                     .Where(c => !isCoveredChargeback && !ofCancelledOrder.Contains(c.Id) && !IsDecided(c))
+                     .ToLookup(c => c.SourceLineItemId))
         {
             // The cards that were taken back before are the first ones the money went back for.
             var takenBack = cards.Count(c => c.SourceLineItemId == ofLine.Key && !IsInUse(c) && !isWaiting.Contains(c.Id));
@@ -150,13 +179,39 @@ internal static class PurchasedGiftCardReview
         if (!IsCovered(inUse.Concat(released)))
         {
             MarkUnclear(released);
-            if (!IsCovered(inUse))
+            if (takesMoney && !IsCovered(inUse))
             {
                 MarkUnclear(inUse.Where(IsUsable));
             }
         }
 
+        // More money went back while staff still decide: they must know the new amount.
+        if (takesMoney && refund.UnexplainedAmount > 0m)
+        {
+            MarkUnclear(open.Where(c => c.Status == GiftCardStatus.Suspended &&
+                                        !isWaiting.Contains(c.Id) &&
+                                        !GiftCardDisputeSuspension.IsSuspendedByDispute(c) &&
+                                        GiftCardRefundDecision.Exists(c) &&
+                                        verdicts[c.Id] == PurchasedGiftCardVerdict.Keep));
+        }
+
         Release(released.Where(c => verdicts[c.Id] == PurchasedGiftCardVerdict.Keep));
+        if (trigger == PurchasedGiftCardReviewTrigger.Refund && refund.UnexplainedAmount > 0m)
+        {
+            var amounts = (invoice.Payments ?? [])
+                .Where(p => refundIds.Contains(p.Id))
+                .Select(p => Math.Abs(p.Amount))
+                .Append(refund.UnexplainedAmount)
+                .ToList();
+            samePrice.UnionWith(inUse
+                .Where(c => IsUsable(c) &&
+                            !IsDecided(c) &&
+                            !ofCancelledOrder.Contains(c.Id) &&
+                            verdicts[c.Id] == PurchasedGiftCardVerdict.Keep &&
+                            amounts.Any(a => a >= GetLowestPrice(c) - rounding && a <= c.InitialBalance + rounding))
+                .Select(c => c.Id));
+        }
+
         return GetResult(refund.UnexplainedAmount > 0m ? refund.UnexplainedAmount : returned);
 
         Order? GetOrder(GiftCard card) =>
@@ -217,6 +272,7 @@ internal static class PurchasedGiftCardReview
                 invoice,
                 [.. open.Select(c => (c, verdicts[c.Id]))],
                 ofCancelledOrder,
+                samePrice,
                 refundIds,
                 unexplained,
                 PurchasedGiftCardRefunds.DescribeReturned(status));

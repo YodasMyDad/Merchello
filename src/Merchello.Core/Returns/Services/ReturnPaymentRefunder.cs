@@ -21,6 +21,7 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
     /// <summary>
     /// Adds the refunds that are still needed to reach the amount of the plan.
     /// </summary>
+    /// <param name="returnId">The return.</param>
     /// <param name="plan">The plan to complete.</param>
     /// <param name="payments">The payments of the invoice.</param>
     /// <param name="unconfirmedElsewhere">What other returns may have refunded already, by payment.</param>
@@ -29,6 +30,7 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
     /// <param name="cancellationToken">Cancels the look-up: nothing is sent here.</param>
     /// <returns>Why it is not possible, or null.</returns>
     public async Task<string?> AddMissingRefundsAsync(
+        Guid returnId,
         ReturnRefundPlan plan,
         IEnumerable<Payment> payments,
         IReadOnlyDictionary<Guid, decimal> unconfirmedElsewhere,
@@ -42,7 +44,14 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
             return null;
         }
 
-        var (candidates, error) = await GetCandidatesAsync(missing, payments, plan.Unconfirmed, unconfirmedElsewhere, parameters, cancellationToken);
+        var (candidates, error) = await GetCandidatesAsync(
+            missing,
+            payments,
+            plan.Unconfirmed,
+            unconfirmedElsewhere,
+            ReturnRefundPlans.GetKeysNotMade(returnId, plan),
+            parameters,
+            cancellationToken);
         if (error != null)
         {
             return error;
@@ -89,7 +98,10 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
     /// <param name="amount">The amount that staff saw.</param>
     /// <param name="since">When the refund can have been sent at the earliest.</param>
     /// <param name="payments">The payments of the invoice.</param>
-    /// <param name="refundsElsewhere">The recorded refunds that belong to no return: the gateway may have reported this one.</param>
+    /// <param name="refundsElsewhere">
+    /// The recorded refunds that belong to no return. The gateway may have reported this one. A refund that was made from
+    /// the order page, or recorded there, is another one.
+    /// </param>
     /// <param name="unconfirmedElsewhere">What other returns may have refunded already, by payment.</param>
     /// <param name="parameters">What staff asked for.</param>
     /// <param name="cancellationToken">Cancels the look-up: nothing is sent here.</param>
@@ -105,6 +117,8 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
     {
         var reported = refundsElsewhere
             .Where(r => r.ParentPaymentId.HasValue &&
+                        !string.IsNullOrEmpty(r.WebhookEventId) &&
+                        string.IsNullOrEmpty(r.IdempotencyKey) &&
                         Math.Abs(r.Amount) == amount &&
                         (parameters.PaymentId ?? r.ParentPaymentId) == r.ParentPaymentId)
             .OrderBy(r => r.DateCreated)
@@ -122,7 +136,7 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
             }, null);
         }
 
-        var (candidates, error) = await GetCandidatesAsync(amount, payments, [], unconfirmedElsewhere, parameters, cancellationToken);
+        var (candidates, error) = await GetCandidatesAsync(amount, payments, [], unconfirmedElsewhere, [], parameters, cancellationToken);
         if (error != null)
         {
             return (null, error);
@@ -148,6 +162,7 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
         IEnumerable<Payment> payments,
         IEnumerable<ReturnRefundPart> unconfirmed,
         IReadOnlyDictionary<Guid, decimal> unconfirmedElsewhere,
+        IReadOnlyCollection<string> refundKeysNotMade,
         ProcessReturnRefundParameters parameters,
         CancellationToken cancellationToken)
     {
@@ -166,7 +181,7 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
             }
 
             var previewResult = await paymentService.PreviewRefundAsync(
-                new PreviewRefundParameters { PaymentId = payment.Id, Amount = amount },
+                new PreviewRefundParameters { PaymentId = payment.Id, Amount = amount, RefundKeysNotMade = refundKeysNotMade },
                 cancellationToken);
             if (previewResult.ResultObject is not { } preview)
             {
@@ -198,13 +213,15 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
     /// <param name="recordOnly">The refunds that staff saw at the gateway: these are only recorded.</param>
     /// <param name="reason">The reason to record for a refund that has none of its own.</param>
     /// <param name="authorizingUser">The user whose refund limit still has to be checked, if any.</param>
+    /// <param name="startedBy">The user who asked for the refunds, if any.</param>
     /// <returns>The refunds that failed, by number.</returns>
     public async Task<Dictionary<int, (string Message, bool IsOutcomeUnknown)>> SendAsync(
         Guid returnId,
         ReturnRefundPlan plan,
         IReadOnlySet<int> recordOnly,
         string reason,
-        IUser? authorizingUser)
+        IUser? authorizingUser,
+        Guid? startedBy)
     {
         Dictionary<int, (string, bool)> failures = [];
         foreach (var part in plan.Unconfirmed.OrderBy(p => p.Number).ToList())
@@ -233,7 +250,8 @@ internal sealed class ReturnPaymentRefunder(IPaymentService paymentService, ICur
                             Amount = part.Amount,
                             Reason = partReason,
                             IdempotencyKey = key,
-                            AuthorizingUser = authorizingUser
+                            AuthorizingUser = authorizingUser,
+                            StartedBy = startedBy
                         },
                         CancellationToken.None);
                 if (!refund.Success || refund.ResultObject == null)

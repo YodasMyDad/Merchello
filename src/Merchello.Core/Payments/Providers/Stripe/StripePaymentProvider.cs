@@ -1980,17 +1980,17 @@ public partial class StripePaymentProvider(
         var config = _config;
         if (config is null)
         {
-            return RefundResult.Failure("Stripe is not configured.");
+            return RefundResult.Refused("Stripe is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for refund.");
+            return RefundResult.Refused("Transaction ID is required for refund.");
         }
 
         if (request.Amount is <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var client = CreateStripeClient(config);
@@ -2009,7 +2009,7 @@ public partial class StripePaymentProvider(
                     cancellationToken);
                 if (string.IsNullOrWhiteSpace(resolvedTarget))
                 {
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         $"Unable to resolve a refundable PaymentIntent or Charge for Stripe invoice '{effectiveTransactionId}'.");
                 }
 
@@ -2073,7 +2073,7 @@ public partial class StripePaymentProvider(
         }
         catch (StripeException ex)
         {
-            return RefundResult.Failure(
+            return RefundResult.Refused(
                 errorMessage: SanitizeStripeError(ex, "Refund processing failed."),
                 errorCode: ex.StripeError?.Code);
         }
@@ -2087,7 +2087,7 @@ public partial class StripePaymentProvider(
             var failureMessage = !string.IsNullOrWhiteSpace(refund.FailureReason)
                 ? $"Stripe refund {refund.Status}: {refund.FailureReason}"
                 : $"Stripe refund {refund.Status}.";
-            return RefundResult.Failure(
+            return RefundResult.Refused(
                 errorMessage: failureMessage,
                 errorCode: refund.FailureReason ?? refund.Status);
         }
@@ -3089,7 +3089,9 @@ public partial class StripePaymentProvider(
             return WebhookProcessingResult.Successful(
                 eventType: WebhookEventType.RefundFailed,
                 transactionId: refund.Id,
+                amount: refund.Amount > 0 && !string.IsNullOrWhiteSpace(refund.Currency) ? ConvertFromStripeAmount(refund.Amount, refund.Currency) : null,
                 eventId: stripeEvent.Id,
+                currencyCode: refund.Currency,
                 originalTransactionId: refund.PaymentIntentId ?? refund.ChargeId,
                 reason: refund.FailureReason ?? refund.Status);
         }

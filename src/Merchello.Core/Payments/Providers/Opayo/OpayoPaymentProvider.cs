@@ -517,17 +517,17 @@ public partial class OpayoPaymentProvider(
     {
         if (_config is not { } config)
         {
-            return RefundResult.Failure("Opayo is not configured.");
+            return RefundResult.Refused("Opayo is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
         if (request.Amount.HasValue && request.Amount.Value <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         string? sentVendorTxCode = null;
@@ -544,7 +544,7 @@ public partial class OpayoPaymentProvider(
                 var txInfo = await FetchTransactionSummaryAsync(config, request.TransactionId, cancellationToken);
                 if (!txInfo.Success)
                 {
-                    return RefundResult.Failure(txInfo.ErrorMessage ?? "Unable to retrieve Opayo transaction details for refund.");
+                    return RefundResult.Refused(txInfo.ErrorMessage ?? "Unable to retrieve Opayo transaction details for refund.");
                 }
 
                 resolvedCurrency ??= !string.IsNullOrWhiteSpace(txInfo.Currency)
@@ -561,7 +561,7 @@ public partial class OpayoPaymentProvider(
             var minor = resolvedMinor ?? currencyService.ToMinorUnits(rawAmount ?? 0m, currency);
             if (minor <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             var quantizedAmount = currencyService.FromMinorUnits(minor, currency);
@@ -599,16 +599,19 @@ public partial class OpayoPaymentProvider(
                     (int)response.StatusCode,
                     request.TransactionId,
                     TruncateForLog(body));
-                return (int)response.StatusCode is 408 or >= 500 || HasDuplicateReferenceError(body)
+                return !CaptureFailure.IsRefusal((int)response.StatusCode) || HasDuplicateReferenceError(body)
                     ? RefundResult.Failure(DescribeUnknownRefund(vendorTxCode))
-                    : RefundResult.Failure($"Opayo refund failed ({(int)response.StatusCode}).");
+                    : RefundResult.Refused($"Opayo refund failed ({(int)response.StatusCode}).");
             }
 
             using var doc = JsonDocument.Parse(body);
             var refundStatus = doc.RootElement.TryGetProperty("status", out var statusEl) ? statusEl.GetString() : null;
             if (!string.Equals(refundStatus, "Ok", StringComparison.OrdinalIgnoreCase))
             {
-                return RefundResult.Failure($"Opayo refund was not accepted (status: {refundStatus ?? "unknown"}).");
+                var refusal = $"Opayo refund was not accepted (status: {refundStatus ?? "unknown"}).";
+                return refundStatus?.ToLowerInvariant() is "notauthed" or "rejected" or "malformed" or "invalid"
+                    ? RefundResult.Refused(refusal)
+                    : RefundResult.Failure(refusal);
             }
 
             var refundId = doc.RootElement.TryGetProperty("transactionId", out var tid) && !string.IsNullOrWhiteSpace(tid.GetString())
@@ -623,9 +626,9 @@ public partial class OpayoPaymentProvider(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Opayo transaction {TransactionId}", request.TransactionId);
-            return RefundResult.Failure(sentVendorTxCode is null
-                ? "An unexpected error occurred while refunding the Opayo payment."
-                : DescribeUnknownRefund(sentVendorTxCode));
+            return sentVendorTxCode is null
+                ? RefundResult.Refused("An unexpected error occurred while refunding the Opayo payment.")
+                : RefundFailure.FromException(ex, DescribeUnknownRefund(sentVendorTxCode), isSent: true);
         }
     }
 

@@ -9,5 +9,8 @@ internal enum PurchasedGiftCardReviewTrigger
     OrderCancelled,
     InvoiceCancelled,
     DisputeWon,
-    DisputeLost
+    DisputeLost,
+
+    /// <summary>The gateway took back its confirmation of a payment that counted as captured.</summary>
+    PaymentDenied
 }

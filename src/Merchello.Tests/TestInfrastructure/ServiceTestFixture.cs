@@ -764,6 +764,7 @@ public class ServiceTestFixture : IDisposable
 
         // Payment services
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IUnconfirmedRefundService, UnconfirmedRefundService>();
         services.AddScoped<IPaymentLinkService, PaymentLinkService>();
         services.AddSingleton<SavedPaymentMethodFactory>();
         services.AddScoped<ISavedPaymentMethodService, SavedPaymentMethodService>();

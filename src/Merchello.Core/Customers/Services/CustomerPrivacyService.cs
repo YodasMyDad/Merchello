@@ -28,6 +28,7 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Returns.Services;
 using Merchello.Core.Reviews.Models;
@@ -1810,6 +1811,8 @@ public class CustomerPrivacyService(
                 // Scrub PII keys and redact customer PII tokens from remaining Invoice.ExtendedData while preserving tax/system metadata
                 if (invoice.ExtendedData is { Count: > 0 })
                 {
+                    RefundAttempts.RemovePersonalData(invoice);
+                    var refundAttempts = invoice.ExtendedData.GetValueOrDefault(RefundAttempts.Key);
                     var filteredExtended = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                     foreach (var kvp in invoice.ExtendedData)
                     {
@@ -1823,6 +1826,11 @@ public class CustomerPrivacyService(
                     }
 
                     invoice.ExtendedData = ScrubPiiExtendedData(filteredExtended, historicalEmails, originalFullName, pickedUpByTokens);
+                    if (refundAttempts != null)
+                    {
+                        // A name can look like a part of this JSON, and unreadable refunds would block every later one
+                        invoice.ExtendedData[RefundAttempts.Key] = refundAttempts;
+                    }
                 }
 
                 invoice.CancellationReason = RedactCustomerTokens(invoice.CancellationReason, historicalEmails, originalFullName, pickedUpByTokens);

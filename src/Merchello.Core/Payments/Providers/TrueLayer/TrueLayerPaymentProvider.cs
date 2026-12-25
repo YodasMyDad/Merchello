@@ -678,27 +678,28 @@ public partial class TrueLayerPaymentProvider(
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("TrueLayer is not configured.");
+            return RefundResult.Refused("TrueLayer is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required for a TrueLayer refund.");
+            return RefundResult.Refused("Transaction ID is required for a TrueLayer refund.");
         }
 
         if (request.Amount is <= 0m)
         {
-            return RefundResult.Failure("Refund amount must be greater than zero.");
+            return RefundResult.Refused("Refund amount must be greater than zero.");
         }
 
         var paymentId = request.TransactionId.Trim();
 
+        var isSent = false;
         try
         {
             var accessToken = await GetAccessTokenAsync(config, cancellationToken);
             if (string.IsNullOrWhiteSpace(accessToken))
             {
-                return RefundResult.Failure("Failed to authenticate with TrueLayer.");
+                return RefundResult.Refused("Failed to authenticate with TrueLayer.");
             }
 
             var currency = request.CurrencyCode?.Trim().ToUpperInvariant();
@@ -718,7 +719,7 @@ public partial class TrueLayerPaymentProvider(
 
             if (!request.Amount.HasValue && fullPaymentAmount is null)
             {
-                return RefundResult.Failure("Unable to determine the TrueLayer payment amount to refund.", "refund_amount_unknown");
+                return RefundResult.Refused("Unable to determine the TrueLayer payment amount to refund.", "refund_amount_unknown");
             }
 
             long? amountInMinor = null;
@@ -756,6 +757,7 @@ public partial class TrueLayerPaymentProvider(
             var path = $"/v3/payments/{Uri.EscapeDataString(paymentId)}/refunds";
 
             using var httpRequest = CreateSignedPostRequest(config, accessToken, path, idempotencyKey, body);
+            isSent = true;
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -770,7 +772,7 @@ public partial class TrueLayerPaymentProvider(
                     response.StatusCode,
                     errorCode,
                     errorMessage);
-                return RefundResult.Failure(errorMessage, errorCode);
+                return RefundFailure.FromStatus((int)response.StatusCode, errorMessage, errorCode);
             }
 
             var createdRefund = JsonSerializer.Deserialize<TrueLayerCreateRefundResponse>(
@@ -789,17 +791,19 @@ public partial class TrueLayerPaymentProvider(
         }
         catch (InvalidOperationException ex)
         {
-            return RefundResult.Failure(ex.Message, "configuration_error");
+            return isSent
+                ? RefundResult.Failure(ex.Message)
+                : RefundResult.Refused(ex.Message, "configuration_error");
         }
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "Network error refunding TrueLayer payment {PaymentId}", paymentId);
-            return RefundResult.Failure($"Network error communicating with TrueLayer: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with TrueLayer: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unexpected error refunding TrueLayer payment {PaymentId}", paymentId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 
@@ -905,7 +909,7 @@ public partial class TrueLayerPaymentProvider(
         if (!skipValidation &&
             config is { IsConfigured: true } &&
             !string.IsNullOrWhiteSpace(paymentId) &&
-            (isCompleted || eventType is "payment_failed" or "payment_reversed"))
+            (isCompleted || eventType is "payment_failed" or "payment_reversed" or "refund_failed"))
         {
             var accessToken = await GetAccessTokenAsync(config, cancellationToken);
             if (string.IsNullOrWhiteSpace(accessToken))
@@ -977,12 +981,27 @@ public partial class TrueLayerPaymentProvider(
                     paymentId,
                     webhookEvent.FailureReason);
                 return WebhookProcessingResult.Successful(
-                    string.IsNullOrWhiteSpace(webhookEvent.RefundId) ? WebhookEventType.Unknown : WebhookEventType.RefundFailed,
-                    transactionId: webhookEvent.RefundId?.Trim() ?? paymentId ?? eventId ?? string.Empty,
+                    WebhookEventType.RefundFailed,
+                    transactionId: !string.IsNullOrWhiteSpace(webhookEvent.RefundId) ? webhookEvent.RefundId.Trim() : eventId ?? paymentId ?? string.Empty,
                     invoiceId: invoiceId,
                     eventId: eventId,
                     originalTransactionId: paymentId,
                     reason: webhookEvent.FailureReason);
+
+            case "payment_reversed" when !string.IsNullOrWhiteSpace(paymentId):
+                // After the money had arrived, TrueLayer sent it back to the customer:
+                // https://docs.truelayer.com/docs/payment-webhooks
+                return new WebhookProcessingResult
+                {
+                    Success = true,
+                    EventType = WebhookEventType.RefundCompleted,
+                    TransactionId = $"{paymentId}:reversed",
+                    OriginalTransactionId = paymentId,
+                    InvoiceId = invoiceId,
+                    IsFullRefund = true,
+                    EventId = eventId,
+                    Reason = "TrueLayer reversed the payment and sent the money back to the customer"
+                };
 
             default:
                 return WebhookProcessingResult.Successful(
@@ -1122,6 +1141,14 @@ public partial class TrueLayerPaymentProvider(
             },
             new()
             {
+                EventType = "payment_reversed",
+                DisplayName = "Payment Reversed",
+                Description = "Fired when TrueLayer sends the money of a settled payment back to the customer.",
+                Category = WebhookEventCategory.Refund,
+                MerchelloEventType = WebhookEventType.RefundCompleted
+            },
+            new()
+            {
                 EventType = "refund_executed",
                 DisplayName = "Refund Executed",
                 Description = "Fired when a closed-loop refund back to the customer's bank account completes.",
@@ -1181,6 +1208,22 @@ public partial class TrueLayerPaymentProvider(
                     "amount_in_minor": {{amountMinor}},
                     "currency": "{{currency}}",
                     "executed_at": "{{timestamp}}",
+                    "metadata": {
+                        "invoiceId": "{{invoiceId}}",
+                        "source": "merchello"
+                    }
+                }
+                """;
+        }
+        else if (string.Equals(eventType, "payment_reversed", StringComparison.OrdinalIgnoreCase))
+        {
+            payload = $$"""
+                {
+                    "type": "payment_reversed",
+                    "event_version": 1,
+                    "event_id": "{{eventId}}",
+                    "payment_id": "{{paymentId}}",
+                    "reversed_at": "{{timestamp}}",
                     "metadata": {
                         "invoiceId": "{{invoiceId}}",
                         "source": "merchello"

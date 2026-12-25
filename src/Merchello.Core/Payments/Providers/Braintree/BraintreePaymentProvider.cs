@@ -1331,16 +1331,17 @@ public partial class BraintreePaymentProvider(
     {
         if (_gateway is null)
         {
-            return RefundResult.Failure("Braintree is not configured.");
+            return RefundResult.Refused("Braintree is not configured.");
         }
 
+        var isSent = false;
         try
         {
             // First, get the transaction to check its current status
             var transaction = await _gateway.Transaction.FindAsync(request.TransactionId);
             if (transaction is null)
             {
-                return RefundResult.Failure("Transaction not found.");
+                return RefundResult.Refused("Transaction not found.");
             }
 
             var refundCurrency = !string.IsNullOrWhiteSpace(request.CurrencyCode)
@@ -1378,6 +1379,7 @@ public partial class BraintreePaymentProvider(
                     refundRequest.Amount = roundedRefundAmount.Value;
                 }
 
+                isSent = true;
                 result = await _gateway.Transaction.RefundAsync(request.TransactionId, refundRequest);
             }
             else if (status == TransactionStatus.AUTHORIZED ||
@@ -1387,17 +1389,18 @@ public partial class BraintreePaymentProvider(
                 // Transaction not yet settled - use void
                 if (isPartialRefund)
                 {
-                    return RefundResult.Failure(
+                    return RefundResult.Refused(
                         "Partial refunds are not available until the transaction settles (typically overnight). " +
                         "You can process a full refund now, or wait until tomorrow for a partial refund.");
                 }
 
+                isSent = true;
                 result = await _gateway.Transaction.VoidAsync(request.TransactionId);
             }
             else
             {
                 // Transaction is in a terminal state that cannot be reversed
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"Transaction cannot be refunded. Current status: {status}. " +
                     "Only transactions that are authorized, submitted for settlement, settling, or settled can be reversed.");
             }
@@ -1418,19 +1421,20 @@ public partial class BraintreePaymentProvider(
                     amount: result.Target.Amount ?? roundedRefundAmount ?? 0);
             }
 
-            return RefundResult.Failure(errorMessage: FormatBraintreeErrors(result.Errors, result.Message));
+            var refusal = FormatBraintreeErrors(result.Errors, result.Message);
+            return IsSaleOutcomeUnknown(result) ? RefundResult.Failure(refusal) : RefundResult.Refused(refusal);
         }
         catch (NotFoundException)
         {
-            return RefundResult.Failure("Transaction not found.");
+            return RefundResult.Refused("Transaction not found.");
         }
         catch (AuthorizationException ex)
         {
-            return RefundResult.Failure($"Authorization failed: {ex.Message}");
+            return RefundResult.Refused($"Authorization failed: {ex.Message}");
         }
         catch (Exception ex)
         {
-            return RefundResult.Failure(ex.Message);
+            return isSent && IsSaleOutcomeUnknown(ex) ? RefundResult.Failure(ex.Message) : RefundResult.Refused(ex.Message);
         }
     }
 

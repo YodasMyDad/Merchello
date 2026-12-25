@@ -336,9 +336,11 @@ public class AuditBatchB10GatewayRefundAndWebhookTests : IClassFixture<ServiceTe
     [InlineData("CancelAuthorize", 891, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 490, WebhookEventType.Unknown)]
     [InlineData("CancelAuthorize", 190, WebhookEventType.PaymentCancelled)]
-    [InlineData("Refund", 490, WebhookEventType.Unknown)]
-    [InlineData("Refund", 890, WebhookEventType.Unknown)]
+    [InlineData("Refund", 490, WebhookEventType.RefundFailed)]
+    [InlineData("Refund", 890, WebhookEventType.RefundFailed)]
     [InlineData("Refund", 190, WebhookEventType.RefundCompleted)]
+    [InlineData("Refund", 791, WebhookEventType.Unknown)]
+    [InlineData("Refund", 999, WebhookEventType.RefundUnclear)]
     public async Task S06_04_Buckaroo_SecondaryOperationNon190Pushes_MapToUnknownWithoutVoidingOrFailing(
         string action,
         int statusCode,

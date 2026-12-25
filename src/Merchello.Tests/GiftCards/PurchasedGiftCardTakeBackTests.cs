@@ -335,10 +335,11 @@ public class PurchasedGiftCardTakeBackTests(ServiceTestFixture fixture) : Purcha
         (await GetNotesAsync(invoice)).ShouldContain(n => n.StartsWith("The payment dispute has ended, and the money for the card was not lost, so gift card"));
     }
 
+    /// <summary>A lost dispute only takes back the cards that the kept money does not cover. Here the store kept 75.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ChargebackThatCanBeForAnIssuedCard_StaffDecide(bool isOpenedFirst)
+    public async Task ChargebackThatLeavesTheMoneyForTheCard_CardIsActive(bool isOpenedFirst)
     {
         var invoice = await SeedAsync(OrderStatus.ReadyToFulfill, giftCards: 1, jacketPrice: 100m);
         await PayAsync(invoice, "pi_a", 75m);
@@ -350,8 +351,21 @@ public class PurchasedGiftCardTakeBackTests(ServiceTestFixture fixture) : Purcha
 
         await DisputeAsync(invoice, "pi_a", "lost");
 
+        (await GetCardAsync(invoice)).Status.ShouldBe(GiftCardStatus.Active);
+    }
+
+    /// <summary>The store kept 40 of 150, which does not pay for the card of 50.</summary>
+    [Fact]
+    public async Task ChargebackThatLeavesTooLittleForTheCard_StaffDecide()
+    {
+        var invoice = await SeedAsync(OrderStatus.ReadyToFulfill, giftCards: 1, jacketPrice: 100m);
+        await PayAsync(invoice, "pi_a", 110m);
+        await PayAsync(invoice, "pi_b", 40m);
+
+        await DisputeAsync(invoice, "pi_a", "lost");
+
         (await GetCardAsync(invoice)).Status.ShouldBe(GiftCardStatus.Suspended);
-        (await GetNotesAsync(invoice)).ShouldContain(n => n.StartsWith("It is not clear what the chargeback of 75.00 GBP was for: gift card"));
+        (await GetNotesAsync(invoice)).ShouldContain(n => n.StartsWith("It is not clear what the chargeback of 110.00 GBP was for: gift card"));
     }
 
     [Fact]

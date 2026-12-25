@@ -315,10 +315,10 @@ internal sealed partial class PaymentAttemptLedger
 
         Payment? payment;
         CaptureAttempt? closed;
-        Guid? storeId;
+        Invoice? invoiceOfPayment;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (payment, closed, storeId) = await scope.ExecuteWithContextAsync(async db =>
+            (payment, closed, invoiceOfPayment) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var recorded = await db.Payments.AsNoTracking().FirstOrDefaultAsync(
                     p => p.InvoiceId == parameters.InvoiceId &&
@@ -331,7 +331,7 @@ internal sealed partial class PaymentAttemptLedger
                 var invoice = recorded == null
                     ? null
                     : await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
-                return (recorded, invoice == null ? null : CaptureAttempts.FindClosedAsNothingTaken(invoice, recorded!), invoice?.StoreId);
+                return (recorded, invoice == null ? null : CaptureAttempts.FindClosedAsNothingTaken(invoice, recorded!), invoice);
             });
             scope.Complete();
         }
@@ -341,9 +341,10 @@ internal sealed partial class PaymentAttemptLedger
             return null;
         }
 
-        var target = await storeContext.ResolveStoreScopeTargetAsync(storeId, multiStoreService, cancellationToken);
+        var target = await storeContext.ResolveStoreScopeTargetAsync(invoiceOfPayment?.StoreId, multiStoreService, cancellationToken);
         using var storeScope = storeContext.BeginResolvedStoreScope(target);
-        var registered = await providerManager.GetProviderAsync(parameters.ProviderAlias, requireEnabled: false, cancellationToken);
+        var (registered, _) = await PaymentAccounts.GetProviderAsync(
+            providerManager, storeContext, invoiceOfPayment?.ExtendedData, payment, cancellationToken);
         var found = registered == null
             ? PaymentCaptureLookup.Unknown
             : await LookUpCaptureAsync(registered.Provider, payment, closed, payment.CurrencyCode);

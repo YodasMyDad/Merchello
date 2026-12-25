@@ -216,14 +216,17 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
     const result = await modal.onSubmit().catch(() => undefined);
     if (!this.#isConnected) return;
-    if (result?.refunded) {
+    // An answer about an earlier refund is saved at once, also when the window is then cancelled
+    if (result?.refunded || payment.hasUnconfirmedRefund) {
       await this._loadPayments();
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloOrders_refundProcessed", "Refund Processed"),
-          message: localizeTerm(this, "merchelloOrders_refundProcessedMessage", "Refund processed successfully."),
-        },
-      });
+      if (result?.refunded) {
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloOrders_refundProcessed", "Refund Processed"),
+            message: localizeTerm(this, "merchelloOrders_refundProcessedMessage", "Refund processed successfully."),
+          },
+        });
+      }
       this.dispatchEvent(new CustomEvent<RefundProcessedDetail>("refund-processed", {
         detail: { invoiceId: this.invoiceId },
         bubbles: true,
@@ -658,7 +661,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </uui-button>
                 `
               : nothing}
-            ${this._canRefund && !isDebit && payment.isPaymentSuccessful && payment.refundableAmount > 0
+            ${this._canRefund && !isDebit && payment.isPaymentSuccessful && (payment.refundableAmount > 0 || payment.hasUnconfirmedRefund)
               ? html`
                   <uui-button
                     look="secondary"

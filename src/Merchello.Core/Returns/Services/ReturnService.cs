@@ -38,6 +38,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Models.Membership;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Returns.Services;
@@ -67,11 +68,7 @@ public class ReturnService(
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> ReturnLocks = new();
     private static readonly object ReturnLockGate = new();
 
-    /// <summary>
-    /// How long after the first request a gateway is trusted to recognise a refund that is sent again. Mollie forgets an
-    /// idempotency key soonest of all gateways we support, after one hour; the last minutes are left out for safety.
-    /// </summary>
-    private static readonly TimeSpan SendAgainWindow = TimeSpan.FromMinutes(55);
+    private readonly RefundAttemptLedger _refundLedger = new(efCoreScopeProvider, logger);
 
     public string GenerateRmaNumber() => returnFactory.GenerateRmaNumber();
 
@@ -1394,13 +1391,18 @@ public class ReturnService(
                 Dictionary<int, UnconfirmedRefundAction> decisions = [];
                 foreach (var decision in parameters.UnconfirmedRefunds)
                 {
+                    if (decision.Action == UnconfirmedRefundAction.TreatAsNotRefunded && ReturnRefundPlans.IsKnownNotMade(existing, decision.Number))
+                    {
+                        continue;
+                    }
+
                     // The window may be old: a colleague can have answered, or the gateway can have reported the refund
                     if (!alreadySent.Contains(decision.Number) ||
                         !Enum.IsDefined(decision.Action) ||
                         (!decisions.TryAdd(decision.Number, decision.Action) && decisions[decision.Number] != decision.Action))
                     {
                         result.AddErrorMessage(
-                            $"The answer about refund {decision.Number} was not used, because that refund is not waiting for this answer. Nothing was refunded. Reload the return, check its refunds and try again.");
+                            $"The answer about refund {decision.Number} was not used, because that refund is not waiting for this answer. Nothing was refunded. Check the refunds of the return again, and then try again.");
                         return;
                     }
                 }
@@ -1409,6 +1411,12 @@ public class ReturnService(
                 {
                     if (decisions.GetValueOrDefault(part.Number) == UnconfirmedRefundAction.TreatAsNotRefunded)
                     {
+                        if (GetNotMadeRefusal(existing, part.Number, parameters.AuthorizingUser) is { } refusal)
+                        {
+                            result.AddErrorMessage(refusal);
+                            return;
+                        }
+
                         if (preview == null)
                         {
                             logger.LogWarning(
@@ -1427,7 +1435,7 @@ public class ReturnService(
                 var firstNumber = hasLeftoverRefund ? 2 : 1;
                 var recordOnly = decisions.Where(d => d.Value == UnconfirmedRefundAction.RecordAsRefunded).Select(d => d.Key).ToHashSet();
                 alreadySent.RemoveWhere(number => decisions.GetValueOrDefault(number) == UnconfirmedRefundAction.TreatAsNotRefunded);
-                var unconfirmedElsewhere = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns, existing.Id);
+                var unconfirmedElsewhere = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns, invoice, existing.Id);
                 var effectiveReturnType = parameters.ReturnTypeOverride ?? existing.ReturnType;
                 var itemsRefundTotal = currencyService.Round(
                     (existing.LineItems ?? []).Sum(li => li.RefundAmount),
@@ -1573,8 +1581,10 @@ public class ReturnService(
                             .Where(r => r is { Status: ReturnStatus.Completed, GiftCardId: not null, RefundPaymentId: null })
                             .Sum(r => r.RefundAmount),
                         currencyCode);
+                    // Also what the order page or the API may have refunded
+                    var unconfirmedWithoutReturn = RefundAttempts.GetOpen(invoice).Where(a => !RefundAttempts.IsReturnRefund(a.Key)).Sum(a => a.Amount);
                     var remainingUnsettled = currencyService.Round(
-                        Math.Max(0m, paymentDetails.NetPayment - priorStoreCreditSettled - unconfirmedElsewhere.Values.Sum()),
+                        Math.Max(0m, paymentDetails.NetPayment - priorStoreCreditSettled - unconfirmedElsewhere.Values.Sum() - unconfirmedWithoutReturn),
                         currencyCode);
 
                     if (targetRefundAmount - refundedAmount > remainingUnsettled)
@@ -1631,7 +1641,7 @@ public class ReturnService(
                     plan.Amount = targetRefundAmount;
                     plan.RestockingFee = restockingFee;
                     error = await new ReturnPaymentRefunder(paymentService, currencyService, logger)
-                        .AddMissingRefundsAsync(plan, invoicePayments, unconfirmedElsewhere, parameters, firstNumber, cancellationToken);
+                        .AddMissingRefundsAsync(existing.Id, plan, invoicePayments, unconfirmedElsewhere, parameters, firstNumber, cancellationToken);
                     foreach (var part in plan.Unconfirmed.Where(p => !p.IsManual && !alreadySent.Contains(p.Number)))
                     {
                         part.Reason = refundReason;
@@ -1641,7 +1651,7 @@ public class ReturnService(
                     var amountToPayByHand = toPayByHand.Sum(p => p.Amount);
                     if (error == null && !parameters.IsManualRefund && parameters.ManualAmountPaid is > 0m and var paid && paid != amountToPayByHand)
                     {
-                        error = $"{FormatAmount(paid)} was confirmed as paid back by hand, but {FormatAmount(amountToPayByHand)} of this refund has to be paid back by hand. Reload the return, check the amounts and try again.";
+                        error = $"{FormatAmount(paid)} was confirmed as paid back by hand, but {FormatAmount(amountToPayByHand)} of this refund has to be paid back by hand. Check the amounts again, and then try again.";
                     }
 
                     error ??= await GetSendAgainErrorAsync(existing, plan, alreadySent.Except(recordOnly).ToHashSet(), cancellationToken);
@@ -1722,10 +1732,16 @@ public class ReturnService(
                     return;
                 }
 
+                // Staff said that these were not made, so they no longer count as refunded
+                if (plan != null)
+                {
+                    await _refundLedger.CloseAsNotMadeAsync(existing.InvoiceId, ReturnRefundPlans.GetKeysNotMade(existing.Id, plan), parameters.PerformedBy);
+                }
+
                 if (requiresPaymentRefund)
                 {
                     var failures = await new ReturnPaymentRefunder(paymentService, currencyService, logger)
-                        .SendAsync(existing.Id, plan!, recordOnly, refundReason, refundAuthorizationService == null ? parameters.AuthorizingUser : null);
+                        .SendAsync(existing.Id, plan!, recordOnly, refundReason, refundAuthorizationService == null ? parameters.AuthorizingUser : null, parameters.AuthorizingUser?.Key);
                     var settled = (await LoadHydratedReturnAsync(existing.Id, CancellationToken.None))!;
                     plan = ReturnRefundPlans.Load(
                         settled,
@@ -2028,6 +2044,15 @@ public class ReturnService(
                 cancellationToken);
     }
 
+    /// <inheritdoc cref="RefundAttemptLedger.GetNotMadeRefusal"/>
+    private string? GetNotMadeRefusal(Return ret, int number, IUser? user)
+    {
+        var key = ReturnRefundPlans.GetIdempotencyKey(ret.Id, number);
+        return RefundAttempts.GetOpen(ret.Invoice).FirstOrDefault(a => a.Key == key) is { } attempt
+            ? RefundAttemptLedger.GetNotMadeRefusal(attempt, user, refundAuthorizationService)
+            : null;
+    }
+
     /// <summary>
     /// Why a refund that got no clear answer may not be sent again, or null. Only a gateway that recognises the request can
     /// be asked twice without paying twice.
@@ -2065,7 +2090,7 @@ public class ReturnService(
             multiStoreService,
             cancellationToken);
         using var entityStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-        foreach (var part in parts.Where(p => p.Reason != null && DateTime.UtcNow - p.SentUtc < SendAgainWindow))
+        foreach (var part in parts.Where(p => p.Reason != null && DateTime.UtcNow - p.SentUtc < RefundAttempts.SendAgainWindow))
         {
             var alias = ret.Invoice?.Payments?.FirstOrDefault(p => p.Id == part.PaymentId)?.PaymentProviderAlias;
             if (!string.IsNullOrWhiteSpace(alias) &&
@@ -2310,7 +2335,27 @@ public class ReturnService(
         return new ReturnRefundProgress(
             plan is { IsStarted: true } ? plan.Amount : null,
             plan?.Refunded.Sum(p => p.Amount) ?? 0m,
-            ReturnRefundPlans.HasUnconfirmed(ret, plan));
+            HasUnconfirmedRefund(ret, plan));
+    }
+
+    /// <summary>
+    /// Whether staff still have to find out what became of a refund. Not when an older version left it behind and all money
+    /// of the order went back since: then no answer changes what the customer has.
+    /// </summary>
+    private bool HasUnconfirmedRefund(Return ret, ReturnRefundPlan? plan)
+    {
+        if (plan != null || !ReturnRefundPlans.HasUnconfirmed(ret, plan))
+        {
+            return ReturnRefundPlans.HasUnconfirmed(ret, plan);
+        }
+
+        var payments = ret.Invoice?.Payments?.ToList() ?? [];
+        var captured = payments
+            .Where(p => p is { PaymentType: PaymentType.Payment, PaymentSuccess: true, CaptureStatus: PaymentCaptureStatus.Captured })
+            .ToList();
+        return captured.Count == 0 || captured.Any(payment => currencyService.Round(
+            payment.Amount - payments.Where(p => p.ParentPaymentId == payment.Id && p.PaymentSuccess).Sum(p => Math.Abs(p.Amount)),
+            payment.CurrencyCode) > 0m);
     }
 
     /// <summary>
@@ -2341,19 +2386,25 @@ public class ReturnService(
         }
 
         const string staleAnswer =
-            "The return was not cancelled, because its refunds have changed since you checked them. Reload the return, check its refunds and try again.";
-        if (!ReturnRefundPlans.HasUnconfirmed(ret, plan))
+            "The return was not cancelled, because its refunds have changed since you checked them. Check the refunds of the return again, and then try again.";
+        var statedNotMade = parameters.RefundsNotMade.Where(number => !ReturnRefundPlans.IsKnownNotMade(ret, number)).ToHashSet();
+        if (!HasUnconfirmedRefund(ret, plan))
         {
-            return parameters.RefundsNotMade.Count > 0 ? staleAnswer : null;
+            return statedNotMade.Count > 0 && !ReturnRefundPlans.HasUnconfirmed(ret, plan) ? staleAnswer : null;
         }
 
         var unconfirmed = plan?.Unconfirmed.ToList() ?? [];
-        if (parameters.RefundsNotMade.Count > 0)
+        if (statedNotMade.Count > 0)
         {
             // An older version sent only one refund. It has no plan.
-            if (!parameters.RefundsNotMade.ToHashSet().SetEquals(plan == null ? [1] : unconfirmed.Select(p => p.Number)))
+            if (!statedNotMade.SetEquals(plan == null ? [1] : unconfirmed.Select(p => p.Number)))
             {
                 return staleAnswer;
+            }
+
+            if (statedNotMade.Select(number => GetNotMadeRefusal(ret, number, parameters.AuthorizingUser)).FirstOrDefault(r => r != null) is { } refusal)
+            {
+                return refusal;
             }
 
             logger.LogWarning(
@@ -2425,6 +2476,15 @@ public class ReturnService(
             {
                 result.AddErrorMessage(statusChanging.CancelReason ?? "Return cancellation was cancelled.");
                 return result;
+            }
+
+            // Not part of saving the return: when that fails, the statement of staff about the refund still stands
+            if (parameters.RefundsNotMade.Count > 0)
+            {
+                await _refundLedger.CloseAsNotMadeAsync(
+                    existing.InvoiceId,
+                    parameters.RefundsNotMade.Select(number => ReturnRefundPlans.GetIdempotencyKey(existing.Id, number)).ToList(),
+                    parameters.CancelledBy);
             }
 
             try
@@ -2964,11 +3024,11 @@ public class ReturnService(
                 .Where(r => r is { Status: ReturnStatus.Completed, GiftCardId: not null, RefundPaymentId: null })
                 .Sum(r => r.RefundAmount),
             ret.CurrencyCode);
-        var unconfirmedByPayment = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns);
+        var unconfirmedByPayment = ReturnRefundPlans.GetUnconfirmedByPayment(invoicePayments, invoiceReturns, ret.Invoice);
         var unavailable = priorStoreCreditSettled + unconfirmedByPayment.Values.Sum();
         var plan = ReturnRefundPlans.Load(ret, invoicePayments, invoiceReturns.Where(r => r.Id != ret.Id));
         var refundedAmount = plan?.Refunded.Sum(p => p.Amount) ?? 0m;
-        var hasUnconfirmedRefund = ret.Status == ReturnStatus.Processing && ReturnRefundPlans.HasUnconfirmed(ret, plan);
+        var hasUnconfirmedRefund = ret.Status == ReturnStatus.Processing && HasUnconfirmedRefund(ret, plan);
         var openRefundAmount = ret.Status == ReturnStatus.Processing && plan is { IsStarted: true }
             ? plan.Amount - refundedAmount
             : 0m;

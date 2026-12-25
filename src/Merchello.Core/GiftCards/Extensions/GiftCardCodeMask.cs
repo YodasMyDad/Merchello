@@ -28,15 +28,23 @@ public static class GiftCardCodeMask
 
     /// <summary>
     /// Whether the number printed on a card gives its code away. It is often the same in groups, with spaces or dashes,
-    /// or without the prefix, so only letters and digits count.
+    /// or without the prefix, and there can be other text around it, so only letters and digits count.
     /// </summary>
     public static bool IsSameSecret(string? printedNumber, string? code)
     {
         var printed = Simplify(printedNumber);
         var secret = Simplify(SplitPrefix(code).Secret);
-        return printed.Length > 0 && secret.Length > 0 &&
-               (printed.Contains(secret, StringComparison.Ordinal) ||
-                (printed.Length >= MinSecretLength && secret.Contains(printed, StringComparison.Ordinal)));
+        if (printed.Length == 0 || secret.Length == 0 || printed.Contains(secret, StringComparison.Ordinal))
+        {
+            return printed.Length > 0 && secret.Length > 0;
+        }
+
+        // A longer prefix is no secret either. This many characters give most of a code away.
+        var dash = code!.IndexOf('-');
+        var rest = dash > 0 && code[..dash].Trim().All(char.IsAsciiLetter) ? Simplify(code[(dash + 1)..]) : secret;
+        var compared = rest.Length >= MinSecretLength ? rest : secret;
+        return Enumerable.Range(0, Math.Max(0, compared.Length - MinSecretLength + 1))
+            .Any(start => printed.Contains(compared.Substring(start, MinSecretLength), StringComparison.Ordinal));
 
         static string Simplify(string? text) =>
             string.Concat((text ?? string.Empty).Normalize(NormalizationForm.FormKC).Where(char.IsLetterOrDigit)).ToUpperInvariant();

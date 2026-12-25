@@ -81,6 +81,40 @@ public class RefundIdempotencyTests
     }
 
     /// <summary>
+    /// Only a clear refusal lets staff refund again. Everything else can be a refund that was made.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FailedAnswers))]
+    public async Task OnlyAClearRefusal_IsReportedAsRefused(string alias, string answer, bool isRefused)
+    {
+        var provider = ProviderTypes().Select(Create).Single(p => p.Metadata.Alias == alias);
+        await provider.ConfigureAsync(new PaymentProviderConfiguration(CreateConfiguration(alias), isTestMode: true));
+        Connect(provider);
+        _http.RefundAnswer = () => answer switch
+        {
+            "timeout" => throw new TaskCanceledException("The gateway did not answer in time."),
+            "not connected" => throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made."),
+            "closed" => throw new HttpRequestException(HttpRequestError.ResponseEnded, "The connection was closed."),
+            _ => RecordingHandler.Json("""{"message":"no"}""", (HttpStatusCode)int.Parse(answer))
+        };
+
+        var result = await provider.RefundPaymentAsync(new RefundRequest
+        {
+            PaymentId = Guid.NewGuid(),
+            TransactionId = alias == "shoppay" ? "receipt_1" : "1001", // Quickpay needs a number, which Shop Pay takes for an order
+            Amount = 10m,
+            CurrencyCode = "GBP",
+            OriginalAmount = 25m,
+            Reason = "Return",
+            IdempotencyKey = Key
+        });
+
+        _http.Refunds.ShouldNotBeEmpty("The refund request was not captured.");
+        result.Success.ShouldBeFalse();
+        result.IsRefused.ShouldBe(isRefused, result.ErrorMessage);
+    }
+
+    /// <summary>
     /// PayPal names 38 characters as the limit of a request ID on one page and 10,000 on another. The later refunds of a
     /// return have to differ within 38. All other keys stay as released versions sent them: a refund that waits to be
     /// repeated would be paid again under another ID.
@@ -103,6 +137,22 @@ public class RefundIdempotencyTests
         ids[3].Length.ShouldBe(36);
         ids[3].ShouldNotBe(ids[2]);
         ids[4].ShouldBe(ids[2]);
+    }
+
+    public static TheoryData<string, string, bool> FailedAnswers()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var alias in new[] { "klarna", "kustom", "mollie", "truelayer", "paypal", "shoppay", "revolut", "quickpay", "nets-easy" })
+        {
+            data.Add(alias, "400", true);
+            data.Add(alias, "409", false);
+            data.Add(alias, "500", false);
+            data.Add(alias, "timeout", false);
+            data.Add(alias, "closed", false);
+            data.Add(alias, "not connected", true);
+        }
+
+        return data;
     }
 
     private async Task<string> GetPayPalRequestIdAsync(string key)
@@ -196,6 +246,8 @@ public class RefundIdempotencyTests
     {
         public List<string> Refunds { get; } = [];
 
+        public Func<HttpResponseMessage>? RefundAnswer { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -203,7 +255,7 @@ public class RefundIdempotencyTests
             if (request.Method == HttpMethod.Post && (path.Contains("refund") || body.Contains("refundCreate")))
             {
                 Refunds.Add($"{request.Headers}\n{body}");
-                return Json("{}");
+                return RefundAnswer?.Invoke() ?? Json("{}");
             }
 
             return Json(body.Contains("shopPayPaymentRequestReceipt")
@@ -215,7 +267,7 @@ public class RefundIdempotencyTests
                 : """{"access_token":"token","token_type":"Bearer","expires_in":3600}""");
         }
 
-        private static HttpResponseMessage Json(string json) =>
-            new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        public static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
+            new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
     }
 }

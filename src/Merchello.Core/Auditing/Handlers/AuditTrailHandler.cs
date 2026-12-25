@@ -52,6 +52,7 @@ public class AuditTrailHandler(
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentVoidedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
+      INotificationAsyncHandler<PaymentRefundFailedNotification>,
       INotificationAsyncHandler<PaymentFailedNotification>,
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
@@ -260,9 +261,26 @@ public class AuditTrailHandler(
                 ? "Payment authorization voided."
                 : $"Payment authorization voided: {notification.Reason}",
             FieldName = "CaptureStatus",
-            OldValue = "Authorized",
+            OldValue = notification.WasCaptured ? "Captured" : "Authorized",
             NewValue = "Voided",
-            Changes = [new FieldChange("CaptureStatus", "Authorized", "Voided")]
+            Changes = [new FieldChange("CaptureStatus", notification.WasCaptured ? "Captured" : "Authorized", "Voided")]
+        }, ct);
+
+    public Task HandleAsync(PaymentRefundFailedNotification notification, CancellationToken ct)
+        => LogSafelyAsync(notification, new LogAuditEntryParameters
+        {
+            StoreId = notification.RefundPayment.Invoice?.StoreId,
+            EntityType = "Payment",
+            EntityId = notification.RefundPayment.Id,
+            EntityReference = notification.RefundPayment.PaymentProviderAlias ?? notification.RefundPayment.TransactionId,
+            ParentEntityType = "Invoice",
+            ParentEntityId = notification.RefundPayment.InvoiceId,
+            Action = AuditAction.Custom,
+            ActionDescription = $"Refund of {notification.RefundAmount.ToString("F2", CultureInfo.InvariantCulture)} {notification.RefundPayment.CurrencyCode} failed: {notification.Reason ?? "no reason given"}.",
+            FieldName = "PaymentSuccess",
+            OldValue = "True",
+            NewValue = "False",
+            Changes = [new FieldChange("PaymentSuccess", "True", "False")]
         }, ct);
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken ct)

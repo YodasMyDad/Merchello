@@ -1,7 +1,9 @@
+using System.Net;
 using System.Text.Json;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Payments.Providers.Quickpay;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -18,6 +20,7 @@ namespace Merchello.Tests.Payments;
 public class QuickpayPaymentStateTests(ServiceTestFixture fixture) : IClassFixture<ServiceTestFixture>, IAsyncLifetime
 {
     private const string Approved = "20000";
+    private const string Pending = "";
 
     private readonly GatewayWebhookHarness _harness = new(fixture);
     private Invoice _invoice = null!;
@@ -123,6 +126,57 @@ public class QuickpayPaymentStateTests(ServiceTestFixture fixture) : IClassFixtu
         (await _harness.DescribeAsync(_invoice)).ShouldBe("9001 Captured 100, 9001:4 PartialRefund -30");
     }
 
+    /// <summary>
+    /// Quickpay accepted the refund as pending, so it is on record. 40000 is a refusal. After 50000 and 50300, an error at the
+    /// gateway or on the line to the acquirer, nobody knows whether the money went.
+    /// </summary>
+    [Theory]
+    [InlineData("40000", 100, 0)]
+    [InlineData("50000", 70, 1)]
+    [InlineData("50300", 70, 1)]
+    public async Task PendingRefund_ThatIsNotApproved_IsUndoneOrAskedToStaff(string code, int expected, int questions)
+    {
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved));
+        var payment = (await _harness.LoadAsync(_invoice)).Payments!.Single();
+        _harness.Gateway = _ => GatewayWebhookHarness.Json(
+            JsonSerializer.Deserialize<object>(CreatePayload(9001, ("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, Pending)))!,
+            HttpStatusCode.Accepted);
+        (await RefundAsync(payment)).Success.ShouldBeTrue();
+
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, code));
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, code));
+
+        var after = await _harness.LoadAsync(_invoice);
+        after.Payments!.Where(p => p.PaymentSuccess).Sum(p => p.Amount).ShouldBe(expected);
+        after.Notes.Count(n => n.Description!.Contains("9001:3")).ShouldBe(1);
+        (await GetQuestionsAsync(payment)).ShouldBe(questions);
+    }
+
+    /// <summary>Quickpay sends the callback of a refund that it refused at once as well. The next refund is another one.</summary>
+    [Fact]
+    public async Task CallbackOfARefusedRefund_SaysNothingAboutTheNextOne()
+    {
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved));
+        var payment = (await _harness.LoadAsync(_invoice)).Payments!.Single();
+        _harness.Gateway = _ => GatewayWebhookHarness.Json(
+            JsonSerializer.Deserialize<object>(CreatePayload(9001, ("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, "40000")))!);
+        (await RefundAsync(payment)).IsOutcomeUnknown.ShouldBeFalse();
+        _harness.Gateway = request => request.Method == HttpMethod.Get
+            ? GatewayWebhookHarness.Json(JsonSerializer.Deserialize<object>(CreatePayload(9001, ("authorize", 100, Approved), ("capture", 100, Approved)))!)
+            : throw new TaskCanceledException("No answer in time.");
+        (await RefundAsync(payment)).IsOutcomeUnknown.ShouldBeTrue();
+        var notes = (await _harness.LoadAsync(_invoice)).Notes.Count;
+
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, "40000"));
+
+        (await GetQuestionsAsync(payment)).ShouldBe(1);
+        (await _harness.LoadAsync(_invoice)).Notes.Count.ShouldBe(notes);
+
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved), ("refund", 30, "40000"), ("refund", 30, "40000"));
+
+        (await GetQuestionsAsync(payment)).ShouldBe(0);
+    }
+
     /// <summary>The same text as the sample in the documentation, with our IDs.</summary>
     [Fact]
     public async Task DocumentedCallback_IsAnAuthorization()
@@ -140,11 +194,39 @@ public class QuickpayPaymentStateTests(ServiceTestFixture fixture) : IClassFixtu
         (await _harness.DescribeAsync(_invoice)).ShouldBe("9001 Authorized 100");
     }
 
+    /// <summary>Quickpay sends a callback up to 24 times, so an old one can arrive after a later attempt was paid.</summary>
+    [Theory]
+    [InlineData(true, 200)]
+    [InlineData(false, 500)]
+    public async Task OldDecline_LeavesAPaymentThatWasPaidSince(bool isLookupAnswered, int expected)
+    {
+        await SendAsync(("authorize", 100, Approved), ("capture", 100, Approved));
+        _harness.Gateway = _ => isLookupAnswered
+            ? GatewayWebhookHarness.Json(CreatePayload(9001, ("authorize", 100, Approved), ("capture", 100, Approved)))
+            : GatewayWebhookHarness.Json("{}", HttpStatusCode.ServiceUnavailable);
+
+        (await PostAsync(CreatePayload(9001, ("authorize", 100, "40000")))).ShouldBe(expected);
+
+        (await _harness.DescribeAsync(_invoice)).ShouldBe("9001 Captured 100");
+    }
+
     private Task SendAsync(params (string Type, int Amount, string Code)[] operations) => SendAsync(9001, operations);
 
-    private async Task SendAsync(long id, params (string Type, int Amount, string Code)[] operations)
+    private async Task SendAsync(long id, params (string Type, int Amount, string Code)[] operations) =>
+        (await PostAsync(CreatePayload(id, operations))).ShouldBe(200);
+
+    private async Task<PaymentRefundResult> RefundAsync(Payment payment)
     {
-        var payload = JsonSerializer.Serialize(new
+        var result = await _harness.Payments.ProcessRefundAsync(new ProcessRefundParameters { PaymentId = payment.Id, Amount = 30m, Reason = "Damaged" });
+        fixture.DbContext.ChangeTracker.Clear();
+        return result.ShouldBeAssignableTo<PaymentRefundResult>()!;
+    }
+
+    private async Task<int> GetQuestionsAsync(Payment payment) =>
+        (await _harness.Payments.PreviewRefundAsync(new PreviewRefundParameters { PaymentId = payment.Id })).ResultObject!.UnconfirmedRefunds.Count;
+
+    private string CreatePayload(long id, params (string Type, int Amount, string Code)[] operations) =>
+        JsonSerializer.Serialize(new
         {
             id,
             order_id = "R1",
@@ -158,14 +240,12 @@ public class QuickpayPaymentStateTests(ServiceTestFixture fixture) : IClassFixtu
                 id = index + 1,
                 type = o.Type,
                 amount = o.Amount * 100,
-                pending = false,
+                pending = o.Code == Pending,
                 qp_status_code = o.Code,
                 qp_status_msg = o.Code == Approved ? "Approved" : "Not approved"
             }),
             test_mode = true
         });
-        (await PostAsync(payload)).ShouldBe(200);
-    }
 
     private Task<int> PostAsync(string payload) => _harness.PostAsync(
         "quickpay",

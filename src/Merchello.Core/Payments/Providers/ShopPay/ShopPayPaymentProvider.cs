@@ -677,20 +677,21 @@ public partial class ShopPayPaymentProvider(
         var config = _config;
         if (config is not { IsConfigured: true })
         {
-            return RefundResult.Failure("Shop Pay is not configured.");
+            return RefundResult.Refused("Shop Pay is not configured.");
         }
 
         if (string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            return RefundResult.Failure(
+            return RefundResult.Refused(
                 "Shop Pay Admin API access token is required to process refunds.");
         }
 
         if (string.IsNullOrWhiteSpace(request.TransactionId))
         {
-            return RefundResult.Failure("Transaction ID is required.");
+            return RefundResult.Refused("Transaction ID is required.");
         }
 
+        var isSent = false;
         try
         {
             var adminUrl = BuildAdminGraphQlUrl(config);
@@ -726,7 +727,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (!orderOk || orderDoc is null)
                 {
-                    return RefundResult.Failure(orderError ?? "Failed to look up Shop Pay order.", orderErrorCode);
+                    return RefundResult.Refused(orderError ?? "Failed to look up Shop Pay order.", orderErrorCode);
                 }
 
                 using (orderDoc)
@@ -734,7 +735,7 @@ public partial class ShopPayPaymentProvider(
                     if (!TryGetObjectProperty(orderDoc.RootElement, "data", out var dataElement) ||
                         !TryGetObjectProperty(dataElement, "order", out var orderElement))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             $"No Shopify order found for Shop Pay order ID '{request.TransactionId}'.");
                     }
 
@@ -766,7 +767,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (!receiptOk || receiptDoc is null)
                 {
-                    return RefundResult.Failure(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
+                    return RefundResult.Refused(receiptError ?? "Failed to look up Shop Pay receipt.", receiptErrorCode);
                 }
 
                 using (receiptDoc)
@@ -826,7 +827,7 @@ public partial class ShopPayPaymentProvider(
 
                     if (string.IsNullOrWhiteSpace(orderId))
                     {
-                        return RefundResult.Failure(
+                        return RefundResult.Refused(
                             $"No Shopify order found for Shop Pay receipt '{request.TransactionId}'.");
                     }
                 }
@@ -834,13 +835,13 @@ public partial class ShopPayPaymentProvider(
 
             if (string.IsNullOrWhiteSpace(orderId))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"Shop Pay receipt '{request.TransactionId}' does not have an associated Shopify order ID.");
             }
 
             if (string.IsNullOrWhiteSpace(parentTransactionId))
             {
-                return RefundResult.Failure(
+                return RefundResult.Refused(
                     $"No successful CAPTURE or SALE parent transaction found for Shopify order '{orderId}'.");
             }
 
@@ -852,13 +853,13 @@ public partial class ShopPayPaymentProvider(
 
             if (string.IsNullOrWhiteSpace(refundCurrency))
             {
-                return RefundResult.Failure("Currency code could not be resolved for Shop Pay refund.");
+                return RefundResult.Refused("Currency code could not be resolved for Shop Pay refund.");
             }
 
             var refundAmount = request.Amount ?? request.OriginalAmount ?? parentAmount;
             if (!refundAmount.HasValue || refundAmount.Value <= 0)
             {
-                return RefundResult.Failure("Refund amount must be greater than zero.");
+                return RefundResult.Refused("Refund amount must be greater than zero.");
             }
 
             // 2. Create refund via Shopify Admin GraphQL refundCreate
@@ -892,6 +893,7 @@ public partial class ShopPayPaymentProvider(
                 }
             };
 
+            isSent = true;
             var (refundOk, refundDoc, refundError, refundErrorCode) = await SendGraphQlAsync(
                 endpointUrl: adminUrl,
                 accessTokenHeaderName: "X-Shopify-Access-Token",
@@ -902,7 +904,11 @@ public partial class ShopPayPaymentProvider(
 
             if (!refundOk || refundDoc is null)
             {
-                return RefundResult.Failure(refundError ?? "Failed to create Shop Pay refund.", refundErrorCode);
+                // The code is the HTTP status when Shopify refused the request itself
+                return RefundFailure.FromStatus(
+                    int.TryParse(refundErrorCode, out var refundHttpStatus) ? refundHttpStatus : 0,
+                    refundError ?? "Failed to create Shop Pay refund.",
+                    refundErrorCode);
             }
 
             using (refundDoc)
@@ -915,7 +921,7 @@ public partial class ShopPayPaymentProvider(
 
                 if (TryExtractUserError(refundPayload, out var userErrorMsg, out var userErrorCode))
                 {
-                    return RefundResult.Failure(userErrorMsg, userErrorCode);
+                    return RefundResult.Refused(userErrorMsg, userErrorCode);
                 }
 
                 if (!TryGetObjectProperty(refundPayload, "refund", out var refundElement))
@@ -926,7 +932,7 @@ public partial class ShopPayPaymentProvider(
                 var refundId = GetStringProperty(refundElement, "id") ?? $"{request.TransactionId}-refund";
                 if (IsRefundDeclined(refundElement))
                 {
-                    return RefundResult.Failure($"Shopify could not process refund '{refundId}'.", "REFUND_FAILED");
+                    return RefundResult.Refused($"Shopify could not process refund '{refundId}'.", "REFUND_FAILED");
                 }
 
                 // A refund that is still pending may not be counted in the total yet
@@ -940,12 +946,12 @@ public partial class ShopPayPaymentProvider(
         catch (HttpRequestException ex)
         {
             logger.LogError(ex, "HTTP error refunding Shop Pay receipt {TransactionId}", request.TransactionId);
-            return RefundResult.Failure($"Network error communicating with Shopify: {ex.Message}");
+            return RefundFailure.FromException(ex, $"Network error communicating with Shopify: {ex.Message}", isSent);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error refunding Shop Pay receipt {TransactionId}", request.TransactionId);
-            return RefundResult.Failure(ex.Message);
+            return RefundFailure.FromException(ex, ex.Message, isSent);
         }
     }
 

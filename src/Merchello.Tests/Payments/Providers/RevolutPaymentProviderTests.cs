@@ -1160,7 +1160,7 @@ public class RevolutPaymentProviderTests
     [InlineData("ORDER_COMPLETED", "authorised", false)]
     [InlineData("ORDER_COMPLETED", "failed", false)]
     [InlineData("ORDER_AUTHORISED", "pending", false)]
-    [InlineData("ORDER_AUTHORISED", "cancelled", false)]
+    [InlineData("ORDER_AUTHORISED", "cancelled", true)]
     [InlineData("ORDER_AUTHORISED", "authorised", true)]
     public async Task ProcessWebhookAsync_VerifiesAuthoritativeOrderStateAlignment(
         string webhookEventName,
@@ -1190,6 +1190,11 @@ public class RevolutPaymentProviderTests
         if (expectedSuccess && webhookEventName == "ORDER_AUTHORISED" && authoritativeState == "authorised")
         {
             result.IsAuthorizedOnly.ShouldBeTrue();
+        }
+
+        if (authoritativeState == "cancelled")
+        {
+            result.EventType.ShouldBe(WebhookEventType.PaymentCancelled, "the event is late, and the order counts");
         }
     }
 

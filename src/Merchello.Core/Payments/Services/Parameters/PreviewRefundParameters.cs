@@ -1,3 +1,5 @@
+using Umbraco.Cms.Core.Models.Membership;
+
 namespace Merchello.Core.Payments.Services.Parameters;
 
 /// <summary>
@@ -19,4 +21,15 @@ public class PreviewRefundParameters
     /// Percentage of refundable amount (0-100). Takes precedence over Amount if provided.
     /// </summary>
     public decimal? Percentage { get; init; }
+
+    /// <summary>
+    /// The user who looks at the preview. Decides which unconfirmed refunds they can answer.
+    /// </summary>
+    public IUser? ViewingUser { get; init; }
+
+    /// <summary>
+    /// Refunds without a clear answer that staff now say were not made, by their idempotency keys. They do not count as
+    /// refunded here.
+    /// </summary>
+    internal IReadOnlyCollection<string> RefundKeysNotMade { get; init; } = [];
 }

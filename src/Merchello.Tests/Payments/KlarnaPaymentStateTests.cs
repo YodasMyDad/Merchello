@@ -146,6 +146,15 @@ public class KlarnaPaymentStateTests(ServiceTestFixture fixture) : IClassFixture
         (await _harness.DescribeAsync(_invoice)).ShouldBe($"{OrderId} Captured 100");
     }
 
+    /// <summary>Its payment is not on record yet, and without the order nobody knows whose refund it is.</summary>
+    [Fact]
+    public async Task RefundBeforeThePayment_WhileTheLookupFails_IsAskedForAgain()
+    {
+        _harness.Gateway = _ => GatewayWebhookHarness.Json("{}", HttpStatusCode.ServiceUnavailable);
+
+        (await SendReviewAsync("ORDER_REFUNDED", hasToken: false)).ShouldBe(500);
+    }
+
     private void Answer(string status, int captured = 0, string fraudStatus = "ACCEPTED") => _harness.Gateway = _ => GatewayWebhookHarness.Json(new
     {
         order_id = OrderId,
