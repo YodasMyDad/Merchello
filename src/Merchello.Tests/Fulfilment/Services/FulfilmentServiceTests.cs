@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
@@ -319,6 +320,35 @@ public class FulfilmentServiceTests
         var updatedOrder = await _fixture.DbContext.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == order.Id);
         updatedOrder.ShouldNotBeNull();
         updatedOrder!.FulfilmentProviderReference.ShouldBe("PERSIST-RETRY-REF");
+    }
+
+    [Fact]
+    public async Task GetOrdersReadyForRetryAsync_SkipsTheOrderOfAnErasedCustomer()
+    {
+        var config = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        var warehouse = _dataBuilder.CreateWarehouse();
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(warehouse, config);
+        var shippingOption = _dataBuilder.CreateShippingOption(warehouse: warehouse);
+        Order AddFailedOrder(Customer customer)
+        {
+            var order = _dataBuilder.CreateOrder(
+                _dataBuilder.CreateInvoice(customer.Email, 10m, customer), warehouse, shippingOption, OrderStatus.Processing);
+            order.FulfilmentProviderConfigurationId = config.Id;
+            order.FulfilmentErrorMessage = "The provider did not answer.";
+            order.FulfilmentRetryCount = 1;
+            order.DateUpdated = DateTime.UtcNow.AddDays(-2);
+            return order;
+        }
+
+        var erased = _dataBuilder.CreateCustomer("erased@example.com");
+        erased.IsAnonymized = true;
+        AddFailedOrder(erased);
+        var due = AddFailedOrder(_dataBuilder.CreateCustomer("buyer@example.com"));
+        await _dataBuilder.SaveChangesAsync();
+
+        var ready = await CreateFulfilmentService().GetOrdersReadyForRetryAsync();
+
+        ready.Select(o => o.Id).ShouldBe([due.Id]);
     }
 
     [Fact]

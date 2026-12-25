@@ -1909,6 +1909,8 @@ public class FulfilmentService(
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
                 .Where(o => o.Invoice != null && !o.Invoice.IsCancelled && !o.Invoice.IsDeleted)
+                // The address of an erased customer is gone
+                .Where(o => !db.Customers.Any(c => c.Id == o.Invoice!.CustomerId && c.IsAnonymized))
                 .Where(o =>
                     (o.FulfilmentProviderConfigurationId != null &&
                      (((o.Status == OrderStatus.Processing || o.Status == OrderStatus.FulfilmentFailed) &&
