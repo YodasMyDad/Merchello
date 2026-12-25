@@ -5137,6 +5137,18 @@ public class CheckoutPaymentsOrchestrationService(
                     cancellationToken);
             }
 
+            // The shopper paid this order in another tab, and now comes back from a page that was still open
+            if (guardService.ValidateInvoicePayable(invoice) != null &&
+                !existingPayments.Any(p => p.TransactionId == providerSessionOrToken) &&
+                await LookUpReturnedPaymentAsync(invoice, providerAlias, methodAlias, providerSessionOrToken, cancellationToken) is { } answer &&
+                IsPaidAtGateway(answer) &&
+                !existingPayments.Any(p => p.TransactionId == answer.TransactionId) &&
+                await RecordReturnedPaymentAsync(invoice, providerAlias, methodAlias, answer) is { } secondPayment)
+            {
+                var paidInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) ?? invoice;
+                return await CompleteRecordedPaymentReturnAsync(paidInvoice, secondPayment, isInvoiceLocked: true);
+            }
+
             var existingPayment = existingPayments.FirstOrDefault(p =>
                 p.PaymentSuccess &&
                 string.Equals(p.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase));
@@ -5479,19 +5491,52 @@ public class CheckoutPaymentsOrchestrationService(
             return CreateCancelledOrderReturn(invoice, hasPaid: true);
         }
 
-        PaymentResult outcome;
+        var outcome = await LookUpReturnedPaymentAsync(invoice, providerAlias, methodAlias, providerSessionOrToken, cancellationToken);
+        if (outcome.IsTransientFailure || outcome is { Success: true, Status: PaymentResultStatus.Pending })
+        {
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        if (!IsPaidAtGateway(outcome))
+        {
+            return CreateCancelledOrderReturn(invoice, hasPaid: false);
+        }
+
+        var recorded = await RecordReturnedPaymentAsync(invoice, providerAlias, methodAlias, outcome);
+        if (recorded == null)
+        {
+            return CreatePaymentProcessingReturn(invoice.Id);
+        }
+
+        var current = await invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) ?? invoice;
+        return await CompleteRecordedPaymentReturnAsync(current, recorded, isInvoiceLocked: true);
+    }
+
+    private static bool IsPaidAtGateway(PaymentResult answer) =>
+        answer is { Success: true, Status: PaymentResultStatus.Completed or PaymentResultStatus.Authorized, Amount: > 0m } && !string.IsNullOrWhiteSpace(answer.TransactionId);
+
+    /// <summary>
+    /// Asks the gateway about the payment a shopper comes back from. No answer is an unclear one.
+    /// </summary>
+    private async Task<PaymentResult> LookUpReturnedPaymentAsync(
+        Invoice invoice,
+        string providerAlias,
+        string? methodAlias,
+        string providerSessionOrToken,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var registeredProvider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: true, cancellationToken);
             if (registeredProvider == null)
             {
-                return CreateCancelledOrderReturn(invoice, hasPaid: false);
+                return PaymentResult.Failed("The payment provider is not available.");
             }
 
             await storeSettingsService.EnsureReadableAsync(cancellationToken);
 
             // For a session or payment reference these providers only look the payment up. None of them charges here.
-            outcome = await registeredProvider.Provider.ProcessPaymentAsync(
+            return await registeredProvider.Provider.ProcessPaymentAsync(
                 new ProcessPaymentRequest
                 {
                     InvoiceId = invoice.Id,
@@ -5505,28 +5550,21 @@ public class CheckoutPaymentsOrchestrationService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex, "HandleReturn ({Provider}): could not look up the payment for cancelled invoice {InvoiceId}.", providerAlias, invoice.Id);
-            return CreatePaymentProcessingReturn(invoice.Id);
+            logger.LogError(ex, "HandleReturn ({Provider}): could not look up the payment for invoice {InvoiceId}.", providerAlias, invoice.Id);
+            return PaymentResult.TransientFailure("The payment could not be looked up.");
         }
+    }
 
-        if (outcome.IsTransientFailure || outcome is { Success: true, Status: PaymentResultStatus.Pending })
-        {
-            return CreatePaymentProcessingReturn(invoice.Id);
-        }
-
-        if (!outcome.Success || outcome.Amount is not > 0m || string.IsNullOrWhiteSpace(outcome.TransactionId))
-        {
-            return CreateCancelledOrderReturn(invoice, hasPaid: false);
-        }
-
+    private async Task<Payment?> RecordReturnedPaymentAsync(Invoice invoice, string providerAlias, string? methodAlias, PaymentResult outcome)
+    {
         var recorded = await paymentService.RecordPaymentAsync(
             new RecordPaymentParameters
             {
                 InvoiceId = invoice.Id,
                 ProviderAlias = providerAlias,
                 MethodAlias = methodAlias,
-                TransactionId = outcome.TransactionId,
-                Amount = outcome.Amount.Value,
+                TransactionId = outcome.TransactionId!,
+                Amount = outcome.Amount ?? 0m,
                 CurrencyCode = invoice.CurrencyCode,
                 Description = $"Payment for Invoice {invoice.InvoiceNumber}",
                 SettlementCurrencyCode = outcome.SettlementCurrency,
@@ -5545,16 +5583,15 @@ public class CheckoutPaymentsOrchestrationService(
         if (!recorded.Success || recorded.ResultObject == null)
         {
             logger.LogCritical(
-                "HandleReturn ({Provider}): payment {TransactionId} was taken for cancelled invoice {InvoiceId} but could not be recorded: {Error}",
+                "HandleReturn ({Provider}): payment {TransactionId} was taken for invoice {InvoiceId} but could not be recorded: {Error}",
                 providerAlias,
                 outcome.TransactionId,
                 invoice.Id,
                 recorded.Messages.FirstOrDefault()?.Message);
-            return CreatePaymentProcessingReturn(invoice.Id);
+            return null;
         }
 
-        var current = await invoiceService.GetInvoiceAsync(invoice.Id, CancellationToken.None) ?? invoice;
-        return await CompleteRecordedPaymentReturnAsync(current, recorded.ResultObject, isInvoiceLocked: true);
+        return recorded.ResultObject;
     }
 
     /// <summary>

@@ -16,6 +16,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
@@ -124,6 +125,29 @@ public class ChargedButNotSavedTests : IClassFixture<ServiceTestFixture>
             Amount = invoice.Total,
             IdempotencyKey = _key
         });
+    }
+
+    /// <summary>The gateway's event can arrive before the answer to the charge.</summary>
+    [Fact]
+    public async Task WebhookDuringAnOutage_IsRemembered_AndTheRetrySavesIt()
+    {
+        var (invoice, _, _) = await SeedAsync();
+        _outage.Start(isTotal: true);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => _payments.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = ProviderAlias,
+            TransactionId = TransactionId,
+            Amount = invoice.Total,
+            IdempotencyKey = _key,
+            WebhookEventId = "evt_1",
+            AllowRecordOnExpiredInvoice = true
+        }));
+
+        _outage.End();
+        (await _payments.RecordUnrecordedChargeAsync(_key)).ShouldNotBeNull().Success.ShouldBeTrue();
+        (await LoadAsync(invoice.Id)).Payments!.ShouldHaveSingleItem().TransactionId.ShouldBe(TransactionId);
     }
 
     /// <summary>

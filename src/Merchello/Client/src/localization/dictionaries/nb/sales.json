@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% ble reversert på grunn av en tapt betalingstvist. Ytterligere innkreving, betalingslenker og returer er deaktivert på denne ordren.",
     "activeDisputeBannerHeadline": "Aktiv betalingstvist",
     "activeDisputeBannerDescription": "Det er for øyeblikket en åpen betalingstvist på denne ordren. Ikke-sendte varer er satt på vent for gjennomgang.",
+    "testModePaymentBannerHeadline": "Betaling mottatt i testmodus",
+    "testModePaymentBannerDescription": "Betalingsleverandøren var i testmodus for %0%. Kontroller at du har mottatt ekte penger før du sender.",
     "viewPaymentsTab": "Vis betalinger",
     "lostChargebackAlert": "%0% ble trukket tilbake etter en tapt tvist. Ytterligere innkreving, betalingslenker og returer er begrenset på denne fakturaen.",
     "paymentLinkUnavailableChargedBack": "Betalingslenker er ikke tilgjengelige for fakturaer med chargeback.",

@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Se revirtió %0% debido a una disputa de pago perdida. Los cobros adicionales, enlaces de pago y devoluciones están deshabilitados en este pedido.",
     "activeDisputeBannerHeadline": "Disputa de pago activa",
     "activeDisputeBannerDescription": "Actualmente hay una disputa de pago abierta en este pedido. Los artículos no enviados se han retenido para revisión.",
+    "testModePaymentBannerHeadline": "Pago realizado en modo de prueba",
+    "testModePaymentBannerDescription": "El proveedor de pagos estaba en modo de prueba para %0%. Compruebe que ha recibido dinero real antes de enviar.",
     "viewPaymentsTab": "Ver pagos",
     "lostChargebackAlert": "Se revirtió %0% tras perder una disputa. Los cobros adicionales, enlaces de pago y devoluciones están restringidos en esta factura.",
     "paymentLinkUnavailableChargedBack": "Los enlaces de pago no están disponibles para facturas con contracargo.",

@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "因付款爭議敗訴，已扣回 %0%。此訂單已停用後續收款、付款連結及退貨功能。",
     "activeDisputeBannerHeadline": "進行中的付款爭議",
     "activeDisputeBannerDescription": "此訂單目前有進行中的付款爭議。尚未出貨的商品已暫停出貨以待審核。",
+    "testModePaymentBannerHeadline": "在測試模式下收取的付款",
+    "testModePaymentBannerDescription": "%0% 付款時，付款服務供應商處於測試模式。出貨前請確認您已收到真實款項。",
     "viewPaymentsTab": "檢視付款",
     "lostChargebackAlert": "因爭議敗訴已扣回 %0%。此發票已限制後續收款、付款連結及退貨功能。",
     "paymentLinkUnavailableChargedBack": "已爭議扣款的發票無法使用付款連結。",

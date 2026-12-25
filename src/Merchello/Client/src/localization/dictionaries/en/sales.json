@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% was reversed due to a lost payment dispute. Further payment collection, payment links, and returns are disabled on this order.",
     "activeDisputeBannerHeadline": "Active Payment Dispute",
     "activeDisputeBannerDescription": "A payment dispute is currently open on this order. Unshipped items have been placed on hold pending review.",
+    "testModePaymentBannerHeadline": "Payment Taken in Test Mode",
+    "testModePaymentBannerDescription": "The payment provider was in test mode for %0%. Check that you received real money before you ship.",
     "viewPaymentsTab": "View payments",
     "lostChargebackAlert": "%0% was clawed back following a lost dispute. Further payment collection, payment links, and returns are restricted on this invoice.",
     "paymentLinkUnavailableChargedBack": "Payment links are unavailable for charged-back invoices.",

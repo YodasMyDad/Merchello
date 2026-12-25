@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% wurden aufgrund eines verlorenen Zahlungsstreitfalls zurückgebucht. Weitere Zahlungen, Zahlungslinks und Retouren sind für diese Bestellung deaktiviert.",
     "activeDisputeBannerHeadline": "Aktiver Zahlungsstreitfall",
     "activeDisputeBannerDescription": "Für diese Bestellung ist derzeit ein Zahlungsstreitfall offen. Noch nicht versendete Artikel wurden bis zur Prüfung zurückgestellt.",
+    "testModePaymentBannerHeadline": "Zahlung im Testmodus",
+    "testModePaymentBannerDescription": "Der Zahlungsanbieter war bei %0% im Testmodus. Prüfen Sie vor dem Versand, ob Sie echtes Geld erhalten haben.",
     "viewPaymentsTab": "Zahlungen anzeigen",
     "lostChargebackAlert": "%0% wurden nach einem verlorenen Streitfall zurückgebucht. Weitere Zahlungen, Zahlungslinks und Retouren sind für diese Rechnung eingeschränkt.",
     "paymentLinkUnavailableChargedBack": "Zahlungslinks sind für zurückgebuchte Rechnungen nicht verfügbar.",

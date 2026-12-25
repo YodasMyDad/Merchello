@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "異議申し立ての敗訴により %0% が差し戻されました。この注文では追加の決済回収、支払いリンク、返品が無効になっています。",
     "activeDisputeBannerHeadline": "進行中の決済紛争",
     "activeDisputeBannerDescription": "この注文では現在決済紛争が進行中です。未発送の商品は確認のため保留されています。",
+    "testModePaymentBannerHeadline": "テストモードでの支払い",
+    "testModePaymentBannerDescription": "%0% の支払い時、決済プロバイダーはテストモードでした。発送前に実際に入金されたことを確認してください。",
     "viewPaymentsTab": "支払いを表示",
     "lostChargebackAlert": "紛争の敗訴により %0% が引き落とされました。この請求書では追加の決済回収、支払いリンク、返品が制限されています。",
     "paymentLinkUnavailableChargedBack": "チャージバックされた請求書では支払いリンクを利用できません。",

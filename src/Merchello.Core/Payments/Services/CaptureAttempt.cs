@@ -41,6 +41,9 @@ internal sealed record CaptureAttempt
     /// <summary>Why it is closed although it had no clear answer.</summary>
     public string? ClosedBecause { get; init; }
 
+    /// <summary>The gateway's ID of the authorisation when it was closed for <see cref="ClosedBecause"/>.</summary>
+    public string? AuthorizationId { get; init; }
+
     /// <summary>Money may have been taken that is not on the payment yet.</summary>
     [JsonIgnore]
     public bool IsOpen => State is PaymentAttemptState.Sent or PaymentAttemptState.Unknown or PaymentAttemptState.Pending;

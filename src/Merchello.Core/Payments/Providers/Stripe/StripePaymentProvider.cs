@@ -365,7 +365,7 @@ public partial class StripePaymentProvider(
             {
                 Key = "webhookSecret",
                 Label = "Webhook Signing Secret",
-                Description = "Signing secret for verifying webhook signatures (starts with whsec_)",
+                Description = "Signing secret of your Stripe webhook endpoint (starts with whsec_). For more than one endpoint, or while you replace a secret, enter them all with a comma between them.",
                 FieldType = ConfigurationFieldType.Password,
                 IsSensitive = true,
                 IsRequired = true,
@@ -404,7 +404,6 @@ public partial class StripePaymentProvider(
         }
 
         var publishableKey = configuration.GetValue("publishableKey")?.Trim();
-        var webhookSecret = configuration.GetValue("webhookSecret")?.Trim();
         var rawCaptureMode = configuration.GetValue("captureMode")?.Trim();
         var captureMode = string.Equals(rawCaptureMode, CaptureModeManual, StringComparison.OrdinalIgnoreCase)
             ? CaptureModeManual
@@ -414,7 +413,7 @@ public partial class StripePaymentProvider(
             SecretKey: secretKey,
             FallbackClient: _httpClientFactory is null ? new StripeClient(secretKey) : null,
             PublishableKey: string.IsNullOrWhiteSpace(publishableKey) ? null : publishableKey,
-            WebhookSecret: string.IsNullOrWhiteSpace(webhookSecret) ? null : webhookSecret,
+            WebhookSecrets: ReadWebhookSecrets(configuration.GetValue("webhookSecret")),
             CaptureMode: captureMode);
     }
 
@@ -2125,8 +2124,7 @@ public partial class StripePaymentProvider(
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
     {
-        var webhookSecret = _config?.WebhookSecret;
-        if (string.IsNullOrEmpty(webhookSecret))
+        if (_config is not { WebhookSecrets: { Count: > 0 } webhookSecrets })
         {
             logger.LogWarning("Stripe webhook validation failed: webhook secret is not configured");
             return Task.FromResult(false);
@@ -2144,7 +2142,7 @@ public partial class StripePaymentProvider(
             }
 
             // Validate the signature - this throws if invalid
-            EventUtility.ConstructEvent(payload, signature, webhookSecret, throwOnApiVersionMismatch: false);
+            ReadSignedEvent(payload, signature, webhookSecrets);
             return Task.FromResult(true);
         }
         catch (StripeException ex)
@@ -2171,7 +2169,7 @@ public partial class StripePaymentProvider(
         }
 
         var config = _config;
-        if (config is null || string.IsNullOrEmpty(config.WebhookSecret))
+        if (config is not { WebhookSecrets.Count: > 0 })
         {
             return WebhookProcessingResult.Failure("Webhook secret not configured.");
         }
@@ -2186,7 +2184,7 @@ public partial class StripePaymentProvider(
             }
 
             // Parse and validate the event
-            var stripeEvent = EventUtility.ConstructEvent(payload, signature, config.WebhookSecret, throwOnApiVersionMismatch: false);
+            var stripeEvent = ReadSignedEvent(payload, signature, config.WebhookSecrets);
 
             return await ProcessStripeEventAsync(config, stripeEvent, cancellationToken);
         }
@@ -5833,7 +5831,7 @@ public partial class StripePaymentProvider(
         string SecretKey,
         StripeClient? FallbackClient,
         string? PublishableKey,
-        string? WebhookSecret,
+        IReadOnlyList<string> WebhookSecrets,
         string CaptureMode)
     {
         public bool IsManualCapture => string.Equals(CaptureMode, CaptureModeManual, StringComparison.OrdinalIgnoreCase);

@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "تم عكس مبلغ %0% بسبب خسارة نزاع دفع. تم تعطيل تحصيل المدفوعات الإضافية وروابط الدفع والمرتجعات لهذا الطلب.",
     "activeDisputeBannerHeadline": "نزاع دفع نشط",
     "activeDisputeBannerDescription": "يوجد نزاع دفع مفتوح حالياً على هذا الطلب. تم تعليق العناصر غير المشحونة بانتظار المراجعة.",
+    "testModePaymentBannerHeadline": "دفعة في وضع الاختبار",
+    "testModePaymentBannerDescription": "كان مزود الدفع في وضع الاختبار عند تنفيذ %0%. تأكد من استلام أموال حقيقية قبل الشحن.",
     "viewPaymentsTab": "عرض المدفوعات",
     "lostChargebackAlert": "تم استرداد مبلغ %0% عقب خسارة النزاع. تحصيل المدفوعات الإضافية وروابط الدفع والمرتجعات مقيدة على هذه الفاتورة.",
     "paymentLinkUnavailableChargedBack": "روابط الدفع غير متاحة للفواتير المستردة بسبب نزاع.",

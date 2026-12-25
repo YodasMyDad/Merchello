@@ -169,6 +169,21 @@ public override ValueTask<IEnumerable<ProviderConfigurationField>> GetConfigurat
 
 Inbound webhooks hit `POST /umbraco/merchello/webhooks/payments/{providerAlias}` (or store-scoped `/{providerAlias}/{storeKey}`; [`PaymentWebhookController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs)). Merchello rate-limits, calls `ValidateWebhookAsync(payload, headers, ct)`, then `ProcessWebhookAsync(payload, headers, ct)` returning `WebhookProcessingResult.Successful(eventType, transactionId, invoiceId, amount)` (or `.Duplicate(transactionId)`). Return `.Failure(message)` or throw when your side can't process a genuine webhook, for example because a look-up failed: Merchello answers `500` and the gateway sends it again. Returning `false` from `ValidateWebhookAsync` answers `400`, which many gateways never retry. Map refunds that fail after being accepted to `WebhookEventType.RefundFailed`, with the refund's ID as the transaction ID.
 
+Gateways send events late, twice and in the wrong order. Report what the gateway's record of the payment says now, not only what the event is called:
+
+- Set `IsCapturedTotal = true` when `Amount` is everything the gateway has captured so far. Merchello then raises the recorded amount to it, and never lowers it.
+- Return `.Failure(message)` when the record can't be read. Merchello answers `500` and the gateway sends the event again.
+
+These optional interfaces answer what an event leaves open. Throw when the gateway gives no clear answer:
+
+| Interface | When to implement it |
+| --- | --- |
+| `IPaymentFailureCheckProvider` | A failed or cancelled event can arrive for a payment that is paid by now. `IsStillPaidAsync` asks the gateway |
+| `IPaymentRelationProvider` | A capture or cancellation has its own ID and the event does not name the authorization. `IsMadeFromAsync` tells which one it belongs to |
+| `IPaymentAcknowledgementProvider` | The gateway repeats its call until you acknowledge the order. Merchello calls `AcknowledgePaymentAsync` only after the payment is recorded |
+
+To drop a payment method, list its alias in `ReplacesAliases` of the method that does the same. Merchants who offered only the old one then keep offering it, on the same terms.
+
 !!! warning "Idempotency & Multi-Currency (Critical)"
     - **`Payment.IdempotencyKey`:** `PaymentIdempotencyService` enforces DB-backed dedup + 5-min in-flight markers. Always forward `ProcessPaymentRequest.IdempotencyKey` and `RefundRequest.IdempotencyKey` to your gateway unmodified.
     - **Unknown outcomes:** Return `PaymentResult.TransientFailure(message)` whenever you can't tell whether the customer was charged (timeouts, lost connections, 5xx, unreadable responses). Checkout then keeps gift card holds and tells the customer not to pay again. A "duplicate reference" error is unknown too: the first request may have been paid.

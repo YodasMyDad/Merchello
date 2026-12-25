@@ -4,6 +4,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
@@ -72,7 +73,7 @@ public class PaymentWebhookController(
 
         using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
         {
-            return await HandleWebhook(providerAlias, cancellationToken);
+            return await ReceiveAsync(providerAlias, isSharedUrl: false, cancellationToken);
         }
     }
 
@@ -86,9 +87,11 @@ public class PaymentWebhookController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
-    public async Task<IActionResult> HandleWebhook(
+    public Task<IActionResult> HandleWebhook(
         string providerAlias,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => ReceiveAsync(providerAlias, isSharedUrl: true, cancellationToken);
+
+    private async Task<IActionResult> ReceiveAsync(string providerAlias, bool isSharedUrl, CancellationToken cancellationToken)
     {
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
 
@@ -273,6 +276,11 @@ public class PaymentWebhookController(
                 providerAlias,
                 $"Concurrent duplicate blocked: {webhookEventId}",
                 remoteIp);
+            if (await webhookSecurityService.HasBeenProcessedAsync(providerAlias, webhookEventId, cancellationToken))
+            {
+                await AcknowledgePaymentAsync(registeredProvider.Provider, result);
+            }
+
             return Ok(new { message = "Already processing" });
         }
 
@@ -288,7 +296,11 @@ public class PaymentWebhookController(
             }
 
             // Handle the event based on type
-            handlingOutcome = await HandleWebhookEventAsync(providerAlias, result, webhookEventId, cancellationToken);
+            handlingOutcome = await HandleWebhookEventAsync(providerAlias, registeredProvider.Provider, result, webhookEventId, cancellationToken);
+            if (handlingOutcome.CrossStoreRejected && isSharedUrl && registeredProvider.Setting is not { CredentialsStoreId: not null })
+            {
+                handlingOutcome = await HandleInOwningStoreAsync(providerAlias, result, webhookEventId, cancellationToken);
+            }
         }
         catch
         {
@@ -302,6 +314,12 @@ public class PaymentWebhookController(
             // Do NOT call MarkAsProcessed on cross-store rejection so the owning store's endpoint
             // can still process this event cleanly when webhooks fan out across stores (S05-01).
             webhookSecurityService.ClearProcessingMarker(providerAlias, webhookEventId);
+            logger.LogWarning(
+                "Ignored {Provider} event {WebhookEventId} ({EventType}): its order or subscription belongs to another store than {ActiveStoreId}, with another account or URL.",
+                providerAlias,
+                webhookEventId,
+                result.EventType,
+                storeContext?.CurrentStoreId);
             return Ok(new { message = "Webhook ignored (different store)", eventType = result.EventType?.ToString() });
         }
 
@@ -318,6 +336,7 @@ public class PaymentWebhookController(
 
         // Mark as permanently processed
         webhookSecurityService.MarkAsProcessed(providerAlias, webhookEventId);
+        await AcknowledgePaymentAsync(registeredProvider.Provider, result);
 
         webhookSecurityService.LogSecurityEvent(
             WebhookSecurityEventType.ProcessedSuccessfully,
@@ -328,8 +347,60 @@ public class PaymentWebhookController(
         return Ok(new { message = "Webhook processed", eventType = result.EventType?.ToString() });
     }
 
+    /// <summary>
+    /// Every store with the global account has the same webhook URL, so an event there can be about an order of any of
+    /// them. A store with its own account has its own URL, and is left alone here.
+    /// </summary>
+    private async Task<(string? Error, bool CrossStoreRejected)> HandleInOwningStoreAsync(
+        string providerAlias,
+        WebhookProcessingResult result,
+        string webhookEventId,
+        CancellationToken cancellationToken)
+    {
+        if (multiStoreService == null || storeContext == null)
+        {
+            return (null, true);
+        }
+
+        var requestStoreId = storeContext.CurrentStoreId;
+        foreach (var store in await multiStoreService.GetAllStoresAsync(includeInactive: true, cancellationToken))
+        {
+            if (store.Id == requestStoreId)
+            {
+                continue;
+            }
+
+            using var scope = storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault);
+            if (!await IsForActiveStoreAsync(providerAlias, result, cancellationToken))
+            {
+                continue;
+            }
+
+            var ownProvider = await providerManager.GetProviderAsync(providerAlias, requireEnabled: false, cancellationToken);
+            if (ownProvider is not { Setting: null or { CredentialsStoreId: null } })
+            {
+                return (null, true);
+            }
+
+            await storeSettingsService.EnsureReadableAsync(cancellationToken);
+            return await HandleWebhookEventAsync(providerAlias, ownProvider.Provider, result, webhookEventId, cancellationToken);
+        }
+
+        return (null, true);
+    }
+
+    private Task<bool> IsForActiveStoreAsync(string providerAlias, WebhookProcessingResult result, CancellationToken cancellationToken) =>
+        result.SubscriptionData != null
+            ? IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken)
+            : IsWebhookTargetInActiveStoreAsync(
+                result.InvoiceId,
+                result.OriginalTransactionId ?? result.TransactionId,
+                cancellationToken,
+                [.. result.FallbackOriginalTransactionIds ?? [], result.TransactionId ?? string.Empty]);
+
     private async Task<(string? Error, bool CrossStoreRejected)> HandleWebhookEventAsync(
         string providerAlias,
+        IPaymentProvider provider,
         WebhookProcessingResult result,
         string webhookEventId,
         CancellationToken cancellationToken)
@@ -364,6 +435,20 @@ public class PaymentWebhookController(
                         }
                     }
 
+                    if (existingPayment == null)
+                    {
+                        try
+                        {
+                            existingPayment = await FindRelatedPaymentAsync(provider, providerAlias, result, cancellationToken);
+                            matchedViaOriginalTransactionId = existingPayment != null && !result.IsAuthorizedOnly;
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogError(ex, "Could not find out what {Provider} transaction {TransactionId} belongs to.", providerAlias, result.TransactionId);
+                            return ("The related transactions could not be read.", false);
+                        }
+                    }
+
                     // Verify store isolation on store-scoped webhooks across both new and existing payments
                     var targetInvoiceId = existingPayment?.InvoiceId ?? result.InvoiceId;
                     if (!targetInvoiceId.HasValue)
@@ -387,6 +472,15 @@ public class PaymentWebhookController(
                     var captureStatus = result.IsAuthorizedOnly
                         ? PaymentCaptureStatus.Authorized
                         : PaymentCaptureStatus.Captured;
+                    var isMoreCaptured = result is { IsCapturedTotal: true, IsAuthorizedOnly: false } &&
+                                         existingPayment != null &&
+                                         (existingPayment.CaptureStatus == PaymentCaptureStatus.Voided ||
+                                          (existingPayment.CaptureStatus == PaymentCaptureStatus.Captured && result.Amount.Value > existingPayment.Amount));
+                    // An earlier capture can go through after a newer one was recorded. The service asks the gateway for the total.
+                    var canBeLateCapture = existingPayment is { CaptureStatus: PaymentCaptureStatus.Captured } &&
+                                           result is { IsCapturedTotal: false, IsAuthorizedOnly: false } &&
+                                           await invoiceService.GetInvoiceAsync(existingPayment.InvoiceId, cancellationToken) is { } capturedInvoice &&
+                                           CaptureAttempts.FindClosedAsNothingTaken(capturedInvoice, existingPayment) != null;
 
                     if (existingPayment == null)
                     {
@@ -474,6 +568,7 @@ public class PaymentWebhookController(
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus,
+                                IsCapturedTotal = result.IsCapturedTotal,
                                 AllowRecordOnExpiredInvoice = true,
                                 PaymentResult = webhookPaymentResult,
                                 Refunds = result.RefundEntries,
@@ -588,11 +683,15 @@ public class PaymentWebhookController(
                         }
                     }
                     else if ((existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly) ||
+                             isMoreCaptured ||
+                             canBeLateCapture ||
                              (hasSettlementData && existingPayment.SettlementAmount == null && string.IsNullOrWhiteSpace(existingPayment.SettlementCurrencyCode)) ||
                              (result.RiskScore.HasValue && !existingPayment.RiskScore.HasValue))
                     {
                         var postSettlementCt = CancellationToken.None;
-                        var isAuthToCaptureTransition = existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly;
+                        var isCapture = isMoreCaptured ||
+                                        canBeLateCapture ||
+                                        (existingPayment.CaptureStatus == PaymentCaptureStatus.Authorized && !result.IsAuthorizedOnly);
                         // Transition authorized -> captured or backfill settlement/risk data reported asynchronously by the webhook
                         var backfillResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
@@ -613,7 +712,9 @@ public class PaymentWebhookController(
                                 SettlementExchangeRateSource = hasSettlementData ? providerAlias : null,
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource,
-                                CaptureStatus = captureStatus
+                                CaptureStatus = captureStatus,
+                                IsCapturedTotal = result.IsCapturedTotal,
+                                WebhookEventId = canBeLateCapture ? webhookEventId : null
                             },
                             postSettlementCt);
 
@@ -621,7 +722,7 @@ public class PaymentWebhookController(
                         {
                             var backfillError = backfillResult.Messages.FirstOrDefault()?.Message
                                 ?? "Failed to transition authorized payment to captured.";
-                            if (isAuthToCaptureTransition)
+                            if (isCapture)
                             {
                                 logger.LogError(
                                     "Critical Authorized -> Captured transition failed for payment {TransactionId} (InvoiceId={InvoiceId}): {Error}",
@@ -674,19 +775,53 @@ public class PaymentWebhookController(
                         }
                     }
                 }
+                else if (result.InvoiceId is { } unpaidInvoiceId &&
+                         await invoiceService.GetInvoiceAsync(unpaidInvoiceId, cancellationToken) != null)
+                {
+                    logger.LogError(
+                        "{Provider} reported a payment for invoice {InvoiceId} without {Missing}, so it cannot be recorded.",
+                        providerAlias,
+                        unpaidInvoiceId,
+                        result.Amount.HasValue ? "a transaction ID" : "an amount");
+                    return ("The payment has no amount or transaction ID.", false);
+                }
                 break;
 
             case WebhookEventType.PaymentFailed:
             case WebhookEventType.PaymentCancelled:
                 {
                     var isCancelled = result.EventType == WebhookEventType.PaymentCancelled;
+                    var originalTransactionId = result.OriginalTransactionId;
+                    try
+                    {
+                        if (await IsStillPaidAsync(provider, providerAlias, result, cancellationToken))
+                        {
+                            logger.LogWarning(
+                                "Ignoring {Provider} {EventType} webhook for transaction {TransactionId}: the gateway says that it is still paid.",
+                                providerAlias,
+                                result.EventType,
+                                result.TransactionId);
+                            break;
+                        }
+
+                        if (isCancelled)
+                        {
+                            originalTransactionId ??= (await FindRelatedPaymentAsync(provider, providerAlias, result, cancellationToken))?.TransactionId;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Could not check {Provider} transaction {TransactionId}.", providerAlias, result.TransactionId);
+                        return ("The state of the payment could not be checked.", false);
+                    }
+
                     var targetTransactionId = isCancelled
-                        ? (result.OriginalTransactionId ?? result.TransactionId)
+                        ? (originalTransactionId ?? result.TransactionId)
                         : result.TransactionId;
 
-                    var failureFallbackIds = !string.IsNullOrWhiteSpace(result.OriginalTransactionId) &&
-                                             !string.Equals(result.OriginalTransactionId, targetTransactionId, StringComparison.Ordinal)
-                        ? new[] { result.OriginalTransactionId }
+                    var failureFallbackIds = !string.IsNullOrWhiteSpace(originalTransactionId) &&
+                                             !string.Equals(originalTransactionId, targetTransactionId, StringComparison.Ordinal)
+                        ? new[] { originalTransactionId }
                         : null;
                     if (!await IsWebhookTargetInActiveStoreAsync(
                             result.InvoiceId,
@@ -702,7 +837,7 @@ public class PaymentWebhookController(
                         {
                             ProviderAlias = providerAlias,
                             TransactionId = targetTransactionId,
-                            OriginalTransactionId = result.OriginalTransactionId,
+                            OriginalTransactionId = originalTransactionId,
                             GatewayReference = result.GatewayReference,
                             IdempotencyKey = result.IdempotencyKey,
                             InvoiceId = result.InvoiceId,
@@ -1060,6 +1195,84 @@ public class PaymentWebhookController(
         return (null, false);
     }
 
+    /// <summary>
+    /// The payment on record that an event without its own payment is about: the authorization that was captured or
+    /// cancelled, or for an authorization its capture.
+    /// </summary>
+    private async Task<Payment?> FindRelatedPaymentAsync(
+        IPaymentProvider provider,
+        string providerAlias,
+        WebhookProcessingResult result,
+        CancellationToken cancellationToken)
+    {
+        if (provider is not IPaymentRelationProvider relations ||
+            result.InvoiceId is not { } invoiceId ||
+            result.TransactionId is not { Length: > 0 } transactionId ||
+            !string.IsNullOrWhiteSpace(result.OriginalTransactionId))
+        {
+            return null;
+        }
+
+        var status = result.IsAuthorizedOnly ? PaymentCaptureStatus.Captured : PaymentCaptureStatus.Authorized;
+        foreach (var payment in await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken))
+        {
+            if (payment.PaymentType != PaymentType.Payment ||
+                payment.CaptureStatus != status ||
+                string.IsNullOrWhiteSpace(payment.TransactionId) ||
+                string.Equals(payment.TransactionId, transactionId, StringComparison.Ordinal) ||
+                !string.Equals(payment.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (result.IsAuthorizedOnly
+                    ? await relations.IsMadeFromAsync(payment.TransactionId, transactionId, cancellationToken)
+                    : await relations.IsMadeFromAsync(transactionId, payment.TransactionId, cancellationToken))
+            {
+                return payment;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether a reported failure is out of date, because the payment on record is paid at the gateway.
+    /// </summary>
+    private async Task<bool> IsStillPaidAsync(
+        IPaymentProvider provider,
+        string providerAlias,
+        WebhookProcessingResult result,
+        CancellationToken cancellationToken) =>
+        provider is IPaymentFailureCheckProvider failureCheck &&
+        result.TransactionId is { Length: > 0 } transactionId &&
+        (string.IsNullOrWhiteSpace(result.OriginalTransactionId) || result.OriginalTransactionId == transactionId) &&
+        await paymentService.GetPaymentByTransactionIdAsync(transactionId, cancellationToken) is
+            { PaymentType: PaymentType.Payment, PaymentSuccess: true, CaptureStatus: not PaymentCaptureStatus.Voided } payment &&
+        string.Equals(payment.PaymentProviderAlias, providerAlias, StringComparison.OrdinalIgnoreCase) &&
+        await failureCheck.IsStillPaidAsync(transactionId, cancellationToken);
+
+    /// <summary>Tells the gateway that the payment, or its end, is on record, so that it stops repeating the callback.</summary>
+    private async Task AcknowledgePaymentAsync(IPaymentProvider provider, WebhookProcessingResult result)
+    {
+        if (provider is not IPaymentAcknowledgementProvider acknowledgement ||
+            result.TransactionId is not { Length: > 0 } transactionId ||
+            result.InvoiceId is null ||
+            result.EventType is not (WebhookEventType.PaymentCompleted or WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled))
+        {
+            return;
+        }
+
+        try
+        {
+            await acknowledgement.AcknowledgePaymentAsync(transactionId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Provider} was not told that transaction {TransactionId} is on record.", provider.Metadata.Alias, transactionId);
+        }
+    }
+
     private async Task<bool> IsSubscriptionWebhookInActiveStoreAsync(
         string providerAlias,
         WebhookProcessingResult result,
@@ -1080,7 +1293,7 @@ public class PaymentWebhookController(
                 result.SubscriptionData.ProviderSubscriptionId,
                 cancellationToken))
         {
-            logger.LogWarning(
+            logger.LogDebug(
                 "Rejected cross-store subscription webhook for Provider={Provider}, ProviderSubscriptionId={SubId} under active store {ActiveStoreId}",
                 providerAlias,
                 result.SubscriptionData.ProviderSubscriptionId,
@@ -1152,7 +1365,7 @@ public class PaymentWebhookController(
             : targetInvoice.StoreId == sf.StoreId;
         if (!belongsToStore)
         {
-            logger.LogWarning(
+            logger.LogDebug(
                 "Rejected cross-store payment webhook for InvoiceId={InvoiceId} (Invoice.StoreId={InvoiceStoreId}) under active store {ActiveStoreId}",
                 targetInvoice.Id,
                 targetInvoice.StoreId,

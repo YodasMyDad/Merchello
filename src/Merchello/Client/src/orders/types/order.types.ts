@@ -415,6 +415,8 @@ export interface OrderDetailDto {
   maxRiskScoreSource?: string | null;
   /** Risk level: "high", "medium", "low", "minimal", or null. Backend-calculated. */
   riskLevel?: string | null;
+  /** Gateway references of payments that were taken while the gateway was in test mode. */
+  testModePaymentReferences?: string[];
   fulfillmentStatus: string;
   /**
    * CSS class for fulfillment status styling (e.g., "unfulfilled", "partial", "fulfilled").

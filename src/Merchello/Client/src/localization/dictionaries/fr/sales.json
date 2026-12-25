@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% ont été débités suite à un litige de paiement perdu. L'encaissement supplémentaire, les liens de paiement et les retours sont désactivés sur cette commande.",
     "activeDisputeBannerHeadline": "Litige de paiement actif",
     "activeDisputeBannerDescription": "Un litige de paiement est actuellement ouvert sur cette commande. Les articles non expédiés ont été mis en attente pour vérification.",
+    "testModePaymentBannerHeadline": "Paiement effectué en mode test",
+    "testModePaymentBannerDescription": "Le prestataire de paiement était en mode test pour %0%. Vérifiez que vous avez reçu de l'argent réel avant d'expédier.",
     "viewPaymentsTab": "Voir les paiements",
     "lostChargebackAlert": "%0% ont été prélevés suite à un litige perdu. L'encaissement supplémentaire, les liens de paiement et les retours sont restreints sur cette facture.",
     "paymentLinkUnavailableChargedBack": "Les liens de paiement ne sont pas disponibles pour les factures ayant subi un chargeback.",

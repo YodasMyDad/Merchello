@@ -149,6 +149,7 @@ public class PaymentProviderManager(
                         }
                     }
 
+                    ReplacedPaymentMethods.Apply(setting, provider.GetAvailablePaymentMethods());
                     registeredProviders.Add(new RegisteredPaymentProvider(provider, setting));
                 }
 
@@ -1432,32 +1433,41 @@ public class PaymentProviderManager(
         CancellationToken cancellationToken = default)
     {
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
-        using var scope = efCoreScopeProvider.CreateScope();
-        var settings = await scope.ExecuteWithContextAsync(async db =>
+        PaymentProviderSetting? setting;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var providerSetting = await db.ProviderConfigurations
-                .OfType<PaymentProviderSetting>()
-                .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
-
-            if (providerSetting == null)
+            setting = await scope.ExecuteWithContextAsync(async db =>
             {
-                return [];
-            }
+                var providerSetting = await db.ProviderConfigurations
+                    .OfType<PaymentProviderSetting>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == providerSettingId, cancellationToken);
 
-            if (providerSetting.StoreId.HasValue &&
-                (!targetStoreId.HasValue || providerSetting.StoreId.Value != targetStoreId.Value) &&
-                !(storeContext?.IsAllStoresScope ?? false))
-            {
-                return [];
-            }
+                if (providerSetting == null)
+                {
+                    return null;
+                }
 
-            return providerSetting.MethodSettings
-                .OrderBy(ms => ms.SortOrder)
-                .ToList();
-        });
-        scope.Complete();
-        return settings;
+                if (providerSetting.StoreId.HasValue &&
+                    (!targetStoreId.HasValue || providerSetting.StoreId.Value != targetStoreId.Value) &&
+                    !(storeContext?.IsAllStoresScope ?? false))
+                {
+                    return null;
+                }
+
+                return providerSetting;
+            });
+            scope.Complete();
+        }
+
+        if (setting == null)
+        {
+            return [];
+        }
+
+        var provider = await GetProviderAsync(setting.ProviderAlias, requireEnabled: false, cancellationToken);
+        ReplacedPaymentMethods.Apply(setting, provider?.Provider.GetAvailablePaymentMethods() ?? []);
+        return setting.MethodSettings.OrderBy(ms => ms.SortOrder).ToList();
     }
 
     /// <inheritdoc />
@@ -1519,7 +1529,7 @@ public class PaymentProviderManager(
                     return false;
                 }
 
-                var methodSettings = setting.MethodSettings;
+                var methodSettings = ReplacedPaymentMethods.Fold(setting.MethodSettings, provider.Provider.GetAvailablePaymentMethods());
                 var existing = methodSettings.FirstOrDefault(ms =>
                     string.Equals(ms.MethodAlias, methodAlias, StringComparison.OrdinalIgnoreCase));
 
@@ -1616,7 +1626,7 @@ public class PaymentProviderManager(
                     return false;
                 }
 
-                var methodSettings = setting.MethodSettings;
+                var methodSettings = ReplacedPaymentMethods.Fold(setting.MethodSettings, provider.Provider.GetAvailablePaymentMethods());
                 var existing = methodSettings.FirstOrDefault(ms =>
                     string.Equals(ms.MethodAlias, methodAlias, StringComparison.OrdinalIgnoreCase));
 
@@ -1835,7 +1845,7 @@ public class PaymentProviderManager(
                         return false;
                     }
 
-                    var methodSettings = trackedSetting.MethodSettings;
+                    var methodSettings = ReplacedPaymentMethods.Fold(trackedSetting.MethodSettings, provider.Provider.GetAvailablePaymentMethods());
                     var now = DateTime.UtcNow;
 
                     for (int i = 0; i < aliasList.Count; i++)

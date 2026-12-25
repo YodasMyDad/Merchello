@@ -401,7 +401,11 @@ public partial class RevolutPaymentProvider(
 
             return normalizedState switch
             {
-                "completed" => PaymentResult.Completed(transactionId, resolvedAmount),
+                "completed" => PaymentResult.Completed(
+                    transactionId,
+                    ResolveCapturedMinorAmount(order) is { } captured && !string.IsNullOrWhiteSpace(resolvedCurrency)
+                        ? FromMinorUnits(captured, resolvedCurrency)
+                        : resolvedAmount),
                 "authorised" or "authorized" => PaymentResult.Authorized(transactionId, resolvedAmount),
                 "pending" or "processing" => PaymentResult.Pending(transactionId, resolvedAmount),
                 "cancelled" or "canceled" => PaymentResult.Cancelled("Revolut payment was cancelled."),
@@ -1207,6 +1211,8 @@ public partial class RevolutPaymentProvider(
         decimal? amount = null;
         string? currency = null;
         var isAuthorizedOnly = upperEvent == "ORDER_AUTHORISED";
+        var isCapturedTotal = false;
+        var hasEnded = false;
 
         if (eventType != WebhookEventType.Unknown)
         {
@@ -1240,7 +1246,15 @@ public partial class RevolutPaymentProvider(
                     // Refunds are separate Revolut orders that raise the same ORDER_* events as payments
                     if (string.Equals(orderDetails.Type?.Trim(), "refund", StringComparison.OrdinalIgnoreCase))
                     {
-                        return MapRefundOrderEvent(orderDetails, orderId, eventType, normalizedOrderState, eventId);
+                        return await MapRefundOrderEventAsync(config, orderDetails, orderId, eventType, normalizedOrderState, eventId, cancellationToken);
+                    }
+
+                    if (!IsPaymentOrder(orderDetails))
+                    {
+                        logger.LogWarning(
+                            "Ignoring Revolut {EventName} webhook: order {OrderId} is a {OrderType}, not a payment.",
+                            eventName, orderId, orderDetails.Type);
+                        return WebhookProcessingResult.Successful(WebhookEventType.Unknown, orderId, eventId: eventId);
                     }
 
                     if (upperEvent == "ORDER_AUTHORISED")
@@ -1253,14 +1267,17 @@ public partial class RevolutPaymentProvider(
                             return WebhookProcessingResult.Failure(
                                 $"Revolut order '{orderId}' state '{orderDetails.State ?? "unknown"}' does not match ORDER_AUTHORISED event.");
                         }
-
-                        isAuthorizedOnly = normalizedOrderState is "authorised" or "authorized";
                     }
 
+                    (eventType, isAuthorizedOnly) = ReadPaymentState(normalizedOrderState, eventType);
+                    hasEnded = normalizedOrderState is "failed" or "cancelled" or "canceled";
+
                     currency = ResolveOrderCurrency(orderDetails, null);
-                    var rawMinorAmount = upperEvent == "ORDER_COMPLETED"
-                        ? (ResolveCapturedMinorAmount(orderDetails) ?? orderDetails.Amount ?? orderDetails.OrderAmount?.Value)
-                        : (orderDetails.Amount ?? orderDetails.OrderAmount?.Value);
+                    var capturedMinorAmount = eventType == WebhookEventType.PaymentCompleted && !isAuthorizedOnly
+                        ? ResolveCapturedMinorAmount(orderDetails)
+                        : null;
+                    isCapturedTotal = capturedMinorAmount.HasValue;
+                    var rawMinorAmount = capturedMinorAmount ?? orderDetails.Amount ?? orderDetails.OrderAmount?.Value;
                     if (rawMinorAmount.HasValue && !string.IsNullOrWhiteSpace(currency))
                     {
                         amount = FromMinorUnits(rawMinorAmount.Value, currency);
@@ -1281,22 +1298,30 @@ public partial class RevolutPaymentProvider(
             }
         }
 
-        return WebhookProcessingResult.Successful(
-            eventType: eventType,
-            transactionId: orderId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency,
-            isAuthorizedOnly: isAuthorizedOnly);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = eventType,
+            TransactionId = orderId,
+            // Ends an authorization that is on record. A declined attempt leaves the order open.
+            OriginalTransactionId = hasEnded ? orderId : null,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            EventId = eventId,
+            CurrencyCode = currency,
+            IsAuthorizedOnly = isAuthorizedOnly,
+            IsCapturedTotal = isCapturedTotal
+        };
     }
 
-    private WebhookProcessingResult MapRefundOrderEvent(
+    private async Task<WebhookProcessingResult> MapRefundOrderEventAsync(
+        RevolutConfig config,
         RevolutOrderResponse refundOrder,
         string refundOrderId,
         WebhookEventType orderEventType,
         string? orderState,
-        string eventId)
+        string eventId,
+        CancellationToken cancellationToken)
     {
         var refundEventType = orderState == "completed"
             ? WebhookEventType.RefundCompleted
@@ -1306,16 +1331,29 @@ public partial class RevolutPaymentProvider(
 
         var currency = ResolveOrderCurrency(refundOrder, null);
         var minorAmount = refundOrder.Amount ?? refundOrder.OrderAmount?.Value;
+        var relatedOrderId = refundOrder.RelatedOrderId?.Trim();
+        var reference = ResolveMerchantReference(refundOrder);
+        if (refundEventType != WebhookEventType.Unknown && string.IsNullOrWhiteSpace(reference) && !string.IsNullOrWhiteSpace(relatedOrderId))
+        {
+            // Events are not sent in order, so the payment may not be on record yet. Its invoice tells whether it is ours.
+            if (await FetchOrderAsync(config, relatedOrderId, "refund webhook processing", cancellationToken) is not { } paidOrder)
+            {
+                return WebhookProcessingResult.Failure($"Failed to retrieve Revolut order '{relatedOrderId}' for refund '{refundOrderId}'.");
+            }
+
+            reference = ResolveMerchantReference(paidOrder);
+        }
 
         return WebhookProcessingResult.Successful(
             eventType: refundEventType,
             transactionId: refundOrderId,
+            invoiceId: Guid.TryParse(reference?.Trim(), out var invoiceId) ? invoiceId : null,
             amount: minorAmount.HasValue && !string.IsNullOrWhiteSpace(currency)
                 ? FromMinorUnits(minorAmount.Value, currency)
                 : null,
             eventId: eventId,
             currencyCode: currency,
-            originalTransactionId: refundOrder.RelatedOrderId?.Trim(),
+            originalTransactionId: relatedOrderId,
             reason: refundEventType == WebhookEventType.RefundFailed
                 ? refundOrder.Payments?.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.DeclineReason))?.DeclineReason?.Trim()
                     ?? orderState

@@ -63,6 +63,7 @@ builder.CreateUmbracoBuilder()
 | The 18 plugin interfaces above | **`ExtensionManager`** | `public` non-abstract class; pass `[typeof(MyPlugin).Assembly]` to `AddMerchello(...)` or call `AssemblyManager.AddAssembly(assembly)` from a companion `IComposer` |
 | [Notification handlers](../notifications/notification-system.md) (`INotificationAsyncHandler<T>`) | **`IComposer`** | `builder.AddNotificationAsyncHandler<TNotification, THandler>()` |
 | Services, [factories](../advanced/factories.md), options, named `HttpClient`s | **`IComposer` / `Program.cs`** | `builder.Services.AddScoped<...>()`, `AddSingleton<...>()`, `AddHttpClient(...)` |
+| Your own rules for order status changes (`IOrderStatusHandler`) | **`IComposer` / `Program.cs`** | `builder.Services.AddScoped<IOrderStatusHandler, MyOrderStatusHandler>()`. Its methods can run twice for one change, because Merchello repeats a database transaction when the database is busy. Only change the order there. Send emails and call other systems from an `OrderStatusChangedNotification` handler |
 | [Background jobs](../background-jobs/background-jobs.md) (`BackgroundService`) | **`IComposer` / `Program.cs`** | `builder.Services.AddHostedService<MyBackgroundJob>()` |
 | Backoffice UI extensions | **Umbraco manifests** | `umbraco-package.json` / TS manifest bundle ([UI Extension Manifests](ui-extension-manifests.md)) |
 

@@ -2703,6 +2703,28 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           </div>
         ` : nothing}
 
+        ${order.testModePaymentReferences?.length ? html`
+          <div class="status-banner status-banner--danger" role="alert">
+            <uui-icon name="icon-alert"></uui-icon>
+            <div class="status-banner-body">
+              <strong>${localizeTerm(this, "merchelloOrders_testModePaymentBannerHeadline", "Payment Taken in Test Mode")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_testModePaymentBannerDescription",
+                  "The payment provider was in test mode for %0%. Check that you received real money before you ship.",
+                  order.testModePaymentReferences.join(", "),
+                )}
+                ${this._getTabHref("payments")
+                  ? html`<a class="status-banner-link" href=${this._getTabHref("payments")!}>
+                      ${localizeTerm(this, "merchelloOrders_viewPaymentsTab", "View payments")}
+                    </a>`
+                  : nothing}
+              </p>
+            </div>
+          </div>
+        ` : nothing}
+
         ${order.isOverdue && order.dueDate ? html`
           <div class="status-banner status-banner--danger" role="status">
             <uui-icon name="icon-alert"></uui-icon>

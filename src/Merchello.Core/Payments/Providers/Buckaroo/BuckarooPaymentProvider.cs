@@ -908,7 +908,7 @@ public partial class BuckarooPaymentProvider(
         if (string.IsNullOrWhiteSpace(providedBase64) ||
             string.IsNullOrWhiteSpace(nonce) ||
             !long.TryParse(timestamp, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) ||
-            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) > 300)
+            !IsPlausiblePushTime(unixSeconds))
         {
             return Task.FromResult(false);
         }

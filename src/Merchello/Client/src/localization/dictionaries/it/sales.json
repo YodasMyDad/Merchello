@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% sono stati stornati a causa di una contestazione persa. Ulteriori incassi, link di pagamento e resi sono disabilitati su questo ordine.",
     "activeDisputeBannerHeadline": "Contestazione di pagamento attiva",
     "activeDisputeBannerDescription": "È attualmente aperta una contestazione di pagamento su questo ordine. Gli articoli non spediti sono stati sospesi in attesa di revisione.",
+    "testModePaymentBannerHeadline": "Pagamento ricevuto in modalità di test",
+    "testModePaymentBannerDescription": "Il provider di pagamento era in modalità di test per %0%. Verifica di aver ricevuto denaro reale prima di spedire.",
     "viewPaymentsTab": "Visualizza pagamenti",
     "lostChargebackAlert": "%0% sono stati addebitati in seguito a una contestazione persa. Ulteriori incassi, link di pagamento e resi sono limitati su questa fattura.",
     "paymentLinkUnavailableChargedBack": "I link di pagamento non sono disponibili per fatture con chargeback.",

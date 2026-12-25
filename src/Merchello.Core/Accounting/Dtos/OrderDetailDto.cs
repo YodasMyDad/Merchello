@@ -123,6 +123,12 @@ public class OrderDetailDto
     public string? RiskLevel { get; set; }
 
     /// <summary>
+    /// The gateway's references of successful payments that were taken while the gateway was in test mode, so staff can
+    /// check for real money before they ship.
+    /// </summary>
+    public List<string> TestModePaymentReferences { get; set; } = [];
+
+    /// <summary>
     /// Whether the invoice has been cancelled
     /// </summary>
     public bool IsCancelled { get; set; }

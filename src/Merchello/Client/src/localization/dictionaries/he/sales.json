@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% בוטלו עקב הפסד במחלוקת תשלום. גביית תשלומים נוספת, קישורי תשלום והחזרות מושבתים בהזמנה זו.",
     "activeDisputeBannerHeadline": "מחלוקת תשלום פעילה",
     "activeDisputeBannerDescription": "קיימת כעת מחלוקת תשלום פתוחה בהזמנה זו. פריטים שטרם נשלחו הושהו לבדיקה.",
+    "testModePaymentBannerHeadline": "תשלום שהתקבל במצב בדיקה",
+    "testModePaymentBannerDescription": "ספק התשלומים היה במצב בדיקה עבור %0%. ודאו שקיבלתם כסף אמיתי לפני המשלוח.",
     "viewPaymentsTab": "הצג תשלומים",
     "lostChargebackAlert": "%0% חויבו בחזרה בעקבות הפסד במחלוקת. גבייה נוספת, קישורי תשלום והחזרות מוגבלים בחשבונית זו.",
     "paymentLinkUnavailableChargedBack": "קישורי תשלום אינם זמינים עבור חשבוניות עם הכחשת עסקה.",

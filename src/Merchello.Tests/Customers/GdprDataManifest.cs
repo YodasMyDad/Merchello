@@ -278,7 +278,7 @@ internal static class GdprDataManifest
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
          "LatePaymentUnreservedStock Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks NotificationsPublished PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
          "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentLink:StillLive PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
-         "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId UcpAgentId UcpProtocol",
+         "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId TestModePayments UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
         ("Merchello:ReturnRefundPlan", "On a return. Amounts, dates and payment ids stay, to finish an open refund. The reason that staff typed is removed."),
         ("PostPurchaseEarlyChargeFailures PostPurchaseEligible PostPurchaseNeedsReview PostPurchaseOriginalOrderStatus PostPurchasePendingCharge " +

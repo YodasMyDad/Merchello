@@ -480,16 +480,7 @@ public partial class QuickpayPaymentProvider(
             var completedOps = operations.Where(o => !o.Pending).ToList();
             var latestCompletedOp = completedOps.LastOrDefault();
 
-            // Check cancellation first
-            if (string.Equals(payment.State, "cancelled", StringComparison.OrdinalIgnoreCase) ||
-                (latestCompletedOp is not null &&
-                 string.Equals(latestCompletedOp.Type, "cancel", StringComparison.OrdinalIgnoreCase) &&
-                 string.Equals(latestCompletedOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal)))
-            {
-                return PaymentResult.Cancelled("Payment was cancelled.");
-            }
-
-            // Check approved captures (sum all approved captures for multi-capture payments)
+            // Check approved captures (sum all approved captures for multi-capture payments). A cancellation only ends the rest.
             var approvedCaptures = completedOps
                 .Where(o => string.Equals(o.Type, "capture", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(o.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
@@ -500,6 +491,15 @@ public partial class QuickpayPaymentProvider(
                 var totalCapturedMinor = approvedCaptures.Sum(o => o.Amount);
                 var capturedAmount = currencyService.FromMinorUnits(totalCapturedMinor, currency);
                 return PaymentResult.Completed(transactionId, capturedAmount);
+            }
+
+            // Check cancellation
+            if (string.Equals(payment.State, "cancelled", StringComparison.OrdinalIgnoreCase) ||
+                (latestCompletedOp is not null &&
+                 string.Equals(latestCompletedOp.Type, "cancel", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(latestCompletedOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal)))
+            {
+                return PaymentResult.Cancelled("Payment was cancelled.");
             }
 
             // Check approved authorization
@@ -1177,9 +1177,42 @@ public partial class QuickpayPaymentProvider(
                 : null;
             var normalizedOpType = latestCompletedOp.Type?.Trim().ToLowerInvariant();
 
+            // The operation can fail while the payment stands, and a second capture has only its own amount
+            var isApproved = IsApproved(latestCompletedOp);
+            if (currency is not null &&
+                (normalizedOpType is "capture" or "session" ||
+                 (isApproved ? normalizedOpType == "cancel" : normalizedOpType == "authorize")) &&
+                ReadPaymentState(payment, currency) is { } state)
+            {
+                if (!isApproved)
+                {
+                    logger.LogWarning(
+                        "Quickpay {OperationType} (OpId={OperationId}) for payment {PaymentId} failed with status {QpStatusCode} ({QpStatusMsg}).",
+                        latestCompletedOp.Type,
+                        latestCompletedOp.Id,
+                        transactionId,
+                        latestCompletedOp.QpStatusCode,
+                        latestCompletedOp.QpStatusMsg);
+                }
+
+                return Task.FromResult(new WebhookProcessingResult
+                {
+                    Success = true,
+                    EventType = state.EventType,
+                    EventId = eventId,
+                    TransactionId = transactionId,
+                    InvoiceId = invoiceId,
+                    Amount = state.Amount,
+                    CurrencyCode = currency,
+                    IsAuthorizedOnly = state.IsAuthorizedOnly,
+                    IsCapturedTotal = state is { EventType: WebhookEventType.PaymentCompleted, IsAuthorizedOnly: false },
+                    Reason = isApproved ? null : latestCompletedOp.QpStatusMsg
+                });
+            }
+
             // Non-20000 Quickpay status codes: only map authorize/capture/session to PaymentFailed;
             // map failed refund/cancel (and other secondary operations) to Unknown with a warning log.
-            if (!string.Equals(latestCompletedOp.QpStatusCode, ApprovedStatusCode, StringComparison.Ordinal))
+            if (!isApproved)
             {
                 var failedEventType = normalizedOpType is "authorize" or "capture" or "session"
                     ? WebhookEventType.PaymentFailed

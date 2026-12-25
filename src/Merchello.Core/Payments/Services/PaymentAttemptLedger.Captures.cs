@@ -5,6 +5,7 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -294,7 +295,64 @@ internal sealed partial class PaymentAttemptLedger
         await KeepOpenAsync(payment, open, found.IsKnown);
         return "A capture of this payment may have gone through, so the authorization cannot be voided yet. " + (found.IsKnown
             ? $"{payment.PaymentProviderAlias} can still process it. {TryAgainIn(open)}"
-            : $"{payment.PaymentProviderAlias} did not say whether it did. Check it there. If the money was captured, record it with manual capture. If not, void it there and use manual void here.");
+            : $"{payment.PaymentProviderAlias} did not say whether it did. Check it there. If the money was captured, use Mark Captured here. If not, void it there and use Mark as Voided here.");
+    }
+
+    /// <summary>
+    /// Looks for a capture that went through after the gateway had said that it took nothing, and after a newer one was
+    /// recorded. An event of it can look like news about the newer one, so the gateway is asked for the total.
+    /// Only a gateway's event can bring one: a charge of the checkout is new money.
+    /// </summary>
+    /// <returns>Null when no such capture can exist or nothing more was taken, otherwise the payment and the total, or no total when the gateway did not say.</returns>
+    internal async Task<(Payment Payment, decimal? Total)?> FindLateCaptureAsync(RecordPaymentParameters parameters, CancellationToken cancellationToken)
+    {
+        if (parameters is not { CaptureStatus: PaymentCaptureStatus.Captured, IsCapturedTotal: false } ||
+            string.IsNullOrWhiteSpace(parameters.WebhookEventId) ||
+            string.IsNullOrWhiteSpace(parameters.TransactionId))
+        {
+            return null;
+        }
+
+        Payment? payment;
+        CaptureAttempt? closed;
+        Guid? storeId;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (payment, closed, storeId) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var recorded = await db.Payments.AsNoTracking().FirstOrDefaultAsync(
+                    p => p.InvoiceId == parameters.InvoiceId &&
+                         p.PaymentType == PaymentType.Payment &&
+                         p.CaptureStatus == PaymentCaptureStatus.Captured &&
+                         p.PaymentProviderAlias == parameters.ProviderAlias &&
+                         (p.TransactionId == parameters.TransactionId ||
+                          (parameters.OriginalTransactionId != null && p.TransactionId == parameters.OriginalTransactionId)),
+                    cancellationToken);
+                var invoice = recorded == null
+                    ? null
+                    : await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == parameters.InvoiceId, cancellationToken);
+                return (recorded, invoice == null ? null : CaptureAttempts.FindClosedAsNothingTaken(invoice, recorded!), invoice?.StoreId);
+            });
+            scope.Complete();
+        }
+
+        if (payment == null || closed == null)
+        {
+            return null;
+        }
+
+        var target = await storeContext.ResolveStoreScopeTargetAsync(storeId, multiStoreService, cancellationToken);
+        using var storeScope = storeContext.BeginResolvedStoreScope(target);
+        var registered = await providerManager.GetProviderAsync(parameters.ProviderAlias, requireEnabled: false, cancellationToken);
+        var found = registered == null
+            ? PaymentCaptureLookup.Unknown
+            : await LookUpCaptureAsync(registered.Provider, payment, closed, payment.CurrencyCode);
+        return found switch
+        {
+            { IsKnown: true, IsPending: false } when found.AmountCaptured <= payment.Amount => null,
+            { IsKnown: true, IsPending: false } => (payment, found.AmountCaptured),
+            _ => (payment, null)
+        };
     }
 
     /// <summary>
@@ -314,7 +372,7 @@ internal sealed partial class PaymentAttemptLedger
 
     private static void CloseAsNothingTaken(Invoice invoice, Payment payment, CaptureAttempt attempt)
     {
-        CaptureAttempts.CloseAsNothingTaken(invoice, attempt);
+        CaptureAttempts.CloseAsNothingTaken(invoice, attempt, payment.TransactionId);
         AddNote(
             invoice,
             $"{payment.PaymentProviderAlias} says that it captured nothing for the earlier capture (transaction {payment.TransactionId}), so that capture is closed.",

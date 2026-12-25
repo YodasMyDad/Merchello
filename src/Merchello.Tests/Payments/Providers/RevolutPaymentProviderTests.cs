@@ -1001,13 +1001,19 @@ public class RevolutPaymentProviderTests
     }
 
     [Theory]
-    [InlineData("ORDER_COMPLETED", WebhookEventType.PaymentCompleted)]
-    [InlineData("ORDER_AUTHORISED", WebhookEventType.PaymentCompleted)]
-    [InlineData("ORDER_PAYMENT_DECLINED", WebhookEventType.PaymentFailed)]
-    [InlineData("ORDER_PAYMENT_FAILED", WebhookEventType.PaymentFailed)]
-    [InlineData("ORDER_CANCELLED", WebhookEventType.PaymentCancelled)]
+    [InlineData("ORDER_COMPLETED", "completed", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_AUTHORISED", "authorised", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_PAYMENT_DECLINED", "pending", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_PAYMENT_FAILED", "pending", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_FAILED", "failed", WebhookEventType.PaymentFailed)]
+    [InlineData("ORDER_CANCELLED", "cancelled", WebhookEventType.PaymentCancelled)]
+    // "The details of all the payments that have been made towards this order (successful or unsuccessful)", so a decline can be of an earlier attempt:
+    // https://github.com/revolut-engineering/revolut-openapi, merchant-2024-09-01.yaml (read 2026-12-24)
+    [InlineData("ORDER_PAYMENT_DECLINED", "completed", WebhookEventType.PaymentCompleted)]
+    [InlineData("ORDER_PAYMENT_FAILED", "completed", WebhookEventType.PaymentCompleted)]
     public async Task ProcessWebhookAsync_FetchesAuthoritativeOrderDetailsAndMapsEvents(
         string eventName,
+        string orderState,
         WebhookEventType expectedEventType)
     {
         var invoiceId = Guid.NewGuid();
@@ -1021,7 +1027,7 @@ public class RevolutPaymentProviderTests
             var orderJson = $$"""
                 {
                   "id": "rev_ord_wh_1",
-                  "state": "completed",
+                  "state": "{{orderState}}",
                   "amount": 8995,
                   "currency": "GBP",
                   "merchant_order_ext_ref": "{{invoiceId}}"

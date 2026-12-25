@@ -133,6 +133,13 @@ public class WebhookProcessingResult
     public bool IsCumulativeRefundAmount { get; init; }
 
     /// <summary>
+    /// True when <see cref="Amount"/> of a captured payment is everything the gateway has captured on it so far, read from
+    /// the gateway itself. A later capture of the same payment then raises the recorded amount, which it never lowers, and
+    /// a payment that was recorded as voided counts again. Leave it false for the amount of a single capture.
+    /// </summary>
+    public bool IsCapturedTotal { get; init; }
+
+    /// <summary>
     /// Whether this webhook event was already processed (idempotency check).
     /// </summary>
     public bool AlreadyProcessed { get; init; }

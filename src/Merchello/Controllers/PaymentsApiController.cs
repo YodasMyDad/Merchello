@@ -639,7 +639,7 @@ public class PaymentsApiController(
         if (string.IsNullOrEmpty(payment.PaymentProviderAlias) ||
             string.Equals(payment.PaymentProviderAlias, "manual", StringComparison.OrdinalIgnoreCase))
         {
-            return (false, "Use manual capture to mark this payment as captured.");
+            return (false, "Use Mark Captured for this payment.");
         }
 
         var provider = await _paymentProviderManager.GetProviderAsync(
@@ -649,12 +649,12 @@ public class PaymentsApiController(
 
         if (provider == null)
         {
-            return (false, $"The payment provider '{payment.PaymentProviderAlias}' is no longer installed. Use manual capture instead.");
+            return (false, $"The payment provider '{payment.PaymentProviderAlias}' is no longer installed. Use Mark Captured instead.");
         }
 
         if (!provider.Metadata.SupportsAuthAndCapture)
         {
-            return (false, $"The '{provider.Metadata.DisplayName}' provider does not support auth-and-capture via API. Use manual capture instead.");
+            return (false, $"The '{provider.Metadata.DisplayName}' provider does not support auth-and-capture via API. Use Mark Captured instead.");
         }
 
         return (true, null);

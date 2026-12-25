@@ -424,8 +424,11 @@ public class EuropeanPaymentProvidersTests
                 amount = new { amount = "19900", currency = "DKK" }
             }
         });
+        // The payment is still reserved, so only the attempt failed. "Notification sent when a charge attempt has failed":
+        // https://developer.nexigroup.com/nexi-checkout/en-EU/api/webhooks/ (read 2026-12-24)
         var failedParsed = await provider.ProcessWebhookAsync(failedPayload, authHeaders);
-        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentFailed);
+        failedParsed.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
+        failedParsed.IsAuthorizedOnly.ShouldBeTrue();
 
         var refundHookPayload = JsonSerializer.Serialize(new
         {
@@ -890,12 +893,16 @@ public class EuropeanPaymentProvidersTests
         };
         (await kustom.ValidateWebhookAsync(kPayload, legacyHeaders)).ShouldBeFalse();
 
-        // 4. ProcessWebhookAsync fetches order, calls mandatory /acknowledge, and marks AUTHORIZED as IsAuthorizedOnly = true
+        // 4. ProcessWebhookAsync fetches order and marks AUTHORIZED as IsAuthorizedOnly = true. It does not acknowledge yet:
+        // "acknowledge it, which tells Kustom you have the order and ends the retry schedule", so it must be on record by then.
+        // https://docs.kustom.co/checkout/integrate/confirmation-and-push.md (read 2026-12-24)
         var webhookResult = await kustom.ProcessWebhookAsync(kPayload, kHeaders);
         webhookResult.Success.ShouldBeTrue();
         webhookResult.EventType.ShouldBe(WebhookEventType.PaymentCompleted);
         webhookResult.IsAuthorizedOnly.ShouldBeTrue();
         webhookResult.Amount.ShouldBe(120.00m);
+        seenRequests.ShouldNotContain(r => r.Uri.EndsWith("/acknowledge", StringComparison.Ordinal));
+        await kustom.AcknowledgePaymentAsync("kustom_ord_1");
         seenRequests.ShouldContain(r => r.Uri.EndsWith("/ordermanagement/v1/orders/kustom_ord_1/acknowledge", StringComparison.Ordinal));
 
         // 5. Full capture (amount == null) fetches remaining_authorized_amount, sends Kustom-Idempotency-Key, preserves order_id

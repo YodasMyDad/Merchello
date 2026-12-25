@@ -79,6 +79,12 @@ public class PaymentMethodDefinition
     public bool ShowInCheckoutByDefault { get; init; } = true;
 
     /// <summary>
+    /// Aliases of methods this provider no longer has, because this one does the same. Merchants who offered one of those,
+    /// and not this one, then offer this one on the same terms after an upgrade. Empty by default.
+    /// </summary>
+    public IReadOnlyCollection<string> ReplacesAliases { get; init; } = [];
+
+    /// <summary>
     /// Whether this is a gateway method that stays out of checkout until the merchant switches it on
     /// (e.g., Stripe Pay by Bank, Mollie iDEAL). Switching on other hidden methods must never expose them to
     /// shoppers: direct-form ones such as Manual Payment are internal, and express ones such as Stripe's PayPal

@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% foi revertido devido a uma disputa de pagamento perdida. Cobranças adicionais, links de pagamento e devoluções estão desabilitados neste pedido.",
     "activeDisputeBannerHeadline": "Disputa de Pagamento Ativa",
     "activeDisputeBannerDescription": "Há uma disputa de pagamento aberta neste pedido. Itens não enviados foram retidos para revisão.",
+    "testModePaymentBannerHeadline": "Pagamento recebido em modo de teste",
+    "testModePaymentBannerDescription": "O provedor de pagamento estava em modo de teste para %0%. Confirme que recebeu dinheiro real antes de enviar.",
     "viewPaymentsTab": "Ver pagamentos",
     "lostChargebackAlert": "%0% foi estornado após uma disputa perdida. Cobranças adicionais, links de pagamento e devoluções estão restritos nesta fatura.",
     "paymentLinkUnavailableChargedBack": "Links de pagamento não estão disponíveis para faturas com chargeback.",

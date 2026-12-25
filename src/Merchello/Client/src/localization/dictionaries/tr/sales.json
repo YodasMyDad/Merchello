@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Kaybedilen bir ödeme itirazı nedeniyle %0% geri alındı. Bu siparişte ek tahsilat, ödeme bağlantıları ve iadeler devre dışı bırakıldı.",
     "activeDisputeBannerHeadline": "Aktif Ödeme İtirazı",
     "activeDisputeBannerDescription": "Bu siparişte şu anda açık bir ödeme itirazı bulunuyor. Gönderilmemiş ürünler inceleme için beklemeye alındı.",
+    "testModePaymentBannerHeadline": "Test modunda alınan ödeme",
+    "testModePaymentBannerDescription": "%0% için ödeme sağlayıcısı test modundaydı. Göndermeden önce gerçek para aldığınızı kontrol edin.",
     "viewPaymentsTab": "Ödemeleri görüntüle",
     "lostChargebackAlert": "Kaybedilen itiraz sonucunda %0% geri çekildi. Bu faturada ek tahsilat, ödeme bağlantıları ve iadeler kısıtlandı.",
     "paymentLinkUnavailableChargedBack": "Ters ibraz edilen faturalar için ödeme bağlantısı kullanılamaz.",

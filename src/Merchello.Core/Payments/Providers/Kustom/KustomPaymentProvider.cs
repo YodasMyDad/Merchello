@@ -89,7 +89,8 @@ public partial class KustomPaymentProvider(
             Description = "Pay smoothly with Kustom Checkout (Cards, Bank, Pay Later, Financing).",
             IntegrationType = PaymentIntegrationType.Redirect,
             ShowInCheckoutByDefault = true,
-            DefaultSortOrder = 10
+            DefaultSortOrder = 10,
+            ReplacesAliases = ["pay-now", "pay-later", "slice-it"]
         }
     ];
 
@@ -387,9 +388,9 @@ public partial class KustomPaymentProvider(
             currency ??= "SEK";
 
             var normalizedStatus = (order.Status ?? string.Empty).Trim().ToUpperInvariant();
-            if (normalizedStatus is "AUTHORIZED" or "CHECKOUT_COMPLETE")
+            if (normalizedStatus == "CLOSED")
             {
-                await AcknowledgeOrderAsync(config, orderId, cancellationToken);
+                normalizedStatus = order.CapturedAmount > 0 ? "CAPTURED" : "CANCELLED";
             }
 
             var effectiveMinor = normalizedStatus == "PART_CAPTURED"
@@ -693,7 +694,7 @@ public partial class KustomPaymentProvider(
         }
     }
 
-    public override Task<bool> ValidateWebhookAsync(
+    public override async Task<bool> ValidateWebhookAsync(
         string payload,
         IDictionary<string, string> headers,
         CancellationToken cancellationToken = default)
@@ -702,17 +703,17 @@ public partial class KustomPaymentProvider(
             TryGetHeader(headers, SkipValidationHeader, out var skip) &&
             string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(true);
+            return true;
         }
 
-        if (GetTrustedCallbackInvoiceId(headers).HasValue)
+        if ((await FindTrustedInvoiceIdAsync(headers, cancellationToken)).HasValue)
         {
-            return Task.FromResult(true);
+            return true;
         }
 
         if (_config is not { } config || string.IsNullOrWhiteSpace(config.WebhookSecret) || string.IsNullOrWhiteSpace(payload))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         // Enforce Standard Webhooks signature verification:
@@ -721,18 +722,18 @@ public partial class KustomPaymentProvider(
             !TryGetHeader(headers, "webhook-timestamp", out var webhookTimestamp) ||
             !TryGetHeader(headers, "webhook-signature", out var signatureHeader))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         if (!long.TryParse(webhookTimestamp.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds) ||
             Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSeconds) > 300)
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         if (!TryComputeStandardWebhookSignature(webhookId.Trim(), webhookTimestamp.Trim(), payload, config.WebhookSecret, out var expectedBase64))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         var entries = signatureHeader.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -749,11 +750,11 @@ public partial class KustomPaymentProvider(
             if (string.Equals(version, "v1", StringComparison.Ordinal) &&
                 FixedTimeEqualsExact(expectedBase64, providedBase64))
             {
-                return Task.FromResult(true);
+                return true;
             }
         }
 
-        return Task.FromResult(false);
+        return false;
     }
 
     public override async Task<WebhookProcessingResult> ProcessWebhookAsync(
@@ -763,10 +764,8 @@ public partial class KustomPaymentProvider(
     {
         try
         {
-            var trustedInvoiceId = GetTrustedCallbackInvoiceId(headers);
-
-            // Push and notification callbacks carry no usable body: the order id is in the URL
-            using var doc = JsonDocument.Parse(trustedInvoiceId.HasValue && string.IsNullOrWhiteSpace(payload) ? "{}" : payload);
+            var trustedInvoiceId = await FindTrustedInvoiceIdAsync(headers, cancellationToken);
+            using var doc = ParseCallbackBody(payload, trustedInvoiceId.HasValue);
             var root = doc.RootElement;
 
             // Hosted Payment Page callbacks nest their fields under "session", portal webhooks under "data"
@@ -834,6 +833,7 @@ public partial class KustomPaymentProvider(
                 return WebhookProcessingResult.Failure("Kustom webhook missing order_id for authoritative payment verification.");
             }
 
+            var endsPayment = !isSimulatedTestWebhook && eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled;
             var fetchedOrder = false;
             if (_config is { } config && !string.IsNullOrWhiteSpace(orderId))
             {
@@ -864,14 +864,8 @@ public partial class KustomPaymentProvider(
                     {
                         invoiceId = fetchedInv;
                     }
-
-                    var upperAuthStatus = (order.Status ?? string.Empty).Trim().ToUpperInvariant();
-                    if (upperAuthStatus is "AUTHORIZED" or "CHECKOUT_COMPLETE")
-                    {
-                        await AcknowledgeOrderAsync(config, orderId, cancellationToken);
-                    }
                 }
-                else if (eventType == WebhookEventType.PaymentCompleted)
+                else if (eventType == WebhookEventType.PaymentCompleted || endsPayment)
                 {
                     logger.LogWarning(
                         "Failing closed on Kustom {Event} webhook for order {OrderId}: authoritative order lookup failed ({Error}).",
@@ -885,6 +879,23 @@ public partial class KustomPaymentProvider(
 
             var resolvedCurrency = currency ?? "SEK";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // "Nothing is left to capture or refund": https://docs.kustom.co/basics/order-lifecycle.md
+            if (upperOrderStatus == "CLOSED")
+            {
+                upperOrderStatus = authoritativeCapturedMinor > 0 ? "CAPTURED" : "CANCELLED";
+            }
+
+            // Webhooks can be late, so the order says whether the payment has really ended
+            if (endsPayment && upperOrderStatus.Length > 0)
+            {
+                eventType = upperOrderStatus switch
+                {
+                    "CAPTURED" or "PART_CAPTURED" => WebhookEventType.PaymentCompleted,
+                    "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                    _ => effectiveEvent.StartsWith("FRAUD_RISK_", StringComparison.Ordinal) ? WebhookEventType.PaymentFailed : eventType
+                };
+            }
 
             // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
             if (eventType == WebhookEventType.PaymentCompleted &&
@@ -980,6 +991,7 @@ public partial class KustomPaymentProvider(
                 }
             }
 
+            var isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && isCaptured && authoritativeCapturedMinor > 0;
             var hostedPageEventId = isHostedPageCallback && root.TryGetProperty("event_id", out var eventIdEl)
                 ? eventIdEl.GetString()
                 : null;
@@ -987,7 +999,7 @@ public partial class KustomPaymentProvider(
                 ? whId.Trim()
                 : hostedPageEventId ??
                   (effectiveEvent == OrderStatusCallback
-                    ? $"{orderId}:{effectiveEvent}:{upperOrderStatus}:{fraudStatus}"
+                    ? $"{orderId}:{effectiveEvent}:{upperOrderStatus}:{fraudStatus}{(isCapturedTotal ? $":{authoritativeCapturedMinor}" : null)}"
                     : !string.IsNullOrWhiteSpace(refundId)
                     ? $"{orderId}:{effectiveEvent}:{refundId}"
                     : $"{orderId}:{effectiveEvent}");
@@ -1000,11 +1012,16 @@ public partial class KustomPaymentProvider(
                 TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
                     ? refundId
                     : orderId,
-                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? orderId : null,
+                // Also ends an authorization that is on record, unless only an attempt failed
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ||
+                                        (eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled && upperOrderStatus.Length > 0)
+                    ? orderId
+                    : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = resolvedCurrency,
-                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured
+                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

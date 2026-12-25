@@ -856,13 +856,25 @@ public partial class NetsEasyPaymentProvider(
                     ? TryExtractGuid(orderObj, "reference")
                     : null);
 
-            if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(currency)) &&
+            var normalizedEvent = NormalizeEventName(eventName);
+            var isSimulated = IsTestMode &&
+                              TryGetHeader(headers, SkipValidationHeader, out var skip) &&
+                              string.Equals(skip, "true", StringComparison.OrdinalIgnoreCase);
+            NetsEasyPaymentSummary? summary = null;
+            if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(currency) || (IsPaymentStateEvent(normalizedEvent) && !isSimulated)) &&
                 _config is { SecretKey.Length: > 0 } config &&
                 !string.IsNullOrWhiteSpace(paymentId))
             {
                 var fetched = await FetchPaymentSummaryAsync(config, paymentId, cancellationToken);
+                if (!fetched.Success && !isSimulated && IsHandledEvent(normalizedEvent))
+                {
+                    // Nexi sends the event again
+                    return WebhookProcessingResult.Failure(fetched.ErrorMessage ?? "Nets Easy status lookup failed.");
+                }
+
                 if (fetched.Success)
                 {
+                    summary = fetched;
                     if (!invoiceId.HasValue)
                     {
                         var fetchedRef = fetched.OrderReference ?? fetched.MyReference;
@@ -883,17 +895,26 @@ public partial class NetsEasyPaymentProvider(
                 ? currencyService.FromMinorUnits(minorAmount.Value, currency ?? "DKK")
                 : null;
 
-            var normalizedEvent = eventName.Trim().ToLowerInvariant();
             var eventType = normalizedEvent switch
             {
-                "payment.charge.created" or "payment.charge.created.v2" or "payment.checkout.completed" => WebhookEventType.PaymentCompleted,
-                "payment.reservation.created" or "payment.reservation.created.v2" => WebhookEventType.PaymentCompleted,
+                "payment.charge.created" => WebhookEventType.PaymentCompleted,
+                "payment.reservation.created" => WebhookEventType.PaymentCompleted,
                 "payment.refund.completed" => WebhookEventType.RefundCompleted,
                 "payment.refund.failed" => WebhookEventType.RefundFailed,
                 "payment.cancel.created" => WebhookEventType.PaymentCancelled,
                 "payment.charge.failed" or "payment.reservation.failed" => WebhookEventType.PaymentFailed,
                 _ => WebhookEventType.Unknown
             };
+
+            var isAuthorizedOnly = normalizedEvent == "payment.reservation.created";
+            var isCapturedTotal = false;
+            if (summary is { } paid &&
+                IsPaymentStateEvent(normalizedEvent) &&
+                ReadPaymentState(paid, currency ?? "DKK") is { } state)
+            {
+                (eventType, amount, isAuthorizedOnly) = state;
+                isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && !isAuthorizedOnly;
+            }
 
             var refundId = data.TryGetProperty("refundId", out var ridEl) ? ridEl.GetString() : null;
             var chargeId = data.TryGetProperty("chargeId", out var cidEl) ? cidEl.GetString() : null;
@@ -919,7 +940,8 @@ public partial class NetsEasyPaymentProvider(
                 Amount = amount,
                 CurrencyCode = currency,
                 Reason = failureReason,
-                IsAuthorizedOnly = normalizedEvent.StartsWith("payment.reservation.", StringComparison.Ordinal)
+                IsAuthorizedOnly = isAuthorizedOnly,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

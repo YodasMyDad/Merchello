@@ -153,6 +153,11 @@ internal static class InFlightPayment
                     ClearIfAbout(invoice, providerAlias, transactionId)) || isKnown;
         }
 
+        if (!isKnown && CanBeOfAnEarlierSession(invoice, providerAlias, transactionId))
+        {
+            return NoteUnclearFailure(invoice, providerAlias, transactionId!);
+        }
+
         invoice.ExtendedData[FailureKey] = JsonSerializer.Serialize(new Failure(nowUtc, providerAlias, transactionId));
         if (!isKnown || !PaymentAttempts.HasOpen(invoice) ||
             (!string.IsNullOrWhiteSpace(transactionId) && Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId) == transactionId))
@@ -160,6 +165,44 @@ internal static class InFlightPayment
             ClearIfAbout(invoice, providerAlias, transactionId);
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Whether nobody can tell which payment failed: the shopper opened more than one session at this gateway, the
+    /// payment they wait for has no reference, and the failure has one that is new.
+    /// </summary>
+    private static bool CanBeOfAnEarlierSession(Invoice invoice, string? providerAlias, string? transactionId)
+    {
+        if (string.IsNullOrWhiteSpace(transactionId) ||
+            !IsMarked(invoice) ||
+            !IsSameProvider(GetProviderAlias(invoice), providerAlias) ||
+            !string.IsNullOrWhiteSpace(Read(invoice, Constants.ExtendedDataKeys.PendingPaymentTransactionId)))
+        {
+            return false;
+        }
+
+        var sessions = ReadSessions(invoice);
+        return sessions.Count(s => s.StartsWith(SessionReference(providerAlias, string.Empty), StringComparison.Ordinal)) > 1 &&
+               !sessions.Contains(SessionReference(providerAlias, transactionId), StringComparer.Ordinal);
+    }
+
+    private static bool NoteUnclearFailure(Invoice invoice, string? providerAlias, string transactionId)
+    {
+        var text = $"{providerAlias} declined a payment ({transactionId.Trim()}) that can be an earlier attempt of the customer. " +
+                   "Another payment is still being confirmed, so checkout asks the customer to wait for up to 15 minutes from its start.";
+        if (invoice.Notes.Any(n => n.Description == text))
+        {
+            return false;
+        }
+
+        invoice.Notes.Add(new InvoiceNote
+        {
+            DateCreated = DateTime.UtcNow,
+            Author = "System",
+            VisibleToCustomer = false,
+            Description = text
+        });
         return true;
     }
 

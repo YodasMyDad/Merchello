@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "因付款争议败诉，已扣回 %0%。此订单已禁用继续收款、付款链接和退货功能。",
     "activeDisputeBannerHeadline": "存在未决付款争议",
     "activeDisputeBannerDescription": "此订单当前存在未决付款争议。未发货商品已暂停履约以待审核。",
+    "testModePaymentBannerHeadline": "在测试模式下收取的付款",
+    "testModePaymentBannerDescription": "%0% 付款时，支付提供商处于测试模式。发货前请确认您已收到真实款项。",
     "viewPaymentsTab": "查看付款",
     "lostChargebackAlert": "因争议败诉已扣回 %0%。此发票已限制继续收款、付款链接和退货功能。",
     "paymentLinkUnavailableChargedBack": "已拒付的发票无法使用付款链接。",

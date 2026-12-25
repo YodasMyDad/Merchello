@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Částka %0% byla stržena zpět kvůli prohranému sporu o platbu. Další platby, platební odkazy a vratky jsou u této objednávky zakázány.",
     "activeDisputeBannerHeadline": "Aktivní platební spor",
     "activeDisputeBannerDescription": "U této objednávky je aktuálně otevřen platební spor. Neodeslané položky byly pozastaveny ke kontrole.",
+    "testModePaymentBannerHeadline": "Platba přijata v testovacím režimu",
+    "testModePaymentBannerDescription": "Poskytovatel plateb byl u %0% v testovacím režimu. Před odesláním ověřte, že jste obdrželi skutečné peníze.",
     "viewPaymentsTab": "Zobrazit platby",
     "lostChargebackAlert": "Částka %0% byla stržena zpět po prohraném sporu. Další výběr plateb, platební odkazy a vratky jsou u této faktury omezeny.",
     "paymentLinkUnavailableChargedBack": "Platební odkazy nejsou dostupné pro faktury s prohraným chargebackem.",

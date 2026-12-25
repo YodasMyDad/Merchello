@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Kwota %0% została cofnięta z powodu przegranego sporu płatniczego. Dalsze pobieranie płatności, linki płatnicze i zwroty są wyłączone dla tego zamówienia.",
     "activeDisputeBannerHeadline": "Aktywny spór płatniczy",
     "activeDisputeBannerDescription": "Dla tego zamówienia trwa obecnie spór płatniczy. Niewysłane pozycje zostały wstrzymane do weryfikacji.",
+    "testModePaymentBannerHeadline": "Płatność przyjęta w trybie testowym",
+    "testModePaymentBannerDescription": "Dostawca płatności działał w trybie testowym dla %0%. Przed wysyłką sprawdź, czy otrzymano prawdziwe pieniądze.",
     "viewPaymentsTab": "Zobacz płatności",
     "lostChargebackAlert": "Kwota %0% została pobrana z powrotem po przegranym sporze. Dalsze płatności, linki płatnicze i zwroty są ograniczone dla tej faktury.",
     "paymentLinkUnavailableChargedBack": "Linki płatnicze są niedostępne dla faktur z chargebackiem.",

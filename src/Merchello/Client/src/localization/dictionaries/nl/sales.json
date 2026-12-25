@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% is teruggeboekt wegens een verloren betalingsgeschil. Verdere incasso, betaallinks en retouren zijn uitgeschakeld voor deze bestelling.",
     "activeDisputeBannerHeadline": "Actief betalingsgeschil",
     "activeDisputeBannerDescription": "Er staat momenteel een betalingsgeschil open voor deze bestelling. Niet-verzonden artikelen zijn in de wacht gezet ter beoordeling.",
+    "testModePaymentBannerHeadline": "Betaling ontvangen in testmodus",
+    "testModePaymentBannerDescription": "De betaalprovider stond in testmodus voor %0%. Controleer of u echt geld hebt ontvangen voordat u verzendt.",
     "viewPaymentsTab": "Betalingen bekijken",
     "lostChargebackAlert": "%0% is teruggevorderd na een verloren geschil. Verdere incasso, betaallinks en retouren zijn beperkt voor deze factuur.",
     "paymentLinkUnavailableChargedBack": "Betaallinks zijn niet beschikbaar voor facturen met chargeback.",

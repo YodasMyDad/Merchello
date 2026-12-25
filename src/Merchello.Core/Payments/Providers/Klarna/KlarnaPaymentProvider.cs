@@ -1035,11 +1035,12 @@ public partial class KlarnaPaymentProvider(
                 return WebhookProcessingResult.Failure("Klarna webhook missing order_id for authoritative payment verification.");
             }
 
+            var endsPayment = !isSimulatedTestWebhook && eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled;
             var shouldFetchOrder = !string.IsNullOrWhiteSpace(orderId) &&
                 _config != null &&
                 (eventType == WebhookEventType.PaymentCompleted ||
+                 endsPayment ||
                  trustedInvoiceId.HasValue ||
-                 effectiveEvent is "FRAUD_RISK_REJECTED" or "FRAUD_RISK_STOPPED" ||
                  !invoiceId.HasValue ||
                  !payloadMinor.HasValue ||
                  string.IsNullOrWhiteSpace(currency));
@@ -1074,6 +1075,7 @@ public partial class KlarnaPaymentProvider(
                     }
                 }
                 else if (eventType == WebhookEventType.PaymentCompleted ||
+                         endsPayment ||
                          (trustedInvoiceId.HasValue && eventType != WebhookEventType.Unknown))
                 {
                     logger.LogWarning(
@@ -1088,6 +1090,31 @@ public partial class KlarnaPaymentProvider(
 
             var resolvedCurrency = currency ?? "EUR";
             var upperOrderStatus = (authoritativeOrderStatus ?? string.Empty).Trim().ToUpperInvariant();
+
+            // "CLOSED" only says that nothing is left to capture
+            if (upperOrderStatus == "CLOSED")
+            {
+                upperOrderStatus = authoritativeCapturedMinor > 0 ? "CAPTURED" : "CANCELLED";
+            }
+
+            // Calls can be late, so the order says whether the payment has really ended
+            if (endsPayment && upperOrderStatus.Length > 0)
+            {
+                eventType = upperOrderStatus switch
+                {
+                    "CAPTURED" or "PART_CAPTURED" => WebhookEventType.PaymentCompleted,
+                    "CANCELLED" or "EXPIRED" => WebhookEventType.PaymentCancelled,
+                    _ => effectiveEvent.StartsWith("FRAUD_RISK_", StringComparison.Ordinal) ? WebhookEventType.PaymentFailed : eventType
+                };
+                if (eventType == WebhookEventType.PaymentCompleted)
+                {
+                    logger.LogWarning(
+                        "Klarna sent {Event} for order {OrderId}, which is {Status}. The payment stands; check the order in Klarna's portal.",
+                        effectiveEvent,
+                        orderId,
+                        upperOrderStatus);
+                }
+            }
 
             // Fail closed when authoritative order status is blank or contradicts a PaymentCompleted event
             if (eventType == WebhookEventType.PaymentCompleted &&
@@ -1176,9 +1203,12 @@ public partial class KlarnaPaymentProvider(
             }
 
             var txRef = !string.IsNullOrWhiteSpace(orderId) ? orderId : sessionId;
+            var isCapturedTotal = eventType == WebhookEventType.PaymentCompleted && isCaptured && authoritativeCapturedMinor > 0;
             var eventId = !string.IsNullOrWhiteSpace(refundId)
                 ? $"{txRef}:{effectiveEvent}:{refundId}"
-                : $"{txRef}:{effectiveEvent}";
+                : isCapturedTotal && effectiveEvent == "ORDER_CAPTURED"
+                    ? $"{txRef}:{effectiveEvent}:{authoritativeCapturedMinor}"
+                    : $"{txRef}:{effectiveEvent}";
             if (isHostedPageCallback &&
                 root.TryGetProperty("event_id", out var eventIdEl) &&
                 eventIdEl.GetString() is { Length: > 0 } hostedPageEventId)
@@ -1194,11 +1224,16 @@ public partial class KlarnaPaymentProvider(
                 TransactionId = eventType == WebhookEventType.RefundCompleted && !string.IsNullOrWhiteSpace(refundId)
                     ? refundId
                     : txRef,
-                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ? orderId : null,
+                // Also ends an authorization that is on record, unless only an attempt failed
+                OriginalTransactionId = eventType == WebhookEventType.RefundCompleted ||
+                                        (eventType is WebhookEventType.PaymentFailed or WebhookEventType.PaymentCancelled && upperOrderStatus.Length > 0)
+                    ? orderId
+                    : null,
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = resolvedCurrency,
-                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured
+                IsAuthorizedOnly = eventType == WebhookEventType.PaymentCompleted && !isCaptured,
+                IsCapturedTotal = isCapturedTotal
             };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

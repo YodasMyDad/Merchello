@@ -129,12 +129,30 @@ internal static class CaptureAttempts
     /// <summary>
     /// Closes a capture without a clear answer, because the gateway has said that it took nothing.
     /// </summary>
-    internal static void CloseAsNothingTaken(Invoice invoice, CaptureAttempt attempt)
+    internal static void CloseAsNothingTaken(Invoice invoice, CaptureAttempt attempt, string? authorizationId)
     {
-        Save(invoice, attempt with { State = PaymentAttemptState.Failed, ClosedBecause = "Nothing taken, according to the gateway" });
+        Save(invoice, attempt with
+        {
+            State = PaymentAttemptState.Failed,
+            ClosedBecause = "Nothing taken, according to the gateway",
+            AuthorizationId = authorizationId
+        });
         EndWait(invoice, attempt.PaymentId);
         PaymentService.RemovePendingCaptureEntry(invoice.ExtendedData, null, attempt.PaymentId);
     }
+
+    /// <summary>
+    /// The last capture that was closed because the gateway said that it took nothing, or null. It can still go through
+    /// later, next to a newer capture. Not when the payment now has the ID of the newer one: then every other capture is
+    /// recorded as a payment of its own.
+    /// </summary>
+    internal static CaptureAttempt? FindClosedAsNothingTaken(Invoice invoice, Payment payment) =>
+        payment is { CaptureStatus: PaymentCaptureStatus.Captured, PaymentType: PaymentType.Payment }
+            ? Read(invoice).LastOrDefault(a =>
+                a.PaymentId == payment.Id &&
+                a is { State: PaymentAttemptState.Failed, ClosedBecause: not null } &&
+                (a.AuthorizationId ?? payment.TransactionId) == payment.TransactionId)
+            : null;
 
     /// <summary>
     /// A pending capture also makes the shopper wait. See <see cref="InFlightPayment"/>.

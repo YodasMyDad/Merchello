@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% a fost retras în urma unei dispute de plată pierdute. Încasările suplimentare, linkurile de plată și retururile sunt dezactivate pentru această comandă.",
     "activeDisputeBannerHeadline": "Dispută de plată activă",
     "activeDisputeBannerDescription": "Există în prezent o dispută de plată deschisă pentru această comandă. Articolele neexpediate au fost puse în așteptare pentru verificare.",
+    "testModePaymentBannerHeadline": "Plată încasată în modul de testare",
+    "testModePaymentBannerDescription": "Furnizorul de plăți era în modul de testare pentru %0%. Verificați că ați primit bani reali înainte de expediere.",
     "viewPaymentsTab": "Vezi plățile",
     "lostChargebackAlert": "%0% a fost retras în urma unei dispute pierdute. Încasările suplimentare, linkurile de plată și retururile sunt restricționate pentru această factură.",
     "paymentLinkUnavailableChargedBack": "Linkurile de plată nu sunt disponibile pentru facturile cu chargeback.",

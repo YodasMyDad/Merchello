@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Cafodd %0% ei wrthdroi oherwydd anghydfod taliad a gollwyd. Mae casglu taliadau pellach, dolenni talu a dychweliadau wedi'u hanablu ar yr archeb hon.",
     "activeDisputeBannerHeadline": "Anghydfod Taliad Gweithredol",
     "activeDisputeBannerDescription": "Mae anghydfod taliad ar agor ar hyn o bryd ar yr archeb hon. Mae eitemau heb eu hanfon wedi'u rhoi ar aros tra'n cael eu hadolygu.",
+    "testModePaymentBannerHeadline": "Taliad a Gymerwyd yn y Modd Prawf",
+    "testModePaymentBannerDescription": "Roedd y darparwr taliadau yn y modd prawf ar gyfer %0%. Gwiriwch eich bod wedi derbyn arian go iawn cyn anfon.",
     "viewPaymentsTab": "Gweld taliadau",
     "lostChargebackAlert": "Tynnwyd %0% yn ôl yn dilyn anghydfod a gollwyd. Mae casglu taliadau pellach, dolenni talu a dychweliadau wedi'u cyfyngu ar yr anfoneb hon.",
     "paymentLinkUnavailableChargedBack": "Nid yw dolenni talu ar gael ar gyfer anfonebau chargeback.",

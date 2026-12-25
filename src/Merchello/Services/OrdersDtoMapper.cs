@@ -303,6 +303,7 @@ public class OrdersDtoMapper(
             MaxRiskScore = paymentDetails.MaxRiskScore,
             MaxRiskScoreSource = paymentDetails.MaxRiskScoreSource,
             RiskLevel = paymentDetails.RiskLevel,
+            TestModePaymentReferences = TestModePayments.GetReferences(invoice, payments),
             FulfillmentStatus = GetFulfillmentStatus(orders),
             FulfillmentStatusCssClass = GetFulfillmentStatusCssClass(orders),
             IsCancelled = invoice.IsCancelled,

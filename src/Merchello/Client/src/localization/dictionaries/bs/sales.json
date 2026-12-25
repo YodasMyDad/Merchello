@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "Iznos od %0% je povučen zbog izgubljenog spora. Daljnja naplata, linkovi za plaćanje i povrati su onemogućeni na ovoj narudžbi.",
     "activeDisputeBannerHeadline": "Aktivni spor oko plaćanja",
     "activeDisputeBannerDescription": "Na ovoj narudžbi trenutno je otvoren spor oko plaćanja. Neposlane stavke su na čekanju do pregleda.",
+    "testModePaymentBannerHeadline": "Plaćanje primljeno u testnom načinu",
+    "testModePaymentBannerDescription": "Pružatelj plaćanja bio je u testnom načinu za %0%. Prije slanja provjerite jeste li primili stvarni novac.",
     "viewPaymentsTab": "Prikaži plaćanja",
     "lostChargebackAlert": "Iznos od %0% je povučen nakon izgubljenog spora. Daljnja naplata, linkovi za plaćanje i povrati su ograničeni za ovu fakturu.",
     "paymentLinkUnavailableChargedBack": "Linkovi za plaćanje nisu dostupni za stornirane fakture.",

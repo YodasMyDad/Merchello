@@ -822,6 +822,8 @@
     "chargedBackBannerDescription": "%0% đã bị thu hồi do thua tranh chấp thanh toán. Thu thêm thanh toán, liên kết thanh toán và trả hàng đã bị vô hiệu hóa cho đơn hàng này.",
     "activeDisputeBannerHeadline": "Tranh chấp thanh toán đang mở",
     "activeDisputeBannerDescription": "Đơn hàng này hiện có một tranh chấp thanh toán đang mở. Các sản phẩm chưa giao đã được tạm giữ để xem xét.",
+    "testModePaymentBannerHeadline": "Thanh toán nhận ở chế độ thử nghiệm",
+    "testModePaymentBannerDescription": "Nhà cung cấp thanh toán đang ở chế độ thử nghiệm đối với %0%. Hãy kiểm tra rằng bạn đã nhận được tiền thật trước khi giao hàng.",
     "viewPaymentsTab": "Xem thanh toán",
     "lostChargebackAlert": "%0% đã bị thu hồi sau khi thua tranh chấp. Thu thêm thanh toán, liên kết thanh toán và trả hàng bị hạn chế trên hóa đơn này.",
     "paymentLinkUnavailableChargedBack": "Liên kết thanh toán không khả dụng cho hóa đơn bị chargeback.",

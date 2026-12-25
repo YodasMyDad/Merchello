@@ -186,15 +186,15 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 - **Saved cards belong to the account that saved them:** Stores that use the global settings share the cards customers saved there. A store with its own payment account does not see them.
 - **Inspect or Revert:** Under **Stores → Manage → Provider Overrides**, see every provider marked `Global` vs. `Store Override` and click **Revert to Global** to drop a store override. Open orders at the store's own 3PL account block this, as described above.
 
-!!! warning "Every Store Needs Its Own Inbound Webhook URL"
-    For each additional store that takes payments or sends orders to a 3PL, **also when it uses the global settings**, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
+!!! warning "Webhook URLs per Store"
+    For each additional store with its own payment account, and for each one that sends orders to a 3PL, register the **store-scoped webhook URL** shown in **Stores → Manage → Provider Overrides** with your gateway:
 
     - **Payment webhooks:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` *(e.g. `/umbraco/merchello/webhooks/payments/stripe/uk`)*
     - **Fulfilment webhooks:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}`
 
     Sending a store-override gateway's events to the global `/webhooks/payments/{providerAlias}` endpoint will fail signature validation because Merchello would check against the global secret instead of the store's isolated secret.
 
-    A store that uses the global settings needs its store-scoped URL as well, added as a second webhook in the same gateway account. The global payment URL rejects events for another store's order. If your gateway gives every webhook URL its own signing secret (Stripe does), the global secret does not match the second webhook: enter a complete set of settings for that store, with the signing secret of its own webhook.
+    A store that uses the global payment settings needs no payment webhook of its own. The global URL takes the events of every store that uses the global settings. If you already added the store's own URL as a second webhook in the same account, you can keep it: a payment that arrives at both is recorded once. If your gateway gives every webhook URL its own signing secret (Stripe does), enter both secrets in the global settings, separated by a comma.
 
 ---
 
