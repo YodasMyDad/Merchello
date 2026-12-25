@@ -404,6 +404,9 @@ public static class Constants
         public static class Aliases
         {
             public const string Manual = "manual";
+
+            /// <summary>A payment that another shop took, saved by an order import.</summary>
+            public const string Imported = "imported";
             public const string PurchaseOrder = "purchaseorder";
             public const string Zero = "zero";
             public const string GiftCard = "gift-card";

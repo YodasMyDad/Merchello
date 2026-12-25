@@ -1026,7 +1026,7 @@ export class MerchelloStoreSetupWizardElement extends UmbElementMixin(LitElement
                           type="number"
                           min="0"
                           max="100"
-                          step="0.1"
+                          step="0.0001"
                           .value=${String(this._taxRate)}
                           @input=${(e: Event) => {
                             const val = parseFloat((e.target as HTMLInputElement).value);

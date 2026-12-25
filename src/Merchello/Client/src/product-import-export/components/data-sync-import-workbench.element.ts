@@ -1636,6 +1636,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                         <uui-input
                           id="opt-tax-rate"
                           type="number"
+                          step="0.0001"
                           label=${localizeTerm(this, "merchelloImportExport_sourceTaxRateAria", "Source tax rate percent")}
                           placeholder=${localizeTerm(this, "merchelloImportExport_useTaxGroupRatePlaceholder", "Use Tax Group rate")}
                           .value=${opts.sourceTaxRatePercent !== null ? String(opts.sourceTaxRatePercent) : ""}

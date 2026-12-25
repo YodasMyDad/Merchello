@@ -1382,7 +1382,7 @@ public class OrderDataSyncProcessor(
             currencyCode,
             storeCurrency,
             fxRate,
-            providerAlias: "imported",
+            providerAlias: Constants.PaymentProviders.Aliases.Imported,
             transactionId: paymentTxId,
             description: description,
             methodDisplayName: method);
@@ -1730,7 +1730,7 @@ public class OrderDataSyncProcessor(
                     existingInvoice.CurrencyCode,
                     existingInvoice.StoreCurrencyCode,
                     existingInvoice.PricingExchangeRate,
-                    providerAlias: "imported",
+                    providerAlias: Constants.PaymentProviders.Aliases.Imported,
                     transactionId: txId,
                     description: description,
                     methodDisplayName: method);

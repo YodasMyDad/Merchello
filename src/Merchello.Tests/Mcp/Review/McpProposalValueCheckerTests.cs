@@ -86,7 +86,7 @@ public class McpProposalValueCheckerTests(MerchelloHttpFixture site)
     public async Task AValueInAList_IsNamedInTheAnswer()
     {
         (await _host.RefusedAsync(McpActionKind.TaxSetup, new { taxGroups = new[] { new { name = "VAT", taxPercentage = 1.23456m } } }))
-            .ShouldBe("taxGroups[0].taxPercentage 1.23456 has too many decimals, so it would be stored as 1.23. The limit is 2 decimals.");
+            .ShouldBe("taxGroups[0].taxPercentage 1.23456 has too many decimals, so it would be stored as 1.2346. The limit is 4 decimals.");
         (await _host.RefusedAsync(McpActionKind.ManageFilterGroup, new { name = Unique("Group"), filters = new[] { new { name = new string('n', 5000) } } }))
             .ShouldStartWith("filters[0].name is 5000 characters long. The limit is ");
     }

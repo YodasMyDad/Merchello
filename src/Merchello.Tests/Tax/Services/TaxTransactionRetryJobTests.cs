@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
@@ -9,6 +10,8 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Tax.Handlers;
 using Merchello.Core.Tax.Models;
@@ -16,6 +19,7 @@ using Merchello.Core.Tax.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services;
+using Merchello.Tests.Tax.Providers;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,7 +39,11 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
     private readonly ServiceTestFixture _fixture;
     private readonly ServiceProvider _services;
     private readonly RecordingProvider _provider = new();
+    private readonly Dictionary<string, string?> _keyValues = [];
+    private readonly List<Guid?> _activeStores = [];
+    private readonly Mock<ITaxProviderManager> _providerManager = new();
     private bool _isProviderAvailable = true;
+    private bool _areSettingsUnreadable;
     private Func<Task>? _whileTheRetryRuns;
 
     public TaxTransactionRetryJobTests(ServiceTestFixture fixture)
@@ -44,27 +52,45 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
         _fixture.ResetDatabase();
         _fixture.ResetMocks();
 
-        var providerManager = new Mock<ITaxProviderManager>();
-        providerManager
+        _providerManager
             .Setup(x => x.GetProvidersAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => !_isProviderAvailable
-                ? []
-                : (IReadOnlyCollection<RegisteredTaxProvider>)
-                [
-                    new RegisteredTaxProvider(
-                        _provider,
-                        new TaxProviderSetting { ProviderKey = _provider.Metadata.Alias, IsEnabled = true },
-                        configuration: null)
-                ]);
+            .ReturnsAsync(() =>
+            {
+                _activeStores.Add(fixture.GetService<IStoreContext>().CurrentStoreId);
+                return !_isProviderAvailable
+                    ? []
+                    : (IReadOnlyCollection<RegisteredTaxProvider>)
+                    [
+                        Register(_provider),
+                        Register(new TestTaxProvider())
+                    ];
+            });
+        _services = CreateServices().BuildServiceProvider();
 
-        _services = new ServiceCollection()
-            .AddSingleton(CreateInvoiceService(fixture.GetService<IInvoiceService>()))
-            .AddSingleton(fixture.GetService<IPaymentService>())
-            .AddSingleton(fixture.GetService<ICurrencyService>())
-            .AddSingleton(fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>())
-            .AddSingleton(providerManager.Object)
-            .AddSingleton<ILogger<TaxTransactionLifecycleHandler>>(NullLogger<TaxTransactionLifecycleHandler>.Instance)
-            .BuildServiceProvider();
+        RegisteredTaxProvider Register(ITaxProvider provider) => new(
+            provider,
+            new TaxProviderSetting
+            {
+                ProviderKey = provider.Metadata.Alias,
+                IsEnabled = true,
+                HasUnreadableConfiguration = _areSettingsUnreadable
+            },
+            configuration: null);
+    }
+
+    private IServiceCollection CreateServices()
+    {
+        var keyValues = new Mock<IKeyValueService>();
+        keyValues.Setup(x => x.GetValue(It.IsAny<string>())).Returns((string key) => _keyValues.GetValueOrDefault(key));
+        keyValues.Setup(x => x.SetValue(It.IsAny<string>(), It.IsAny<string>())).Callback((string key, string value) => _keyValues[key] = value);
+        return new ServiceCollection()
+            .AddSingleton(CreateInvoiceService(_fixture.GetService<IInvoiceService>()))
+            .AddSingleton(_fixture.GetService<IPaymentService>())
+            .AddSingleton(_fixture.GetService<ICurrencyService>())
+            .AddSingleton(_fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>())
+            .AddSingleton(_providerManager.Object)
+            .AddSingleton(keyValues.Object)
+            .AddSingleton<ILogger<TaxTransactionLifecycleHandler>>(NullLogger<TaxTransactionLifecycleHandler>.Instance);
     }
 
     public async ValueTask DisposeAsync()
@@ -496,7 +522,8 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
         var waiting = await LoadAsync(invoice.Id);
         IsFlagged(waiting).ShouldBeTrue();
         TaxTransactionRetrySchedule.GetRetryAtUtc(waiting.ExtendedData)!.Value.ShouldBeGreaterThan(DateTime.UtcNow);
-        waiting.Notes!.Count(n => n.Description!.Contains("tax provider")).ShouldBe(1);
+        waiting.Notes!.Count(n => n.Description!.Contains("did not record")).ShouldBe(1);
+        waiting.Notes!.Count(n => n.Description!.Contains("could not be used")).ShouldBe(isOnHold ? 0 : 1);
 
         _isProviderAvailable = true;
         await SetOrderStatusAsync(invoice.Id, OrderStatus.Processing);
@@ -523,6 +550,316 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
         var settled = await LoadAsync(invoice.Id);
         settled.ExtendedData.ShouldNotContainKey(TaxLifecycleExtendedDataKeys.OpenRequest);
         IsFlagged(settled).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SiteStoppedAfterThePayment_TheSaleIsStillRecorded_AndOnlyOnce()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        var invoice = await SeedPaidAsync(DateTime.UtcNow.AddHours(-1));
+
+        await RunPaymentCheckAsync();
+        await RunPaymentCheckAsync();
+
+        _provider.Calls.ShouldBe(["commit"]);
+        (await LoadAsync(invoice.Id)).ExtendedData.ShouldContainKey(Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc);
+    }
+
+    [Fact]
+    public async Task SalesFromBeforeThisVersion_AreNeverSent()
+    {
+        await SeedPaidAsync(DateTime.UtcNow.AddHours(-1));
+
+        await RunPaymentCheckAsync(); // the first run only stores the moment
+        await RunPaymentCheckAsync();
+
+        _provider.Calls.ShouldBeEmpty();
+        CheckedUntil().ShouldBeGreaterThan(DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
+    public async Task PaymentThatWasJustMade_IsLeftToItsOwnServer()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        await SeedPaidAsync(DateTime.UtcNow.AddMinutes(-5));
+
+        await RunPaymentCheckAsync();
+
+        _provider.Calls.ShouldBeEmpty();
+        CheckedUntil().ShouldBeLessThan(DateTime.UtcNow.AddMinutes(-10), "so the next run looks at it");
+    }
+
+    [Fact]
+    public async Task ManyMissedPayments_AreSpreadOverRuns()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-3));
+        for (var i = 0; i < MissedTaxPaymentCheck.MaxAskedPerRun + 3; i++)
+        {
+            await SeedPaidAsync(DateTime.UtcNow.AddHours(-2).AddSeconds(i));
+        }
+
+        await RunPaymentCheckAsync();
+        _provider.Calls.Count.ShouldBe(MissedTaxPaymentCheck.MaxAskedPerRun);
+        await RunPaymentCheckAsync();
+        _provider.Calls.Count.ShouldBe(MissedTaxPaymentCheck.MaxAskedPerRun + 3);
+    }
+
+    /// <summary>The shop does not let its provider record sales, and switches that on later.</summary>
+    [Fact]
+    public async Task ProviderDidNotWantTheSale_IsNotAskedAgain()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        var invoice = await SeedPaidAsync(DateTime.UtcNow.AddHours(-1));
+        _provider.IsNotApplicable = true;
+        await CreateHandler().HandleAsync(new PaymentCreatedNotification(invoice.Payments!.Single()), CancellationToken.None);
+        _provider.IsNotApplicable = false;
+
+        await RunPaymentCheckAsync();
+
+        _provider.Calls.ShouldBe(["commit"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProviderCannotBeUsedAtThePayment_StaffAreTold_AndItIsSentWhenThatIsSolved(bool areSettingsUnreadable)
+    {
+        var invoice = await SeedAsync();
+        (_isProviderAvailable, _areSettingsUnreadable) = (areSettingsUnreadable, areSettingsUnreadable);
+        await CreateHandler().HandleAsync(new PaymentCreatedNotification(invoice.Payments!.Single()), CancellationToken.None);
+        await MakeDueAsync(invoice.Id);
+        await RunJobAsync();
+
+        _provider.Calls.ShouldBeEmpty();
+        var waiting = await LoadAsync(invoice.Id);
+        TaxTransactionRetrySchedule.IsPending(waiting.ExtendedData).ShouldBeTrue();
+        IsFlagged(waiting).ShouldBeTrue();
+        waiting.Notes!.Count(n => n.Description!.Contains("could not be used") && !n.VisibleToCustomer).ShouldBe(1);
+
+        (_isProviderAvailable, _areSettingsUnreadable) = (true, false);
+        await MakeDueAsync(invoice.Id);
+        await RunJobAsync();
+
+        _provider.Calls.ShouldBe(["commit"]);
+        var recorded = await LoadAsync(invoice.Id);
+        TaxTransactionRetrySchedule.IsPending(recorded.ExtendedData).ShouldBeFalse();
+        IsFlagged(recorded).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ProviderCannotBeUsedAtARefund_TheRefundIsSentWhenThatIsSolved()
+    {
+        var invoice = await SeedAsync();
+        var payment = invoice.Payments!.Single();
+        await CreateHandler().HandleAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
+        _isProviderAvailable = false;
+        var refund = await AddRefundAsync(invoice.Id, 22m);
+        await CreateHandler().HandleAsync(new PaymentRefundedNotification(payment, refund), CancellationToken.None);
+        _isProviderAvailable = true;
+        await MakeDueAsync(invoice.Id);
+        await RunJobAsync();
+
+        _provider.Calls.ShouldBe(["commit", "refund 22"]);
+    }
+
+    /// <summary>It would wait for a provider that never records anything.</summary>
+    [Fact]
+    public async Task ProviderThatOnlyCalculates_LeavesNoMark()
+    {
+        var invoice = await SeedAsync();
+        await ChangeAsync(invoice.Id, data => data[Constants.ExtendedDataKeys.TaxProviderAlias] = new TestTaxProvider().Metadata.Alias);
+
+        await CreateHandler().HandleAsync(new PaymentCreatedNotification(invoice.Payments!.Single()), CancellationToken.None);
+
+        var paid = await LoadAsync(invoice.Id);
+        TaxTransactionRetrySchedule.IsPending(paid.ExtendedData).ShouldBeFalse();
+        IsFlagged(paid).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task MissedPayments_AreSentInTheScopeOfTheirOwnStore()
+    {
+        var multiStore = _fixture.GetService<IMerchelloMultiStoreService>();
+        await multiStore.EnsureDefaultStoreExistsAsync();
+        var second = (await multiStore.CreateStoreAsync(new CreateStoreParameters { StoreKey = "second", DisplayName = "Second" })).ResultObject!;
+        var first = (await multiStore.GetDefaultStoreAsync())!;
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-3));
+        await SeedPaidAsync(DateTime.UtcNow.AddHours(-2), first.Id);
+        await SeedPaidAsync(DateTime.UtcNow.AddHours(-1), second.Id);
+        await using var services = CreateServices()
+            .AddSingleton(_fixture.GetService<IStoreContext>())
+            .AddSingleton(multiStore)
+            .BuildServiceProvider();
+        _activeStores.Clear();
+
+        await RunPaymentCheckAsync(services);
+
+        _provider.Calls.ShouldBe(["commit", "commit"]);
+        _activeStores.Distinct().ShouldBe([first.Id, second.Id]);
+    }
+
+    /// <summary>A customer pays an invoice of a month ago.</summary>
+    [Fact]
+    public async Task MissedPaymentOfAnOlderInvoice_IsFoundByTheDailyCheck()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        var invoice = await SeedPaidAsync(DateTime.UtcNow.AddHours(-1), createdUtc: DateTime.UtcNow.AddDays(-30));
+
+        await RunPaymentCheckAsync();
+        _provider.Calls.ShouldBeEmpty();
+        await RunPaymentCheckAsync(range: MissedTaxPaymentCheck.AllInvoices);
+
+        _provider.Calls.ShouldBe(["commit"]);
+        (await LoadAsync(invoice.Id)).ExtendedData.ShouldContainKey(Constants.ExtendedDataKeys.TaxProviderCommittedAtUtc);
+    }
+
+    /// <summary>The old shop has reported this sale. Nobody published a payment for it, so the live handler never sends it.</summary>
+    [Theory]
+    [InlineData("imported", 0)]
+    [InlineData("stripe", 1)]
+    public async Task ImportedOrder_EditedByStaffAfterTheImport_IsNotReported(string paymentAlias, int expected)
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        var invoice = await SeedPaidAsync(DateTime.UtcNow.AddHours(-1), createdUtc: DateTime.UtcNow.AddDays(-30));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Payments.SingleAsync(p => p.InvoiceId == invoice.Id)).PaymentProviderAlias = paymentAlias;
+            if (expected == 0)
+            {
+                (await db.Invoices.SingleAsync(i => i.Id == invoice.Id)).Source = new InvoiceSource { Type = Constants.InvoiceSources.Import };
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        await RunPaymentCheckAsync(range: MissedTaxPaymentCheck.AllInvoices);
+
+        _provider.Calls.Count.ShouldBe(expected);
+    }
+
+    /// <summary>Nothing is due for a deposit, so it does not take one of the places of a run.</summary>
+    [Theory]
+    [InlineData(40)]
+    [InlineData(150)]
+    public async Task MissedPayment_IsFound_AlsoWhenTheShopTakesManyDeposits(int depositsPerDay)
+    {
+        const int days = 14;
+        var start = DateTime.UtcNow.AddDays(-days - 1);
+        SetCheckedUntil(start);
+        var builder = _fixture.CreateDataBuilder();
+        for (var i = 0; i < days * depositsPerDay; i++)
+        {
+            CreatePaid(builder, 50m, start.AddDays((double)i / depositsPerDay));
+        }
+
+        CreatePaid(builder, 110m, start.AddDays(4.6));
+        await builder.SaveChangesAsync();
+
+        for (var day = 1; day <= days; day++)
+        {
+            _fixture.DbContext.ChangeTracker.Clear();
+            await CreateJob(_services).CheckPaymentsAsync(MissedTaxPaymentCheck.AllInvoices, start.AddDays(day), CancellationToken.None);
+        }
+
+        _provider.Calls.ShouldBe(["commit"]);
+    }
+
+    /// <summary>Nothing was missed: such a provider is never told about a payment.</summary>
+    [Fact]
+    public async Task ProviderThatOnlyCalculates_LogsNoWarningForEveryPayment()
+    {
+        SetCheckedUntil(DateTime.UtcNow.AddHours(-2));
+        var invoice = await SeedPaidAsync(DateTime.UtcNow.AddHours(-1));
+        await ChangeAsync(invoice.Id, data => data[Constants.ExtendedDataKeys.TaxProviderAlias] = new TestTaxProvider().Metadata.Alias);
+        await CreateHandler().HandleAsync(new PaymentCreatedNotification(invoice.Payments!.Single()), CancellationToken.None);
+        var lines = new ConcurrentQueue<string>();
+        foreach (var range in new[] { MissedTaxPaymentCheck.NewInvoices, MissedTaxPaymentCheck.AllInvoices })
+        {
+            await new TaxTransactionRetryJob(
+                _services.GetRequiredService<IServiceScopeFactory>(),
+                Mock.Of<ISeedDataInstallationState>(),
+                Mock.Of<IRuntimeState>(),
+                new RecordingWarningLogger<TaxTransactionRetryJob>(lines)).CheckPaymentsAsync(range, DateTime.UtcNow, CancellationToken.None);
+        }
+
+        lines.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task BacklogThatIsMonthsOld_IsWorkedOff_AlsoWhenManyPaymentsHaveTheSameTime()
+    {
+        var captured = DateTime.UtcNow.AddDays(-100);
+        SetCheckedUntil(captured.AddDays(-1));
+        var builder = _fixture.CreateDataBuilder();
+        for (var i = 0; i < 400; i++)
+        {
+            CreatePaid(builder, 50m, captured);
+        }
+
+        const int missed = MissedTaxPaymentCheck.MaxAskedPerRun + 3;
+        for (var i = 0; i < missed; i++)
+        {
+            CreatePaid(builder, 110m, captured);
+        }
+
+        CreatePaid(builder, 110m, captured.AddSeconds(1));
+        await builder.SaveChangesAsync();
+
+        (await CheckAsync()).ShouldBeFalse("one payment is left");
+        _provider.Calls.Count.ShouldBe(missed);
+        (await CheckAsync()).ShouldBeTrue();
+        _provider.Calls.Count.ShouldBe(missed + 1);
+
+        Task<bool> CheckAsync()
+        {
+            _fixture.DbContext.ChangeTracker.Clear();
+            return CreateJob(_services).CheckPaymentsAsync(MissedTaxPaymentCheck.AllInvoices, DateTime.UtcNow, CancellationToken.None);
+        }
+    }
+
+    private void SetCheckedUntil(DateTime value)
+    {
+        foreach (var range in new[] { MissedTaxPaymentCheck.NewInvoices, MissedTaxPaymentCheck.AllInvoices })
+        {
+            _keyValues[range.CheckedUntilKey] = value.ToString("O", CultureInfo.InvariantCulture);
+        }
+    }
+
+    private DateTime CheckedUntil() =>
+        DateTime.Parse(_keyValues[MissedTaxPaymentCheck.NewInvoices.CheckedUntilKey]!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    private Task RunPaymentCheckAsync(IServiceProvider? services = null, MissedTaxPaymentCheck.InvoiceRange? range = null)
+    {
+        _fixture.DbContext.ChangeTracker.Clear();
+        return CreateJob(services ?? _services).CheckPaymentsAsync(
+            range ?? MissedTaxPaymentCheck.NewInvoices,
+            DateTime.UtcNow,
+            CancellationToken.None);
+    }
+
+    private void CreatePaid(TestDataBuilder builder, decimal paid, DateTime capturedUtc)
+    {
+        var invoice = builder.CreateInvoice(total: 110m);
+        (invoice.SubTotal, invoice.AdjustedSubTotal, invoice.Tax, invoice.CurrencyCode) = (100m, 100m, 10m, "USD");
+        invoice.DateCreated = capturedUtc.AddDays(-10);
+        invoice.ShippingAddress.CountryCode = "US";
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderAlias] = _provider.Metadata.Alias;
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxProviderTransactionId] = "calculation-1";
+        builder.CreateOrder(invoice, status: OrderStatus.Processing);
+        var payment = builder.CreatePayment(invoice, paid, "USD");
+        (payment.DateCreated, payment.DateCapturedUtc) = (capturedUtc, capturedUtc);
+    }
+
+    private async Task<Invoice> SeedPaidAsync(DateTime capturedUtc, Guid? storeId = null, DateTime? createdUtc = null)
+    {
+        var invoice = await SeedAsync();
+        await using var db = _fixture.CreateDbContext();
+        (await db.Payments.SingleAsync(p => p.InvoiceId == invoice.Id)).DateCapturedUtc = capturedUtc;
+        var saved = await db.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        (saved.StoreId, saved.DateCreated) = (storeId, createdUtc ?? saved.DateCreated);
+        await db.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        return invoice;
     }
 
     [Fact]
@@ -599,13 +936,15 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
     private Task RunJobAsync()
     {
         _fixture.DbContext.ChangeTracker.Clear();
-        return new TaxTransactionRetryJob(
-                _services.GetRequiredService<IServiceScopeFactory>(),
-                Mock.Of<ISeedDataInstallationState>(),
-                Mock.Of<IRuntimeState>(),
-                NullLogger<TaxTransactionRetryJob>.Instance)
-            .RetryDueInvoicesAsync(CancellationToken.None);
+        return CreateJob(_services).RetryDueInvoicesAsync(CancellationToken.None);
     }
+
+    private static TaxTransactionRetryJob CreateJob(IServiceProvider services) =>
+        new(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Mock.Of<ISeedDataInstallationState>(),
+            Mock.Of<IRuntimeState>(),
+            NullLogger<TaxTransactionRetryJob>.Instance);
 
     private async Task<Invoice> SeedAsync(OrderStatus orderStatus = OrderStatus.Processing, decimal paid = 110m)
     {
@@ -680,6 +1019,7 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
         public int FailuresLeft { get; set; }
         public string? FailOn { get; set; }
         public bool IsRefusal { get; set; }
+        public bool IsNotApplicable { get; set; }
         public List<decimal> SaleTotals { get; } = [];
 
         /// <summary>Runs once, before the first answer without a failure.</summary>
@@ -725,6 +1065,11 @@ public class TaxTransactionRetryJobTests : IClassFixture<ServiceTestFixture>, IA
                 return IsRefusal
                     ? TaxTransactionLifecycleResult.Refused("Not valid")
                     : TaxTransactionLifecycleResult.Failed("Timeout");
+            }
+
+            if (IsNotApplicable)
+            {
+                return TaxTransactionLifecycleResult.NotApplicable();
             }
 
             if (WhileAnswering is { } change)

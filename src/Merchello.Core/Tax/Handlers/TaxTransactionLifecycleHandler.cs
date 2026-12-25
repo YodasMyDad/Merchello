@@ -97,7 +97,15 @@ public class TaxTransactionLifecycleHandler(
 
     /// <summary>Something is due, but the order is on hold or the provider is switched off.</summary>
     private bool _isPostponed;
+
+    /// <summary>
+    /// The provider could not be loaded, or its settings cannot be read. Nothing is recorded until somebody solves that.
+    /// </summary>
+    private bool _isProviderMissing;
     private bool _requiresManualReconciliation;
+
+    /// <summary>False when nothing was due.</summary>
+    internal bool HasAskedProvider { get; private set; }
 
     private sealed class InvoiceLockEntry
     {
@@ -188,7 +196,13 @@ public class TaxTransactionLifecycleHandler(
         try
         {
             _isOutdated = false;
+            _isProviderMissing = false;
             await handle();
+            if (_isProviderMissing && !_isOutdated)
+            {
+                await MarkProviderMissingAsync(invoiceId);
+            }
+
             if (_isOutdated)
             {
                 await new TaxTransactionLifecycleHandler(
@@ -229,6 +243,7 @@ public class TaxTransactionLifecycleHandler(
         for (var pass = 0; pass < MaxRetryPasses; pass++)
         {
             _isPostponed = false;
+            _isProviderMissing = false;
             _requiresManualReconciliation = false;
 
             var orderState = await ReadOrderStateAsync(invoiceId, cancellationToken);
@@ -415,6 +430,11 @@ public class TaxTransactionLifecycleHandler(
                 {
                     WriteAnswer(data, request, result.TransactionId);
                 }
+                else if (isClosed && request.Kind == TaxProviderRequestKind.Sale)
+                {
+                    // Nothing was missed, also when the shop lets its provider record sales later
+                    data[TaxLifecycleExtendedDataKeys.NotRecordedByProvider] = true;
+                }
 
                 _isOutdated |= !isClosed || (hasOrderChanged && !_isRetry);
                 answers = TaxProviderLedger.GetAnswers(data);
@@ -432,6 +452,7 @@ public class TaxTransactionLifecycleHandler(
         string? reason,
         CancellationToken cancellationToken)
     {
+        HasAskedProvider = true;
         if (request.Kind == TaxProviderRequestKind.Void)
         {
             return await lifecycleProvider.VoidTransactionAsync(
@@ -530,6 +551,7 @@ public class TaxTransactionLifecycleHandler(
                 request.Sale!.Write(data);
                 data.Remove(TaxLifecycleExtendedDataKeys.AmendmentVoidedTransactionId);
                 data.Remove(TaxLifecycleExtendedDataKeys.PaidInPart);
+                data.Remove(TaxLifecycleExtendedDataKeys.NotRecordedByProvider);
                 if (!_isRetry)
                 {
                     // A retry does this when nothing else is left to send
@@ -586,6 +608,11 @@ public class TaxTransactionLifecycleHandler(
                 if (_isPostponed)
                 {
                     TaxTransactionRetrySchedule.Postpone(data, DateTime.UtcNow);
+                    if (_isProviderMissing)
+                    {
+                        TellStaffProviderIsMissing(persisted, data);
+                    }
+
                     return;
                 }
 
@@ -603,6 +630,35 @@ public class TaxTransactionLifecycleHandler(
             },
             CancellationToken.None,
             async db => await ReadOrderStateAsync(db, invoiceId, CancellationToken.None) == orderState);
+    }
+
+    /// <summary>
+    /// Makes <see cref="TaxTransactionRetryJob"/> send a change that could not be sent because the provider was not there.
+    /// </summary>
+    private Task MarkProviderMissingAsync(Guid invoiceId) =>
+        PersistInvoiceAsync(
+            invoiceId,
+            (persisted, data) =>
+            {
+                if (!TaxProviderLedger.TryLeaveToOpenRequest(data, DateTime.UtcNow) && !TaxTransactionRetrySchedule.IsPending(data))
+                {
+                    TaxTransactionRetrySchedule.Postpone(data, DateTime.UtcNow);
+                }
+
+                TellStaffProviderIsMissing(persisted, data);
+            },
+            CancellationToken.None);
+
+    private static void TellStaffProviderIsMissing(Invoice persisted, Dictionary<string, object> data)
+    {
+        const string note = "The tax provider of this invoice could not be used: it could not be loaded, or its saved settings " +
+                            "cannot be read. It records nothing until that is solved. Check it under Tax and enter its " +
+                            "settings again if needed. Merchello looks every hour and then sends what is missing.";
+        data[TaxLifecycleExtendedDataKeys.ReconciliationRequired] = true;
+        if (persisted.Notes?.Any(n => n.Description == note) != true)
+        {
+            AddStaffNote(persisted, note);
+        }
     }
 
     private async Task<string?> ReadOrderStateAsync(Guid invoiceId, CancellationToken cancellationToken)
@@ -1588,7 +1644,14 @@ public class TaxTransactionLifecycleHandler(
         var match = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, providerAlias, StringComparison.OrdinalIgnoreCase));
 
-        return match?.Provider as ITaxTransactionLifecycleProvider;
+        // Without its settings a provider answers that it does not record sales. That says nothing about what the shop chose.
+        if (match == null || match.Setting?.HasUnreadableConfiguration == true)
+        {
+            _isProviderMissing = true;
+            return null;
+        }
+
+        return match.Provider as ITaxTransactionLifecycleProvider;
     }
 
     private async Task<bool> ResolveShippingPricesIncludeTaxAsync(Invoice invoice, CancellationToken cancellationToken)

@@ -110,7 +110,7 @@ A request without an answer may have been recorded all the same. So Merchello fi
 
 When the provider answers that a request is not valid, it has recorded nothing. Merchello then sends the amounts of the order as they are at the next attempt.
 
-While the order is on hold, or while the provider is switched off, nothing can be sent. Merchello then looks again every hour, and this does not count as an attempt. Every attempt compares the order with what the provider has confirmed, so an order that was cancelled or refunded in the meantime ends up right.
+While the order is on hold, or while the provider cannot be used, nothing can be sent. Merchello then looks again every hour, and this does not count as an attempt. A provider cannot be used when it is no longer installed, or when its saved settings cannot be read, for example after the data protection keys were lost. A staff note on the invoice then tells you: nothing is recorded until somebody enters the settings again. Every attempt compares the order with what the provider has confirmed, so an order that was cancelled or refunded in the meantime ends up right.
 
 The sale at the provider, less its refunds, ends at what you keep:
 
@@ -120,6 +120,18 @@ The sale at the provider, less its refunds, ends at what you keep:
 - A provider cannot take a refund back. When the customer pays again after a refund that was sent, or you change the tax of such an order, a staff note asks you to correct the sale at the provider.
 
 An order that is on hold and partly refunded is recorded when it is released: the sale first, then the refund.
+
+### When the Site Stops Right After a Payment
+
+The site can stop after it saved a payment and before it told the provider. So once an hour Merchello looks at new payments that are more than 15 minutes old, and sends the sales that the provider was never told about, at most 50 at a time. If there are more, it goes on after 5 minutes. Payments for invoices that are more than 2 days old are looked at once a day. It starts with payments made after you installed the first version that does this, so older sales are never sent. It also leaves out sales that were paid while `recordTransactions` was off, and payments from an order import, because your old shop has reported those.
+
+This check does not find:
+
+- A refund, a cancellation or the release of an order on hold that was lost because the site stopped at that moment.
+- A payment for an invoice that is more than 180 days old, or a payment that was made more than 180 days before the check, for example because the site was off.
+- A payment that was made in the first moments after the upgrade, before Merchello stored the starting time.
+
+Compare the records at your provider with your orders when the site stopped unexpectedly.
 
 ## `ITaxProvider`, `ITaxTransactionLifecycleProvider` & `TaxProviderBase` Helpers
 

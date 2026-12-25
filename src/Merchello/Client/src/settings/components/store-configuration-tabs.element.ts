@@ -6277,7 +6277,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     "Sample tax rate percent",
                   )}
                   type="number"
-                  step="0.5"
+                  step="0.0001"
                   .value=${String(this._vatPreviewRate)}
                   @input=${(e: Event) => {
                     const n = Number((e.target as HTMLInputElement).value);

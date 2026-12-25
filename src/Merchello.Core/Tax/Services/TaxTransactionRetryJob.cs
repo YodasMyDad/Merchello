@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -16,7 +17,8 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Tax.Services;
 
 /// <summary>
-/// Sends sales, changes, refunds and cancellations again that the tax provider did not record when they happened.
+/// Sends sales, changes, refunds and cancellations again that the tax provider did not record when they happened, and
+/// sales that it was never told about.
 /// </summary>
 public class TaxTransactionRetryJob(
     IServiceScopeFactory serviceScopeFactory,
@@ -31,6 +33,9 @@ public class TaxTransactionRetryJob(
     /// Every failed attempt updates the invoice, and attempts are at most a day apart. The rest is for a site that was off.
     /// </summary>
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(60);
+
+    private static readonly MissedTaxPaymentCheck.InvoiceRange[] PaymentChecks =
+        [MissedTaxPaymentCheck.NewInvoices, MissedTaxPaymentCheck.AllInvoices];
 
     private readonly TimeSpan _checkInterval = TimeSpan.FromMinutes(5);
     private readonly TimeSpan _initialDelay = TimeSpan.FromMinutes(3);
@@ -52,7 +57,10 @@ public class TaxTransactionRetryJob(
 
         try
         {
+            // Before the delay, because payments from here on are looked at
+            await StartPaymentCheckAsync(stoppingToken);
             await Task.Delay(_initialDelay, stoppingToken);
+            var paymentsCheckedAtUtc = new DateTime[PaymentChecks.Length];
             using var timer = new PeriodicTimer(_checkInterval);
             do
             {
@@ -62,6 +70,19 @@ public class TaxTransactionRetryJob(
                         HostedServiceRuntimeGate.ShouldExecuteTick(serverRoleAccessor, logger, nameof(TaxTransactionRetryJob)))
                     {
                         await RetryDueInvoicesAsync(stoppingToken);
+                        for (var i = 0; i < PaymentChecks.Length; i++)
+                        {
+                            var nowUtc = DateTime.UtcNow;
+                            if (nowUtc - paymentsCheckedAtUtc[i] >= PaymentChecks[i].Interval)
+                            {
+                                paymentsCheckedAtUtc[i] = nowUtc;
+                                if (!await CheckPaymentsAsync(PaymentChecks[i], nowUtc, stoppingToken))
+                                {
+                                    // Go on at the next tick
+                                    paymentsCheckedAtUtc[i] = DateTime.MinValue;
+                                }
+                            }
+                        }
                     }
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -90,25 +111,93 @@ public class TaxTransactionRetryJob(
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                using var scope = serviceScopeFactory.CreateScope();
-                var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
-                var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                await HandleInStoreScopeAsync(
                     storeId,
-                    scope.ServiceProvider.GetService<IMerchelloMultiStoreService>(),
+                    async handler =>
+                    {
+                        if (await handler.RetryAsync(invoiceId, cancellationToken))
+                        {
+                            logger.LogInformation("The tax provider's records of invoice {InvoiceId} are up to date again.", invoiceId);
+                        }
+                    },
                     cancellationToken);
-                using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-
-                var handler = ActivatorUtilities.CreateInstance<TaxTransactionLifecycleHandler>(scope.ServiceProvider);
-                if (await handler.RetryAsync(invoiceId, cancellationToken))
-                {
-                    logger.LogInformation("The tax provider's records of invoice {InvoiceId} are up to date again.", invoiceId);
-                }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "Error retrying the tax provider transaction of invoice {InvoiceId}.", invoiceId);
             }
         }
+    }
+
+    /// <summary>
+    /// Tells the provider about payments that were saved while it was never told. A failure sets a mark for the retries.
+    /// </summary>
+    /// <returns>False when there is more to look at.</returns>
+    internal Task<bool> CheckPaymentsAsync(
+        MissedTaxPaymentCheck.InvoiceRange range,
+        DateTime nowUtc,
+        CancellationToken cancellationToken) =>
+        new MissedTaxPaymentCheck(range, serviceScopeFactory, logger).RunAsync(
+            nowUtc,
+            async (payment, storeId) =>
+            {
+                var hasAskedProvider = false;
+                try
+                {
+                    await HandleInStoreScopeAsync(
+                        storeId,
+                        async handler =>
+                        {
+                            await handler.HandleAsync(new PaymentCreatedNotification(payment), cancellationToken);
+                            hasAskedProvider = handler.HasAskedProvider;
+                        },
+                        cancellationToken);
+                    if (hasAskedProvider)
+                    {
+                        logger.LogWarning(
+                            "The tax provider had not been told about payment {PaymentId} of invoice {InvoiceId}. It was told now.",
+                            payment.Id,
+                            payment.InvoiceId);
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogError(ex, "Error telling the tax provider about payment {PaymentId}.", payment.Id);
+                }
+
+                return hasAskedProvider;
+            },
+            cancellationToken);
+
+    private async Task StartPaymentCheckAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            foreach (var range in PaymentChecks)
+            {
+                await new MissedTaxPaymentCheck(range, serviceScopeFactory, logger).StartAsync(DateTime.UtcNow, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The first check tries again
+            logger.LogError(ex, "Could not store from when payments are checked for the tax provider.");
+        }
+    }
+
+    private async Task HandleInStoreScopeAsync(
+        Guid? storeId,
+        Func<TaxTransactionLifecycleHandler, Task> handle,
+        CancellationToken cancellationToken)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+            storeId,
+            scope.ServiceProvider.GetService<IMerchelloMultiStoreService>(),
+            cancellationToken);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        await handle(ActivatorUtilities.CreateInstance<TaxTransactionLifecycleHandler>(scope.ServiceProvider));
     }
 
     [CrossStoreQuery("One job retries the invoices of all stores, each inside the scope of its own store.")]

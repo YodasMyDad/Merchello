@@ -22,5 +22,6 @@ internal static class TaxLifecycleExtendedDataKeys
     public const string RetryAtUtc = "TaxProviderRetryAtUtc";
     public const string RetryAttempts = "TaxProviderRetryAttempts";
     public const string OpenRequest = "TaxProviderOpenRequest";
+    public const string NotRecordedByProvider = "TaxProviderNotRecorded";
     public const string AmendmentVoidedTransactionId = "TaxProviderAmendmentVoidedTransactionId";
 }

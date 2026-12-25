@@ -1,6 +1,11 @@
 using System.Text.Json;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Mcp.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Tests.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Xunit;
 
@@ -69,7 +74,8 @@ public class McpProposalRealValuesTests(MerchelloHttpFixture site)
         (McpActionKind.CreateManualOrder, """{"billingAddress":{"name":"Phone buyer {u}","addressOne":"5 High St","townCity":"York","postalCode":"YO1 1AA","countryCode":"GB","phone":"+44 20 7946 0000"},"customItems":[{"name":"One","price":4.99,"quantity":1}]}""", "billingAddress.email is required"),
         (McpActionKind.AddOrderNote, """{"invoiceId":"{invoice}","text":"Customer's wife called: 'leave with n° 5' ☎\nSecond line","visibleToCustomer":false}""", null),
         (McpActionKind.TaxSetup, """{"taxGroups":[{"name":"VAT {u}","taxPercentage":20,"rates":[{"countryCode":"US","regionCode":"NY","taxPercentage":8.88},{"countryCode":"DE","taxPercentage":19}]}]}""", null),
-        (McpActionKind.TaxSetup, """{"taxGroups":[{"name":"NYC {u}","taxPercentage":0,"rates":[{"countryCode":"US","regionCode":"NY","taxPercentage":8.875}]}]}""", "has too many decimals"),
+        (McpActionKind.TaxSetup, """{"taxGroups":[{"name":"NYC {u}","taxPercentage":0,"rates":[{"countryCode":"US","regionCode":"NY","taxPercentage":8.875}]}]}""", null),
+        (McpActionKind.TaxSetup, """{"taxGroups":[{"name":"NYC5 {u}","taxPercentage":0,"rates":[{"countryCode":"US","regionCode":"NY","taxPercentage":8.87555}]}]}""", "taxGroups[0].rates[0].taxPercentage 8.87555 has too many decimals, so it would be stored as 8.8756. The limit is 4 decimals."),
         (McpActionKind.TaxSetup, """{"taxGroups":[{"name":"Rates {u}","taxPercentage":5.5,"rates":[]}],"shippingTaxOverrides":[],"manualProviderSettings":{}}""", null),
         (McpActionKind.TaxSetup, """{"shippingTaxOverrides":[{"countryCode":"{cc}","shippingTaxGroupId":null}]}""", null),
         (McpActionKind.WarehouseAndShippingSetup, """{"supplier":{"name":"Müller GmbH {u}","code":null,"contactEmail":"info@example.com"},"warehouse":{"name":"Köln {u}","address":{"addressOne":"Domstraße 1","townCity":"Köln","postalCode":"50667","countryCode":"DE"}},"serviceRegions":[{"countryCode":"*"},{"countryCode":"US","regionCode":"AK","isExcluded":true}],"shippingOptions":[{"name":"Standard","fixedCost":4.95,"daysFrom":1,"daysTo":1}]}""", null),
@@ -146,5 +152,48 @@ public class McpProposalRealValuesTests(MerchelloHttpFixture site)
         }
 
         problems.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ApprovedTaxRateWithThreeDecimals_IsStoredAndUsedForTax()
+    {
+        var name = $"NYC {Guid.NewGuid().ToString("N")[..6]}";
+        var result = await _host.ApplyAsync(await _host.StageAsync(McpActionKind.TaxSetup, new
+        {
+            taxGroups = new[]
+            {
+                new { name, taxPercentage = 4.4375m, rates = new[] { new { countryCode = "US", regionCode = "NY", taxPercentage = 8.875m } } }
+            }
+        }));
+        result.Succeeded.ShouldBeTrue(result.ErrorMessage);
+
+        var group = await _host.QueryAsync(db => db.TaxGroups.AsNoTracking().Include(g => g.Rates).SingleAsync(g => g.Name == name));
+        group.TaxPercentage.ShouldBe(4.4375m);
+        group.Rates.Single().TaxPercentage.ShouldBe(8.875m);
+
+        Guid rootId = default, productId = default;
+        await _host.SeedAsync(d =>
+        {
+            var root = d.CreateProductRoot(name);
+            (rootId, productId) = (root.Id, d.CreateProduct("Only", root, 1000m).Id);
+        });
+        await _host.QueryAsync(db => db.RootProducts.Where(r => r.Id == rootId).ExecuteUpdateAsync(r => r.SetProperty(x => x.TaxGroupId, group.Id)));
+        var product = await _host.QueryAsync(db => db.Products.AsNoTracking().Include(p => p.ProductRoot).SingleAsync(p => p.Id == productId));
+
+        await using var scope = site.Services.CreateAsyncScope();
+        var settings = await scope.ServiceProvider.GetRequiredService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync();
+        var checkout = scope.ServiceProvider.GetRequiredService<ICheckoutService>();
+        var basket = checkout.CreateBasket(settings.Merchello.StoreCurrencyCode, settings.Merchello.CurrencySymbol);
+        basket.LineItems.Add(checkout.CreateLineItem(product, 1));
+        await checkout.CalculateBasketAsync(new CalculateBasketParameters
+        {
+            Basket = basket,
+            CountryCode = "US",
+            RegionCode = "NY",
+            ShippingAmountOverride = 0m
+        });
+
+        basket.LineItems.Single().TaxRate.ShouldBe(8.875m);
+        basket.Tax.ShouldBe(88.75m); // 88.80 with a rate of two decimals
     }
 }
