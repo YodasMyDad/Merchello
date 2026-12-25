@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Quốc gia vận chuyển mặc định",
     "storeMode": "Chế độ cửa hàng",
     "cloneSettingsFrom": "Sao chép cài đặt từ",
-    "cloneSettingsHint": "Loại trừ đơn hàng, khách hàng và khóa bí mật nhà cung cấp.",
+    "cloneSettingsHint": "Bản sao có thể được mở bởi cùng các nhóm người dùng như cửa hàng gốc. Đơn hàng, khách hàng và khóa bí mật nhà cung cấp không được sao chép.",
     "initialRoutingHeading": "Định tuyến cửa hàng trực tuyến ban đầu (Tùy chọn)",
     "hostname": "Tên máy chủ",
     "initialHostname": "Tên máy chủ ban đầu",

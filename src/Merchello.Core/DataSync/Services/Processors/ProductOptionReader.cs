@@ -2,6 +2,8 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
+using Merchello.Core.Products.Services.Parameters;
 
 namespace Merchello.Core.DataSync.Services.Processors;
 
@@ -82,6 +84,94 @@ internal sealed class ProductOptionReader
         }
 
         return options;
+    }
+
+    /// <summary>
+    /// For a file that adds an option: the SKU of a row decides which combination an existing variant goes on as. Next
+    /// comes its variant ID, and then the first row without a SKU that fits. Every other row is a new variant.
+    /// </summary>
+    public ProductOptionPlacement PlaceRows(IReadOnlyList<DataSyncMappedRow> variantRows)
+    {
+        var options = BuildOptions(variantRows, addsOptions: true);
+        var newOptions = new Queue<FileOption>(_fileOptions.Where(f => f.Existing == null));
+        var columns = options.Where(o => o.IsVariant)
+            .Select(o => (Option: o, File: o.Id == null ? newOptions.Dequeue() : _fileOptions.FirstOrDefault(f => f.Existing?.Id == o.Id)))
+            .ToList();
+
+        Dictionary<DataSyncMappedRow, ProductVariantAssignment> placed = [];
+        HashSet<Guid> placedIds = [];
+        HashSet<string> combinations = new(StringComparer.OrdinalIgnoreCase);
+        PlaceEach(row => FindBySku(row, _root.Products));
+        PlaceEach(row => ProductExportCells.VariantId(row) is { } id && FindBySku(row, _root.Products) == null ? Unplaced().FirstOrDefault(p => p.Id == id) : null);
+        PlaceEach(row => row.Get("VariantSku") == null ? Unplaced().FirstOrDefault(p => Agrees(row, p)) : null);
+        foreach (var row in variantRows.Where(r => !placed.ContainsKey(r)))
+        {
+            Place(row, null);
+        }
+
+        return new ProductOptionPlacement(options, placed, FindRemoved());
+
+        IEnumerable<Product> Unplaced() => _root.Products.Where(p => !placedIds.Contains(p.Id));
+
+        void PlaceEach(Func<DataSyncMappedRow, Product?> find)
+        {
+            foreach (var row in variantRows.Where(r => !placed.ContainsKey(r)).ToList())
+            {
+                if (find(row) is { } variant && !placedIds.Contains(variant.Id))
+                {
+                    Place(row, variant);
+                }
+            }
+        }
+
+        void Place(DataSyncMappedRow row, Product? variant)
+        {
+            var names = columns.Select(c => ValueName(row, c.Option, c.File, variant)).OfType<string>().ToList();
+            if (names.Count == columns.Count && combinations.Add(string.Join('\n', names)))
+            {
+                placed[row] = new ProductVariantAssignment { ValueNames = names, VariantId = variant?.Id };
+                if (variant != null)
+                {
+                    placedIds.Add(variant.Id);
+                }
+            }
+        }
+
+        // The same order as in VariantCombinationPlanner, so that the variant that it lets go on is not listed
+        List<Product> FindRemoved()
+        {
+            List<Product> removed = [];
+            foreach (var equal in Unplaced()
+                .OrderByDescending(p => p.Default)
+                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p.Id)
+                .GroupBy(p => string.Join('\n', columns.Select(c => OwnValueName(c.Option, p)))))
+            {
+                var own = columns.Select(c => OwnValueName(c.Option, equal.First())).ToList();
+                var free = columns.Where((_, i) => own[i] == null).Aggregate(1L, (count, c) => count * c.Option.Values.Count) -
+                           placed.Values.Count(a => own.Zip(a.ValueNames).All(n => n.First == null || n.First == n.Second));
+                removed.AddRange(equal.Skip(free > 0 ? 1 : 0));
+            }
+
+            return removed;
+        }
+    }
+
+    private string? ValueName(DataSyncMappedRow row, SaveProductOptionDto option, FileOption? file, Product? variant)
+    {
+        if (file == null || Value(row, file) is not { } value)
+        {
+            return variant == null ? null : OwnValueName(option, variant);
+        }
+
+        var known = file.Existing == null ? null : FindValue(file.Existing, value);
+        return option.Values.FirstOrDefault(v => known == null ? IsSame(v.Name, value) : v.Id == known.Id)?.Name;
+    }
+
+    private static string? OwnValueName(SaveProductOptionDto option, Product variant)
+    {
+        var valueIds = VariantCombinationPlanner.ParseKey(variant.VariantOptionsKey);
+        return option.Values.FirstOrDefault(v => v.Id is { } id && valueIds.Contains(id))?.Name;
     }
 
     public static SaveProductOptionDto CreateOption(string name, int sortOrder)

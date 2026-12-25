@@ -18,6 +18,7 @@ import { MERCHELLO_URL_REDIRECT_MODAL } from "@products/modals/url-redirect-moda
 import { MERCHELLO_URL_REDIRECT_CSV_IMPORT_MODAL } from "@products/modals/url-redirect-csv-import-modal.token.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatNumber, formatRelativeDate, getSafeHttpOrRelativeUrl } from "@shared/utils/formatting.js";
@@ -1426,6 +1427,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     collectionLayoutStyles,
     merchelloTableStyles,
     badgeStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;
@@ -1504,15 +1506,6 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
       .seo-tabs {
         --uui-tab-divider: var(--uui-color-border);
         padding-top: 6px;
-      }
-
-      .seo-tabs uui-tab {
-        position: relative;
-        overflow: visible;
-      }
-
-      .seo-tabs uui-tab::part(button) {
-        overflow: visible;
       }
 
       .tab-warning-badge {

@@ -356,81 +356,139 @@ public class ProductService(
     }
 
     /// <summary>
-    /// Creates new variants from the product options.
-    /// Validates SKU uniqueness before creating variants.
+    /// Gives a product the variants that its changed options ask for. Existing variants go on where they can, with all
+    /// their data; only the missing combinations are created.
     /// </summary>
-    /// <returns>List of duplicate SKUs if any exist, otherwise empty list</returns>
-    private async Task<List<string>> CreateVariantsNewAsync(MerchelloDbContext db, ProductRoot productRoot, decimal price, decimal costOfGoods, string gtin, string baseSku, CancellationToken cancellationToken = default)
+    /// <param name="assignments">Combinations for which the caller decided which variant goes on.</param>
+    /// <param name="removableVariantIds">The variants that may be deleted, or null for any.</param>
+    /// <returns>Why nothing may be saved, or null.</returns>
+    private async Task<string?> ApplyVariantOptionsAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        VariantOptionSnapshot optionsBefore,
+        IReadOnlyList<(HashSet<Guid> ValueIds, Guid? VariantId)> assignments,
+        IReadOnlyCollection<Guid>? removableVariantIds,
+        CancellationToken cancellationToken)
     {
-        if (!TryComputeVariantCombinationCount(productRoot.ProductOptions, out _))
-        {
-            throw new InvalidOperationException($"Variant option combinations exceed the maximum allowed limit of {MaxVariantsPerProduct} variants per product.");
-        }
-
-        // Create the different versions of the product from the product options
         var variantOptions = productRoot.ProductOptions
             .Where(o => o.IsVariant)
             .OrderBy(o => o.SortOrder)
             .ThenBy(o => o.Id)
+            .ToList();
+        var combinations = variantOptions
             .Select(option => option.ProductOptionValues
                 .OrderBy(v => v.SortOrder)
                 .ThenBy(v => v.Id))
             .CartesianObjects()
+            .Select(values => values.ToList())
             .ToList();
+        var plan = VariantCombinationPlanner.Plan(
+            productRoot.Products.ToList(), optionsBefore, variantOptions, combinations, slugHelper.GenerateSlug, assignments);
 
-        // Pre-generate all SKUs to check for duplicates
-        List<(IEnumerable<ProductOptionValue> Options, string Name, string Sku)> variantData = [];
-        for (var index = 0; index < variantOptions.Count; index++)
+        var keptIds = plan.Where(c => c.Existing != null).Select(c => c.Existing!.Id).ToHashSet();
+        var removed = productRoot.Products.Where(p => !keptIds.Contains(p.Id)).ToList();
+        if (removableVariantIds != null && removed.Where(p => !removableVariantIds.Contains(p.Id)).ToList() is { Count: > 0 } unexpected)
         {
-            var variantOption = variantOptions[index];
-            var variantKeyName = variantOption.GenerateVariantKeyName();
-            var variantName = variantKeyName.Name;
-            var skuBase = $"{productRoot.RootName} - {variantKeyName.Name}";
-            var variantSku = GenerateVariantSku(skuBase, baseSku);
-            variantData.Add((variantOption, variantName, variantSku));
+            return $"The product has changed. Saving these options would delete {string.Join(", ", unexpected.Select(p => p.Sku ?? p.Name))}.";
         }
 
-        // Check for duplicate SKUs within the newly generated batch itself
-        var seenSkus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var intraBatchDuplicates = new List<string>();
-        foreach (var (_, _, sku) in variantData)
+        foreach (var variant in removed)
         {
-            if (!string.IsNullOrWhiteSpace(sku) && !seenSkus.Add(sku))
+            productRoot.Products.Remove(variant);
+            db.Products.Remove(variant);
+        }
+
+        // Existing variants first, so that a new variant gets a free SKU and URL beside theirs
+        foreach (var combination in plan.Where(c => c.Existing != null))
+        {
+            var variant = combination.Existing!;
+            var (key, name) = combination.Values.GenerateVariantKeyName();
+            var isFirstWithOptions = string.IsNullOrEmpty(variant.VariantOptionsKey);
+            if (isFirstWithOptions && string.Equals(variant.Url, slugHelper.GenerateSlug(variant.Name), StringComparison.OrdinalIgnoreCase))
             {
-                intraBatchDuplicates.Add(sku);
+                variant.Url = slugHelper.GenerateSlug(name);
             }
+
+            if (isFirstWithOptions || optionsBefore.HasGeneratedName(variant))
+            {
+                variant.Name = name;
+            }
+
+            variant.VariantOptionsKey = key;
         }
 
-        if (intraBatchDuplicates.Count != 0)
+        var usedSkus = productRoot.Products.Select(p => p.Sku ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var usedUrls = productRoot.Products.Select(p => p.Url ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<string> newSkus = [];
+        foreach (var combination in plan.Where(c => c.Existing == null))
         {
-            return intraBatchDuplicates.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var (key, name) = combination.Values.GenerateVariantKeyName();
+            var sku = ReserveUniqueText(GenerateVariantSku($"{productRoot.RootName} - {name}", ""), usedSkus);
+            newSkus.Add(sku);
+
+            var variant = productFactory.Create(
+                productRoot, name, combination.Template?.Price ?? 0, combination.Template?.CostOfGoods ?? 0, "", sku, isDefault: false, key);
+            variant.Url = ReserveUniqueText(variant.Url ?? string.Empty, usedUrls);
+            if (combination.Template is { } template)
+            {
+                variant.AvailableForPurchase = template.AvailableForPurchase;
+                variant.CanPurchase = template.CanPurchase;
+                AddEmptyStockRows(db, variant, template.ProductWarehouses);
+            }
+
+            db.Products.Add(variant);
         }
 
-        // Check all SKUs for duplicates in the database
-        var skusToCheck = variantData.Select(v => v.Sku).ToList();
-        var existingSkus = await db.Products
-            .Where(p => p.ProductRootId != productRoot.Id && p.Sku != null && skusToCheck.Contains(p.Sku))
+        if (!productRoot.Products.Any(p => p.Default))
+        {
+            var firstKey = combinations[0].GenerateVariantKeyName().Key;
+            productRoot.Products.First(p => p.VariantOptionsKey == firstKey).Default = true;
+        }
+
+        var duplicateSkus = await FindSkusOfOtherProductsAsync(db, productRoot.Id, newSkus, cancellationToken);
+        return duplicateSkus.Count > 0 ? $"Duplicate SKUs found: {string.Join(", ", duplicateSkus)}" : null;
+    }
+
+    private static Task<List<string>> FindSkusOfOtherProductsAsync(
+        MerchelloDbContext db, Guid productRootId, List<string> skus, CancellationToken cancellationToken) =>
+        db.Products
+            .Where(p => p.ProductRootId != productRootId && p.Sku != null && skus.Contains(p.Sku))
             .Select(p => p.Sku!)
             .ToListAsync(cancellationToken);
 
-        if (existingSkus.Count != 0)
+    /// <summary>
+    /// Returns the text, or the text with the first free number behind it when it is in use, and marks it as used.
+    /// </summary>
+    private static string ReserveUniqueText(string text, HashSet<string> used)
+    {
+        var candidate = text;
+        for (var number = 2; !used.Add(candidate); number++)
         {
-            return existingSkus;
+            candidate = $"{text}-{number}";
         }
 
-        // No duplicates, create all variants
-        for (var index = 0; index < variantData.Count; index++)
+        return candidate;
+    }
+
+    /// <summary>
+    /// Lists a new variant at the same warehouses as another one, with the same stock settings and no stock.
+    /// </summary>
+    private static void AddEmptyStockRows(MerchelloDbContext db, Product variant, IEnumerable<ProductWarehouse> templateRows)
+    {
+        foreach (var templateRow in templateRows)
         {
-            var (options, name, sku) = variantData[index];
-            var variantKeyName = options.GenerateVariantKeyName();
-
-            var product = productFactory.Create(productRoot, name, price,
-                costOfGoods, gtin, sku,
-                index == 0, variantKeyName.Key);
-            db.Products.Add(product);
+            db.ProductWarehouses.Add(new ProductWarehouse
+            {
+                ProductId = variant.Id,
+                WarehouseId = templateRow.WarehouseId,
+                Stock = 0,
+                ReorderPoint = templateRow.ReorderPoint,
+                ReorderQuantity = templateRow.ReorderQuantity,
+                TrackStock = templateRow.TrackStock,
+                AllowBackorder = templateRow.AllowBackorder,
+                BackorderLimit = templateRow.BackorderLimit
+            });
         }
-
-        return [];
     }
 
     /// <summary>
@@ -731,18 +789,22 @@ public class ProductService(
                 // lock). Otherwise two saves at once could each read the old list and leave exclusions with the mode None.
                 // One row at a time in .NET Guid order, because SaveChanges updates rows in that order: a single UPDATE
                 // locks them in SQL Server's own order and deadlocks with other writers.
-                List<Product> variants = [];
-                foreach (var key in keys
+                var variantIds = keys
                     .Where(k => allowedProductRootIds == null || allowedProductRootIds.Contains(k.ProductRootId))
-                    .OrderBy(k => k.Id))
+                    .Select(k => k.Id)
+                    .Order()
+                    .ToList();
+                foreach (var variantId in variantIds)
                 {
-                    var variantQuery = db.Products.Where(p => p.Id == key.Id);
-                    await variantQuery.ExecuteUpdateAsync(
+                    await db.Products.Where(p => p.Id == variantId).ExecuteUpdateAsync(
                         setters => setters.SetProperty(p => p.ShippingRestrictionMode, p => p.ShippingRestrictionMode),
                         cancellationToken);
-                    variants.AddRange(await variantQuery.Include(p => p.ExcludedShippingOptions).ToListAsync(cancellationToken));
                 }
 
+                var variants = await db.Products
+                    .Include(p => p.ExcludedShippingOptions)
+                    .Where(p => variantIds.Contains(p.Id))
+                    .ToListAsync(cancellationToken);
                 if (variants.Count == 0)
                 {
                     result.AddErrorMessage(notFoundMessage);
@@ -947,7 +1009,7 @@ public class ProductService(
         bool isSqlite,
         DateTime nowUtc)
     {
-        return orderBy switch
+        var ordered = orderBy switch
         {
             // Order by active effective sale price (cast decimal to double on SQLite for provider compatibility)
             ProductOrderBy.PriceAsc => isSqlite
@@ -988,6 +1050,9 @@ public class ProductService(
             ProductOrderBy.Featured => query.OrderBy(p => p.ProductRoot.RootName),
             _ => query.OrderBy(p => p.Name)
         };
+
+        // The database returns equal rows in any order, so without a fixed order a product can be on two pages or on none
+        return ordered.ThenBy(p => p.Id);
     }
 
     private static IQueryable<LineItem> BuildCompletedProductSalesQuery(
@@ -1502,8 +1567,8 @@ public class ProductService(
         if (parameters.StockStatusFilter != ProductStockStatusFilter.All)
         {
             // Same rules as MapToProductVariantDto, so the list and the product page agree. Only stock at the product's
-            // own warehouses counts, Untracked is listed with In Stock, and a variant without a stock record with Out of
-            // Stock, because checkout cannot sell it.
+            // own warehouses counts (as in SellableStockRule), Untracked is listed with In Stock, and a variant without a
+            // stock record there with Out of Stock, because checkout cannot sell it.
             var threshold = effectiveLowStockThreshold;
             var stockQuery = baseQuery.Select(x => new
             {
@@ -1513,17 +1578,14 @@ public class ProductService(
                     (x.IsBundle && x.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents) ||
                     x.ProductWarehouses.Any(pw =>
                         !pw.TrackStock &&
-                        (!x.ProductRoot.ProductRootWarehouses.Any() ||
-                         x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId))),
+                        x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)),
                 HasStock = x.ProductWarehouses.Any(pw =>
                     pw.Stock > pw.ReservedStock &&
-                    (!x.ProductRoot.ProductRootWarehouses.Any() ||
-                     x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId))),
+                    x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)),
                 HasLowStock = x.ProductWarehouses.Any(pw =>
                     pw.Stock > pw.ReservedStock &&
                     pw.Stock - pw.ReservedStock <= threshold &&
-                    (!x.ProductRoot.ProductRootWarehouses.Any() ||
-                     x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId)))
+                    x.ProductRoot.ProductRootWarehouses.Any(rw => rw.WarehouseId == pw.WarehouseId))
             });
             baseQuery = (parameters.StockStatusFilter switch
             {
@@ -1612,9 +1674,23 @@ public class ProductService(
         return baseQuery;
     }
 
+    /// <summary>A field that was cleared in the Backoffice arrives as an empty text and is stored as "no value".</summary>
+    private static string? NullIfWhiteSpace(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
     private static bool HasFilterSelection(ProductQueryParameters parameters) =>
         parameters.FilterKeys?.Any() == true ||
         parameters.FilterKeyGroups?.Any(g => g.Count > 0) == true;
+
+    /// <summary>
+    /// True when the query selects on values that differ between the variants of a product.
+    /// </summary>
+    private static bool HasVariantSelection(ProductQueryParameters parameters) =>
+        HasFilterSelection(parameters) ||
+        !string.IsNullOrWhiteSpace(parameters.Search) ||
+        parameters.StockStatusFilter != ProductStockStatusFilter.All ||
+        parameters.AvailabilityFilter != ProductAvailabilityFilter.All ||
+        parameters.MinPrice.HasValue ||
+        parameters.MaxPrice.HasValue;
 
     public async Task<PaginatedList<Product>> QueryProducts(ProductQueryParameters parameters, CancellationToken cancellationToken = default)
     {
@@ -1925,7 +2001,7 @@ public class ProductService(
             // Only default variants for the list view; when variant-level filters are applied,
             // match product roots where ANY variant satisfies the filter and project the root's default variant
             IQueryable<Product> resultQuery;
-            if (HasFilterSelection(parameters))
+            if (HasVariantSelection(parameters))
             {
                 var matchingRootIds = baseQuery.Select(p => p.ProductRootId).Distinct();
                 resultQuery = db.Products.Where(p => p.Default && matchingRootIds.Contains(p.ProductRootId));
@@ -2054,7 +2130,8 @@ public class ProductService(
                             .Where(prw => prw.WarehouseId == warehouseId)
                             .Select(prw => prw.PriorityOrder)
                             .FirstOrDefault())
-                        .ThenBy(p => p.ProductRoot.RootName);
+                        .ThenBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.Id);
                 }
                 else if (parameters.OrderBy == ProductOrderBy.Featured && parameters.CollectionIds is { Count: 1 })
                 {
@@ -2262,6 +2339,11 @@ public class ProductService(
     {
         var result = new CrudResult<ProductRoot>();
         ProductRoot? productRoot = null;
+        if (!TryCheckPageSettings(request.ViewAlias, request.OpenGraphImage, result))
+        {
+            return result;
+        }
+
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
         if (!request.IsDigitalProduct &&
             allowedWarehouseIds != null &&
@@ -2346,7 +2428,7 @@ public class ProductService(
 
             productRoot = productRootFactory.Create(
                 name: request.RootName,
-                rootUrl: slugHelper.GenerateSlug(request.RootName),
+                rootUrl: string.IsNullOrWhiteSpace(request.RootUrl) ? slugHelper.GenerateSlug(request.RootName) : request.RootUrl,
                 taxGroup: taxGroup,
                 productType: productType,
                 collections: [],
@@ -2371,17 +2453,27 @@ public class ProductService(
                 productRoot.ShoppingFeedCondition = NormalizeShoppingFeedCondition(request.ShoppingFeedCondition);
             }
 
+            ApplyPageSettings(
+                productRoot,
+                request.Description,
+                request.PageTitle,
+                request.MetaDescription,
+                request.CanonicalUrl,
+                request.NoIndex,
+                request.OpenGraphImage,
+                request.ViewAlias);
+
             if (request.Status.HasValue)
             {
                 productRoot.Status = request.Status.Value;
             }
             if (request.PublishAtUtc.HasValue)
             {
-                productRoot.PublishAtUtc = request.PublishAtUtc;
+                productRoot.PublishAtUtc = ProductScheduleRules.ToUtc(request.PublishAtUtc);
             }
             if (request.UnpublishAtUtc.HasValue)
             {
-                productRoot.UnpublishAtUtc = request.UnpublishAtUtc;
+                productRoot.UnpublishAtUtc = ProductScheduleRules.ToUtc(request.UnpublishAtUtc);
             }
             productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct;
             productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
@@ -2610,6 +2702,45 @@ public class ProductService(
         return result;
     }
 
+    private static bool TryCheckPageSettings(string? viewAlias, string? openGraphImage, CrudResult<ProductRoot> result)
+    {
+        if (!string.IsNullOrWhiteSpace(viewAlias) && !ProductInputValidation.IsValidViewAlias(viewAlias.Trim()))
+        {
+            result.AddErrorMessage("View alias must be a view file name of 1-200 characters without path separators, '..', ':', a leading '~' or control characters.");
+            return false;
+        }
+
+        if (openGraphImage?.Length > 255)
+        {
+            result.AddErrorMessage("Open Graph image value cannot exceed 255 characters.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Sets the values of the product page. A null value stays as it is, an empty text is removed.
+    /// </summary>
+    private static void ApplyPageSettings(
+        ProductRoot productRoot,
+        string? description,
+        string? pageTitle,
+        string? metaDescription,
+        string? canonicalUrl,
+        bool? noIndex,
+        string? openGraphImage,
+        string? viewAlias)
+    {
+        if (description != null) productRoot.Description = NullIfWhiteSpace(description);
+        if (pageTitle != null) productRoot.PageTitle = NullIfWhiteSpace(pageTitle);
+        if (metaDescription != null) productRoot.MetaDescription = NullIfWhiteSpace(metaDescription);
+        if (canonicalUrl != null) productRoot.CanonicalUrl = NullIfWhiteSpace(canonicalUrl);
+        if (noIndex.HasValue) productRoot.NoIndex = noIndex.Value;
+        if (openGraphImage != null) productRoot.OpenGraphImage = NullIfWhiteSpace(openGraphImage);
+        if (viewAlias != null) productRoot.ViewAlias = NullIfWhiteSpace(viewAlias.Trim());
+    }
+
     /// <summary>
     /// Updates an existing product root
     /// </summary>
@@ -2631,14 +2762,9 @@ public class ProductService(
             return result;
         }
 
-        if (request.ViewAlias != null)
+        if (!TryCheckPageSettings(request.ViewAlias, request.OpenGraphImage, result))
         {
-            var trimmedViewAlias = request.ViewAlias.Trim();
-            if (!string.IsNullOrEmpty(trimmedViewAlias) && !ProductInputValidation.IsValidViewAlias(trimmedViewAlias))
-            {
-                result.AddErrorMessage("View alias must be a view file name of 1-200 characters without path separators, '..', ':', a leading '~' or control characters.");
-                return result;
-            }
+            return result;
         }
 
         ProductRoot? productRoot = null;
@@ -2712,8 +2838,14 @@ public class ProductService(
                     singleVariant.Name = request.RootName;
                 }
             }
-            if (request.RootUrl != null) productRoot.RootUrl = request.RootUrl;
-            if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = request.GoogleShoppingFeedCategory;
+            if (request.RootUrl != null)
+            {
+                // Without a URL the product has no page, so a cleared URL is generated again
+                productRoot.RootUrl = string.IsNullOrWhiteSpace(request.RootUrl)
+                    ? slugHelper.GenerateSlug(productRoot.RootName ?? "")
+                    : request.RootUrl;
+            }
+            if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = NullIfWhiteSpace(request.GoogleShoppingFeedCategory);
             if (request.ClearVendor)
             {
                 productRoot.Vendor = null;
@@ -2760,21 +2892,15 @@ public class ProductService(
                 return false;
             }
 
-            if (request.Description != null) productRoot.Description = request.Description;
-            if (request.MetaDescription != null) productRoot.MetaDescription = request.MetaDescription;
-            if (request.PageTitle != null) productRoot.PageTitle = request.PageTitle;
-            if (request.NoIndex.HasValue) productRoot.NoIndex = request.NoIndex.Value;
-            if (request.OpenGraphImage != null)
-            {
-                if (request.OpenGraphImage.Length > 255)
-                {
-                    result.AddErrorMessage("Open Graph image value cannot exceed 255 characters.");
-                    return false;
-                }
-
-                productRoot.OpenGraphImage = request.OpenGraphImage;
-            }
-            if (request.CanonicalUrl != null) productRoot.CanonicalUrl = request.CanonicalUrl;
+            ApplyPageSettings(
+                productRoot,
+                request.Description,
+                request.PageTitle,
+                request.MetaDescription,
+                request.CanonicalUrl,
+                request.NoIndex,
+                request.OpenGraphImage,
+                request.ViewAlias);
 
             if (request.ElementTypeAlias != null)
             {
@@ -2813,11 +2939,6 @@ public class ProductService(
                 }
 
                 productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
-            }
-            if (request.ViewAlias != null)
-            {
-                var trimmedViewAlias = request.ViewAlias.Trim();
-                productRoot.ViewAlias = string.IsNullOrEmpty(trimmedViewAlias) ? null : trimmedViewAlias;
             }
             var nowUtc = DateTime.UtcNow;
             var previousStatus = productRoot.Status;
@@ -3764,8 +3885,13 @@ public class ProductService(
     /// <summary>
     /// Saves product options (creates new, updates existing, deletes removed)
     /// </summary>
-    public async Task<CrudResult<List<ProductOption>>> SaveProductOptions(Guid productRootId, List<SaveProductOptionDto> options, CancellationToken cancellationToken = default)
+    public Task<CrudResult<List<ProductOption>>> SaveProductOptions(Guid productRootId, List<SaveProductOptionDto> options, CancellationToken cancellationToken = default) =>
+        SaveProductOptions(new SaveProductOptionsParameters { ProductRootId = productRootId, Options = options }, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<CrudResult<List<ProductOption>>> SaveProductOptions(SaveProductOptionsParameters parameters, CancellationToken cancellationToken = default)
     {
+        var (productRootId, options) = (parameters.ProductRootId, parameters.Options);
         var result = new CrudResult<List<ProductOption>>();
         if (!await IsProductRootAllowedInActiveStoreAsync(productRootId, cancellationToken))
         {
@@ -3832,10 +3958,7 @@ public class ProductService(
 
             // Capture original variant structure BEFORE modifications
             // This is used to determine if variants need to be regenerated
-            var originalVariantOptions = productRoot.ProductOptions
-                .Where(o => o.IsVariant)
-                .Select(o => new { o.Id, ValueIds = o.ProductOptionValues.Select(v => v.Id).ToHashSet() })
-                .ToDictionary(o => o.Id, o => o.ValueIds);
+            var optionsBefore = VariantOptionSnapshot.Of(productRoot);
 
             // Get existing option IDs from request
             var requestOptionIds = options.Where(o => o.Id.HasValue).Select(o => o.Id!.Value).ToHashSet();
@@ -3944,13 +4067,15 @@ public class ProductService(
                 return false;
             }
 
+            optionsBefore.RenameVariants(productRoot);
+
             // Classify variant structure changes to determine update strategy
             var newVariantOptions = productRoot.ProductOptions
                 .Where(o => o.IsVariant)
                 .Select(o => new { o.Id, ValueIds = o.ProductOptionValues.Select(v => v.Id).ToHashSet() })
                 .ToDictionary(o => o.Id, o => o.ValueIds);
 
-            changeDescriptor = ClassifyVariantChanges(originalVariantOptions, newVariantOptions);
+            changeDescriptor = ClassifyVariantChanges(optionsBefore.ValueIdsByOption, newVariantOptions);
 
             // Sync variants inside the SAME EFCoreScope transaction BEFORE saving options so any
             // validation/SKU conflict aborts with zero partial writes persisted.
@@ -3960,15 +4085,16 @@ public class ProductService(
                 bool syncOk;
                 if (changeDescriptor.RequiresFullRegeneration)
                 {
-                    logger.LogDebug("SaveProductOptions: Variant structure changed for product {ProductRootId}, regenerating all variants",
+                    logger.LogDebug("SaveProductOptions: Variant options were added or removed for product {ProductRootId}, matching its variants",
                         productRootId);
 
                     syncOk = await RegenerateVariantsInContextAsync(
                         db,
                         productRoot,
+                        optionsBefore,
+                        FindAssignedValues(parameters.VariantAssignments, savedOptions),
+                        parameters.RemovableVariantIds,
                         variantSyncResult,
-                        priceOverride: null,
-                        costOverride: null,
                         cancellationToken);
                 }
                 else
@@ -4042,6 +4168,20 @@ public class ProductService(
         await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
 
         return result;
+    }
+
+    /// <summary>
+    /// Turns value names into IDs. New values only have one now. A combination that does not exist is left out.
+    /// </summary>
+    private static List<(HashSet<Guid> ValueIds, Guid? VariantId)> FindAssignedValues(
+        IReadOnlyList<ProductVariantAssignment> assignments, List<ProductOption> savedOptions)
+    {
+        var variantOptions = savedOptions.Where(o => o.IsVariant).ToList();
+        return assignments
+            .Select(a => (ValueIds: VariantCombinationPlanner.FindValueIds(variantOptions, a.ValueNames), a.VariantId))
+            .Where(a => a.ValueIds != null)
+            .Select(a => (a.ValueIds!, a.VariantId))
+            .ToList();
     }
 
     private record VariantChangeDescriptor
@@ -4274,33 +4414,18 @@ public class ProductService(
 
         if (newCombinations.Count == 0) return 0;
 
-        // Generate SKUs and check for duplicates
+        // The variants that stay keep their SKUs, so a new one gets a free SKU beside theirs
+        var usedSkus = productRoot.Products.Select(p => p.Sku ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var usedUrls = productRoot.Products.Select(p => p.Url ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<(string Key, string Name, string Sku)> variantData = [];
         foreach (var combo in newCombinations)
         {
-            var keyName = combo.GenerateVariantKeyName();
-            var skuBase = $"{productRoot.RootName} - {keyName.Name}";
-            var sku = GenerateVariantSku(skuBase, "");
-            variantData.Add((keyName.Key, keyName.Name, sku));
+            var (key, name) = combo.GenerateVariantKeyName();
+            variantData.Add((key, name, ReserveUniqueText(GenerateVariantSku($"{productRoot.RootName} - {name}", ""), usedSkus)));
         }
 
-        // Check for SKU duplicates against all surviving products (excluding variants staged for deletion in this transaction)
-        var skusToCheck = variantData.Select(v => v.Sku).ToList();
-        if (skusToCheck.Count != skusToCheck.Distinct(StringComparer.OrdinalIgnoreCase).Count()) return -1;
-
-        var existingSkuQuery = db.Products
-            .Where(p => p.Sku != null && skusToCheck.Contains(p.Sku));
-        if (removedVariantIds.Count > 0)
-        {
-            var removedIdList = removedVariantIds.ToList();
-            existingSkuQuery = existingSkuQuery.Where(p => !removedIdList.Contains(p.Id));
-        }
-
-        var existingSkus = await existingSkuQuery
-            .Select(p => p.Sku!)
-            .ToListAsync(cancellationToken);
-
-        if (existingSkus.Count != 0) return -1;
+        var duplicateSkus = await FindSkusOfOtherProductsAsync(db, productRoot.Id, variantData.Select(v => v.Sku).ToList(), cancellationToken);
+        if (duplicateSkus.Count != 0) return -1;
 
         // Flush staged deletions first if any exist so unique SKU constraints never conflict on SaveChanges
         if (removedVariantIds.Count > 0)
@@ -4313,21 +4438,10 @@ public class ProductService(
         foreach (var (key, name, sku) in variantData)
         {
             var product = productFactory.Create(productRoot, name, defaultPrice, defaultCost, "", sku, isFirst, key);
+            product.Url = ReserveUniqueText(product.Url ?? string.Empty, usedUrls);
             db.Products.Add(product);
 
-            // Inherit warehouse stock settings from template
-            foreach (var templateStock in templateStockSettings)
-            {
-                db.ProductWarehouses.Add(new ProductWarehouse
-                {
-                    ProductId = product.Id,
-                    WarehouseId = templateStock.WarehouseId,
-                    Stock = 0,
-                    ReorderPoint = templateStock.ReorderPoint,
-                    ReorderQuantity = templateStock.ReorderQuantity,
-                    TrackStock = templateStock.TrackStock
-                });
-            }
+            AddEmptyStockRows(db, product, templateStockSettings);
 
             isFirst = false;
         }
@@ -4341,14 +4455,15 @@ public class ProductService(
             .Order(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Regenerates variants based on current options inside an existing <see cref="MerchelloDbContext"/> transaction.
+    /// Matches the variants with added or removed options inside an existing <see cref="MerchelloDbContext"/> transaction.
     /// </summary>
     private async Task<bool> RegenerateVariantsInContextAsync(
         MerchelloDbContext db,
         ProductRoot productRoot,
+        VariantOptionSnapshot optionsBefore,
+        IReadOnlyList<(HashSet<Guid> ValueIds, Guid? VariantId)> assignments,
+        IReadOnlyCollection<Guid>? removableVariantIds,
         CrudResult<List<Product>> result,
-        decimal? priceOverride = null,
-        decimal? costOverride = null,
         CancellationToken cancellationToken = default)
     {
         List<Product> generatedVariants;
@@ -4379,9 +4494,7 @@ public class ProductService(
             else
             {
                 // Create a default product
-                var defaultPrice = priceOverride ?? 0;
-                var defaultCost = costOverride ?? 0;
-                var product = productFactory.Create(productRoot, productRoot.RootName ?? "Default", defaultPrice, defaultCost, "", "", true, null);
+                var product = productFactory.Create(productRoot, productRoot.RootName ?? "Default", 0, 0, "", "", true, null);
                 db.Products.Add(product);
                 generatedVariants = [product];
             }
@@ -4394,55 +4507,14 @@ public class ProductService(
                 return false;
             }
 
-            // Get template values from existing products (use overrides if provided)
-            var template = productRoot.Products.FirstOrDefault(p => p.Default) ?? productRoot.Products.FirstOrDefault();
-            var defaultPrice = priceOverride ?? template?.Price ?? 0;
-            var defaultCostOfGoods = costOverride ?? template?.CostOfGoods ?? 0;
-
-            // Capture warehouse stock settings before deleting old products
-            var templateStockSettings = template?.ProductWarehouses?.ToList() ?? [];
-
-            // Remove all existing products
-            foreach (var product in productRoot.Products.ToList())
+            var refusal = await ApplyVariantOptionsAsync(db, productRoot, optionsBefore, assignments, removableVariantIds, cancellationToken);
+            if (refusal != null)
             {
-                db.Products.Remove(product);
-            }
-
-            // Generate new variants
-            var duplicateSkus = await CreateVariantsNewAsync(db, productRoot, defaultPrice, defaultCostOfGoods, "", "", cancellationToken);
-            if (duplicateSkus.Count != 0)
-            {
-                result.AddErrorMessage($"Duplicate SKUs found: {string.Join(", ", duplicateSkus)}");
+                result.AddErrorMessage(refusal);
                 return false;
             }
 
-            await db.SaveChangesAsync(cancellationToken);
-
-            generatedVariants = await db.Products
-                .Where(p => p.ProductRootId == productRoot.Id)
-                .ToListAsync(cancellationToken);
-
-            // Inherit warehouse stock settings from the template variant
-            if (templateStockSettings.Count > 0 && generatedVariants.Count > 0)
-            {
-                foreach (var variant in generatedVariants)
-                {
-                    foreach (var templateStock in templateStockSettings)
-                    {
-                        db.ProductWarehouses.Add(new ProductWarehouse
-                        {
-                            ProductId = variant.Id,
-                            WarehouseId = templateStock.WarehouseId,
-                            Stock = 0,
-                            ReorderPoint = templateStock.ReorderPoint,
-                            ReorderQuantity = templateStock.ReorderQuantity,
-                            TrackStock = templateStock.TrackStock,
-                            AllowBackorder = templateStock.AllowBackorder,
-                            BackorderLimit = templateStock.BackorderLimit
-                        });
-                    }
-                }
-            }
+            generatedVariants = productRoot.Products.ToList();
         }
 
         await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -4885,8 +4957,9 @@ public class ProductService(
                 }).ToList();
         }
 
-        var aggregateStockStatus = sellsWithoutOwnStock
-            ? StockStatus.Untracked
+        // Checkout sells a product only from the warehouses it is linked to (see SellableStockRule)
+        var aggregateStockStatus = sellsWithoutOwnStock ? StockStatus.Untracked
+            : rootWarehouses.Count == 0 ? StockStatus.OutOfStock
             : CalculateAggregateStockStatus(warehouseStock);
 
         return new ProductVariantDto

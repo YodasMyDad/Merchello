@@ -196,6 +196,7 @@
     "cancel": "취소",
     "cancelling": "취소 중...",
     "category": "카테고리",
+    "choicesLoadFailed": "일부 선택 항목을 불러오지 못했습니다.",
     "choose": "선택하기",
     "city": "시/군/구",
     "clear": "지우기",

@@ -180,10 +180,18 @@ internal sealed class ConfigSyncImporter(
         var currency = store.StoreCurrencyCode;
         var mode = store.StoreMode;
         ApplyStoreSettings(store, dto);
-        if (mode != StoreMode.Simple && store.StoreMode == StoreMode.Simple &&
-            StoreModeRule.GetSimpleModeError((await StoreModeRule.GetWarehouseIdsAsync(db, store, ct)).Count) is { } modeError)
+        if (mode != StoreMode.Simple && store.StoreMode == StoreMode.Simple)
         {
-            AddError(modeError);
+            var warehouseIds = await StoreModeRule.GetWarehouseIdsAsync(db, store, ct);
+            if (StoreModeRule.GetSimpleModeError(warehouseIds.Count) is { } modeError)
+            {
+                AddError(modeError);
+            }
+            else if (await StoreModeRule.UseSingleWarehouseAsync(db, store, warehouseIds, ct) is > 0 and var linkedProducts)
+            {
+                Report.Warnings.Add(
+                    $"The store switches to Simple Mode, so {linkedProducts} product(s) without a warehouse are linked to its only warehouse.");
+            }
         }
 
         if (!IsSame(currency, store.StoreCurrencyCode))

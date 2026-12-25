@@ -3,9 +3,11 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { SupplierModalData, SupplierModalValue } from "@suppliers/modals/supplier-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { buildSupplierChanges, type SupplierFormValues } from "@suppliers/utils/supplier-changes.js";
 import type { FulfilmentProviderOptionDto } from "@fulfilment-providers/types/fulfilment-providers.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import "@shared/components/actions-dropdown.element.js";
+import "@shared/components/load-error.element.js";
 import type {
   CsvDeliverySettingsDto,
   SupplierDirectProfileDto,
@@ -50,6 +52,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   @state() private _fulfilmentProviderOptions: FulfilmentProviderOptionDto[] = [];
   @state() private _isLoadingProviders = false;
   @state() private _isLoadingSupplier = false;
+  @state() private _supplierLoadError: string | null = null;
   @state() private _isSaving = false;
   @state() private _errors: Record<string, string> = {};
 
@@ -76,6 +79,9 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
   @state() private _isTestingFtpConnection = false;
   @state() private _ftpConnectionTestResult: TestSupplierFtpConnectionResultDto | null = null;
   @state() private _ftpConnectionTestError: string | null = null;
+
+  /** The supplier as it was loaded, to send only what the user edited. */
+  #loaded?: SupplierFormValues;
 
   private get _isEditMode(): boolean {
     return !!this.data?.supplier;
@@ -109,6 +115,18 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
     this._loadFulfilmentProviders();
     this._loadSupplierDetailsIfEditing();
+  }
+
+  private _getFormValues(): SupplierFormValues {
+    return {
+      name: this._name.trim(),
+      code: this._code.trim(),
+      contactName: this._contactName.trim(),
+      contactEmail: this._contactEmail.trim(),
+      contactPhone: this._contactPhone.trim(),
+      fulfilmentProviderConfigurationId: this._fulfilmentProviderConfigurationId,
+      supplierDirectProfile: this._isSupplierDirectSelected() ? this._buildSupplierDirectProfile() : undefined,
+    };
   }
 
   private _createDefaultCsvColumns(): CsvColumnRow[] {
@@ -161,27 +179,30 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     }
 
     this._isLoadingSupplier = true;
+    this._supplierLoadError = null;
     const { data, error } = await MerchelloApi.getSupplier(supplierId);
 
-    if (error) {
-      this._errors = { ...this._errors, general: error.message };
+    if (error || !data) {
+      this._supplierLoadError = error?.message ?? "";
       this._isLoadingSupplier = false;
       return;
     }
 
-    if (data) {
-      this._name = data.name;
-      this._code = data.code ?? "";
-      this._contactName = data.contactName ?? "";
-      this._contactEmail = data.contactEmail ?? "";
-      this._contactPhone = data.contactPhone ?? "";
-      this._fulfilmentProviderConfigurationId = data.fulfilmentProviderConfigurationId ?? "";
-
-      if (data.supplierDirectProfile) {
-        this._applySupplierDirectProfile(data.supplierDirectProfile);
-      }
+    this._name = data.name;
+    this._code = data.code ?? "";
+    this._contactName = data.contactName ?? "";
+    this._contactEmail = data.contactEmail ?? "";
+    this._contactPhone = data.contactPhone ?? "";
+    this._fulfilmentProviderConfigurationId = data.fulfilmentProviderConfigurationId ?? "";
+    if (data.supplierDirectProfile) {
+      this._applySupplierDirectProfile(data.supplierDirectProfile);
     }
 
+    // The list of providers may still be loading, so whether there is a profile comes from the supplier itself
+    this.#loaded = {
+      ...this._getFormValues(),
+      supplierDirectProfile: data.supplierDirectProfile ? this._buildSupplierDirectProfile() : undefined,
+    };
     this._isLoadingSupplier = false;
   }
 
@@ -630,28 +651,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
 
     this._isSaving = true;
 
-    const previousProviderId = this.data?.supplier?.fulfilmentProviderConfigurationId ?? "";
-    const shouldClearProviderId = this._isEditMode && !this._fulfilmentProviderConfigurationId && !!previousProviderId;
-    const shouldIncludeSupplierDirectProfile = this._isSupplierDirectSelected();
-
-    const basePayload = {
-      name: this._name.trim(),
-      code: this._code.trim() || undefined,
-      contactName: this._contactName.trim() || undefined,
-      contactEmail: this._contactEmail.trim() || undefined,
-      contactPhone: this._contactPhone.trim() || undefined,
-      fulfilmentProviderConfigurationId: this._fulfilmentProviderConfigurationId || undefined,
-      shouldClearFulfilmentProviderId: shouldClearProviderId || undefined,
-      supplierDirectProfile: shouldIncludeSupplierDirectProfile
-        ? this._buildSupplierDirectProfile()
-        : undefined,
-      shouldClearSupplierDirectProfile:
-        this._isEditMode && !shouldIncludeSupplierDirectProfile ? true : undefined,
-    };
+    const values = this._getFormValues();
 
     if (this._isEditMode) {
       const supplierId = this.data?.supplier?.id;
-      if (!supplierId) {
+      if (!supplierId || !this.#loaded) {
         this._errors = {
           general: localizeTerm(this, "merchelloSuppliers_supplierIdMissing", "Supplier ID is missing"),
         };
@@ -659,7 +663,10 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
         return;
       }
 
-      const { data, error } = await MerchelloApi.updateSupplier(supplierId, basePayload);
+      const { data, error } = await MerchelloApi.updateSupplier(
+        supplierId,
+        buildSupplierChanges(this.#loaded, values),
+      );
       this._isSaving = false;
 
       if (error) {
@@ -673,13 +680,13 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     }
 
     const { data, error } = await MerchelloApi.createSupplier({
-      name: basePayload.name,
-      code: basePayload.code,
-      contactName: basePayload.contactName,
-      contactEmail: basePayload.contactEmail,
-      contactPhone: basePayload.contactPhone,
-      fulfilmentProviderConfigurationId: basePayload.fulfilmentProviderConfigurationId,
-      supplierDirectProfile: basePayload.supplierDirectProfile,
+      name: values.name,
+      code: values.code || undefined,
+      contactName: values.contactName || undefined,
+      contactEmail: values.contactEmail || undefined,
+      contactPhone: values.contactPhone || undefined,
+      fulfilmentProviderConfigurationId: values.fulfilmentProviderConfigurationId || undefined,
+      supplierDirectProfile: values.supplierDirectProfile,
     });
 
     this._isSaving = false;
@@ -1433,7 +1440,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                 ? html`<div class="error-banner" role="alert">${this._errors.general}</div>`
                 : nothing}
 
-              ${this._isLoading
+              ${this._supplierLoadError !== null
+                ? html`<merchello-load-error
+                    .message=${this._supplierLoadError}
+                    @retry=${this._loadSupplierDetailsIfEditing}></merchello-load-error>`
+                : this._isLoading
                 ? html`
                     <div class="loading">
                       <uui-loader></uui-loader>
@@ -1592,7 +1603,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
           .label=${saveLabel}
           look="primary"
           color="positive"
-          ?disabled=${this._isSaving || this._isLoading}>
+          ?disabled=${this._isSaving || this._isLoading || this._supplierLoadError !== null}>
           ${this._isSaving ? savingLabel : saveLabel}
         </uui-button>
       </umb-body-layout>

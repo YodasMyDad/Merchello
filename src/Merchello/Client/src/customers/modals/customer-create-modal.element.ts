@@ -9,6 +9,7 @@ import type {
   CustomerCreateModalValue,
 } from "@customers/modals/customer-create-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -45,6 +46,7 @@ export class MerchelloCustomerCreateModalElement extends UmbModalBaseElement<
   @state() private _isSaving = false;
   @state() private _errors: Record<string, string> = {};
 
+  #missingChoices = new MerchelloMissingChoicesController(this);
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
@@ -68,15 +70,18 @@ export class MerchelloCustomerCreateModalElement extends UmbModalBaseElement<
   }
 
   private async _loadAllTags(): Promise<void> {
-    const { data } = await MerchelloApi.getAllCustomerTags();
+    const { data, error } = await MerchelloApi.getAllCustomerTags();
     if (!this.#isConnected) return;
+    this.#missingChoices.report("tags", error, () => this._loadAllTags());
     this._allTags = data ?? [];
   }
 
   private async _loadConfiguredLanguages(): Promise<void> {
     if (typeof MerchelloApi.getConfiguredLanguages !== "function") return;
-    const { data } = await MerchelloApi.getConfiguredLanguages();
-    if (!this.#isConnected || !data) return;
+    const { data, error } = await MerchelloApi.getConfiguredLanguages();
+    if (!this.#isConnected) return;
+    this.#missingChoices.report("languages", error, () => this._loadConfiguredLanguages());
+    if (!data) return;
     this._configuredLanguages = data.languages ?? [];
   }
 
@@ -221,6 +226,7 @@ export class MerchelloCustomerCreateModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}>
         <div id="main">
+          ${this.#missingChoices.render()}
           ${this._errors.general
             ? html`
                 <div class="error-banner" role="alert">

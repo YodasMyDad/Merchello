@@ -196,6 +196,7 @@
     "cancel": "إلغاء",
     "cancelling": "جارٍ الإلغاء...",
     "category": "الفئة",
+    "choicesLoadFailed": "تعذّر تحميل بعض الخيارات.",
     "choose": "اختيار",
     "city": "المدينة / البلدة",
     "clear": "مسح",

@@ -40,6 +40,7 @@ import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-b
 import { MERCHELLO_CLONE_PRODUCT_MODAL } from "@products/modals/product-clone-modal.token.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import {
   getProductsListHref,
   getVariantDetailHref,
@@ -100,6 +101,7 @@ import {
   toSaveOptionRequests,
 } from "@products/utils/product-save-requests.js";
 import { saveShippingExclusionChanges } from "@products/utils/shipping-exclusions.js";
+import { getVariantChanges, type VariantChanges } from "@products/utils/variant-changes.js";
 import { getCurrencySymbol, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 
 import { UmbDataTypeDetailRepository } from "@umbraco-cms/backoffice/data-type";
@@ -119,6 +121,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { getIdChanges } from "@stores/utils/store-changes.js";
 
 // ============================================
 // Component
@@ -1569,6 +1572,17 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       braintreePlanId: this._formData.isSubscriptionProduct
         ? (this._formData.braintreePlanId?.trim() || null)
         : null,
+      status: this._formData.status,
+      publishAtUtc: this._formData.publishAtUtc || null,
+      unpublishAtUtc: this._formData.unpublishAtUtc || null,
+      description: this._formData.description,
+      rootUrl: this._formData.rootUrl,
+      pageTitle: this._formData.pageTitle,
+      metaDescription: this._formData.metaDescription,
+      canonicalUrl: this._formData.canonicalUrl,
+      noIndex: this._formData.noIndex,
+      openGraphImage: this._formData.openGraphImage,
+      viewAlias: this._formData.viewAlias,
       defaultVariant: {
         sku: this._variantFormData.sku ?? undefined,
         price: this._variantFormData.price ?? 0,
@@ -1701,10 +1715,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       this._selectedSellingPlanGroupIds !== null &&
       this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
     ) {
-      const { data: spData, error: spError } = await MerchelloApi.saveProductSellingPlans(
-        this._product.id,
+      const { added, removed } = getIdChanges(
+        this._originalSellingPlanGroupIds ?? [],
         this._selectedSellingPlanGroupIds,
       );
+      const { data: spData, error: spError } = await MerchelloApi.changeProductSellingPlans(this._product.id, {
+        addSellingPlanGroupIds: added,
+        removeSellingPlanGroupIds: removed,
+      });
       if (spError || !spData) {
         const message =
           spError?.message ??
@@ -2700,6 +2718,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           ? html`<merchello-product-selling-plans-panel
               .productRootId=${this._product.id}
               .selectedGroupIds=${this._selectedSellingPlanGroupIds ?? undefined}
+              .originalGroupIds=${this._originalSellingPlanGroupIds ?? undefined}
               @selling-plans-loaded=${(e: CustomEvent<SellingPlansLoadedDetail>) => {
                 this._originalSellingPlanGroupIds = [...e.detail.assignedGroupIds];
                 if (this._selectedSellingPlanGroupIds === null) {
@@ -4404,106 +4423,29 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     await this._saveOptions();
   }
 
-  /**
-   * Classifies variant structure changes to determine whether full regeneration or surgical update is needed.
-   * Returns the type of change and estimated variant counts for confirmation messaging.
-   */
-  private _classifyVariantChanges(): {
-    type: "none" | "surgical" | "full";
-    removedCount: number;
-    addedCount: number;
-    keptCount: number;
-    newTotalCount: number;
-  } {
-    const originalOptions = this._product?.productOptions || [];
-    const newOptions = this._formData.productOptions || [];
-    const currentVariantCount = this._product?.variants.length ?? 0;
-
-    const originalVariantOptions = originalOptions.filter((o) => o.isVariant);
-    const newVariantOptions = newOptions.filter((o) => o.isVariant);
-
-    // Check if variant option set changed (requires full regeneration)
-    const originalOptionIds = new Set(originalVariantOptions.map((o) => o.id));
-    const newOptionIds = new Set(newVariantOptions.map((o) => o.id));
-
-    const optionSetChanged =
-      originalOptionIds.size !== newOptionIds.size ||
-      [...newOptionIds].some((id) => !originalOptionIds.has(id)) ||
-      [...originalOptionIds].some((id) => !newOptionIds.has(id));
-
-    if (optionSetChanged) {
-      const newVariantCount = newVariantOptions.length > 0
-        ? newVariantOptions.reduce((acc, opt) => acc * (opt.values.length || 1), 1)
-        : 1;
-      return { type: "full", removedCount: currentVariantCount, addedCount: newVariantCount, keptCount: 0, newTotalCount: newVariantCount };
-    }
-
-    // Same option set — check for value-level changes
-    let removedValueCount = 0;
-    let addedValueCount = 0;
-
-    // Build maps keyed by option ID for cross-product calculation
-    // (option arrays may be in different order, so positional indexing is unsafe)
-    const originalCountByOptionId = new Map(originalVariantOptions.map((opt) => [opt.id, opt.values.length]));
-    const newCountByOptionId = new Map(newVariantOptions.map((opt) => [opt.id, opt.values.length]));
-
-    for (const newOpt of newVariantOptions) {
-      const originalOpt = originalVariantOptions.find((o) => o.id === newOpt.id);
-      if (!originalOpt) continue;
-
-      const originalValueIds = new Set(originalOpt.values.map((v) => v.id));
-      const newValueIds = new Set(newOpt.values.map((v) => v.id));
-
-      const removed = [...originalValueIds].filter((id) => !newValueIds.has(id)).length;
-      const added = [...newValueIds].filter((id) => !originalValueIds.has(id)).length;
-
-      if (removed > 0) {
-        // Cross-product of other options' ORIGINAL counts (counting existing variants to delete)
-        let otherProduct = 1;
-        for (const [optId, count] of originalCountByOptionId) {
-          if (optId !== newOpt.id) otherProduct *= count;
-        }
-        removedValueCount += removed * otherProduct;
-      }
-      if (added > 0) {
-        // Cross-product of other options' NEW counts (counting new combinations to create)
-        let otherProduct = 1;
-        for (const [optId, count] of newCountByOptionId) {
-          if (optId !== newOpt.id) otherProduct *= count;
-        }
-        addedValueCount += added * otherProduct;
-      }
-    }
-
-    if (removedValueCount === 0 && addedValueCount === 0) {
-      return { type: "none", removedCount: 0, addedCount: 0, keptCount: currentVariantCount, newTotalCount: currentVariantCount };
-    }
-
-    const keptCount = currentVariantCount - removedValueCount;
-    return {
-      type: "surgical",
-      removedCount: removedValueCount,
-      addedCount: addedValueCount,
-      keptCount: Math.max(0, keptCount),
-      newTotalCount: Math.max(0, keptCount) + addedValueCount,
-    };
+  private _getVariantChanges(): VariantChanges {
+    return getVariantChanges(
+      this._product?.productOptions ?? [],
+      this._formData.productOptions ?? [],
+      this._product?.variants.length ?? 0,
+    );
   }
 
   /**
    * Confirms with user before saving options that will change variants.
    * Returns true if user confirms or no confirmation needed, false if cancelled.
    */
-  private async _confirmVariantRegeneration(): Promise<boolean> {
+  private async _confirmVariantChanges(): Promise<boolean> {
     const currentVariantCount = this._product?.variants.length ?? 0;
-    const changes = this._classifyVariantChanges();
+    const changes = this._getVariantChanges();
 
-    if (changes.type === "none") return true;
+    if (changes.removedCount === 0 && changes.addedCount === 0) return true;
 
     const options = this._formData.productOptions || [];
     const variantOptions = options.filter((o) => o.isVariant);
 
-    // Surgical update — values added/removed within existing options
-    if (changes.type === "surgical" && currentVariantCount > 0) {
+    // Options or values added or removed. Variants that stay keep their data.
+    if (variantOptions.length > 0 && currentVariantCount > 0) {
       let content: string;
       let headline: string;
       let confirmLabel: string;
@@ -4572,42 +4514,6 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       return true;
     }
 
-    // Full regeneration — variant options added/removed
-    if (changes.type === "full" && currentVariantCount > 0 && variantOptions.length > 0) {
-      const content =
-        currentVariantCount === changes.newTotalCount
-          ? localizeTerm(
-              this,
-              "merchelloProducts_confirmRegenerateSameCount",
-              "This will regenerate all %0% variants. Variant-specific data (pricing, stock levels, images, SKUs) will need to be re-entered.",
-              currentVariantCount,
-            )
-          : localizeTerm(
-              this,
-              "merchelloProducts_confirmRegenerateDiffCount",
-              "Existing variants (%0%) will be replaced with %1% new variants. Variant-specific data (pricing, stock levels, images, SKUs) will need to be re-entered.",
-              currentVariantCount,
-              changes.newTotalCount,
-            );
-
-      const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
-        data: {
-          headline: localizeTerm(this, "merchelloProducts_regenerateVariantsHeadline", "Regenerate Variants"),
-          content,
-          confirmLabel: localizeTerm(this, "merchelloProducts_regenerate", "Regenerate"),
-          color: "danger",
-        },
-      });
-
-      try {
-        await modalContext?.onSubmit();
-      } catch {
-        return false;
-      }
-      if (!this.#isConnected) return false;
-      return true;
-    }
-
     // Removing all variant options (collapse to single variant)
     if (currentVariantCount > 1 && variantOptions.length === 0) {
       const removedVariantCount = currentVariantCount - 1;
@@ -4642,7 +4548,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     if (!this._product?.id) return;
 
     // Confirm with user before potentially destructive operation
-    const confirmed = await this._confirmVariantRegeneration();
+    const confirmed = await this._confirmVariantChanges();
     if (!confirmed) {
       // User cancelled - reload to revert form state
       this.#workspaceContext?.reload();
@@ -4663,13 +4569,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       );
 
       // Classify changes for conditional notifications
-      const changes = this._classifyVariantChanges();
-      const variantMessage =
-        changes.type === "full"
-          ? localizeTerm(this, "merchelloProducts_variantsWillBeRegenerated", "Variants will be regenerated")
-          : changes.type === "surgical"
-            ? localizeTerm(this, "merchelloProducts_variantsWillBeUpdated", "Variants will be updated")
-            : "";
+      const changes = this._getVariantChanges();
+      const isChangingVariants = changes.removedCount > 0 || changes.addedCount > 0;
+      const variantMessage = isChangingVariants
+        ? localizeTerm(this, "merchelloProducts_variantsWillBeUpdated", "Variants will be updated")
+        : "";
 
       this.#notificationContext?.peek("default", {
         data: { headline: localizeTerm(this, "merchelloProducts_savingOptions", "Saving options..."), message: variantMessage },
@@ -4683,12 +4587,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       if (!error && data) {
         this._formData = { ...this._formData, productOptions: data };
         this.#optionSorter.setModel(data);
-        const successMessage =
-          changes.type === "full"
-            ? localizeTerm(this, "merchelloProducts_variantsRegenerated", "Variants have been regenerated")
-            : changes.type === "surgical"
-              ? localizeTerm(this, "merchelloProducts_variantsUpdatedSuccessfully", "Variants updated successfully")
-              : "";
+        const successMessage = isChangingVariants
+          ? localizeTerm(this, "merchelloProducts_variantsUpdatedSuccessfully", "Variants updated successfully")
+          : "";
         this.#notificationContext?.peek("positive", {
           data: { headline: localizeTerm(this, "merchelloProducts_optionsSaved", "Options saved"), message: successMessage },
         });
@@ -4799,7 +4700,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       const variantId = this._product.variants[0]?.id;
       if (!variantId) return true;
 
-      const { error } = await MerchelloApi.assignFiltersToProduct(variantId, this._assignedFilterIds);
+      const { added, removed } = getIdChanges(this._originalAssignedFilterIds, this._assignedFilterIds);
+      const { error } = await MerchelloApi.batchUpdateProductRootFilters(this._product.id, {
+        addFilterIds: added,
+        removeFilterIds: removed,
+        variantIds: [variantId],
+      });
 
       if (error) {
         this.#notificationContext?.peek("danger", {
@@ -5013,6 +4919,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   static override readonly styles = [
     badgeStyles,
     merchelloTableStyles,
+    tabBadgeStyles,
     css`
       :host {
         display: block;
@@ -5069,15 +4976,6 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       uui-tab-group {
         --uui-tab-divider: var(--uui-color-border);
         width: 100%;
-      }
-
-      /* Fix badge overflow on tabs */
-      uui-tab {
-        overflow: visible;
-      }
-
-      uui-tab::part(button) {
-        overflow: visible;
       }
 
       /* Element Type tabs (rendered after Merchello tabs) */

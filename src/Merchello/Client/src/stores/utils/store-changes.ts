@@ -30,6 +30,12 @@ export function hasIdChanges({ added, removed }: IdChanges): boolean {
   return added.length > 0 || removed.length > 0;
 }
 
+/** Makes the user's changes again on a list that was loaded later. */
+export function applyIdChanges(latest: readonly string[], { added, removed }: IdChanges): string[] {
+  const kept = getIdChanges(removed, latest).added;
+  return [...kept, ...getIdChanges(kept, added).added];
+}
+
 export function toDomainDraft(domain: StoreDomainDto): StoreDomainDraft {
   return { id: domain.id, ...toDomainInput(domain) };
 }

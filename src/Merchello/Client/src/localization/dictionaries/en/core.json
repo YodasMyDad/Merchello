@@ -196,6 +196,7 @@
     "cancel": "Cancel",
     "cancelling": "Cancelling...",
     "category": "Category",
+    "choicesLoadFailed": "Some choices could not be loaded.",
     "choose": "Choose",
     "city": "Town / City",
     "clear": "Clear",

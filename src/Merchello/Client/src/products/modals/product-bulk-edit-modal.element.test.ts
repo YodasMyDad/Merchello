@@ -32,6 +32,7 @@ vi.mock("@api/store-settings.js", () => ({
   getCurrencyCode: () => "USD",
 }));
 
+vi.mock("@shared/components/load-error.element.js", () => ({}));
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: {
     getTaxGroups: vi.fn().mockResolvedValue({ data: [{ id: "tg-1", name: "Standard", taxPercentage: 20 }] }),

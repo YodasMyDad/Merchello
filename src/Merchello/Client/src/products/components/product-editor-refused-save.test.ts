@@ -106,6 +106,41 @@ describe("product editor after a refused save", () => {
   });
 });
 
+describe("option order that could not be saved", () => {
+  it("shows the error and does not reload the page as saved", async () => {
+    vi.restoreAllMocks();
+    const option = (id: string, sortOrder: number): unknown => ({ id, name: id, sortOrder, isVariant: true, values: [] });
+    const element = new MerchelloProductDetailElement();
+    vi.spyOn(element as unknown as { render(): unknown }, "render").mockReturnValue("");
+    document.body.appendChild(element);
+    const loaded = {
+      id: "p",
+      rootName: "Widget",
+      variants: [variant(), { ...variant(), id: "v2" }],
+      productOptions: [option("size", 0), option("colour", 1)],
+    } as unknown as ProductRootDetailDto;
+    const editor = element as unknown as {
+      _product: ProductRootDetailDto;
+      _formData: Partial<ProductRootDetailDto>;
+      _errorMessage: string | null;
+      _updateProduct(): Promise<void>;
+    };
+    editor._product = loaded;
+    editor._formData = { ...loaded, productOptions: [option("colour", 0), option("size", 1)] as never };
+    vi.spyOn(MerchelloApi, "updateProduct").mockResolvedValue({ data: loaded });
+    const reload = vi.spyOn(MerchelloApi, "getProductDetail").mockResolvedValue({ data: loaded });
+    const save = vi.spyOn(MerchelloApi, "saveProductOptions").mockResolvedValue({ error: new Error("Locked") });
+
+    await editor._updateProduct();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(editor._errorMessage).toBe("Locked");
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(editor._formData.productOptions?.map((o) => o.id)).toEqual(["colour", "size"]);
+    element.remove();
+  });
+});
+
 describe("variant editor after a refused save", () => {
   beforeEach(() => {
     vi.restoreAllMocks();

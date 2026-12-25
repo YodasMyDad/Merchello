@@ -14,7 +14,8 @@ const wholeListAddresses = [
   /\/settings\/store-configuration$/,
   /\/stores\/[^/]+$/,
   /\/stores\/[^/]+\/(domains|catalog|warehouses)$/,
-  /\/products\/[^/]+\/stores$/,
+  /\/products\/[^/]+\/(stores|filters|selling-plans)$/,
+  /\/orders\/[^/]+\/tags$/,
 ];
 
 const sourceRoots = ["../../src", "../../public", "../../../../Merchello.ActionExamples/Client/src"].map((path) =>
@@ -46,7 +47,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("no call of the Backoffice client replaces a whole list of a store, or all settings", async () => {
+it("no call of the Backoffice client replaces a whole list, or all settings", async () => {
   const withoutRequest: string[] = [];
   for (const [name, method] of Object.entries(MerchelloApi)) {
     const before = sent.length;

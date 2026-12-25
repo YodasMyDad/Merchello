@@ -196,6 +196,7 @@
     "cancel": "Annuller",
     "cancelling": "Annullerer...",
     "category": "Kategori",
+    "choicesLoadFailed": "Nogle valgmuligheder kunne ikke indlæses.",
     "choose": "Vælg",
     "city": "By",
     "clear": "Ryd",

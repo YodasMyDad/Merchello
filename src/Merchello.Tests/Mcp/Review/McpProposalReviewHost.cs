@@ -58,6 +58,10 @@ internal sealed class McpProposalReviewHost(MerchelloHttpFixture site)
                 BaseUrl)
             : service.ExecuteAsync(proposal.Id, proposal.ConfirmationPhrase, user, BaseUrl));
 
+    /// <summary>Applies a proposal for a request that can be cancelled.</summary>
+    public Task<McpProposalExecutionResult> ApplyAsync(McpProposalDetailDto proposal, CancellationToken ct) =>
+        UseAsync((service, _, user) => service.ExecuteAsync(proposal.Id, proposal.ConfirmationPhrase, user, BaseUrl, ct));
+
     /// <summary>Applies a proposal while somebody else changes something between the last check and the save.</summary>
     public Task<McpProposalExecutionResult> ApplyAsync(McpProposalDetailDto proposal, Func<Task> beforeSave) =>
         UseAsync((service, _, user) => service.ExecuteAsync(proposal.Id, proposal.ConfirmationPhrase, user, BaseUrl), (_, handler) => new InterruptedProposalHandler(handler, beforeSave));

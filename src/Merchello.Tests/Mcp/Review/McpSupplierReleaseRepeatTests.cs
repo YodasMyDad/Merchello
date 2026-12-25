@@ -58,25 +58,18 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
     }
 
     /// <summary>
-    /// Four people approve two proposals for the same order at the same moment. When both proposals start at once, each sees
-    /// the other and refuses before anything is sent. Then nobody released the order, and a new proposal still can.
+    /// Four people approve two proposals for the same order at the same moment. One of them releases the order, once.
     /// </summary>
     [Fact]
-    public async Task ManyApprovals_NeverSendTwoEmails()
+    public async Task ManyApprovals_SendExactlyOneEmail()
     {
         var arguments = await PrepareAsync();
         var orderId = OrderOf(arguments);
         var one = await _host.StageAsync(Kind, arguments);
         var two = await _host.StageAsync(Kind, arguments);
         var results = await Task.WhenAll(new[] { one, two, one, two }.Select(p => Task.Run(() => new McpProposalReviewHost(site).ApplyAsync(p))));
-        var released = results.Count(r => r.Succeeded);
-        released.ShouldBeLessThanOrEqualTo(1);
-        (await CountAsync(orderId)).ShouldBe(released);
-        if (released == 0)
-        {
-            await _host.ChangeAsync(Kind, arguments);
-        }
-
+        results.Count(r => r.Succeeded).ShouldBe(1, string.Join(" | ", results.Select(r => r.ErrorMessage)));
+        results.ShouldAllBe(r => r.Succeeded || !r.ErrorMessage!.Contains("not certain"));
         (await CountAsync(orderId)).ShouldBe(1);
     }
 

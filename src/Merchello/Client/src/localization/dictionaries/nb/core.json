@@ -196,6 +196,7 @@
     "cancel": "Avbryt",
     "cancelling": "Avbryter...",
     "category": "Kategori",
+    "choicesLoadFailed": "Noen valgmuligheter kunne ikke lastes inn.",
     "choose": "Velg",
     "city": "Sted / by",
     "clear": "Tøm",

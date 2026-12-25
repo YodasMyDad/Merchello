@@ -135,7 +135,7 @@ When a basket contains one or more subscription items, Merchello enforces seven 
 | **Customer Portal (`/api/merchello/account`)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/skip`, `PUT /subscriptions/{id}/quantity`, `PUT /subscriptions/{id}/shipping-address`, `PUT /subscriptions/{id}/payment-method`, `POST /subscriptions/{id}/portal` *(hosted provider billing portal URL)* |
 | **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `POST /{id}/skip`, `PUT /{id}/quantity`, `PUT /{id}/shipping-address`, `PUT /{id}/payment-method`, `POST /{id}/sync` *(pull latest state from payment provider)* |
 | **Backoffice Orders (`/umbraco/api/v1`)** | `GET /orders/{invoiceId}/subscription-set-up` *(paid subscriptions that do not exist)*, `POST /orders/{invoiceId}/subscription-set-up` *(`lineItemId`, `hasCheckedProvider`)* |
-| **Backoffice Selling Plans (`/umbraco/api/v1`)** | `GET/POST /selling-plans`, `GET/PUT/DELETE /selling-plans/{id}`, `GET/PUT /products/{productRootId}/selling-plans` |
+| **Backoffice Selling Plans (`/umbraco/api/v1`)** | `GET/POST /selling-plans`, `GET/PUT/DELETE /selling-plans/{id}`, `GET/PATCH/PUT /products/{productRootId}/selling-plans` *(`PATCH` adds and removes single groups, `PUT` replaces the list)* |
 
 `PUT /subscriptions/{id}/shipping-address` answers **`409 Conflict`** when each renewal would cost more. Nothing has been changed then. Show the customer `formattedCurrentRenewalTotal` and `formattedNewRenewalTotal`, and send the request again with the total they agreed to:
 

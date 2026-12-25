@@ -40,9 +40,9 @@ internal sealed class ProductUpdate(ProductRoot root, ProductRowGroup group)
     public List<SaveProductOptionDto>? Options { get; set; }
 
     /// <summary>
-    /// A new option makes the product service replace every variant.
+    /// Set when the file adds an option: which existing variant goes on as which combination, and which rows are new.
     /// </summary>
-    public bool RebuildsVariants { get; set; }
+    public ProductOptionPlacement? Placement { get; set; }
     public List<ProductVariantUpdate> Variants { get; } = [];
     public List<DataSyncMappedRow> NewVariantRows { get; } = [];
     public bool NewVariantsAreAvailable { get; set; }

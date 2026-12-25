@@ -484,7 +484,8 @@ public class ProductsApiController(
     #region Options Endpoints
 
     /// <summary>
-    /// Saves all product options (creates new, updates existing, deletes removed)
+    /// Saves all product options (creates new, updates existing, deletes removed). The list must be complete: an option or
+    /// value that is not in it is deleted with its variants, also when somebody added it after the caller loaded the product.
     /// </summary>
     [HttpPut("products/{productRootId:guid}/options")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]

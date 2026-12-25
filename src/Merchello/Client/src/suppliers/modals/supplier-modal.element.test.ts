@@ -42,6 +42,7 @@ vi.mock("@umbraco-cms/backoffice/modal", () => ({
   },
 }));
 
+vi.mock("@shared/components/load-error.element.js", () => ({}));
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: apiMocks,
 }));
@@ -151,6 +152,32 @@ describe("supplier modal - Supplier Direct email CSV and formatting options", ()
         staticColumns: undefined,
       },
     });
+  });
+
+  it("does not save a supplier that could not be loaded, and loads it again on request", async () => {
+    apiMocks.getSupplier.mockResolvedValueOnce({ error: new Error("Server down") });
+    apiMocks.getSupplier.mockResolvedValueOnce({
+      data: { id: "sup-1", name: "Belts Co", code: "BELT", contactEmail: "contact@belts.test" },
+    });
+    const element = new MerchelloSupplierModalElement();
+    element.data = { supplier: { id: "sup-1", name: "Belts Co", warehouseCount: 1 } };
+    const internals = element as unknown as {
+      _supplierLoadError: string | null;
+      _code: string;
+      _handleSave(): Promise<void>;
+      _loadSupplierDetailsIfEditing(): Promise<void>;
+    };
+
+    element.connectedCallback();
+    await vi.waitFor(() => expect(internals._supplierLoadError).toBe("Server down"));
+    await internals._handleSave();
+    expect(apiMocks.updateSupplier).not.toHaveBeenCalled();
+
+    await internals._loadSupplierDetailsIfEditing();
+    expect(internals._supplierLoadError).toBeNull();
+    internals._code = "";
+    await internals._handleSave();
+    expect(apiMocks.updateSupplier).toHaveBeenCalledWith("sup-1", { code: "" });
   });
 
   it("emits CSV formatting flags even when custom columns are disabled", () => {

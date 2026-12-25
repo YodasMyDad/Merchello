@@ -381,7 +381,7 @@
     "defaultShippingCountry": "デフォルトの配送先国",
     "storeMode": "ストアモード",
     "cloneSettingsFrom": "設定の複製元",
-    "cloneSettingsHint": "注文、顧客、プロバイダーのシークレット情報は除外されます。",
+    "cloneSettingsHint": "コピーは、元のストアと同じユーザーグループが開けます。注文、顧客、プロバイダーのシークレット情報はコピーされません。",
     "initialRoutingHeading": "初期ストアフロントルーティング（任意）",
     "hostname": "ホスト名",
     "initialHostname": "初期ホスト名",

@@ -359,35 +359,40 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         var options = new ProductOptionReader(root, update.Group.Rows, variantRows, settings.NormalizeOptionValue);
         if (options.NewOptionNames.Count > 0)
         {
-            var hasReservations = root.Products.Any(p => p.ProductWarehouses.Any(w => w.ReservedStock > 0));
             var fits = root.ProductOptions.Count(o => o.IsVariant) + options.NewOptionNames.Count <= ProductExportCells.MaxOptions;
-            var isConfirmed = !IsPatch && !hasReservations && fits &&
-                              settings.Plan.TryRemoveAll(DataSyncRemovalKind.Variant, root.Products.Select(p => ((object)p.Id, p.Sku)));
-            if (isConfirmed)
+            var placement = !IsPatch && fits ? options.PlaceRows(variantRows) : null;
+            var removed = placement?.RemovedVariants ?? [];
+            var hasReservations = removed.Any(p => p.ProductWarehouses.Any(w => w.ReservedStock > 0));
+            if (placement != null && !hasReservations &&
+                settings.Plan.TryRemoveAll(DataSyncRemovalKind.Variant, removed.Select(p => ((object)p.Id, p.Sku))))
             {
-                update.RebuildsVariants = true;
-                update.NewVariantRows.AddRange(variantRows);
-                update.Options = options.BuildOptions(variantRows, addsOptions: true);
-                return options;
+                update.Placement = placement;
             }
-
-            update.Problems.Add(new ProductImportProblem("product_option_not_added",
-                $"'{update.Group.Handle}' does not have the option '{string.Join("', '", options.NewOptionNames)}'. Adding an option replaces all {root.Products.Count} variant(s) of the product. " +
-                (IsPatch ? "This import does not do that, so add the option in the backoffice and import the file again."
-                    : hasReservations ? "Some of them are reserved for orders, so add the option in the backoffice and import the file again."
-                    : !fits ? $"A product can have {ProductExportCells.MaxOptions} options at most."
-                    : "That only happens after confirmation. Price, cost, stock, barcode, HS code, pictures and packages that are not in the file are copied from the old variant with the same SKU, " +
-                      "but its price lists, shopping feed and shipping settings are lost."),
-                update.Group.Rows[0].RowNumber, "Option1Name"));
+            else
+            {
+                update.Problems.Add(new ProductImportProblem("product_option_not_added",
+                    $"'{update.Group.Handle}' does not have the option '{string.Join("', '", options.NewOptionNames)}'. " +
+                    (IsPatch ? "This import does not add options, so add it in the backoffice and import the file again."
+                        : !fits ? $"A product can have {ProductExportCells.MaxOptions} options at most."
+                        : $"Adding it would remove {removed.Count} variant(s), because no row has their SKU: {string.Join(", ", removed.Take(5).Select(Label))}{(removed.Count > 5 ? ", ..." : "")}. " +
+                          (hasReservations
+                              ? "Some of them are reserved for orders. Put their SKU in the row that they go on as."
+                              : "That only happens after confirmation. To keep a variant with its stock, price lists and settings, put its SKU in the row that it goes on as.")),
+                    update.Group.Rows[0].RowNumber, "Option1Name"));
+            }
         }
 
         foreach (var row in variantRows)
         {
-            if (options.Matches.TryGetValue(row, out var variant))
+            var assignment = update.Placement?.Rows.GetValueOrDefault(row);
+            var variant = update.Placement == null
+                ? options.Matches.GetValueOrDefault(row)
+                : root.Products.FirstOrDefault(p => p.Id == assignment?.VariantId);
+            if (variant != null)
             {
                 update.Variants.Add(ReadVariant(update, row, variant));
             }
-            else if (options.IsNewVariant(row))
+            else if (update.Placement == null ? options.IsNewVariant(row) : assignment != null)
             {
                 update.NewVariantRows.Add(row);
             }
@@ -399,7 +404,11 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             }
         }
 
-        if (options.HasChanges(update.NewVariantRows))
+        if (update.Placement != null)
+        {
+            update.Options = update.Placement.Options;
+        }
+        else if (options.HasChanges(update.NewVariantRows))
         {
             update.Options = options.BuildOptions(update.NewVariantRows, addsOptions: false);
         }
@@ -485,14 +494,17 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
         }
 
         // A file of another system lists every variant it has. Rows left out of our own export are just not changed.
-        if (!settings.IsOwnFile && !settings.IsPartialFile && !update.RebuildsVariants && options.HasOptions &&
+        if (!settings.IsOwnFile && !settings.IsPartialFile && options.HasOptions &&
             !update.Problems.Any(p => p.Code is "variant_not_matched" or "product_option_not_added"))
         {
             update.UnlistedVariants = Unlisted().Where(p => settings.Plan.TryRemove(DataSyncRemovalKind.Variant, p.Id, p.Sku)).ToList();
         }
 
         List<Product> Unlisted() =>
-            root.Products.Where(p => (p.AvailableForPurchase || p.CanPurchase) && update.Variants.All(v => v.Variant.Id != p.Id)).ToList();
+            root.Products
+                .Where(p => (p.AvailableForPurchase || p.CanPurchase) && update.Variants.All(v => v.Variant.Id != p.Id))
+                .Except(update.Placement?.RemovedVariants ?? [])
+                .ToList();
 
         void SetAvailable(ProductVariantUpdate variant, bool isAvailable)
         {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
@@ -224,6 +225,7 @@ public class CustomerAccountApiController(
                     new RenderOrderDocumentParameters
                     {
                         InvoiceIds = [invoiceId],
+                        TemplateAlias = DocumentTemplateService.InvoicePdfAlias,
                         ForcePdf = true
                     },
                     ct);

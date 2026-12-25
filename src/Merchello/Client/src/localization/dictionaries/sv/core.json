@@ -196,6 +196,7 @@
     "cancel": "Avbryt",
     "cancelling": "Avbryter...",
     "category": "Kategori",
+    "choicesLoadFailed": "Vissa alternativ kunde inte läsas in.",
     "choose": "Välj",
     "city": "Ort / stad",
     "clear": "Rensa",

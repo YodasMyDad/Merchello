@@ -78,6 +78,7 @@ import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
 import {
   ALL_STORES_TOKEN,
+  areAccessibleStoresLoaded,
   getAccessibleStores,
   getActiveStoreId,
   setActiveStore,
@@ -717,6 +718,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private async _loadConfiguration(): Promise<void> {
     const requestId = ++this.#loadRequestId;
+    this._isLoading = true;
+
+    if (!areAccessibleStoresLoaded()) {
+      // A new browser tab learns its store from this list, so the store is not known before
+      this.#dispatchSaveState();
+      await getAccessibleStores();
+      if (!this.isConnected || requestId !== this.#loadRequestId) return;
+    }
     const loadStoreId = getActiveStoreId();
 
     if (this._isAllStoresSelectedInMultiStore()) {
@@ -730,7 +739,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
-    this._isLoading = true;
     this._errorMessage = null;
     this._clearInvoiceNumberPreview();
     this.#dispatchSaveState();
@@ -742,7 +750,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       MerchelloApi.getCurrencies(),
       MerchelloApi.getEmailSmtpStatus(),
     ]);
-    if (!this.isConnected || requestId !== this.#loadRequestId || getActiveStoreId() !== loadStoreId) {
+    if (!this.isConnected || requestId !== this.#loadRequestId) {
+      return;
+    }
+    if (getActiveStoreId() !== loadStoreId) {
+      // These are the settings of another store
+      await this._loadConfiguration();
       return;
     }
 

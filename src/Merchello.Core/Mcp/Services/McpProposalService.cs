@@ -504,6 +504,11 @@ public class McpProposalService(
             var executedDto = await GetProposalAsync(proposalId, CancellationToken.None);
             return McpProposalExecutionResult.Ok(executedDto!, execResult.ResultObject);
         }
+        // SQL Server can report a cancelled query as a database error
+        catch (Exception ex) when (execContext.Progress.IsNothingStarted && (ex is OperationCanceledException || ct.IsCancellationRequested))
+        {
+            return await ReturnToPendingAsync(proposal, execContext);
+        }
         catch (OperationCanceledException)
         {
             logger.LogWarning("MCP proposal {ProposalId} ({ActionKind}) execution was cancelled before completion.", proposalId, proposal.ActionKind);
@@ -1459,6 +1464,34 @@ public class McpProposalService(
             statusCode,
             errorCode,
             $"{message}\n{progress}",
+            await GetProposalAsync(proposal.Id, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The request was cancelled before the handler started anything, so the proposal can be approved again.
+    /// </summary>
+    private async Task<McpProposalExecutionResult> ReturnToPendingAsync(McpActionProposal proposal, McpProposalExecuteContext context)
+    {
+        var message = $"The request was cancelled before anything started. {context.Progress.NothingSavedText} The proposal can be approved again.";
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWriteWithContextAsync(async db =>
+                await db.McpActionProposals
+                    .Where(p => p.Id == proposal.Id && p.Status == McpProposalStatus.Executing)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.Status, McpProposalStatus.Pending)
+                        .SetProperty(p => p.ConfirmedByUserKey, (Guid?)null)
+                        .SetProperty(p => p.ConfirmedByUserName, (string?)null)
+                        .SetProperty(p => p.ConfirmedAtUtc, (DateTime?)null)
+                        .SetProperty(p => p.DateUpdatedUtc, DateTime.UtcNow), CancellationToken.None));
+            scope.Complete();
+        }
+
+        await RecordLifecycleAuditAsync(proposal, context.UserKey, context.UserName, AuditAction.Custom, "mcp.proposal.returned_to_pending", message, CancellationToken.None);
+        return McpProposalExecutionResult.Fail(
+            409,
+            McpProposalErrorCodes.ExecutionCancelled,
+            message,
             await GetProposalAsync(proposal.Id, CancellationToken.None));
     }
 

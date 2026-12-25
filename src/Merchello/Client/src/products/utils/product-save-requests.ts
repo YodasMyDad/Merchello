@@ -39,7 +39,7 @@ function toProductRootValues(
   return {
     rootName: product.rootName,
     rootImages: product.rootImages,
-    rootUrl: product.rootUrl ?? undefined,
+    rootUrl: product.rootUrl ?? "",
     googleShoppingFeedCategory: product.googleShoppingFeedCategory ?? "",
     vendor: product.vendor?.trim() || null,
     tags: product.tags ?? [],
@@ -214,15 +214,17 @@ export function acceptLiveStock(loaded: ProductVariantDto, error: Error): Produc
   };
 }
 
-/** True when the server removed a past schedule date that the user did not clear. */
+/** True when the server did not keep a schedule date, because it had passed, and the user did not clear it. */
 export function isScheduleDateRemoved(
   original: ProductRootDetailDto,
   request: UpdateProductRootDto,
   saved: ProductRootDetailDto,
 ): boolean {
   return (
-    (Boolean(original.publishAtUtc) && !saved.publishAtUtc && !request.clearPublishAtUtc) ||
-    (Boolean(original.unpublishAtUtc) && !saved.unpublishAtUtc && !request.clearUnpublishAtUtc)
+    (Boolean(request.publishAtUtc || original.publishAtUtc) && !saved.publishAtUtc && !request.clearPublishAtUtc) ||
+    (Boolean(request.unpublishAtUtc || original.unpublishAtUtc) &&
+      !saved.unpublishAtUtc &&
+      !request.clearUnpublishAtUtc)
   );
 }
 

@@ -15,6 +15,10 @@ export class MerchelloLoadErrorElement extends UmbElementMixin(LitElement) {
   @property({ type: String })
   message = "";
 
+  /** Set when only choices are missing (a list of countries, for example), so the form can still be saved. */
+  @property({ type: Boolean, attribute: "can-save" })
+  canSave = false;
+
   private _handleRetry(): void {
     this.dispatchEvent(new CustomEvent("retry", { bubbles: true, composed: true }));
   }
@@ -27,11 +31,13 @@ export class MerchelloLoadErrorElement extends UmbElementMixin(LitElement) {
         <uui-icon name="icon-alert"></uui-icon>
         <div class="text">
           <strong>
-            ${localizeTerm(
-              this,
-              "merchelloCommon_loadFailedCannotSave",
-              "This could not be loaded, so nothing can be saved yet.",
-            )}
+            ${this.canSave
+              ? localizeTerm(this, "merchelloCommon_choicesLoadFailed", "Some choices could not be loaded.")
+              : localizeTerm(
+                  this,
+                  "merchelloCommon_loadFailedCannotSave",
+                  "This could not be loaded, so nothing can be saved yet.",
+                )}
           </strong>
           ${this.message ? html`<p>${this.message}</p>` : nothing}
         </div>

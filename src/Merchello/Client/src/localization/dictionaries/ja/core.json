@@ -196,6 +196,7 @@
     "cancel": "キャンセル",
     "cancelling": "キャンセル中...",
     "category": "カテゴリ",
+    "choicesLoadFailed": "一部の選択肢を読み込めませんでした。",
     "choose": "選択",
     "city": "市区町村",
     "clear": "クリア",

@@ -568,60 +568,7 @@ public class MerchelloStoreSettingsService(
 
                 if (targetMode == StoreMode.Simple)
                 {
-                    if (warehouseIds.Count == 0)
-                    {
-                        store.DefaultWarehouseId = null;
-                    }
-                    else if (warehouseIds.Count == 1)
-                    {
-                        var singleWarehouseId = warehouseIds[0];
-                        store.DefaultWarehouseId = singleWarehouseId;
-
-                        // Ensure any physical products in this store missing a warehouse link are attached to the managed default warehouse.
-                        var rootQuery = db.RootProducts
-                            .AsNoTracking()
-                            .AsSplitQuery()
-                            .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any());
-
-                        if (store.RestrictCatalogToAssignedProducts)
-                        {
-                            var assignedProductRootIds = await db.MerchelloStoreProducts
-                                .AsNoTracking()
-                                .Where(sp => sp.StoreId == store.Id)
-                                .Select(sp => sp.ProductRootId)
-                                .ToListAsync(ct);
-                            rootQuery = rootQuery.Where(pr => assignedProductRootIds.Contains(pr.Id));
-                        }
-
-                        var unlinkedRoots = await rootQuery
-                            .Include(pr => pr.Products)
-                                .ThenInclude(p => p.ProductWarehouses)
-                            .ToListAsync(ct);
-
-                        foreach (var root in unlinkedRoots)
-                        {
-                            db.ProductRootWarehouses.Add(new ProductRootWarehouse
-                            {
-                                ProductRootId = root.Id,
-                                WarehouseId = singleWarehouseId,
-                                PriorityOrder = 1
-                            });
-
-                            foreach (var variant in root.Products)
-                            {
-                                if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == singleWarehouseId))
-                                {
-                                    db.ProductWarehouses.Add(new ProductWarehouse
-                                    {
-                                        ProductId = variant.Id,
-                                        WarehouseId = singleWarehouseId,
-                                        // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
-                                        TrackStock = variant.ProductWarehouses.Any(pw => pw.TrackStock)
-                                    });
-                                }
-                            }
-                        }
-                    }
+                    await StoreModeRule.UseSingleWarehouseAsync(db, store, warehouseIds, ct);
                 }
 
                 store.DateUpdatedUtc = now;

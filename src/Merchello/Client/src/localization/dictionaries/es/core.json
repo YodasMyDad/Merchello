@@ -196,6 +196,7 @@
     "cancel": "Cancelar",
     "cancelling": "Cancelando...",
     "category": "Categoría",
+    "choicesLoadFailed": "No se han podido cargar algunas opciones.",
     "choose": "Elegir",
     "city": "Localidad / Ciudad",
     "clear": "Limpiar",

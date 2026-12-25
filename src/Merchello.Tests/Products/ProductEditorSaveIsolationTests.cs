@@ -862,6 +862,27 @@ public class ProductEditorSaveIsolationTests : IClassFixture<ServiceTestFixture>
         locked.ShouldBe(commands.UpdatedIds);
     }
 
+    [Fact]
+    public async Task ShippingExclusions_ReadAllVariantsInOneQuery()
+    {
+        var (variant, _, express) = await SeedShippingOptionsAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var root = await db.RootProducts.SingleAsync(r => r.Id == variant.ProductRootId);
+            var builder = new TestDataBuilder(db, _fixture.GetService<ICurrencyService>());
+            for (var i = 0; i < 8; i++) builder.CreateProduct($"Variant {i}", root);
+            await builder.SaveChangesAsync();
+        }
+
+        var commands = new ProductCommandRecorder();
+        (await CreateProductService(_fixture.CreateScopeProvider(commands))
+            .UpdateProductRootExcludedShippingOptionsAsync(variant.ProductRootId, [express])).Success.ShouldBeTrue();
+
+        commands.Texts.Count(t => t.StartsWith("SELECT") && t.Contains("ExcludedShippingOptions")).ShouldBe(1);
+        await using var check = _fixture.CreateDbContext();
+        (await check.Products.CountAsync(p => p.ExcludedShippingOptions.Any(so => so.Id == express))).ShouldBe(9);
+    }
+
     [Theory]
     [InlineData(1, true)]
     [InlineData(int.MaxValue, false)]

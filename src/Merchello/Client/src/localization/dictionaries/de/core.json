@@ -196,6 +196,7 @@
     "cancel": "Abbrechen",
     "cancelling": "Wird abgebrochen...",
     "category": "Kategorie",
+    "choicesLoadFailed": "Einige Auswahlmöglichkeiten konnten nicht geladen werden.",
     "choose": "Wählen",
     "city": "Stadt / Ort",
     "clear": "Leeren",

@@ -73,6 +73,13 @@ public interface IProductService
     Task<CrudResult<List<ProductOption>>> SaveProductOptions(Guid productRootId, List<SaveProductOptionDto> options, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Saves the options of a product, and lets the caller decide which existing variant goes on as which combination. The
+    /// result has the saved options in the order of the request.
+    /// </summary>
+    Task<CrudResult<List<ProductOption>>> SaveProductOptions(SaveProductOptionsParameters parameters, CancellationToken cancellationToken = default) =>
+        SaveProductOptions(parameters.ProductRootId, parameters.Options, cancellationToken);
+
+    /// <summary>
     /// Gets product variants by their IDs for batch loading (used by property editors).
     /// Returns the Product entities with ProductRoot included.
     /// </summary>

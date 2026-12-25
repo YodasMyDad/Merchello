@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Merchello.Core.Accounting.Models;
@@ -33,6 +34,8 @@ public class ReleaseSupplierFulfilmentProposalHandler(
     private const string AskSupplier =
         "Check the fulfilment status of the order and the delivery history under Emails and Webhooks, and ask the supplier. " +
         "Release it again in the Backoffice only when the supplier does not have it.";
+
+    private static readonly TimeSpan WaitForOtherProposals = TimeSpan.FromSeconds(15);
 
     // The provider stopped at its own settings, before it contacted the supplier
     private static readonly string[] FailedBeforeSending =
@@ -79,7 +82,12 @@ public class ReleaseSupplierFulfilmentProposalHandler(
                 $"Order '{order.Id:D}' has already been submitted for fulfilment (Ref: {order.FulfilmentProviderReference}).");
         }
 
-        if (await FindEarlierReleaseAsync(order, null, ct) is { } earlierRelease)
+        if ((await FindRunningReleaseAsync(order.Id, null, ct))?.Message is { } runningRelease)
+        {
+            return McpProposalResult.Rejected(runningRelease);
+        }
+
+        if (await FindEarlierReleaseAsync(order, ct) is { } earlierRelease)
         {
             return McpProposalResult.Rejected(earlierRelease);
         }
@@ -203,13 +211,21 @@ public class ReleaseSupplierFulfilmentProposalHandler(
     {
         var payload = McpProposalJson.Read<ReleaseFulfilmentPayload>(JsonNode.Parse(proposal.PayloadJson ?? "{}")!);
         context.Progress.NothingSavedText = "Nothing was sent to the supplier.";
+        context.Progress.IsNothingStarted = true;
         var before = await ReadOrderAsync(payload.OrderId, ct);
         if (before == null)
         {
             return McpProposalResult.NotApplied($"Order '{payload.OrderId}' was not found.");
         }
 
-        if (await FindEarlierReleaseAsync(before, proposal.Id, ct) is { } earlierRelease)
+        var otherProposal = await WaitForProposalsApprovedLaterAsync(payload.OrderId, proposal.Id, ct);
+        before = await ReadOrderAsync(payload.OrderId, ct);
+        if (before == null)
+        {
+            return McpProposalResult.NotApplied($"Order '{payload.OrderId}' was not found.");
+        }
+
+        if ((otherProposal ?? await FindEarlierReleaseAsync(before, ct)) is { } earlierRelease)
         {
             return McpProposalResult.NotApplied(earlierRelease);
         }
@@ -282,10 +298,61 @@ public class ReleaseSupplierFulfilmentProposalHandler(
         FailedBeforeSending.Contains(code.UnwrapJsonElement()?.ToString());
 
     /// <summary>
+    /// Lets only one of several proposals for the same order go on when they are approved at the same moment. The one
+    /// approved first waits until the others are finished; the others stop. Returns why this one must stop.
+    /// </summary>
+    private async Task<string?> WaitForProposalsApprovedLaterAsync(Guid orderId, Guid proposalId, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (await FindRunningReleaseAsync(orderId, proposalId, ct) is { } running)
+        {
+            if (!running.WasApprovedLater || Stopwatch.GetElapsedTime(started) > WaitForOtherProposals)
+            {
+                return running.Message;
+            }
+
+            await Task.Delay(100, ct);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Finds another proposal that is releasing this order right now, the one approved first when there are several.
+    /// </summary>
+    private async Task<RunningRelease?> FindRunningReleaseAsync(Guid orderId, Guid? currentProposalId, CancellationToken ct)
+    {
+        if (efCoreScopeProvider == null)
+        {
+            return null;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var targetId = orderId.ToString("D");
+        var proposals = await scope.ExecuteWithContextAsync(db => db.McpActionProposals
+            .AsNoTracking()
+            .Where(p => p.ActionKind == McpActionKind.ReleaseSupplierFulfilment &&
+                        p.TargetIdsJson!.Contains(targetId) &&
+                        (p.Status == McpProposalStatus.Executing || p.Id == currentProposalId))
+            .Select(p => new { p.Id, ApprovedAt = p.ConfirmedAtUtc ?? p.DateUpdatedUtc })
+            .ToListAsync(ct));
+        scope.Complete();
+
+        var ordered = proposals.OrderBy(p => p.ApprovedAt).ThenBy(p => p.Id).ToList();
+        var other = ordered.FirstOrDefault(p => p.Id != currentProposalId);
+        return other == null
+            ? null
+            : new RunningRelease(
+                WasApprovedLater: ordered[0].Id == currentProposalId,
+                $"Another proposal to release this order was approved at {other.ApprovedAt:yyyy-MM-dd HH:mm} UTC and is still being carried out. " +
+                $"Wait for its result before you do anything else. If it does not finish: {AskSupplier}");
+    }
+
+    /// <summary>
     /// Finds an earlier release whose outcome is not known, or an order for the supplier that is already on its way, so
     /// a second approval cannot order twice.
     /// </summary>
-    private async Task<string?> FindEarlierReleaseAsync(Order order, Guid? currentProposalId, CancellationToken ct)
+    private async Task<string?> FindEarlierReleaseAsync(Order order, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(order.FulfilmentProviderReference))
         {
@@ -323,10 +390,9 @@ public class ReleaseSupplierFulfilmentProposalHandler(
             var attempt = await db.McpActionProposals
                 .AsNoTracking()
                 .Where(p => p.ActionKind == McpActionKind.ReleaseSupplierFulfilment &&
-                            p.Id != currentProposalId &&
                             p.TargetIdsJson!.Contains(targetId) &&
-                            (p.Status == McpProposalStatus.Executing ||
-                             (p.Status == McpProposalStatus.Failed && McpProposalErrorCodes.MayBePartlySaved.Contains(p.ErrorCode!))))
+                            p.Status == McpProposalStatus.Failed &&
+                            McpProposalErrorCodes.MayBePartlySaved.Contains(p.ErrorCode!))
                 .OrderByDescending(p => p.DateUpdatedUtc)
                 .Select(p => (DateTime?)(p.ConfirmedAtUtc ?? p.DateUpdatedUtc))
                 .FirstOrDefaultAsync(ct);
@@ -344,6 +410,8 @@ public class ReleaseSupplierFulfilmentProposalHandler(
             ? $"An earlier proposal to release this order was approved at {proposalDate:yyyy-MM-dd HH:mm} UTC and its outcome is not certain. {AskSupplier}"
             : null;
     }
+
+    private sealed record RunningRelease(bool WasApprovedLater, string Message);
 
     private sealed class ReleaseFulfilmentPayload
     {

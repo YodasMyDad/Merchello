@@ -196,6 +196,7 @@
     "cancel": "Odustani",
     "cancelling": "Otkazivanje...",
     "category": "Kategorija",
+    "choicesLoadFailed": "Neke se opcije nisu mogle učitati.",
     "choose": "Izaberi",
     "city": "Grad / Mjesto",
     "clear": "Očisti",

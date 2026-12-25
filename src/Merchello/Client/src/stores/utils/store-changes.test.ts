@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StoreDomainDto } from "@stores/types/store.types.js";
 import {
+  applyIdChanges,
   buildDomainChanges,
   getIdChanges,
   mergeDomainEdits,
@@ -27,6 +28,14 @@ describe("getIdChanges", () => {
   it("compares IDs without looking at case", () => {
     expect(getIdChanges(["A", "b"], ["a", "c"])).toEqual({ added: ["c"], removed: ["b"] });
     expect(getIdChanges(undefined, ["a"])).toEqual({ added: ["a"], removed: [] });
+  });
+});
+
+describe("applyIdChanges", () => {
+  it("keeps what a colleague saved and makes the user's changes on top", () => {
+    const changes = getIdChanges(["a", "b"], ["A", "c"]);
+    expect(applyIdChanges(["a", "B", "colleague"], changes)).toEqual(["a", "colleague", "c"]);
+    expect(applyIdChanges(["a", "C"], changes)).toEqual(["a", "C"]);
   });
 });
 

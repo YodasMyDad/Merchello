@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Výchozí země doručení",
     "storeMode": "Režim obchodu",
     "cloneSettingsFrom": "Klonovat nastavení z",
-    "cloneSettingsHint": "Nezahrnuje objednávky, zákazníky ani tajné klíče poskytovatelů.",
+    "cloneSettingsHint": "Kopii mohou otevřít stejné uživatelské skupiny jako původní obchod. Objednávky, zákazníci ani tajné klíče poskytovatelů se nekopírují.",
     "initialRoutingHeading": "Počáteční směrování výlohy (volitelné)",
     "hostname": "Název hostitele",
     "initialHostname": "Počáteční název hostitele",

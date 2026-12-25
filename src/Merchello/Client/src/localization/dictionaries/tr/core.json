@@ -196,6 +196,7 @@
     "cancel": "İptal",
     "cancelling": "İptal ediliyor...",
     "category": "Kategori",
+    "choicesLoadFailed": "Bazı seçenekler yüklenemedi.",
     "choose": "Seçin",
     "city": "Şehir / İlçe",
     "clear": "Temizle",

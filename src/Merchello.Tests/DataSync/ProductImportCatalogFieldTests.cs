@@ -167,7 +167,7 @@ public class ProductImportCatalogFieldTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
-    public async Task ANewOption_ReplacesTheVariantsOnlyInFullModeAfterConfirmation_AndKeepsWhatTheFileLeavesOut()
+    public async Task ANewOption_IsAddedOnlyInFullMode_AndKeepsTheVariantWithAllItsData()
     {
         var old = await SeedAsync("OPT-S", configure: p => (p.Gtin, p.CostOfGoods) = ("4006381333931", 3m));
         const string csv =
@@ -177,28 +177,14 @@ public class ProductImportCatalogFieldTests : IClassFixture<ServiceTestFixture>
         (await IssuesAsync(patch.Id)).ShouldContain(i => i.Code == "product_option_not_added");
         (await VariantAsync("OPT-S")).Id.ShouldBe(old.Id);
 
-        DataSyncTestRunner.Losses(await _runner.PreviewAsync(DataSyncEntityType.Products, csv)).ShouldBe("1 variant(s)");
-        (await IssuesAsync((await ImportAsync(csv)).Id)).ShouldContain(i => i.Code == "product_option_not_added" && i.Message.Contains("confirm"));
-        (await VariantAsync("OPT-S")).Id.ShouldBe(old.Id);
-
-        await ImportAsync(csv, clearBlankValues: true);
+        // Nothing is lost, so there is nothing to confirm
+        DataSyncTestRunner.Losses(await _runner.PreviewAsync(DataSyncEntityType.Products, csv)).ShouldBeEmpty();
+        await ImportAsync(csv);
         var small = await VariantAsync("OPT-S");
+        small.Id.ShouldBe(old.Id);
         (small.Price, small.Gtin, small.CostOfGoods, small.AvailableForPurchase).ShouldBe((11m, "4006381333931", 3m, true));
         (await StockAsync(small.Id)).Stock.ShouldBe(5);
         (await VariantAsync("OPT-M")).Price.ShouldBe(12m);
-    }
-
-    [Fact]
-    public async Task ANewOption_IsRefusedWhileStockIsReserved()
-    {
-        var old = await SeedAsync("RES-S", reserved: 1);
-
-        var run = await ImportAsync("Handle,Option1 Name,Option1 Value,Variant SKU,Variant Price\nres-s,Size,S,RES-S,11.00\n");
-
-        (await IssuesAsync(run.Id)).ShouldContain(i => i.Code == "product_option_not_added" && i.Message.Contains("reserved"));
-        var after = await VariantAsync("RES-S");
-        (after.Id, after.Price).ShouldBe((old.Id, 11m));
-        (await StockAsync(old.Id)).ReservedStock.ShouldBe(1);
     }
 
     [Fact]
@@ -322,7 +308,7 @@ public class ProductImportCatalogFieldTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>
-    /// One of the old variants was added after the confirmation, so none of them may go.
+    /// A variant without a row was added after the confirmation, so it may not go, and the option is not added.
     /// </summary>
     [Fact]
     public async Task ANewOption_KeepsAllVariants_WhenOneOfThemWasNotConfirmed()
@@ -348,7 +334,7 @@ public class ProductImportCatalogFieldTests : IClassFixture<ServiceTestFixture>
         (await VariantAsync("OPT-S")).Id.ShouldBe(old.Id);
         (await VariantAsync("LATER")).Price.ShouldBe(1m);
         var message = (await service.GetRunAsync(run.Id))!.Summary!.VerificationMessage!;
-        message.ShouldContain("not confirmed: 2 variant(s)");
+        message.ShouldContain("not confirmed: 1 variant(s)");
         message.ShouldNotContain("as confirmed: ");
     }
 

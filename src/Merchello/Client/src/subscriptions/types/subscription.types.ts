@@ -160,6 +160,11 @@ export interface ProductSellingPlansDto {
   availableGroups: SellingPlanGroupDto[];
 }
 
+export interface ChangeProductSellingPlansDto {
+  addSellingPlanGroupIds?: string[];
+  removeSellingPlanGroupIds?: string[];
+}
+
 export function normalizeSubscriptionStatus(status: SubscriptionStatus | number | string | null | undefined): SubscriptionStatusName {
   if (typeof status === "number") {
     switch (status) {

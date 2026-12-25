@@ -108,6 +108,45 @@ public class ConfigSyncImportRuleTests : IClassFixture<ServiceTestFixture>
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SimpleMode_LinksProductsWithoutAWarehouse_ByHandAndInAnImport(bool byHand)
+    {
+        var data = _fixture.CreateDataBuilder();
+        var warehouse = data.CreateWarehouse("Only");
+        var unlinked = data.CreateProduct("Unlinked");
+        var digital = data.CreateProduct("Download");
+        digital.ProductRoot.IsDigitalProduct = true;
+        await data.SaveChangesAsync();
+        _store.StoreMode = StoreMode.Advanced;
+        await AddAsync(_store);
+        var file = JsonSerializer.Deserialize<StoreConfigSnapshotDto>("""{"storeKey":"default","storeSettings":{"storeKey":"default","storeMode":"Simple"}}""", Web)!;
+        if (byHand)
+        {
+            using var scope = _fixture.CreateScope();
+            (await ActivatorUtilities.CreateInstance<MerchelloStoreSettingsService>(scope.ServiceProvider).SwitchStoreModeAsync(StoreMode.Simple)).Success.ShouldBeTrue();
+        }
+        else
+        {
+            var preview = await ImportAsync(file, dryRun: true);
+            preview.ResultObject!.Warnings.ShouldHaveSingleItem().ShouldContain("1 product(s) without a warehouse");
+            await using (var before = _fixture.CreateDbContext())
+            {
+                (await before.ProductRootWarehouses.CountAsync()).ShouldBe(0, "A preview changes nothing.");
+            }
+
+            (await ImportAsync(file)).Success.ShouldBeTrue();
+        }
+
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductRootWarehouses.SingleAsync()).ProductRootId.ShouldBe(unlinked.ProductRootId);
+        var row = await db.ProductWarehouses.SingleAsync();
+        row.ProductId.ShouldBe(unlinked.Id);
+        row.WarehouseId.ShouldBe(warehouse.Id);
+        (await db.MerchelloStores.SingleAsync()).DefaultWarehouseId.ShouldBe(warehouse.Id);
+    }
+
     /// <summary>uSync and Deploy log the warnings themselves.</summary>
     [Theory]
     [InlineData(null, 1)]

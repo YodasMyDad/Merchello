@@ -381,7 +381,7 @@
     "defaultShippingCountry": "默认发货国家/地区",
     "storeMode": "商店模式",
     "cloneSettingsFrom": "从中克隆设置",
-    "cloneSettingsHint": "不包含订单、客户和服务商密钥。",
+    "cloneSettingsHint": "能打开原商店的用户组也可以打开副本。订单、客户和服务商密钥不会被复制。",
     "initialRoutingHeading": "初始店面路由（可选）",
     "hostname": "主机名",
     "initialHostname": "初始主机名",

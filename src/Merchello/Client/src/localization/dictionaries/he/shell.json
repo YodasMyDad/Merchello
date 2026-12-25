@@ -381,7 +381,7 @@
     "defaultShippingCountry": "מדינת משלוח ברירת מחדל",
     "storeMode": "מצב חנות",
     "cloneSettingsFrom": "שכפל הגדרות מתוך",
-    "cloneSettingsHint": "לא כולל הזמנות, לקוחות וסודות ספקים.",
+    "cloneSettingsHint": "אותן קבוצות משתמשים שיכולות לפתוח את החנות המקורית יכולות לפתוח את העותק. הזמנות, לקוחות וסודות ספקים אינם מועתקים.",
     "initialRoutingHeading": "ניתוב ראשוני של חזית החנות (אופציונלי)",
     "hostname": "שם מארח",
     "initialHostname": "שם מארח ראשוני",

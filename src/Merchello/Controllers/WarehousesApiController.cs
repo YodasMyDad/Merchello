@@ -793,7 +793,7 @@ public class WarehousesApiController(
             ContactPhone = dto.ContactPhone,
             DefaultFulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
             ShouldClearDefaultFulfilmentProviderId = dto.ShouldClearFulfilmentProviderId,
-            ExtendedData = extendedData
+            ExtendedData = dto.ShouldClearSupplierDirectProfile || dto.SupplierDirectProfile != null ? extendedData : null
         };
 
         var result = await supplierService.UpdateSupplierAsync(parameters, ct);

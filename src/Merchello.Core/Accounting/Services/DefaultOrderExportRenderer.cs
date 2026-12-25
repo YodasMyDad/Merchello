@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
@@ -372,8 +373,7 @@ public class DefaultOrderExportRenderer(
         }
 
         var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Export, ct) ?? [];
-        return all.FirstOrDefault(t => t.IsEnabled && t.IsDefault)
-            ?? all.FirstOrDefault(t => t.IsEnabled);
+        return all.FindDefaultForOrders();
     }
 
     private static (string ContentType, string Extension) GetContentTypeAndExtension(DocumentOutputFormat format) => format switch

@@ -923,6 +923,7 @@ import type {
   SellingPlanGroupDto,
   CreateSellingPlanGroupDto,
   UpdateSellingPlanGroupDto,
+  ChangeProductSellingPlansDto,
   ProductSellingPlansDto,
   SubscriptionAddressDto,
   SubscriptionRenewalPriceChangeDto,
@@ -1013,7 +1014,6 @@ import type {
   UpdateFilterGroupDto,
   CreateFilterDto,
   UpdateFilterDto,
-  AssignFiltersDto,
   ProductRootFiltersSummaryDto,
   BatchUpdateProductRootFiltersDto,
 } from '@filters/types/filters.types.js';
@@ -2086,8 +2086,6 @@ export const MerchelloApi = {
     const qs = params.toString();
     return apiGet<string[]>(`orders/tags${qs ? `?${qs}` : ''}`);
   },
-  updateOrderTags: (invoiceId: string, tags: string[]) =>
-    apiPut<string[]>(`orders/${invoiceId}/tags`, { tags }),
   archiveOrder: (invoiceId: string, isArchived: boolean) =>
     apiPut<{ isArchived: boolean; archivedAtUtc?: string | null }>(`orders/${invoiceId}/archive`, { isArchived }),
   getOrderEmailDeliveries: (invoiceId: string) =>
@@ -3852,10 +3850,6 @@ export const MerchelloApi = {
   reorderFilters: (groupId: string, orderedIds: string[]) =>
     apiPut<void>(`filter-groups/${groupId}/filters/reorder`, orderedIds),
 
-  /** Assign filters to a product (replaces existing assignments) */
-  assignFiltersToProduct: (productId: string, filterIds: string[]) =>
-    apiPut<void>(`products/${productId}/filters`, { filterIds } as AssignFiltersDto),
-
   /** Get filters assigned to a product */
   getFiltersForProduct: (productId: string) =>
     apiGet<ProductFilterDto[]>(`products/${productId}/filters`),
@@ -4826,8 +4820,8 @@ export const MerchelloApi = {
   getProductSellingPlans: (productRootId: string) =>
     apiGet<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`),
 
-  saveProductSellingPlans: (productRootId: string, sellingPlanGroupIds: string[]) =>
-    apiPut<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, { sellingPlanGroupIds }),
+  changeProductSellingPlans: (productRootId: string, request: ChangeProductSellingPlansDto) =>
+    apiPatch<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, request),
 
   getProductBundleConfig: (productId: string, warehouseId?: string) =>
     apiGet<ProductBundleConfigDto>(

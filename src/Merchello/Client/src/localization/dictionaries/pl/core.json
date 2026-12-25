@@ -196,6 +196,7 @@
     "cancel": "Anuluj",
     "cancelling": "Anulowanie...",
     "category": "Kategoria",
+    "choicesLoadFailed": "Nie udało się wczytać niektórych opcji.",
     "choose": "Wybierz",
     "city": "Miasto",
     "clear": "Wyczyść",

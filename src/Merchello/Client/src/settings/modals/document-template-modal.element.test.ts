@@ -76,6 +76,7 @@ vi.mock("@umbraco-cms/backoffice/media", () => ({
 
 vi.mock("@umbraco-cms/backoffice/imaging", () => ({}));
 
+vi.mock("@shared/components/load-error.element.js", () => ({}));
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: apiMocks,
 }));

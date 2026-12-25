@@ -196,6 +196,7 @@
     "cancel": "取消",
     "cancelling": "正在取消...",
     "category": "分类",
+    "choicesLoadFailed": "无法加载部分选项。",
     "choose": "选择",
     "city": "城市/城镇",
     "clear": "清除",

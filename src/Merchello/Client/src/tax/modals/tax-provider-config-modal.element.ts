@@ -14,6 +14,7 @@ import type {
 import { MERCHELLO_TAX_GROUP_MODAL } from "@tax/modals/tax-group-modal.token.js";
 import { MERCHELLO_SHIPPING_TAX_OVERRIDE_MODAL } from "@tax/modals/shipping-tax-override-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { tabBadgeStyles } from "@shared/styles/tab-badge.styles.js";
 import {
   hasProviderConnectionTargetChanged,
   isCreatingProviderStoreOverride,
@@ -1308,6 +1309,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    tabBadgeStyles,
     css`
     :host {
       display: block;
@@ -1341,6 +1343,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     /* Tabs */
     .tabs {
       --uui-tab-divider: var(--uui-color-border);
+      --merchello-tab-badge-room: 100px; /* the badge is a word, "Unsaved" */
       margin-bottom: var(--uui-size-space-4);
     }
 

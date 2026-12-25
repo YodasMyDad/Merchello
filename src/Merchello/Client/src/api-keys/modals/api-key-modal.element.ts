@@ -10,6 +10,7 @@ import type {
 import type { StoreSummaryDto } from "@stores/types/store.types.js";
 import { ALL_STORES_TOKEN, getActiveStoreId } from "@stores/services/active-store.store.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import "@shared/components/load-error.element.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
@@ -30,6 +31,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   @state() private _stores: StoreSummaryDto[] = [];
   @state() private _canSelectAllStores = true;
   @state() private _isLoadingStores = false;
+  @state() private _storesLoadError: string | null = null;
   @state() private _selectedPermissions: string[] = [];
   @state() private _rateLimitPerMinute = 120;
   @state() private _expirationPreset: ExpirationPreset = "never";
@@ -84,8 +86,12 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   private async _loadAccessibleStores(): Promise<void> {
     this._isLoadingStores = true;
     try {
-      const { data } = await MerchelloApi.getAccessibleStores();
-      if (!this.#isConnected || !data) return;
+      const { data, error } = await MerchelloApi.getAccessibleStores();
+      if (!this.#isConnected) return;
+
+      // Without the stores the key would be saved for all stores
+      this._storesLoadError = data ? null : (error?.message ?? "");
+      if (!data) return;
 
       this._stores = data.stores ?? [];
       this._canSelectAllStores = data.hasAccessToAllActiveStores ?? data.canViewAllStores;
@@ -221,7 +227,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isReadOnly || this._isLoadingStores || this._getNonAssignablePermissions().length > 0) {
+    if (this._isReadOnly || this._isLoadingStores || this._storesLoadError !== null || this._getNonAssignablePermissions().length > 0) {
       return;
     }
     this._errorMessage = null;
@@ -545,6 +551,11 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${headline}>
         <div id="main">
+          ${this._storesLoadError !== null
+            ? html`<merchello-load-error
+                .message=${this._storesLoadError}
+                @retry=${this._loadAccessibleStores}></merchello-load-error>`
+            : nothing}
           ${this._errorMessage
             ? html`<div class="error-banner" role="alert">${this._errorMessage}</div>`
             : nothing}
@@ -844,7 +855,10 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
             form="api-key-form"
             look="primary"
             color="positive"
-            ?disabled=${this._isSaving || this._isLoadingStores || nonAssignablePermissions.length > 0}
+            ?disabled=${this._isSaving ||
+            this._isLoadingStores ||
+            this._storesLoadError !== null ||
+            nonAssignablePermissions.length > 0}
             .state=${this._isSaving ? "waiting" : undefined}
             label=${saveLabel}>
             ${saveLabel}

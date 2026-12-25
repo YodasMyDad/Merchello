@@ -108,6 +108,7 @@ Use `PATCH` to change single values. Everything you do not name stays as it is.
 | `PATCH /stores/{id}/catalog` | `{ "restrictCatalogToAssignedProducts": true, "addProductRootIds": [], "removeProductRootIds": [] }` |
 | `PATCH /stores/{id}/warehouses` | `{ "restrictWarehousesToAssigned": true, "addWarehouseIds": [], "removeWarehouseIds": [] }` |
 | `PATCH /products/{id}/stores` | `{ "addStoreIds": [], "removeStoreIds": [] }` |
+| `PATCH /products/{id}/selling-plans` | `{ "addSellingPlanGroupIds": [], "removeSellingPlanGroupIds": [] }` |
 
 - `field` is the path of the value in the matching `GET` response.
 - `expectedValue` is optional. When the current value is different, nothing is saved and the answer is **`409 Conflict`**, with the current values in `settingConflicts`.
@@ -116,6 +117,9 @@ Use `PATCH` to change single values. Everything you do not name stays as it is.
     `PUT` on the same addresses saves exactly what you send. (Only for a product's stores, a user limited to some stores never changes the others.) What you leave out of a list is removed, and old values replace new ones, so it can undo a change that a colleague made after you loaded the data. Use `PATCH` wherever you can.
 
     For `PUT /settings/store-configuration` you can also send back the `version` from the `GET` response. If the settings changed since then, nothing is saved and the answer is `409 Conflict`. Load the settings again and repeat your change. Leave `version` out to replace all settings without this check.
+
+!!! warning "`PUT /products/{id}/options` deletes what the list leaves out"
+    The body is the complete list of options and values. An option or value that is not in it is deleted, **together with its variants and their stock**. There is no check for changes in between: when a colleague added a size after you loaded the product, sending your older list back deletes that size and its variants without a message. Always call `GET /products/{id}` just before, change that list, keep every `id`, and send it back at once. The Backoffice does the same.
 
 ### Multi-Store Scoping (`X-Merchello-Store`)
 

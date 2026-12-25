@@ -442,6 +442,19 @@ export interface CreateProductRootDto {
   payPalPlanId?: string | null;
   /** Optional pre-configured Braintree Plan ID */
   braintreePlanId?: string | null;
+  /** Publishing status (Active when left out) */
+  status?: ProductRootDetailDto["status"];
+  publishAtUtc?: string | null;
+  unpublishAtUtc?: string | null;
+  description?: string | null;
+  /** URL path of the product page (generated from the name when left out) */
+  rootUrl?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  canonicalUrl?: string | null;
+  noIndex?: boolean;
+  openGraphImage?: string | null;
+  viewAlias?: string | null;
   defaultVariant: CreateVariantDto;
 }
 

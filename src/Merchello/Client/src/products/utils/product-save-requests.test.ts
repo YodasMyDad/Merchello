@@ -130,6 +130,13 @@ describe("buildProductRootChanges", () => {
     expect(build({ status: 0 })).toEqual({ status: 0 });
   });
 
+  it("sends a cleared address as an empty text, so the server makes a new one", () => {
+    const original = product({ rootUrl: "widget" });
+    expect(buildProductRootChanges(original, { ...original, rootUrl: "" }, original.elementProperties!, false)).toEqual({
+      rootUrl: "",
+    });
+  });
+
   it("clears the vendor and dates with their flags", () => {
     expect(build({ vendor: "  ", publishAtUtc: null })).toEqual({ clearVendor: true, clearPublishAtUtc: true });
   });
@@ -209,6 +216,13 @@ describe("isScheduleDateRemoved", () => {
     expect(isScheduleDateRemoved(product(), { status: 0 }, withoutDate)).toBe(true);
     expect(isScheduleDateRemoved(product(), { clearPublishAtUtc: true }, withoutDate)).toBe(false);
     expect(isScheduleDateRemoved(product(), { status: 0 }, product())).toBe(false);
+  });
+
+  it("is true when a date of this save did not stay, also when there was none before", () => {
+    const original = product({ publishAtUtc: null });
+    const request = { unpublishAtUtc: "2026-02-01T00:00:00Z" };
+    expect(isScheduleDateRemoved(original, request, original)).toBe(true);
+    expect(isScheduleDateRemoved(original, request, product({ ...original, ...request }))).toBe(false);
   });
 });
 

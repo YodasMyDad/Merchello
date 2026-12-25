@@ -108,6 +108,7 @@ var results = await productService.QueryProducts(new ProductQueryParameters
 ```
 
 - **Collapsing:** `AllVariants = false` (default) returns one row per `ProductRoot` (default variant); with `FilterKeys`, collapses to one matching variant per root. Use `QueryProductsSummary()` for lightweight listing DTOs without navigation graphs.
+- **Products list (`QueryProductsSummary()`):** returns one row per product. A search, stock status, price range or filter finds the product when **any** of its variants matches; the row shows the default variant.
 - **Additional filters:** `ProductTypeAlias`, `Vendor`, `Tag`, `StockStatusFilter` (`LowStock` uses Store `LowStockThreshold`, default `5`, when unspecified).
 - **Headless / Content Delivery API:** All five catalog pickers (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, emitting cycle-free, public-safe DTOs (`DeliveryApiProductDto`, etc.) excluding merchant-private fields (`CostOfGoods`, `SupplierSku`). See [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
 
@@ -119,6 +120,8 @@ Merchello provides built-in merchant catalog operations across both Backoffice a
 - **Product Cloning (`POST /products/{id}/clone`):** Deep-clones a `ProductRoot`, its options/values (remapping `VariantOptionsKey` to fresh option value IDs), variants, packages, warehouse links (defaulting stock to `0`, or copying current stock with movement ledger entries when `zeroStock = false`), collections, tags, filters, bundle components, shipping restrictions, and media into `ProductStatus.Draft` with guaranteed-unique SKUs and URL slugs. Available from both the Products list toolbar and the Product Detail footer.
 - **Cross-Product Bulk Edit (`POST /products/bulk-edit`):** Updates up to 200 selected products in a single batch—changing publishing `Status`, `TaxGroupId`, setting/clearing `Vendor`, adjusting variant `Price` and compare-at `PreviousPrice`/`OnSale` (fixed, amount, percentage, or copy current price), and adding/removing tags, collections, and warehouses (with active-store isolation).
 - **Inline Variants Grid:** On multi-variant products, edit SKU, Price, and per-warehouse Stock directly in the **Variants** tab with batch Save/Discard without opening each variant individually.
+
+- **Clearing a field:** In the Admin API, a field that you leave out stays as it is, and an empty text (`""`) removes the value. A cleared product URL is made again from the product name, because a product without a URL has no page.
 
 ## Creating Products, Classification & Media
 

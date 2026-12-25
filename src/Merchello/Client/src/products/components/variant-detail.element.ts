@@ -36,6 +36,7 @@ import type { FiltersChangeDetail } from "@products/components/product-filters.e
 import type { ShippingExclusionsChangeDetail } from "@products/components/product-shipping-exclusions.element.js";
 import "@shared/components/actions-dropdown.element.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import { getIdChanges } from "@stores/utils/store-changes.js";
 
 // ============================================
 // Component
@@ -222,8 +223,18 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     const variantId = this._variant?.id;
     if (!variantId) return;
 
-    const { data } = await MerchelloApi.getFiltersForProduct(variantId);
+    const { data, error } = await MerchelloApi.getFiltersForProduct(variantId);
     if (!this.#isConnected) return;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_failedToLoadFilters", "Failed to load assigned filters."),
+          message: error.message,
+        },
+      });
+      return;
+    }
 
     if (data) {
       const filterIds = data.map((f) => f.id);
@@ -434,7 +445,12 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       }
 
       // Save filter assignments
-      await this._saveFilterAssignments();
+      const filtersError = await this._saveFilterAssignments();
+      if (!this.#isConnected) return;
+      if (filtersError) {
+        this._errorMessage = filtersError.message;
+        return;
+      }
 
       // Save shipping exclusions
       const exclusionsError = await this._saveShippingExclusions();
@@ -818,21 +834,26 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   /**
    * Saves filter assignments for the variant
    */
-  private async _saveFilterAssignments(): Promise<void> {
-    const variantId = this._variant?.id;
-    if (!variantId || !this._hasFilterChanges()) return;
+  private async _saveFilterAssignments(): Promise<Error | null> {
+    if (!this._product?.id || !this._variant?.id || !this._hasFilterChanges()) return null;
 
-    const { error } = await MerchelloApi.assignFiltersToProduct(variantId, this._assignedFilterIds);
+    const { added, removed } = getIdChanges(this._originalAssignedFilterIds, this._assignedFilterIds);
+    const { error } = await MerchelloApi.batchUpdateProductRootFilters(this._product.id, {
+      addFilterIds: added,
+      removeFilterIds: removed,
+      variantIds: [this._variant.id],
+    });
 
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: { headline: localizeTerm(this, "merchelloProducts_failedToSaveFilters", "Failed to save filters"), message: error.message },
       });
-      return;
+      return error;
     }
 
     // Update original to match current after successful save
     this._originalAssignedFilterIds = [...this._assignedFilterIds];
+    return null;
   }
 
   /** Saves the shipping options the user toggled for this variant */

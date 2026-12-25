@@ -21,6 +21,12 @@ internal sealed class McpProposalProgress
     public bool MayBePartlySaved => _saved > 0 || _unknownProgress != null || _found?.Saved.Count > 0;
 
     /// <summary>
+    /// Set by a handler that waits before it does anything. When the request is cancelled in that time, the proposal can
+    /// be approved again.
+    /// </summary>
+    public bool IsNothingStarted { get; set; }
+
+    /// <summary>
     /// What to tell when no step was saved. For a service that still leaves a trace of a failed attempt.
     /// </summary>
     public string NothingSavedText { get; set; } = "Nothing was saved.";
@@ -28,7 +34,11 @@ internal sealed class McpProposalProgress
     /// <summary>
     /// For a service that saves several times by itself and does not say how far it got.
     /// </summary>
-    public void SetUnknown(string text) => _unknownProgress = text;
+    public void SetUnknown(string text)
+    {
+        IsNothingStarted = false;
+        _unknownProgress = text;
+    }
 
     /// <summary>
     /// For a service that does not say how far it got, when the handler has looked up afterwards what is there.

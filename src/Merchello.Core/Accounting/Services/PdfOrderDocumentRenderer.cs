@@ -2339,8 +2339,7 @@ public partial class PdfOrderDocumentRenderer(
         }
 
         var all = await documentTemplateService.GetAllAsync(DocumentTemplateType.Print, ct);
-        return all.FirstOrDefault(t => t.IsEnabled && t.IsDefault)
-            ?? all.FirstOrDefault(t => t.IsEnabled);
+        return all.FindDefaultForOrders();
     }
 
     private async Task<StoreDocumentContext> ResolveStoreDocumentContextAsync(

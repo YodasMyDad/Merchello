@@ -18,7 +18,9 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -786,9 +788,18 @@ public class ProductDataSyncProcessor(
         context.SharedRecords.Add(record);
 
         var localizedCount = await UpdateRootAsync(run, update, ct);
+        List<ProductOption> savedOptions = [];
         if (update.Options != null)
         {
-            var saveOptRes = await productService.SaveProductOptions(root.Id, update.Options, ct);
+            var saveOptRes = update.Placement == null
+                ? await productService.SaveProductOptions(root.Id, update.Options, ct)
+                : await productService.SaveProductOptions(new SaveProductOptionsParameters
+                {
+                    ProductRootId = root.Id,
+                    Options = update.Options,
+                    VariantAssignments = [.. update.Placement.Rows.Values],
+                    RemovableVariantIds = update.Placement.RemovedVariants.Select(p => p.Id).ToHashSet()
+                }, ct);
             if (!saveOptRes.Success)
             {
                 AddIssue(run, handle, new ProductImportProblem("save_options_failed",
@@ -801,6 +812,8 @@ public class ProductDataSyncProcessor(
 
                 return (localizedCount, 0);
             }
+
+            savedOptions = saveOptRes.ResultObject?.Where(o => o.IsVariant).ToList() ?? [];
         }
 
         var syncedCount = 0;
@@ -809,8 +822,7 @@ public class ProductDataSyncProcessor(
             syncedCount += await SyncVariantAsync(run, handle, root, variant, canWait: true, ct) ? 1 : 0;
         }
 
-        // Variants that replace others are filled in at once, because only this step still knows the old ones
-        if (update.NewVariantRows.Count > 0 && !update.RebuildsVariants &&
+        if (update.NewVariantRows.Count > 0 &&
             (run.HasSkuOfAnotherProduct(update.NewVariantRows, root.Id) || run.VariantsWaitingForSku.Any(w => w.Root.Id == root.Id)))
         {
             run.WaitingForSku.Add((handle, update.NewVariantRows[0].RowNumber, async () => (0, await SaveNewVariantsAsync())));
@@ -820,18 +832,15 @@ public class ProductDataSyncProcessor(
             syncedCount += await SaveNewVariantsAsync();
         }
 
-        if (!update.RebuildsVariants)
+        foreach (var unlisted in update.UnlistedVariants)
         {
-            foreach (var unlisted in update.UnlistedVariants)
+            var unlistedRes = await productService.UpdateVariant(root.Id, unlisted.Id, new UpdateVariantDto { AvailableForPurchase = false, CanPurchase = false }, ct);
+            if (!unlistedRes.Success)
             {
-                var unlistedRes = await productService.UpdateVariant(root.Id, unlisted.Id, new UpdateVariantDto { AvailableForPurchase = false, CanPurchase = false }, ct);
-                if (!unlistedRes.Success)
-                {
-                    context.Plan.SetNotSaved(unlisted.Id);
-                    AddIssue(run, handle, new ProductImportProblem("update_variant_failed",
-                        $"Variant '{unlisted.Sku ?? unlisted.Id.ToString()}' is not in the file, but could not be made unavailable: {string.Join("; ", unlistedRes.Messages.Select(m => m.Message))}",
-                        update.Group.Rows[0].RowNumber, "VariantSku"));
-                }
+                context.Plan.SetNotSaved(unlisted.Id);
+                AddIssue(run, handle, new ProductImportProblem("update_variant_failed",
+                    $"Variant '{unlisted.Sku ?? unlisted.Id.ToString()}' is not in the file, but could not be made unavailable: {string.Join("; ", unlistedRes.Messages.Select(m => m.Message))}",
+                    update.Group.Rows[0].RowNumber, "VariantSku"));
             }
         }
 
@@ -852,8 +861,10 @@ public class ProductDataSyncProcessor(
                     current,
                     handle,
                     update.NewVariantRows,
-                    current.Products.Where(p => update.RebuildsVariants || !existingIds.Contains(p.Id)).ToList(),
-                    replacedVariants: update.RebuildsVariants ? root.Products.ToList() : [],
+                    current.Products.Where(p => !existingIds.Contains(p.Id)).ToList(),
+                    row => update.Placement?.Rows.GetValueOrDefault(row) is { } assignment
+                        ? VariantCombinationPlanner.FindValueIds(savedOptions, assignment.ValueNames)
+                        : null,
                     isNewProduct: false,
                     update.NewVariantsAreAvailable,
                     update.TaxRatePercent,
@@ -1428,7 +1439,7 @@ public class ProductDataSyncProcessor(
         var variantsSynced = root == null
             ? 0
             : await WriteNewVariantsAsync(
-                run, root, handle, variantRows, root.Products.ToList(), replacedVariants: [], isNewProduct: true, isPublishedRoot, effectiveTaxRate, ct);
+                run, root, handle, variantRows, root.Products.ToList(), findValueIds: null, isNewProduct: true, isPublishedRoot, effectiveTaxRate, ct);
         return (localizedCount, variantsSynced);
 
         string? First(string field) => rows.Select(r => r.Get(field)).FirstOrDefault(v => v != null);
@@ -1437,14 +1448,14 @@ public class ProductDataSyncProcessor(
     /// <summary>
     /// Fills in variants this import has just made. New combinations that have no row are taken off sale.
     /// </summary>
-    /// <param name="replacedVariants">The variants before a new option replaced them. They supply what a row leaves out.</param>
+    /// <param name="findValueIds">Finds the option values of a row, or null when its option columns say it.</param>
     private async Task<int> WriteNewVariantsAsync(
         ProductImportRun run,
         ProductRoot root,
         string handle,
         List<DataSyncMappedRow> variantRows,
         List<Product> newVariants,
-        List<Product> replacedVariants,
+        Func<DataSyncMappedRow, HashSet<Guid>?>? findValueIds,
         bool isNewProduct,
         bool isPublishedRoot,
         decimal effectiveTaxRate,
@@ -1455,12 +1466,15 @@ public class ProductDataSyncProcessor(
         var matchedVariantIds = new HashSet<Guid>();
         var savedVariantIds = new HashSet<Guid>();
         var stockWarehouseId = isNewProduct ? run.DefaultWarehouseId : await ChooseStockWarehouseAsync(root.Id, run.DefaultWarehouseId, ct);
+        List<(DataSyncMappedRow Row, Product Variant)> matches = [];
 
-        for (var idx = 0; idx < variantRows.Count; idx++)
+        foreach (var row in variantRows)
         {
-            var row = variantRows[idx];
             var sku = row.Get("VariantSku");
-            var variant = MatchVariant(newVariants, variantOptions, row, sku, opts.NormalizeOptionValues, matchedVariantIds) ??
+            var valueIds = findValueIds?.Invoke(row);
+            var variant = (valueIds == null
+                              ? MatchVariant(newVariants, variantOptions, row, sku, opts.NormalizeOptionValues, matchedVariantIds)
+                              : newVariants.FirstOrDefault(p => ProductExportCells.OptionValueIds(p).SetEquals(valueIds))) ??
                           (newVariants.Count == 1 && variantOptions.Count == 0 && matchedVariantIds.Count == 0 ? newVariants[0] : null);
             if (variant == null)
             {
@@ -1470,9 +1484,15 @@ public class ProductDataSyncProcessor(
             }
 
             matchedVariantIds.Add(variant.Id);
-            var replaced = sku == null ? null : replacedVariants.FirstOrDefault(p => string.Equals(p.Sku?.Trim(), sku, StringComparison.OrdinalIgnoreCase));
-            var barcode = ProductImportReader.Barcode(row) ?? replaced?.Gtin;
-            var hsCode = row.Get("HsCode") ?? replaced?.HsCode;
+            matches.Add((row, variant));
+        }
+
+        // A row can ask for the SKU that was generated for the variant of another row
+        foreach (var (row, variant) in SkuMoveOrder.Sort(matches, m => m.Variant.Sku, m => m.Row.Get("VariantSku")))
+        {
+            var sku = row.Get("VariantSku");
+            var barcode = ProductImportReader.Barcode(row);
+            var hsCode = row.Get("HsCode");
             if (run.Settings.TruncatesText)
             {
                 sku = DataSyncHelpers.Truncate(sku, 150);
@@ -1487,45 +1507,29 @@ public class ProductDataSyncProcessor(
             var available = isPublishedRoot && (row.GetBool("Published") ?? true);
             var updateDto = new UpdateVariantDto
             {
-                Default = isNewProduct && idx == 0 ? true : null,
+                Default = isNewProduct && row == variantRows[0] ? true : null,
                 Sku = sku,
                 Gtin = barcode,
-                CostOfGoods = row.GetDecimal("CostPerItem") ?? replaced?.CostOfGoods,
-                SupplierSku = replaced?.SupplierSku,
+                CostOfGoods = row.GetDecimal("CostPerItem"),
                 AvailableForPurchase = available,
                 CanPurchase = available,
-                Images = image.HasValue
-                    ? [image.Value]
-                    : replaced?.Images.Select(i => Guid.TryParse(i, out var key) ? key : Guid.Empty).Where(k => k != Guid.Empty).ToList(),
+                Images = image.HasValue ? [image.Value] : null,
                 HsCode = hsCode,
-                PackageConfigurations = package != null
-                    ? [package]
-                    : replaced?.PackageConfigurations
-                        .Select(p => new ProductPackageDto { Weight = p.Weight, LengthCm = p.LengthCm, WidthCm = p.WidthCm, HeightCm = p.HeightCm })
-                        .ToList(),
-                WarehouseStock = replaced != null && row.GetInt("VariantInventoryQty") == null
-                    ? replaced.ProductWarehouses
-                        .Select(w => new UpdateWarehouseStockDto
-                        {
-                            WarehouseId = w.WarehouseId,
-                            Stock = w.Stock,
-                            TrackStock = ProductImportReader.ReadTracker(row) ?? w.TrackStock
-                        })
-                        .ToList()
-                    : BuildNewStock(row, stockWarehouseId)
+                PackageConfigurations = package != null ? [package] : null,
+                WarehouseStock = BuildNewStock(row, stockWarehouseId)
             };
 
             var price = ProductPriceReader.Read(
-                // Without confirmation: the preview cannot show a sale that ends here, so a replaced variant keeps it
+                // Without confirmation: the variant is new, so nothing of it can be lost
                 new DataSyncRowChanges(row, new DataSyncImportPlan(), variant.Id),
-                ProductPrice.From(replaced ?? variant),
+                ProductPrice.From(variant),
                 run.Settings.UtcNow,
                 opts.TaxPriceMode == DataSyncTaxPriceMode.GrossIncludingTax && effectiveTaxRate > 0m
                     ? value => run.Settings.ToNetPrice(value, effectiveTaxRate)
                     : null,
                 value => run.Settings.Round(value, null),
                 out var priceProblem);
-            (price ?? ProductPrice.From(replaced ?? variant)).ApplyTo(updateDto);
+            (price ?? ProductPrice.From(variant)).ApplyTo(updateDto);
             if (priceProblem != null)
             {
                 AddIssue(run, handle, priceProblem);

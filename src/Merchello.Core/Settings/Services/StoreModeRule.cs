@@ -1,4 +1,5 @@
 using Merchello.Core.Data;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,4 +21,61 @@ internal static class StoreModeRule
     public static string? GetSimpleModeError(int warehouseCount) => warehouseCount > 1
         ? $"Cannot switch to Simple Mode while {warehouseCount} warehouses exist. Consolidate to a single warehouse first."
         : null;
+
+    /// <summary>
+    /// Makes the only warehouse of a store that switches to Simple Mode its default, and links the physical products that
+    /// have no warehouse to it. Simple Mode has no page to do that by hand.
+    /// </summary>
+    /// <returns>The number of products that were linked.</returns>
+    public static async Task<int> UseSingleWarehouseAsync(
+        MerchelloDbContext db,
+        MerchelloStore store,
+        IReadOnlyList<Guid> warehouseIds,
+        CancellationToken ct)
+    {
+        if (warehouseIds.Count != 1)
+        {
+            if (warehouseIds.Count == 0)
+            {
+                store.DefaultWarehouseId = null;
+            }
+
+            return 0;
+        }
+
+        var warehouseId = warehouseIds[0];
+        store.DefaultWarehouseId = warehouseId;
+        var unlinkedRoots = await db.RootProducts
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Where(pr => !pr.IsDigitalProduct && !pr.ProductRootWarehouses.Any())
+            .Where(pr => !store.RestrictCatalogToAssignedProducts ||
+                         db.MerchelloStoreProducts.Any(sp => sp.StoreId == store.Id && sp.ProductRootId == pr.Id))
+            .Include(pr => pr.Products)
+                .ThenInclude(p => p.ProductWarehouses)
+            .ToListAsync(ct);
+
+        foreach (var root in unlinkedRoots)
+        {
+            db.ProductRootWarehouses.Add(new ProductRootWarehouse
+            {
+                ProductRootId = root.Id,
+                WarehouseId = warehouseId,
+                PriorityOrder = 1
+            });
+
+            foreach (var variant in root.Products.Where(v => v.ProductWarehouses.All(pw => pw.WarehouseId != warehouseId)))
+            {
+                db.ProductWarehouses.Add(new ProductWarehouse
+                {
+                    ProductId = variant.Id,
+                    WarehouseId = warehouseId,
+                    // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
+                    TrackStock = variant.ProductWarehouses.Any(pw => pw.TrackStock)
+                });
+            }
+        }
+
+        return unlinkedRoots.Count;
+    }
 }

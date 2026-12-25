@@ -196,14 +196,7 @@ public partial class DocumentTemplateService(
 
             if (entity.IsDefault)
             {
-                var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == entity.TemplateType && t.IsDefault && t.StoreId == entity.StoreId)
-                    .ToListAsync(ct);
-                foreach (var sibling in siblingDefaults)
-                {
-                    sibling.IsDefault = false;
-                    sibling.DateUpdated = DateTime.UtcNow;
-                }
+                await ClearOtherDefaultsAsync(db, entity.Id, entity.TemplateType, entity.EntityType, ct);
             }
 
             db.DocumentTemplates.Add(entity);
@@ -218,6 +211,28 @@ public partial class DocumentTemplateService(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A store has one default template for each kind of document, for example for printing invoices. A config import
+    /// uses the same rule.
+    /// </summary>
+    private async Task ClearOtherDefaultsAsync(
+        MerchelloDbContext db,
+        Guid defaultTemplateId,
+        DocumentTemplateType templateType,
+        DocumentEntityType entityType,
+        CancellationToken ct)
+    {
+        var others = await db.DocumentTemplates
+            .ApplyStoreScope(storeContext, t => t.StoreId)
+            .Where(t => t.TemplateType == templateType && t.EntityType == entityType && t.IsDefault && t.Id != defaultTemplateId)
+            .ToListAsync(ct);
+        foreach (var other in others)
+        {
+            other.IsDefault = false;
+            other.DateUpdated = DateTime.UtcNow;
+        }
     }
 
     /// <inheritdoc />
@@ -272,14 +287,7 @@ public partial class DocumentTemplateService(
                 {
                     if (parameters.IsDefault)
                     {
-                        var siblingDefaults = await db.DocumentTemplates
-                            .Where(t => t.TemplateType == effectiveTemplateType && t.IsDefault && t.StoreId == stampStoreId)
-                            .ToListAsync(ct);
-                        foreach (var sibling in siblingDefaults)
-                        {
-                            sibling.IsDefault = false;
-                            sibling.DateUpdated = DateTime.UtcNow;
-                        }
+                        await ClearOtherDefaultsAsync(db, parameters.Id, effectiveTemplateType, builtInTarget.EntityType, ct);
                     }
 
                     entity = documentTemplateFactory.Create(
@@ -333,23 +341,17 @@ public partial class DocumentTemplateService(
                 return (DocumentTemplate?)null;
             }
 
-            if (parameters.IsDefault && !entity.IsDefault)
+            var targetEntityType = isBuiltInOverride ? entity.EntityType : parameters.EntityType;
+            if (parameters.IsDefault)
             {
-                var siblingDefaults = await db.DocumentTemplates
-                    .Where(t => t.TemplateType == targetTemplateType && t.IsDefault && t.StoreId == entity.StoreId && t.Id != entity.Id)
-                    .ToListAsync(ct);
-                foreach (var sibling in siblingDefaults)
-                {
-                    sibling.IsDefault = false;
-                    sibling.DateUpdated = DateTime.UtcNow;
-                }
+                await ClearOtherDefaultsAsync(db, entity.Id, targetTemplateType, targetEntityType, ct);
             }
 
             entity.Alias = targetAlias;
             entity.Name = parameters.Name.Trim();
             entity.Description = string.IsNullOrWhiteSpace(parameters.Description) ? null : parameters.Description.Trim();
             entity.TemplateType = targetTemplateType;
-            entity.EntityType = isBuiltInOverride ? entity.EntityType : parameters.EntityType;
+            entity.EntityType = targetEntityType;
             entity.OutputFormat = targetOutputFormat;
             entity.ViewPath = string.IsNullOrWhiteSpace(parameters.ViewPath) ? null : parameters.ViewPath.Trim();
             entity.TemplateContent = string.IsNullOrWhiteSpace(parameters.TemplateContent) ? null : parameters.TemplateContent;

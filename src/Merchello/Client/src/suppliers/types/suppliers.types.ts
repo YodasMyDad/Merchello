@@ -70,8 +70,9 @@ export interface CreateSupplierDto {
 }
 
 // Update supplier DTO
+/** Fields that are left out keep their value. An empty text clears the code or a contact field. */
 export interface UpdateSupplierDto {
-  name: string;
+  name?: string;
   code?: string;
   contactName?: string;
   contactEmail?: string;

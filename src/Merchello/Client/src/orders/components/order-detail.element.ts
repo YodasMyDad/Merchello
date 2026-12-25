@@ -82,6 +82,7 @@ import "@shared/presence/editing-presence.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
+import { getIdChanges, hasIdChanges } from "@stores/utils/store-changes.js";
 import { localizeBalanceStatusLabel, localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
 // Not empty: uui-select shows nothing at all when it is set back to an empty value.
@@ -750,11 +751,23 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   private async _saveOrderTags(tags: string[]): Promise<void> {
     if (!this._order || this._isSavingTags) return;
     const orderId = this._order.id;
+    const changes = getIdChanges(this._order.tags, tags);
+    if (!hasIdChanges(changes)) return;
+
     this._isSavingTags = true;
-    const { data, error } = await MerchelloApi.updateOrderTags(orderId, tags);
+    const { data, error: requestError } = await MerchelloApi.bulkUpdateOrderTags({
+      invoiceIds: [orderId],
+      addTags: changes.added,
+      removeTags: changes.removed,
+    });
     if (!this.#isConnected) return;
     this._isSavingTags = false;
 
+    const error =
+      requestError ??
+      (data && data.failedCount > 0
+        ? new Error(data.items[0]?.message ?? localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."))
+        : undefined);
     if (error) {
       this.#notificationContext?.peek("danger", {
         data: {
@@ -765,10 +778,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this._order = {
-      ...this._order,
-      tags: data ?? tags,
-    };
+    await this._reloadOrderAndPanels(orderId);
     void this._loadTagSuggestions();
   }
 

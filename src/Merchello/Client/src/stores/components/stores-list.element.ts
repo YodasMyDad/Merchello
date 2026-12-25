@@ -1267,7 +1267,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                     this._createCloneFromId = (e.target as HTMLSelectElement).value;
                   }}
                 ></uui-select>
-                <span class="field-hint">${localizeTerm(this, "merchelloStores_cloneSettingsHint", "Excludes orders, customers, and provider secrets.")}</span>
+                <span class="field-hint">${localizeTerm(this, "merchelloStores_cloneSettingsHint", "A copy can be opened by the same user groups as the original store. Orders, customers, and provider secrets are not copied.")}</span>
               </div>
             </div>
           </div>
