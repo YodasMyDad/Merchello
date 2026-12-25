@@ -501,6 +501,21 @@ public partial class CheckoutService(
     /// <returns></returns>
     public async Task<Basket?> GetBasket(GetBasketParameters parameters, CancellationToken cancellationToken = default)
     {
+        try
+        {
+            return await FindOrMergeBasketAsync(parameters, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            // Another request of the same shopper changed, linked or merged the basket first, and nothing of ours was saved.
+            // Start again from what is stored now: the merge may be done, or a payment may have started.
+            logger.LogInformation(ex, "The basket was changed by another request while it was linked to its customer; reading it again.");
+            return await FindOrMergeBasketAsync(parameters, cancellationToken);
+        }
+    }
+
+    private async Task<Basket?> FindOrMergeBasketAsync(GetBasketParameters parameters, CancellationToken cancellationToken)
+    {
         Basket? basket;
         var httpContext = httpContextAccessor.HttpContext;
 
