@@ -1,14 +1,19 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.BuiltIn;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Authentication;
@@ -17,6 +22,8 @@ using Merchello.Core.Protocols.UCP.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Webhooks.Services.Interfaces;
+using Merchello.Core.Webhooks.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Moq;
@@ -181,6 +188,11 @@ public abstract class UcpAgentTestBase : IClassFixture<ServiceTestFixture>, IDis
 
     /// <summary>A session with everything an agent can fill in: buyer, address and the chosen delivery.</summary>
     protected async Task<JsonNode> CreateAsync(
+        Product product, UcpPaymentRequestDto? payment = null, Action<UcpCreateSessionRequestDto>? change = null, AgentIdentity? agent = null) =>
+        await SelectDeliveryAsync(await CreateWithoutDeliveryAsync(product, payment, change, agent), agent);
+
+    /// <summary>The same without a chosen delivery, as the shop first answers it.</summary>
+    protected async Task<JsonNode> CreateWithoutDeliveryAsync(
         Product product, UcpPaymentRequestDto? payment = null, Action<UcpCreateSessionRequestDto>? change = null, AgentIdentity? agent = null)
     {
         var request = new UcpCreateSessionRequestDto
@@ -210,7 +222,7 @@ public abstract class UcpAgentTestBase : IClassFixture<ServiceTestFixture>, IDis
             }
         };
         change?.Invoke(request);
-        return await SelectDeliveryAsync(Json(await Adapter.CreateSessionAsync(request, agent ?? Agent)), agent);
+        return Json(await Adapter.CreateSessionAsync(request, agent ?? Agent));
     }
 
     protected async Task<JsonNode> SelectDeliveryAsync(JsonNode session, AgentIdentity? agent = null)
@@ -274,4 +286,69 @@ public abstract class UcpAgentTestBase : IClassFixture<ServiceTestFixture>, IDis
 
     protected static long Amount(JsonNode session, string type) =>
         session["totals"]!.AsArray().Where(t => t!["type"]!.GetValue<string>() == type).Sum(t => t!["amount"]!.GetValue<long>());
+
+    /// <summary>Another system that hears of an event.</summary>
+    protected async Task SubscribeAsync(string topic) =>
+        (await Fixture.GetService<IWebhookService>().CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "Orders", Topic = topic, TargetUrl = "https://93.184.216.34/hook"
+        })).Success.ShouldBeTrue();
+
+    protected async Task<int> AnnouncedAsync(string topic)
+    {
+        await using var db = Fixture.CreateDbContext();
+        return await db.OutboundDeliveries.AsNoTracking().CountAsync(d => d.Topic == topic);
+    }
+
+    protected async Task<Guid> RecordTheMoneyAsync()
+    {
+        await using var db = Fixture.CreateDbContext();
+        var invoice = await db.Invoices.AsNoTracking().SingleAsync();
+        var recorded = await Fixture.GetService<IPaymentService>().RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = Gateway,
+            TransactionId = $"tx-{Guid.NewGuid():N}",
+            Amount = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        });
+        recorded.Success.ShouldBeTrue(string.Join("; ", recorded.Messages.Select(m => m.Message)));
+        return invoice.Id;
+    }
+
+    protected void OfferPurchaseOrders()
+    {
+        const string alias = "manual";
+        const string method = Constants.PaymentProviders.Aliases.PurchaseOrder;
+        var manager = Fixture.PaymentProviderManagerMock;
+        var setting = new PaymentProviderSetting { ProviderAlias = alias, DisplayName = "Manual", IsEnabled = true };
+        setting.SetMethodSettings([new PaymentMethodSetting { MethodAlias = method, IsEnabled = true }]);
+        manager.Setup(m => m.GetProviderAsync(alias, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisteredPaymentProvider(new ManualPaymentProvider(Fixture.GetService<IInvoiceService>()), setting));
+        manager.Setup(m => m.GetCheckoutPaymentMethodsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PaymentMethodDto
+            {
+                ProviderAlias = alias, MethodAlias = method, DisplayName = "Purchase Order",
+                IntegrationType = PaymentIntegrationType.DirectForm, ShowInCheckout = true
+            }]);
+    }
+
+    protected Task<ProtocolResponse> PlacePurchaseOrderAsync(string id, string number = "PO-1", UcpBuyerInfoDto? buyer = null) =>
+        Adapter.CompleteSessionAsync(id, new UcpCompleteSessionRequestDto
+        {
+            IdempotencyKey = Guid.NewGuid().ToString(),
+            Buyer = buyer,
+            Payment = new UcpPaymentRequestDto
+            {
+                Instruments =
+                [
+                    new UcpPaymentInstrumentDto
+                    {
+                        Id = "instrument", HandlerId = $"manual:{Constants.PaymentProviders.Aliases.PurchaseOrder}", Type = "manual", Selected = true,
+                        Credential = JsonSerializer.Deserialize<UcpPaymentCredentialDto>(
+                            $$"""{"type":"form","{{Constants.FormFields.PurchaseOrderNumber}}":"{{number}}"}""")
+                    }
+                ]
+            }
+        }, Agent);
 }

@@ -111,6 +111,7 @@ public partial class PaymentService
             ApplyEarlierReport(invoice, attempt, refund);
         }
 
+        await RefundedMoney.KeepAsync(db, this, invoice, refund, none);
         db.Payments.Add(refund);
         await db.SaveChangesAsync(none);
         logger.LogInformation(

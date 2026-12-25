@@ -68,7 +68,7 @@ public class ManualPaymentOfferTests : IClassFixture<ServiceTestFixture>
 
         var status = await ShouldBeOfferedAsync(invoice, true);
 
-        status.BalanceDue.ShouldBe(30m);
+        status.BalanceDue.ShouldBe(0m);
         (status.BalanceStatus, status.BalanceStatusCssClass, status.BalanceStatusLabel).ShouldBe(("Balanced", "balanced", ""));
     }
 

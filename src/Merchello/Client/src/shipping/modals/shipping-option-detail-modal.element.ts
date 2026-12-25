@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
@@ -823,6 +824,7 @@ export class MerchelloShippingOptionDetailModalElement extends UmbModalBaseEleme
           <uui-form-layout-item class="full-width">
             <uui-label slot="label" for="name" required>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
             <uui-input
+              ${umbFocus()}
               id="name"
               label=${localizeTerm(this, "merchelloCommon_name", "Name")}
               .value=${this._name}

@@ -15,6 +15,7 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
   UmbElementMixin: (base: new (...args: never[]) => HTMLElement) => base,
 }));
 
+vi.mock("@umbraco-cms/backoffice/lit-element", () => ({ umbFocus: (): undefined => undefined }));
 vi.mock("@umbraco-cms/backoffice/modal", async () => {
   const { LitElement } = await import("@umbraco-cms/backoffice/external/lit");
   return {

@@ -1,5 +1,6 @@
 import { css, customElement, html, nothing, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { OrderHoldModalData, OrderHoldModalValue } from "@orders/modals/order-hold-modal.token.js";
 import type { FulfillmentOrderDto, OrderHoldDto } from "@orders/types/order.types.js";
@@ -183,6 +184,7 @@ export class MerchelloOrderHoldModalElement extends UmbModalBaseElement<OrderHol
             <form @submit=${this._handleSubmit}>
               <uui-label for="reason" required>${localizeTerm(this, "merchelloWarehouses_reason", "Reason")}</uui-label>
               <uui-textarea
+                ${umbFocus()}
                 id="reason"
                 label=${localizeTerm(this, "merchelloWarehouses_reason", "Reason")}
                 maxlength="500"

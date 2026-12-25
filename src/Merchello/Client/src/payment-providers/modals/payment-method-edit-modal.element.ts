@@ -2,6 +2,7 @@ import { html, css, nothing, unsafeHTML } from "@umbraco-cms/backoffice/external
 import { sanitizeIconHtml, sanitizeSvg } from "@shared/utils/sanitize-svg.js";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -347,6 +348,7 @@ export class MerchelloPaymentMethodEditModalElement extends UmbModalBaseElement<
           <div class="form-row">
             <label>${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}</label>
             <uui-input
+              ${umbFocus()}
               label=${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}
               .value=${this._displayNameOverride}
               placeholder=${method?.defaultDisplayName ??

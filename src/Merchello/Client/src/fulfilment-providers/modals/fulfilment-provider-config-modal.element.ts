@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type {
   FulfilmentProviderConfigurationDto,
@@ -446,6 +447,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                     ${localizeTerm(this, "merchelloFulfilment_displayNameDescription", "The name shown in the backoffice for this provider configuration.")}
                   </p>
                   <uui-input
+                    ${umbFocus()}
                     id="displayName"
                     label=${localizeTerm(this, "merchelloFulfilment_displayName", "Display Name")}
                     .value=${this._displayName}

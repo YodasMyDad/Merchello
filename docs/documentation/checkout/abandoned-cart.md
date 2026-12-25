@@ -30,6 +30,8 @@ Sources: [AbandonedCheckoutService.cs](https://github.com/YodasMyDad/Merchello/b
 | `Converted` | `30` | `AbandonedCheckoutConversionHandler` (priority `1500`) on successful `PaymentCreatedNotification` (`PaymentSuccess && PaymentType.Payment`) or confirmed Purchase Order `InvoiceSavedNotification`; converts the genuinely abandoned primary record, deletes never-abandoned `Active` rows, and suppresses sibling open carts for the same buyer. Pre-payment invoice creation does not prematurely convert; unpaid invoice expiration resets `Active` timers cleanly. |
 | `Expired` | `40` | Past `RecoveryExpiryDays` without conversion, manually dismissed (`POST .../expire`), or superseded by another completed order from the same customer/email. |
 
+A checkout made by a shopping agent ([UCP](../ucp/ucp-overview.md)) is never tracked and gets no recovery email: the agent keeps its buyer informed. A recovery link that an earlier version sent for one still works. While the agent's session is open, the link shows that checkout and changes nothing in it. Once the session has ended, the visitor gets an ordinary basket with the same items.
+
 ## Configuration
 
 Thresholds and email delays are owned in **Merchello → Configuration → Store Settings → Checkout** and resolved via `IMerchelloStoreSettingsService` (`appsettings.json` keys under `Merchello:AbandonedCheckout`—or legacy `Merchello:Checkout:AbandonedCart`—act only as pre-DB bootstrap defaults). Only `RecoveryUrlBase` lives in `appsettings.json` ([Configuration Reference](../getting-started/configuration-reference.md)):

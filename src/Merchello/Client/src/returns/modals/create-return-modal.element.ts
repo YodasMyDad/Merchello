@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { InvoicePaymentStatus, type OrderListItemDto } from "@orders/types/order.types.js";
 import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
@@ -323,6 +324,7 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
         </p>
 
         <uui-input
+          ${umbFocus()}
           type="search"
           label=${localizeTerm(this, "merchelloReturns_searchOrdersAria", "Search orders")}
           placeholder=${localizeTerm(

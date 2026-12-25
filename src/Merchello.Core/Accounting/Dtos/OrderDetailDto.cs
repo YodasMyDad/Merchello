@@ -82,8 +82,8 @@ public class OrderDetailDto
     public decimal? CreditDueInStoreCurrency { get; set; }
 
     /// <summary>
-    /// Balance status classification: "Balanced", "Underpaid", "Overpaid". "Balanced" also when a refund on a paid
-    /// invoice leaves a <see cref="BalanceDue"/>: that is not asked for again.
+    /// Balance status classification: "Balanced", "Underpaid", "Overpaid". "Balanced" also when a paid
+    /// invoice was refunded: that money is not asked for again and is not in <see cref="BalanceDue"/>.
     /// Calculated by backend to avoid frontend logic duplication from comparing balanceDue values.
     /// </summary>
     public string BalanceStatus { get; set; } = "Balanced";

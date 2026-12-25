@@ -562,7 +562,7 @@ internal sealed partial class PaymentAttemptLedger
     {
         var status = calculateStatus(invoice);
         var inFlight = CaptureAttempts.GetAmountInFlight(invoice, payment.Id);
-        var total = Math.Max(0m, status.BalanceDue - inFlight);
+        var total = Math.Max(0m, status.BalanceDue + status.RefundedNotOwed - inFlight);
         var withoutRefunds = Math.Max(0m, Math.Min(total, invoice.Total - status.TotalPaid - inFlight));
         var tolerance = PaymentService.GetProviderCurrencyRoundingTolerance([payment], paymentCurrency, currencyService);
         var factor = CaptureAttempts.GetExchangeFactor(invoice, payment);

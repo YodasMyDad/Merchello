@@ -96,6 +96,20 @@ public interface IProtocolSessionStore
     }
 
     /// <summary>
+    /// Stores another state for a session, unless somebody changed the session since it was read. Its status and times stay.
+    /// </summary>
+    /// <param name="read">The session as it was read.</param>
+    /// <param name="stateJson">The state to store.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>False, and nothing changes, when the session was changed. Read it again then.</returns>
+    async Task<bool> TryUpdateStateAsync(ProtocolSession read, string stateJson, CancellationToken ct = default)
+    {
+        read.StateJson = stateJson;
+        await UpsertAsync(read, ct);
+        return true;
+    }
+
+    /// <summary>
     /// Completes a session whose order was paid after the agent's last request.
     /// </summary>
     /// <returns>True for the one caller that completed it.</returns>

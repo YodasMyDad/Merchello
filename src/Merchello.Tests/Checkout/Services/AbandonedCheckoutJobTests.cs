@@ -17,6 +17,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
@@ -290,6 +291,30 @@ public class AbandonedCheckoutJobTests : IClassFixture<ServiceTestFixture>
         _published.ShouldBe([open.Id, ordinary.Id], ignoreOrder: true);
         resent.Success.ShouldBeFalse();
         (await LoadAsync(ended.Id)).RecoveryEmailsSent.ShouldBe(0);
+    }
+
+    /// <summary>Checkouts of agents that were tracked by an earlier version.</summary>
+    [Fact]
+    public async Task CheckoutOfAnAgent_GetsNoRecoveryEmail()
+    {
+        AddEmailConfiguration();
+        var agent = AddCheckout("agent@example.com");
+        var agentBeforeItWasAbandoned = AddCheckout("agent-early@example.com", AbandonedCheckoutStatus.Active);
+        foreach (var checkout in new[] { agent, agentBeforeItWasAbandoned })
+        {
+            AgentBasket.SetAgentBasket(_fixture.DbContext.Baskets.Local.Single(b => b.Id == checkout.BasketId));
+        }
+
+        var ordinary = AddCheckout("ordinary@example.com");
+        await SaveAsync();
+
+        await CreateService().SendScheduledRecoveryEmailsAsync();
+        await CreateService().DetectAbandonedCheckoutsAsync(TimeSpan.FromHours(1));
+        var resent = await CreateService().ResendRecoveryEmailAsync(agent.Id);
+
+        _published.ShouldBe([ordinary.Id]);
+        resent.Success.ShouldBeFalse();
+        (await LoadAsync(agent.Id)).RecoveryEmailsSent.ShouldBe(0);
     }
 
     [Fact]

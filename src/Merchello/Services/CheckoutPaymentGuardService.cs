@@ -249,7 +249,7 @@ public class CheckoutPaymentGuardService(
             return "This invoice has been charged back and cannot accept new payments.";
         }
 
-        if (PaymentService.WasPaidInFull(statusDetails, invoice.Total) ||
+        if (PaymentService.WasPaidInFull(statusDetails) ||
             statusDetails.Status == InvoicePaymentStatus.Paid &&
             (invoice.Total > 0m || (invoice.Payments?.Any(p => p.PaymentSuccess) == true)))
         {

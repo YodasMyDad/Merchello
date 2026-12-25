@@ -152,6 +152,10 @@ internal static class PaymentAttempts
             a => a.State == PaymentAttemptState.Unsettled,
             a => a with { State = PaymentAttemptState.Paid, RecordedPaymentId = paymentId });
 
+    /// <summary>Whether staff recorded this payment for unmatched money.</summary>
+    internal static bool IsUnmatchedMoney(Invoice invoice, Guid? paymentId) =>
+        paymentId != null && Read(invoice).Any(a => a.RecordedPaymentId == paymentId);
+
     /// <summary>
     /// The payments without the unmatched money that staff recorded and gave back in full. That was never a payment for the
     /// order, so the customer can still pay. An order whose own payment was refunded stays refunded.

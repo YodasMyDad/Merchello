@@ -1,5 +1,6 @@
 import { css, html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -714,6 +715,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
           <uui-form-layout-item>
             <uui-label slot="label" required>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
             <uui-input
+              ${umbFocus()}
               label=${localizeTerm(this, "merchelloSettings_templateNameAria", "Template name")}
               .value=${this._name}
               ?disabled=${readOnly}

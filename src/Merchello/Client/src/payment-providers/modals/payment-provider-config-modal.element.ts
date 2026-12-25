@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { PaymentProviderFieldDto } from '@payment-providers/types/payment-providers.types.js';
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -512,6 +513,7 @@ export class MerchelloPaymentProviderConfigModalElement extends UmbModalBaseElem
                     )}
                   </p>
                   <uui-input
+                    ${umbFocus()}
                     id="displayName"
                     label=${localizeTerm(this, "merchelloPayments_displayName", "Display Name")}
                     .value=${this._displayName}

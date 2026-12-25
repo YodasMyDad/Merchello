@@ -627,7 +627,7 @@ public class PaymentsApiController(
             SupportsPartialRefunds = supportsPartialRefunds,
             CaptureStatus = payment.CaptureStatus,
             CaptureStatusLabel = captureStatusLabel,
-            AuthorizedAmount = payment.AuthorizedAmount,
+            AuthorizedAmount = payment.PaymentType == PaymentType.Payment ? payment.AuthorizedAmount : null,
             DateCapturedUtc = payment.DateCapturedUtc,
             CanCaptureViaProvider = canCaptureViaProvider,
             CannotCaptureViaProviderReason = cannotCaptureReason,

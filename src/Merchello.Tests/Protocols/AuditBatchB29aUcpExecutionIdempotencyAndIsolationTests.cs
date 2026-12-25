@@ -115,17 +115,25 @@ public class AuditBatchB29aUcpExecutionIdempotencyAndIsolationTests
             Capabilities = [UcpCapabilityNames.Checkout, UcpCapabilityNames.Order, UcpExtensionNames.Fulfillment]
         };
 
-        // Set up a mock IPaymentService that cancels the caller's CTS right as the payment charge finishes
+        // Set up a mock IPaymentService that saves the payment and cancels the caller's CTS right as the charge finishes
+        var realPaymentService = _fixture.GetService<IPaymentService>();
         using var callerCts = new CancellationTokenSource();
         var chargeCount = 0;
         var paymentServiceMock = new Mock<IPaymentService>();
         paymentServiceMock
+            .Setup(p => p.CalculatePaymentStatus(It.IsAny<CalculatePaymentStatusParameters>()))
+            .Returns((CalculatePaymentStatusParameters parameters) => realPaymentService.CalculatePaymentStatus(parameters));
+        paymentServiceMock
             .Setup(p => p.ProcessPaymentAsync(It.IsAny<ProcessPaymentRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProcessPaymentRequest req, CancellationToken _) =>
+            .Returns(async (ProcessPaymentRequest req, CancellationToken _) =>
             {
                 Interlocked.Increment(ref chargeCount);
-                callerCts.Cancel(); // Simulate client disconnect right after gateway charge commits
                 var amt = req.Amount ?? 0m;
+                (await realPaymentService.RecordPaymentAsync(new RecordPaymentParameters
+                {
+                    InvoiceId = req.InvoiceId, ProviderAlias = "stripe", TransactionId = "tx-b29a-1", Amount = amt, CurrencyCode = req.CurrencyCode
+                })).Success.ShouldBeTrue();
+                callerCts.Cancel(); // Simulate client disconnect right after gateway charge commits
                 return new CrudResult<Payment>
                 {
                     ResultObject = new Payment

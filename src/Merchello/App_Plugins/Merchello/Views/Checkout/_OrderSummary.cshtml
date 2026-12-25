@@ -70,9 +70,9 @@
         confirmation.Shipments.Count == 0 &&
         displayShipping == 0m;
 
-    // One ordinary payment needs no rows: it is the total
+    // One ordinary payment needs no rows while nothing is due: it is the total
     var payments = confirmation?.Payments ?? [];
-    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard);
+    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard) || (payments.Count > 0 && confirmation?.AmountDue > 0m);
 }
 
 <div class="-mx-4 lg:mx-0 checkout-summary-bg lg:bg-transparent">
@@ -285,6 +285,13 @@
                                 <div class="flex justify-between text-sm">
                                     <span class="text-gray-600">@payment.Label</span>
                                     <span class="text-green-600 font-medium">-@payment.FormattedAmount</span>
+                                </div>
+                            }
+                            @if (confirmation.RefundedAmount > 0m)
+                            {
+                                <div class="flex justify-between text-sm text-gray-600">
+                                    <span>@T("checkout.statusRefunded", "Refunded")</span>
+                                    <span class="font-medium">@confirmation.FormattedRefundedAmount</span>
                                 </div>
                             }
                             @if (confirmation.AmountDue > 0m)

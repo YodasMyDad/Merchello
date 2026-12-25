@@ -73,4 +73,9 @@ public class ProtocolSessionStateData
     /// return the final checkout representation even after the working basket is deleted.
     /// </summary>
     public string? TerminalSnapshotJson { get; set; }
+
+    /// <summary>
+    /// What the agent saw in the last answer. It pays exactly that, or is told what changed.
+    /// </summary>
+    public ShownCheckout? Shown { get; set; }
 }

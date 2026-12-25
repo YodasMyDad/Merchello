@@ -914,11 +914,11 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colPlan", "Plan")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colCustomer", "Customer")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}</uui-table-head-cell>
+                            <uui-table-head-cell class="shown-in-detail">${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}</uui-table-head-cell>
                             <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_amount", "Amount")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colGateway", "Gateway")}</uui-table-head-cell>
+                            <uui-table-head-cell class="shown-in-detail">${localizeTerm(this, "merchelloSubscriptions_colGateway", "Gateway")}</uui-table-head-cell>
                             <uui-table-head-cell>${localizeTerm(this, "merchelloSubscriptions_colNextBilling", "Next Billing")}</uui-table-head-cell>
-                            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                            <uui-table-head-cell class="actions-col shown-in-detail">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
                           </uui-table-head>
                           ${this._items.map((sub) => {
                             const statusName = normalizeSubscriptionStatus(sub.status);
@@ -974,19 +974,19 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                     ? html`<div class="subtext warn-text">${localizeTerm(this, "merchelloSubscriptions_failedAttempts", "%0% failed attempt(s)", sub.paymentFailureCount!)}</div>`
                                     : nothing}
                                 </uui-table-cell>
-                                <uui-table-cell class="nowrap-col">
+                                <uui-table-cell class="nowrap-col shown-in-detail">
                                   ${formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount)}
                                 </uui-table-cell>
                                 <uui-table-cell class="numeric-col">
                                   ${formatCurrency(sub.renewalTotal ?? sub.amount, sub.currencyCode)}
                                 </uui-table-cell>
-                                <uui-table-cell class="nowrap-col">${sub.paymentProviderAlias}</uui-table-cell>
+                                <uui-table-cell class="nowrap-col shown-in-detail">${sub.paymentProviderAlias}</uui-table-cell>
                                 <uui-table-cell class="nowrap-col">
                                   ${sub.nextBillingDate
                                     ? new Date(sub.nextBillingDate).toLocaleDateString(locale)
                                     : "—"}
                                 </uui-table-cell>
-                                <uui-table-cell class="actions-col" @click=${(e: Event) => e.stopPropagation()}>
+                                <uui-table-cell class="actions-col shown-in-detail" @click=${(e: Event) => e.stopPropagation()}>
                                   <div class="actions-cell">
                                     <uui-button
                                       compact
@@ -1675,6 +1675,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
         .layout.has-detail {
           grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
           align-items: start;
+        }
+        .layout.has-detail .shown-in-detail {
+          display: none;
         }
       }
       uui-table-row.selected-row {

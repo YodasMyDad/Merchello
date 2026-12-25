@@ -78,6 +78,44 @@ public class ShopperPagesHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OnePaymentAndAnItemAddedLater_TheRowsAddUpToWhatIsDue()
+    {
+        using var shopper = site.CreateStorefrontClient();
+        await _shop.OpenLinkAsync(shopper, await _shop.CreateQuoteAsync());
+        var invoice = await _shop.PayAsync(shopper);
+        var statusUrl = await _shop.UseAsync<IOrderStatusLookupService, string>(status => status.BuildOrderStatusUrlAsync(invoice));
+        string[] pages = [$"/checkout/confirmation/{invoice.Id}", statusUrl];
+        var payment = await _shop.UseAsync<IPaymentService, Payment?>(async payments => (await payments.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = invoice.Id,
+            ProviderAlias = "stripe",
+            TransactionId = $"pi_{Guid.NewGuid():N}",
+            Amount = invoice.Total,
+            Description = "Card"
+        })).ResultObject);
+        await ShouldShowAsync(isShown: false, "Remaining due");
+
+        await _shop.QueryAsync(db => db.Invoices.Where(i => i.Id == invoice.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.Total, invoice.Total + 20m)));
+        await ShouldShowAsync(isShown: true, $"-{Money(invoice.Total, invoice)} Remaining due {Money(20m, invoice)}");
+
+        await _shop.UseAsync<IPaymentService, bool>(async payments => (await payments.RecordManualRefundAsync(new RecordManualRefundParameters
+        {
+            PaymentId = payment.ShouldNotBeNull().Id,
+            Amount = 5m,
+            Reason = "Refund"
+        })).Success);
+        await ShouldShowAsync(isShown: true, $"-{Money(invoice.Total, invoice)} Refunded {Money(5m, invoice)} Remaining due {Money(25m, invoice)}");
+
+        async Task ShouldShowAsync(bool isShown, string rows)
+        {
+            foreach (var url in pages)
+            {
+                (await GetTextAsync(shopper, url)).Contains(rows, StringComparison.Ordinal).ShouldBe(isShown, $"{url}: {rows}");
+            }
+        }
+    }
+
+    [Fact]
     public async Task OrderStatus_NamesTheChosenDelivery()
     {
         using var shopper = site.CreateStorefrontClient();

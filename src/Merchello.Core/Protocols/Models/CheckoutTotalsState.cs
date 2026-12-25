@@ -12,6 +12,10 @@ public class CheckoutTotalsState
     public long Fulfillment { get; init; }
     public long Fee { get; init; }
     public long Tax { get; init; }
+
+    /// <summary>What the shop changed on the total after tax. Below zero when it was taken off.</summary>
+    public long Adjustment { get; init; }
+
     public required long Total { get; init; }
     public required string Currency { get; init; }
 

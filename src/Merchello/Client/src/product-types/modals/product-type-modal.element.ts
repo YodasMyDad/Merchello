@@ -1,6 +1,7 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import type { ProductTypeModalData, ProductTypeModalValue } from "@product-types/modals/product-type-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
@@ -145,6 +146,7 @@ export class MerchelloProductTypeModalElement extends UmbModalBaseElement<
                 ${localizeTerm(this, "merchelloCommon_name", "Name")}
               </uui-label>
               <uui-input
+                ${umbFocus()}
                 id="product-type-name"
                 name="name"
                 label=${localizeTerm(this, "merchelloProductTypes_nameInputLabel", "Product type name")}

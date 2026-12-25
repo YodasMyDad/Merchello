@@ -37,6 +37,13 @@ internal static class PaymentFeeDisplayExtensions
     }
 
     /// <summary>
+    /// What the shop added to or took off the total after tax, in store currency. <see cref="Basket.AppliedPriceAdjustments"/>
+    /// has no column, so it comes from the protected data.
+    /// </summary>
+    public static decimal ResolveAdjustmentsAfterTax(this Basket basket) =>
+        ShownPriceAdjustments.Read(basket)?.AmountAdjustments.Sum(a => a.Amount) ?? 0m;
+
+    /// <summary>
     /// The fee for the row in the checkout. A discount on the fee is part of the discount row, so the fee is shown before it.
     /// </summary>
     /// <param name="basket">The basket.</param>

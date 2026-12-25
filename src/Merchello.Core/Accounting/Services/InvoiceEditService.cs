@@ -4018,6 +4018,7 @@ public partial class InvoiceEditService(
             {
                 Payments = payments,
                 InvoiceTotal = invoiceTotal,
+                InvoiceTotalBefore = invoice.Total,
                 CurrencyCode = currencyCode,
                 InvoiceTotalInStoreCurrency = invoice.TotalInStoreCurrency,
                 StoreCurrencyCode = storeCurrencyCode

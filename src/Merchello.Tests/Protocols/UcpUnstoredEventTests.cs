@@ -59,12 +59,13 @@ public class UcpUnstoredEventTests(ServiceTestFixture fixture)
         var handler = ActivatorUtilities.CreateInstance<UcpOrderWebhookHandler>(
             fixture.ServiceProvider,
             brokenStore.Object,
+            CreateFullDatabase(),
             (ILogger<UcpOrderWebhookHandler>)new RecordingWarningLogger<UcpOrderWebhookHandler>(messages));
         var refund = new Payment { InvoiceId = invoice.Id };
 
         await handler.HandleAsync(new PaymentRefundedNotification(refund, refund), CancellationToken.None);
 
-        messages.ShouldHaveSingleItem().ShouldStartWith("Error: ");
+        messages.Where(m => m.StartsWith("Error: ")).ShouldHaveSingleItem();
         await handler.StoreUnstoredEventsAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
         await using var db = fixture.CreateDbContext();
         (await db.OutboundDeliveries.AnyAsync()).ShouldBeFalse();
@@ -151,7 +152,7 @@ public class UcpUnstoredEventTests(ServiceTestFixture fixture)
                 It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("The database does not answer"));
 
-        await CreateHandler(brokenStore.Object).HandleAsync(
+        await CreateHandler(brokenStore.Object, CreateFullDatabase()).HandleAsync(
             new ShipmentStatusChangedNotification(shipment, ShipmentStatus.Shipped, ShipmentStatus.Delivered), CancellationToken.None);
         await CreateHandler().HandleAsync(new ShipmentSavedNotification(shipment), CancellationToken.None);
         await CreateJob().ProcessPendingRetriesAsync(CancellationToken.None);
@@ -163,6 +164,31 @@ public class UcpUnstoredEventTests(ServiceTestFixture fixture)
         row.Id.ShouldBe(failedIds.ShouldHaveSingleItem(), "the agent recognises an event by its ID");
         fixture.GetService<MockHttpMessageHandler>().ReceivedRequests.Count.ShouldBe(1);
     }
+
+    /// <summary>The order can be read, but the database is too busy a moment later, before the event is stored.</summary>
+    [Fact]
+    public async Task DatabaseThatIsBusyAfterTheOrderWasRead_StillKeepsTheEvent()
+    {
+        var (order, _) = await SeedUcpShipmentAsync();
+        var busy = InterruptedService<IUcpWebhookDeliveryService>.Create(
+            fixture.GetService<IUcpWebhookDeliveryService>(),
+            () => throw new TimeoutException("The database does not answer"),
+            nameof(IUcpWebhookDeliveryService.GetPositionAsync));
+        var refund = new Payment { InvoiceId = order.InvoiceId };
+
+        await CreateHandler(busy).HandleAsync(new PaymentRefundedNotification(refund, refund), CancellationToken.None);
+
+        await using var db = fixture.CreateDbContext();
+        (await db.OutboundDeliveries.CountAsync()).ShouldBe(1, "the event is only in the memory of this server");
+        await CreateJob().ProcessPendingRetriesAsync(CancellationToken.None);
+        await CreateJob().ProcessPendingRetriesAsync(CancellationToken.None);
+        (await db.OutboundDeliveries.AsNoTracking().SingleAsync()).Status.ShouldBe(OutboundDeliveryStatus.Succeeded);
+        fixture.GetService<MockHttpMessageHandler>().ReceivedRequests.Count.ShouldBe(1);
+    }
+
+    /// <summary>Takes nothing at all, also not an event without its content.</summary>
+    private static IEFCoreScopeProvider<MerchelloDbContext> CreateFullDatabase() =>
+        new Mock<IEFCoreScopeProvider<MerchelloDbContext>>(MockBehavior.Strict).Object;
 
     private async Task<(Order Order, Shipment Shipment)> SeedUcpShipmentAsync(bool isUcp = true)
     {

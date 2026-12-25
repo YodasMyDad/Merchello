@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.Services;
 using Merchello.Core.Protocols.Services.Interfaces;
 using Merchello.Core.Upsells.Models;
 using Microsoft.AspNetCore.Http;
@@ -571,7 +572,7 @@ public class CheckoutSessionService(
 
         persisted.InvoiceId = checkoutSession.InvoiceId ?? persisted.InvoiceId;
         persisted.StateJson = protocolSessionStore.SerializeState(state);
-        await protocolSessionStore.UpsertAsync(persisted, ct);
+        await protocolSessionStore.UpsertAsync(persisted.WithoutClaim(), ct);
     }
 
     private Dictionary<Guid, CheckoutSession>? GetRequestProtocolSessionCache()

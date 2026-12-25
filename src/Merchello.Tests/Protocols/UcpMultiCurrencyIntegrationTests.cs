@@ -37,6 +37,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
     public async Task SessionAmounts_UseDisplayCurrencyMultiplyConversion()
     {
         _fixture.SetExchangeRate("USD", "EUR", 2m);
+        _fixture.SetExchangeRate("EUR", "USD", 0.5m);
         var product = await CreateShippableProductAsync(10m);
 
         var response = await _adapter.CreateSessionAsync(new UcpCreateSessionRequestDto
@@ -176,7 +177,7 @@ public class UcpMultiCurrencyIntegrationTests : IClassFixture<ServiceTestFixture
                             Type = "form",
                             AdditionalProperties = new Dictionary<string, JsonElement>
                             {
-                                ["reference"] = JsonSerializer.SerializeToElement("FX-REF-001")
+                                ["purchaseOrderNumber"] = JsonSerializer.SerializeToElement("FX-REF-001")
                             }
                         }
                     }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
@@ -195,14 +196,19 @@ public sealed class MerchelloHttpFixture : IAsyncLifetime
     public Task SeedAsync(Action<TestDataBuilder> seed) => _oneAtATime.RunAsync("Seed data", async () =>
     {
         await using var services = Services.CreateAsyncScope();
-        using var scope = services.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>().CreateScope();
-        await scope.ExecuteWithContextAsync<Task>(async db =>
+        using (var scope = services.ServiceProvider.GetRequiredService<IEFCoreScopeProvider<MerchelloDbContext>>().CreateScope())
         {
-            var data = new TestDataBuilder(db, services.ServiceProvider.GetRequiredService<ICurrencyService>());
-            seed(data);
-            await data.SaveChangesAsync();
-        });
-        scope.Complete();
+            await scope.ExecuteWithContextAsync<Task>(async db =>
+            {
+                var data = new TestDataBuilder(db, services.ServiceProvider.GetRequiredService<ICurrencyService>());
+                seed(data);
+                await data.SaveChangesAsync();
+            });
+            scope.Complete();
+        }
+
+        // Rows that go straight into the database do not tell the site that there may be new delivery countries
+        await services.ServiceProvider.GetRequiredService<ICacheService>().RemoveByTagAsync(MerchelloConstants.CacheTags.Locations);
     });
 
     /// <summary>Umbraco answers every page with "no published content" until the site has a page.</summary>

@@ -755,6 +755,8 @@ public class OrderStatusLookupService(
             HasDigitalProducts = hasDigitalProducts,
             PaymentMethod = shownPayments.PaymentMethod,
             Payments = shownPayments.Payments,
+            RefundedAmount = shownPayments.Refunded,
+            FormattedRefundedAmount = FormatAmount(shownPayments.Refunded),
             AmountDue = shownPayments.AmountDue,
             FormattedAmountDue = FormatAmount(shownPayments.AmountDue),
             PurchaseOrder = invoice.PurchaseOrder,

@@ -52,9 +52,14 @@ public record PaymentStatusDetails
     public decimal NetPayment { get; init; }
 
     /// <summary>
-    /// Remaining balance due on the invoice.
+    /// What the customer still has to pay. Money that was refunded on a paid order is not in it.
     /// </summary>
     public decimal BalanceDue { get; init; }
+
+    /// <summary>
+    /// What is missing from the invoice total because it was refunded, and is not asked for again.
+    /// </summary>
+    public decimal RefundedNotOwed { get; init; }
 
     /// <summary>
     /// Total amount paid in store currency (for multi-currency orders).

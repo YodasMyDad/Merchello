@@ -359,6 +359,71 @@ public class RecoveryLinkBasketsHttpTests
         }
     }
 
+    /// <summary>
+    /// A link to the checkout of an agent whose session has ended. Nobody pays for that basket any more, so the visitor gets
+    /// an ordinary copy of what is in it.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EndedCheckoutOfAnAgent_GivesACopy(bool hasCustomer, bool hasOwnCart)
+    {
+        await SeedAsync(hasCustomer);
+        await MakeAgentCheckoutAsync(_basketId, hoursLeft: -1);
+        var before = await LoadBasketAsync(_basketId);
+        using var shopper = _site.CreateStorefrontClient();
+        var expected = new Dictionary<Guid, int> { [_productId] = 1 };
+        if (hasOwnCart)
+        {
+            expected[await FillOwnBasketAsync(shopper)] = 2;
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var response = await ContinueAsync(shopper);
+            response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        }
+
+        (await GetUnitsAsync(shopper)).ShouldBe(expected, ignoreOrder: true);
+        var copyId = await GetBasketIdAsync(shopper);
+        copyId.ShouldNotBe(_basketId);
+        var copy = await LoadBasketAsync(copyId);
+        AgentBasket.IsAgentBasket(copy).ShouldBeFalse();
+        copy.LineItems.ShouldAllBe(li => !li.ExtendedData.ContainsKey("UcpAgentId") && !li.ExtendedData.ContainsKey("UcpProtocol"));
+        ToText(await LoadBasketAsync(_basketId)).ShouldBe(ToText(before));
+        (await LoadAsync()).Status.ShouldBe(AbandonedCheckoutStatus.Recovered);
+    }
+
+    /// <summary>
+    /// The agent can still pay for this checkout, at the total it knows. Opening the link shows it and changes nothing, also
+    /// when the price or the address in the link is another one by now.
+    /// </summary>
+    [Fact]
+    public async Task OpenCheckoutOfAnAgent_IsNotChangedByItsLink()
+    {
+        await SeedAsync(hasCustomer: false);
+        await MakeAgentCheckoutAsync(_basketId);
+        await QueryAsync(async db =>
+        {
+            (await db.Products.SingleAsync(p => p.Id == _productId)).Price = 99m;
+            (await db.AbandonedCheckouts.SingleAsync(x => x.Id == _checkoutId)).ExtendedData["BillingAddressJson"] =
+                """{"Name":"Somebody Else","AddressOne":"1 Old Street","CountryCode":"GB"}""";
+            return await db.SaveChangesAsync();
+        });
+        var before = await LoadBasketAsync(_basketId);
+        using var shopper = _site.CreateStorefrontClient();
+
+        using var response = await ContinueAsync(shopper);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        (await GetBasketIdAsync(shopper)).ShouldBe(_basketId);
+        ToText(await LoadBasketAsync(_basketId)).ShouldBe(ToText(before));
+    }
+
+    private static string ToText(Basket basket) => JsonSerializer.Serialize(basket);
+
     /// <summary>The shopper is told that there are two baskets.</summary>
     [Theory]
     [InlineData(false)]
@@ -811,16 +876,23 @@ public class RecoveryLinkBasketsHttpTests
         });
     }
 
-    private Task<int> MakeAgentCheckoutAsync(Guid basketId) => QueryAsync(async db =>
+    private Task<int> MakeAgentCheckoutAsync(Guid basketId, int hoursLeft = 1) => QueryAsync(async db =>
     {
-        AgentBasket.SetAgentBasket(await db.Baskets.SingleAsync(b => b.Id == basketId));
+        var basket = await db.Baskets.SingleAsync(b => b.Id == basketId);
+        AgentBasket.SetAgentBasket(basket);
+        foreach (var line in basket.LineItems)
+        {
+            line.ExtendedData["UcpProtocol"] = ProtocolAliases.Ucp;
+            line.ExtendedData["UcpAgentId"] = "https://agent.example.com/profile";
+        }
+
         db.ProtocolSessions.Add(new ProtocolSession
         {
             Id = basketId,
             Protocol = ProtocolAliases.Ucp,
             AgentId = "https://agent.example.com/profile",
             StateJson = "{}",
-            ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1)
+            ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(hoursLeft)
         });
         return await db.SaveChangesAsync();
     });

@@ -272,6 +272,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         builder.Services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
         builder.Services.AddScoped<IOrderStatusLookupService, OrderStatusLookupService>();
+        builder.Services.AddScoped<IPresentmentTotalsService, PresentmentTotalsService>();
         builder.Services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         builder.Services.AddScoped<ICheckoutService, CheckoutService>();
         builder.Services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));

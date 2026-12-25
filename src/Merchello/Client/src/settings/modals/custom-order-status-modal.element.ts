@@ -1,5 +1,6 @@
 import { html, css, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -167,6 +168,7 @@ export class MerchelloCustomOrderStatusModalElement extends UmbModalBaseElement<
                     ${localizeTerm(this, "merchelloSettings_displayNameLabel", "Display Name")}
                   </uui-label>
                   <uui-input
+                    ${umbFocus()}
                     id="status-name"
                     label=${localizeTerm(this, "merchelloSettings_displayNameLabel", "Display Name")}
                     .value=${this._name}

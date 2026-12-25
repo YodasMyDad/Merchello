@@ -442,6 +442,8 @@ public partial class PaymentService(
 
             // Inside the per-invoice lock, ensure concurrent requests cannot charge an already-settled invoice
             Guid? invoiceStoreId = null;
+            string? invoiceCurrency = null;
+            var isInvoiceKnown = false;
             if (request.InvoiceId != Guid.Empty)
             {
                 var payableError = await CheckInvoicePayableInsideLockAsync(request.InvoiceId, cancellationToken);
@@ -455,13 +457,35 @@ public partial class PaymentService(
                 }
 
                 using var storeLookupScope = efCoreScopeProvider.CreateScope();
-                invoiceStoreId = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                var knownInvoice = await storeLookupScope.ExecuteWithContextAsync(async db =>
                     await db.Invoices
                         .AsNoTracking()
                         .Where(i => i.Id == request.InvoiceId)
-                        .Select(i => i.StoreId)
+                        .Select(i => new { i.StoreId, i.CurrencyCode })
                         .FirstOrDefaultAsync(cancellationToken));
                 storeLookupScope.Complete();
+                isInvoiceKnown = knownInvoice != null;
+                invoiceStoreId = knownInvoice?.StoreId;
+                invoiceCurrency = knownInvoice?.CurrencyCode;
+            }
+
+            var (currency, currencyError) = PaymentCurrency.Resolve(request.CurrencyCode, invoiceCurrency, isInvoiceKnown);
+            if (currency == null)
+            {
+                logger.LogError("Blocking payment attempt for invoice {InvoiceId}: {Reason}", request.InvoiceId, currencyError);
+                if (request.IsConfirmation)
+                {
+                    // The customer was at the gateway already, so the money may have moved
+                    return CreateUnconfirmedResult(request, PaymentResult.TransientFailure(currencyError!));
+                }
+
+                result.AddErrorMessage(currencyError!);
+                return result;
+            }
+
+            if (!string.Equals(request.CurrencyCode, currency, StringComparison.Ordinal))
+            {
+                request = Clone(request, request.InvoiceId, request.IdempotencyKey, currency);
             }
 
             var processStoreScopeTarget = invoiceStoreId.HasValue
@@ -539,7 +563,7 @@ public partial class PaymentService(
             var providerRequest = claim.GatewayInvoiceId == request.InvoiceId &&
                                   string.Equals(gatewayKey, request.IdempotencyKey, StringComparison.Ordinal)
                 ? request
-                : CloneForGateway(request, claim.GatewayInvoiceId, gatewayKey);
+                : Clone(request, claim.GatewayInvoiceId, gatewayKey, currency);
             var answer = await GatewayCallBudget.RunAsync(
                 token => registeredProvider.Provider.ProcessPaymentAsync(providerRequest, token),
                 message => PaymentResult.TransientFailure(message),
@@ -592,6 +616,8 @@ public partial class PaymentService(
                     idempotencyService.CachePaymentResult(idempotencyKey, paymentResult);
                     hasProcessingMarker = false;
                 }
+
+                await MarkAcceptedWithoutPaymentAsync(request.InvoiceId);
 
                 logger.LogInformation(
                     "Skipping payment recording for invoice {InvoiceId} via {Provider} (SkipPaymentRecording=true)",
@@ -724,6 +750,39 @@ public partial class PaymentService(
         }
     }
 
+    /// <summary>
+    /// Records that the order stands although nothing was paid. When the process stops before the order is announced, a job
+    /// can tell it from an order that was refused.
+    /// </summary>
+    private async Task MarkAcceptedWithoutPaymentAsync(Guid invoiceId)
+    {
+        try
+        {
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, CancellationToken.None);
+                    if (await db.Invoices.FirstOrDefaultAsync(i => i.Id == invoiceId, CancellationToken.None) is { } invoice)
+                    {
+                        invoice.ExtendedData = new Dictionary<string, object>(invoice.ExtendedData)
+                        {
+                            [Constants.ExtendedDataKeys.AcceptedWithoutPayment] = true
+                        };
+                        await db.SaveChangesAsync(CancellationToken.None);
+                    }
+                });
+                scope.Complete();
+            }, logger, $"Marking invoice {invoiceId} as accepted", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // The caller announces the order now. Only a process that stops before that would need the mark.
+            logger.LogError(ex, "Invoice {InvoiceId} was accepted without a payment, but that could not be recorded.", invoiceId);
+        }
+    }
+
     private CrudResult<Payment> CreateUnconfirmedResult(ProcessPaymentRequest request, PaymentResult paymentResult)
     {
         var result = new CrudResult<Payment>
@@ -802,12 +861,13 @@ public partial class PaymentService(
             .ToList();
     }
 
-    private static ProcessPaymentRequest CloneForGateway(
+    private static ProcessPaymentRequest Clone(
         ProcessPaymentRequest request,
-        Guid gatewayInvoiceId,
-        string? normalizedIdempotencyKey) => new()
+        Guid invoiceId,
+        string? idempotencyKey,
+        string currencyCode) => new()
     {
-        InvoiceId = gatewayInvoiceId,
+        InvoiceId = invoiceId,
         ProviderAlias = request.ProviderAlias,
         MethodAlias = request.MethodAlias,
         SessionId = request.SessionId,
@@ -820,9 +880,9 @@ public partial class PaymentService(
         CustomerName = request.CustomerName,
         Metadata = request.Metadata,
         IsTestMode = request.IsTestMode,
-        IdempotencyKey = normalizedIdempotencyKey,
+        IdempotencyKey = idempotencyKey,
         CustomerId = request.CustomerId,
-        CurrencyCode = request.CurrencyCode,
+        CurrencyCode = currencyCode,
         ReturnUrl = request.ReturnUrl,
         CancelUrl = request.CancelUrl,
         Description = request.Description,
@@ -2270,7 +2330,10 @@ public partial class PaymentService(
         var providerRoundingTolerance = totalRefunded == 0m && totalChargedBack == 0m
             ? GetProviderCurrencyRoundingTolerance(paymentList, currencyCode, _currencyService)
             : 0m;
-        var rawBalanceDue = Math.Max(0m, invoiceTotal - netPayment);
+        var refundedNotOwed = Math.Min(
+            RefundedMoney.GetNotOwed(paymentList, totalPaid, netPayment, parameters.InvoiceTotalBefore ?? invoiceTotal),
+            Math.Max(0m, invoiceTotal - netPayment));
+        var rawBalanceDue = Math.Max(0m, invoiceTotal - netPayment - refundedNotOwed);
         var settledByProviderRounding = providerRoundingTolerance > 0m &&
                                         netPayment > 0m &&
                                         rawBalanceDue > 0m &&
@@ -2361,6 +2424,12 @@ public partial class PaymentService(
                     storeTotalChargedBack = _currencyService.Round(chargedBackStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
                     storeNetPayment = storeTotalPaid - storeTotalRefunded - storeTotalChargedBack;
                     storeBalanceDue = Math.Max(0m, storeInvoiceTotal - storeNetPayment.Value);
+                    if (refundedNotOwed > 0m)
+                    {
+                        // The same share of what is open as in the currency of the invoice
+                        storeBalanceDue = _currencyService.Round(storeBalanceDue.Value * balanceDue / (balanceDue + refundedNotOwed), storeCurrencyCode);
+                    }
+
                     storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
                 }
             }
@@ -2415,6 +2484,7 @@ public partial class PaymentService(
             TotalChargedBack = totalChargedBack,
             NetPayment = netPayment,
             BalanceDue = balanceDue,
+            RefundedNotOwed = refundedNotOwed,
             CreditDue = creditDue,
             TotalPaidInStoreCurrency = storeTotalPaid,
             TotalAuthorizedInStoreCurrency = storeTotalAuthorized,
@@ -2975,6 +3045,7 @@ public partial class PaymentService(
                         RefundAttempts.Save(invoice, answered with { State = RefundAttemptState.RecordedByStaff, RefundId = refundPayment.Id });
                     }
 
+                    await RefundedMoney.KeepAsync(db, this, invoice, refundPayment, cancellationToken);
                     db.Payments.Add(refundPayment);
                     await db.SaveChangesAsync(cancellationToken);
 
@@ -3275,7 +3346,7 @@ public partial class PaymentService(
             return "This invoice has been refunded and cannot accept new payments.";
         }
 
-        if (WasPaidInFull(details, state.Total) ||
+        if (WasPaidInFull(details) ||
             details.Status == InvoicePaymentStatus.Paid &&
             (state.Total > 0m || state.Payments.Count > 0))
         {
@@ -3295,8 +3366,8 @@ public partial class PaymentService(
     /// <summary>
     /// Whether the order was paid and staff gave part of the money back. Checkout must not charge that part again.
     /// </summary>
-    internal static bool WasPaidInFull(PaymentStatusDetails details, decimal invoiceTotal) =>
-        details.Status == InvoicePaymentStatus.PartiallyRefunded && details.TotalPaid >= invoiceTotal;
+    internal static bool WasPaidInFull(PaymentStatusDetails details) =>
+        details.Status == InvoicePaymentStatus.PartiallyRefunded && details.BalanceDue <= 0m;
 
     private async Task<Payment?> QuerySinglePaymentAsync(
         Func<IQueryable<Payment>, IQueryable<Payment>> queryBuilder,
@@ -4654,6 +4725,7 @@ public partial class PaymentService(
                         NoteMadeAfterAll(invoice, refundPayment, parameters.ProviderAlias);
                     }
 
+                    await RefundedMoney.KeepAsync(db, this, invoice, refundPayment, cancellationToken);
                     db.Payments.Add(refundPayment);
                     try
                     {

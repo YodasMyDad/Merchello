@@ -101,6 +101,7 @@ Synchronous in-memory calculation returning [`PaymentStatusDetails`](https://git
 | `TotalRefunded` / `*InStoreCurrency` | Sum of `Math.Abs(Amount)` across successful refund rows (positive) |
 | `TotalChargedBack` / `*InStoreCurrency` | Sum of `Math.Abs(Amount)` across successful lost-chargeback (`PaymentType.Chargeback`) ledger debits (positive) |
 | `NetPayment`, `BalanceDue`, `CreditDue` *(+ `*InStoreCurrency`)* | `TotalPaid - TotalRefunded - TotalChargedBack`, remaining balance (clamped `>= 0`), and overpayment (`>= 0`) |
+| `RefundedNotOwed` | The refunded money that is not asked for again and so is not in `BalanceDue`: `BalanceDue = InvoiceTotal - NetPayment - RefundedNotOwed` |
 | `HasActiveDispute`, `MaxRiskScore`, `MaxRiskScoreSource`, `RiskLevel` | Open chargeback flag + highest fraud score (0–100: `high >= 75`, `medium >= 50`, `low >= 25`, `minimal < 25`) |
 
 ```csharp
