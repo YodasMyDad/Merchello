@@ -116,9 +116,9 @@
             : T("checkout.availableOnBackorder", "Available on Backorder");
     }
 
-    // One ordinary payment needs no rows: it is the total
+    // One ordinary payment needs no rows while nothing is due: it is the total
     var payments = order?.Payments ?? [];
-    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard);
+    var showPayments = payments.Count > 1 || payments.Any(p => p.IsGiftCard) || (payments.Count > 0 && order?.AmountDue > 0m);
 
     string LocalizeStatus(string? label, string? css)
     {
@@ -828,6 +828,13 @@
                                             <div class="flex justify-between text-emerald-700">
                                                 <dt>@payment.Label</dt>
                                                 <dd class="font-medium">-@payment.FormattedAmount</dd>
+                                            </div>
+                                        }
+                                        @if (order.RefundedAmount > 0m)
+                                        {
+                                            <div class="flex justify-between text-gray-600">
+                                                <dt>@T("checkout.statusRefunded", "Refunded")</dt>
+                                                <dd class="font-medium">@order.FormattedRefundedAmount</dd>
                                             </div>
                                         }
                                         @if (order.AmountDue > 0m)

@@ -60,6 +60,13 @@ public class OrderStatusViewDto
     public List<ShownPaymentDto> Payments { get; set; } = [];
 
     /// <summary>
+    /// What the customer got back of <see cref="Payments"/>.
+    /// </summary>
+    public decimal RefundedAmount { get; set; }
+
+    public string FormattedRefundedAmount { get; set; } = string.Empty;
+
+    /// <summary>
     /// What the customer still has to pay after <see cref="Payments"/>. Zero when nothing is asked for any more.
     /// </summary>
     public decimal AmountDue { get; set; }

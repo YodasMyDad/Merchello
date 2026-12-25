@@ -507,7 +507,12 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
 
   private _changeEntryCurrency(currencyCode: string): void {
     this._entryCurrency = currencyCode;
-    if (this._entryPrice && this._entryPrice === this.#offeredEntryPrice) this._entryPrice = "";
+    this.#withdrawOfferedEntryPrice();
+  }
+
+  /** The price that was filled in belongs to one product in one currency. A price that staff typed stays. */
+  #withdrawOfferedEntryPrice(): void {
+    if (this._entryPrice === this.#offeredEntryPrice) this._entryPrice = "";
     this.#offeredEntryPrice = "";
   }
 
@@ -515,6 +520,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
     this._entryProductId = "";
     this._entryProductName = "";
     this._entryProductSku = "";
+    this.#withdrawOfferedEntryPrice();
   }
 
   private async _pickEntryProduct(pl: PriceListDto): Promise<void> {
@@ -541,6 +547,7 @@ export class MerchelloMarketsListElement extends UmbElementMixin(LitElement) {
       this._entryProductId = first.productId;
       this._entryProductName = first.name || localizeTerm(this, "merchelloMarkets_columnProduct", "Product");
       this._entryProductSku = first.sku ?? "";
+      this.#withdrawOfferedEntryPrice();
       const entryCurrencyCode = this._entryCurrency || pl.currencyCode;
       const isStoreCurrency = entryCurrencyCode.toUpperCase() === storeCurrencyCode.toUpperCase();
       if (!this._entryPrice && isStoreCurrency && Number.isFinite(first.price)) {

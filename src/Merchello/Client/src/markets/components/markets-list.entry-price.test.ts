@@ -33,6 +33,7 @@ interface Access {
   _entryCurrency: string;
   _entryProductName: string;
   _changeEntryCurrency(currencyCode: string): void;
+  _clearSelectedEntryProduct(): void;
   _pickEntryProduct(priceList: PriceListDto): Promise<void>;
 }
 
@@ -68,6 +69,32 @@ describe("price offered for a product in a price list", () => {
     list._entryPrice = "69.95";
     list._changeEntryCurrency("USD");
     expect(list._entryPrice).toBe("69.95");
+  });
+
+  it("goes when staff open the entries of another list, but a price they typed stays", async () => {
+    const list = await pick("GBP");
+    list._clearSelectedEntryProduct();
+    expect(list._entryPrice).toBe("");
+
+    list._entryPrice = "69.95";
+    list._clearSelectedEntryProduct();
+    expect(list._entryPrice).toBe("69.95");
+  });
+
+  it("follows the product, but a price they typed stays", async () => {
+    const list = await pick("GBP");
+    const choose = async (price?: number): Promise<void> => {
+      open.mockReturnValue({ onSubmit: async () => ({ selections: [{ productId: "p2", name: "Cap", price }] }) });
+      await list._pickEntryProduct({ id: "pl", currencyCode: "GBP" } as PriceListDto);
+    };
+    await choose(25);
+    expect(list._entryPrice).toBe("25");
+    await choose();
+    expect(list._entryPrice).toBe("");
+
+    list._entryPrice = "19.95";
+    await choose(25);
+    expect(list._entryPrice).toBe("19.95");
   });
 
   it("shows the store prices in the product window as store currency", async () => {
