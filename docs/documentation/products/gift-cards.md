@@ -66,7 +66,7 @@ A refund is an amount. It does not say which item it was for, so Merchello works
 | Is for the jacket and a part of the card, or for the card and a part of the jacket. For example, 60.00 back for a card of 50.00 and a jacket of 30.00 | The card waits for you |
 | Is only a part of the price of a card, and nothing else is on the invoice | The card waits for you |
 
-A waiting card is at the top of the order, with a note on the timeline. If the customer should still get it, press **Issue gift card**. If the refund was for the card, there is nothing to do. Each card can be issued once. You need the **Manage Gift Cards** permission.
+A waiting card is at the top of the order, with a note on the timeline. If the customer should still get it, press **Issue gift card**. If the refund was for the card, there is nothing to do. The line of a gift card on an order cannot be changed, removed or discounted: refund it, or cancel the order. Each card can be issued once. You need the **Manage Gift Cards** permission.
 
 ### Refunds and disputes after a card was issued
 
@@ -105,8 +105,8 @@ Whoever knows a code can spend the card, so Merchello shows `****-1234` in lists
 ## Merchant Setup (Backoffice First)
 
 1. Navigate to **Merchello → Catalog & Marketing → Gift Cards** to manage issued cards, balances, statuses (`Inactive`, `Active`, `Depleted`, `Expired`, `Suspended`, `Cancelled`), and immutable ledger transactions (`Activation`, `Redemption`, `Reload`, `Refund`, `Adjustment`, `Expiration`, `Transfer`, `Cancellation`).
-2. Click **Issue Gift Card** (single Digital, Physical, or Store Credit card) or **Bulk Generate** to mint promotional batches with optional prefixes and expiration dates.
-3. Select any card to **Reload**, **Adjust Balance**, **Suspend**, or **Cancel**—every mutation appends a `GiftCardTransaction`.
+2. Click **Issue Gift Card** (single Digital, Physical, or Store Credit card) or **Bulk Generate** to mint promotional batches with optional prefixes and expiration dates. Tick **Can be reloaded** if you want to add money to the card later. It is off by default and cannot be chosen afterwards.
+3. Select any card to **Reload** (only when it can be reloaded), **Adjust Balance**, **Suspend**, or **Cancel**—every mutation appends a `GiftCardTransaction`.
 4. Drop Merchello's self-hosted **`<merchello-gift-card-balance>`** widget (or `@await Component.InvokeAsync("MerchelloGiftCardBalance")`) onto any storefront page so shoppers can check balances anytime ([Web Components Reference](../widgets/web-components.md#merchello-gift-card-balance)).
 
 ## 1-Click Store Credit at Checkout & Account Portal

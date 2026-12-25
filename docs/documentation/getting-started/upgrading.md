@@ -46,13 +46,337 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 | Your Setup | What Affects You | Action Needed |
 | --- | --- | --- |
-| **Standard store** (default views, no custom C# providers) | Automatic EF Core migrations (42 total dual-provider parity migrations; 40 added post-v1.x); existing stores stay in Advanced Mode | Back up DB, update NuGet packages, boot app ([Step-by-Step Checklist](#step-by-step-upgrade-checklist-v10x-v200)). |
+| **Standard store** (default views, no custom C# providers) | Automatic EF Core migrations (45 in total, 43 of them added after v1.x); existing stores stay in Advanced Mode | Back up DB, update NuGet packages, boot app ([Step-by-Step Checklist](#step-by-step-upgrade-checklist-v10x-v200)). |
 | **Non-Admin editors, managers, or API users** | Dedicated `SectionAccessMerchello` policy (was `SectionAccessContent`) | Grant **Merchello** section under **Users → User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
 | **Custom `~/Views/Checkout/*` or payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
 | **Digital products, SFTP, WorldPay/Braintree, multi-node** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
-| **Upgrading within `2.x`, `3.x`, or `4.x`** | **Zero breaking changes** across minor releases within each line | Back up DB, update packages, boot app; `RunMerchMigration` & `EnsureMerchelloPermissionsHandler` run idempotently. |
+| **Upgrading within `2.x`, `3.x`, or `4.x`** | Your code keeps compiling and migrations run by themselves, but this release changes how payments, refunds, stock, tax and imports behave | Follow [Upgrading to 2.15.0, 3.15.0 or 4.15.0](#this-release). |
 | **Upgrading Umbraco 17 (`2.x`) → Umbraco 18 (`3.x`)** | Umbraco 18 binary-breaking APIs (`IEFCoreScope<T>`, native OpenAPI, `ContentFinderByUrl`) | Update NuGet packages to `3.x` and custom C#/TS code ([Umbraco 17 → 18](#upgrading-from-umbraco-17-v2x-to-umbraco-18-v3x)). |
 | **Upgrading to Umbraco 19 (`4.x` / `.NET 11`)** | Direct upgrades from `v1.x`, `2.x`, or `3.x` (one-way DB upgrade), `.NET 11` runtime, cookie-based backoffice auth, split property editors, `uSync/v19/` | Follow [Upgrading to Umbraco 19 (`v4.x`)](#upgrading-to-umbraco-19-v4x) below. |
+
+---
+
+## Upgrading to 2.15.0, 3.15.0 or 4.15.0 { #this-release }
+
+For shops on 2.14.2, 3.14.2, 4.14.1 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects many faults in payments, refunds, tax, stock, subscriptions and imports, so some things work differently. Go through the two checklists, then read the parts you use.
+
+If you come from `v1.x`, follow the [v1 checklist](#step-by-step-upgrade-checklist-v10x-v200) as well.
+
+### Before You Upgrade
+
+1. **Back up three things: the database, the site files and the [Data Protection keys](./go-live-checklist.md).** Without the keys, saved provider credentials cannot be read. On SQLite, stop the site first and then copy the database file.
+2. **Several servers:** stop them all before the first one starts with the new version.
+3. **Umbraco Deploy:** update the target site before the source site. `2.14.2` and older refuse packages from this version ([details](../extending/config-sync-and-devops.md#different-merchello-versions)).
+4. **Overdue reminders:** second and later reminders were never sent since 2.0. They are now, also for old unpaid invoices: at most one a day per customer and about 50 a day per store. If you do not want that, set **Max Overdue Reminders** to `1` before you upgrade, or cancel those invoices.
+5. **DataSync files** older than 30 days are deleted soon after the first start. Download what you want to keep, or raise `Merchello:DataSync:ArtifactRetentionDays`.
+
+Three small database migrations run by themselves at the first start. If the server stops halfway, start it again and it goes on. With a very large number of orders on SQL Server this can take longer than a few minutes. Let it finish.
+
+### After You Upgrade
+
+**Everybody**
+
+1. **Reload every Backoffice page that was open** before you save anything.
+2. **Add the new webhook events** at your payment provider ([table below](#webhook-events-to-add)).
+3. **Open Health Checks** and look at *Products Missing Warehouses*. A physical product without a stock record in a linked warehouse now shows as out of stock everywhere. Checkout already refused it.
+4. **Enable the emails *Password Reset* and *Customer Account Activation*** under **Emails**. Customers need them to confirm their address.
+5. **Check who may use gift cards** ([Permissions and settings](#permissions-and-settings)).
+6. **Add three cookies to your cookie policy**, all `HttpOnly` and only set when needed: `MerchOwnBasketId` (30 days, a guest's own cart while they pay a quote), `Merchello.SetAsideBaskets` (30 days, a second cart) and `MerchAgentCheckout` (7 days, the checkout of an AI agent).
+7. **Look at the orders on hold.** The order page now says why, and has a **Release hold** button.
+8. **Look once for paid orders without a shipment.** An order that an older version forgot to send to your fulfilment provider is not sent by the upgrade.
+
+**Only if you use it**
+
+| You use | Do this |
+| --- | --- |
+| Subscriptions with physical products | New subscriptions charge delivery on every renewal. To keep renewals free of it, switch on **Free shipping on renewals** on the selling plan. |
+| Avalara, Stripe Tax or TaxJar with recording switched on | Renewals and returns for store credit are now reported too, but not those from before the upgrade. Enter these at the provider, and check the tax returns you have filed. Also open and save the quotes that are still open. |
+| WorldPay | Ask WorldPay to confirm that your account can use the Payments API with 3D Secure. Keep the Card Payments API enabled as well, until payments from before the upgrade can no longer be refunded. To cancel a payment when the security code or address does not match, use the setting **If Card Details Do Not Match**. |
+| Mollie or WorldPay | Check open disputes by hand. A chargeback now counts as lost at once, but older ones stay open. |
+| Kustom | *Pay now*, *Pay later* and *Slice it* are gone, because they opened the same page. A shop that offered only one of them keeps Kustom, with that name and fee. Set up a discount that was limited to one of them again. |
+| Braintree | Test a saved card. The charge is refused when your account does not support API request keys: ask Braintree to enable them. Open each subscription with a quantity above 1 and press **Sync** ([why](../products/subscriptions.md#braintree-subscriptions-with-a-wrong-price)). |
+| A restricted Stripe API key | Give it read access to PaymentIntents, refunds and subscriptions. |
+| ShipBob | Check that the webhook is still enabled at ShipBob, and that the token has `orders_read`. Webhooks now create shipments, so customers can get both the *shipment created* and the *shipment shipped* email. Enable only one if you do not want both. |
+| Live carrier rates | Checkout waits 10 seconds for a carrier instead of 30. For a slow carrier, raise `Merchello:CarrierQuoteTimeoutSeconds` (at most `30`). |
+| DataSync or ProductSync | Remove `StaleRunTimeoutMinutes` from both sections in `appsettings.json`, or set it to `10`. With an old, higher value, imports wait that long after a crash. |
+| A tax rate with three or four decimals | Enter it again. `8.875` was stored as `8.88`. |
+| Merchello.Search | Rebuild the search index once. |
+| Product feeds | Compare a few prices: a feed now shows what shoppers from its country pay. A page cache or CDN must include the query string in its cache key ([details](../product-feeds/product-feeds-overview.md)). |
+| Several stores | Check the providers of each store. A store without its own payment settings now follows the global test mode. |
+| Bulk edit → *Assign warehouses* | Check **Track stock** on products you assigned this way. It may have been switched off. |
+| Post-purchase offers with an external tax provider | Look for overpaid orders with a payment *Post-purchase upsell*. While the provider was down, an older version could charge the wrong amount. |
+| Automations that refund or capture in a loop | They now do so in every round, not only in the first. |
+| AI assistants (MCP) | Proposals that were waiting can only be cancelled. Ask for them again. |
+| The starter site | Your site owns its copy of that code. Compare it with the new template if you want the fixes. |
+
+#### Webhook events to add
+
+Merchello cannot add these to an existing webhook at the provider.
+
+| Provider | Add |
+| --- | --- |
+| PayPal | `PAYMENT.CAPTURE.DECLINED`, `PAYMENT.REFUND.FAILED`, `BILLING.SUBSCRIPTION.UPDATED` |
+| Braintree | *Refund: Failed*, `subscription_billing_skipped` |
+| Revolut | `ORDER_FAILED` |
+| WorldPay | `error`, `expired` |
+
+Stores that share the global payment account no longer need a webhook each. If you keep several Stripe endpoints, enter all their signing secrets, separated by commas.
+
+### What Changes for You and Your Customers
+
+**Payments**
+
+- **"We don't know" is no longer "declined".** When a gateway gives no clear answer, the customer is asked not to pay again, and the order gets a note. After 15 minutes they can choose to pay another way ([Unconfirmed payments](../payments/payment-system-overview.md#unconfirmed-payments)).
+- **Late and double payments are recorded.** A payment for an order that had expired reopens it **On Hold**. An order that staff cancelled stays cancelled. Both get a note.
+- **A capture takes no more than the order still owes.**
+- **Orders with money on them cannot be deleted.** Refund or void first.
+- **Saved cards and PayPal accounts belong to the account holder.** At checkout one is saved only when the signed-in customer owns the order.
+- **A chargeback at Mollie or WorldPay** marks the invoice as charged back, holds orders that are not sent yet and takes back gift cards. When you win the dispute, the payment counts again. WorldPay sends no message for that, so look there yourself.
+- **New ways to pay:** TrueLayer, and **Pay by Bank** in Stripe. Both are off until you switch them on. Payments that need 3D Secure now work with WorldPay, Shop Pay and Opayo.
+
+**Refunds and returns**
+
+- **A refund without a clear answer blocks other refunds of that order** until somebody looks at the gateway and records what it shows, in the **Refund** window. Staff with a refund limit cannot answer "not refunded" for their own refund.
+- **A return is refunded over all payments of the order in one step.** Parts that no gateway can refund, such as a purchase order, must be confirmed by staff.
+- **After a refund of a paid order, no money is asked for.** What you add to the order later is due, and only that: on the order page, in statements, reminders and payment links. When the order still had a balance due, the refund is due again ([Refunds](../payments/refunds.md)).
+
+**Orders, stock and delivery**
+
+- **A hold that staff placed stays** until staff release it. Shipments, payments, a fulfilment provider or a custom status no longer end it ([Orders on Hold](../orders/order-holds.md)).
+- **Shipped or Completed without a shipment takes the items from stock**, and is refused when the warehouse does not have enough. If you corrected that stock by hand until now, stop doing so.
+- **An order is not sent to a fulfilment provider twice.** When it is not certain that it arrived, it waits as *Fulfilment Failed* until staff confirm. An order that already has a shipment is not sent, also not with **Retry Fulfilment**. An order that was refunded in full is not sent automatically, but staff can still send it.
+- **An order that could not be sent after payment** now says so, and Merchello tries again.
+- **An order on hold of which a part was refunded** is sent when the hold ends, if nothing more has to be paid.
+- **When the site stops right after a payment**, order emails, webhooks, renewals and sending to the fulfilment provider are finished about 15 minutes later.
+- **When an edit makes an order fully paid**, everything starts that a payment starts, for example gift cards, downloads and sending.
+- **Editing an order also works out its promotions again.** If a paid order becomes cheaper, refund the difference.
+- **Low stock warnings** look at each warehouse the shop sells from.
+
+**Quotes**
+
+- **A quote is a promise.** Prices, discount, delivery and tax stay as quoted. When the buyer enters another country or region, the tax is worked out again, and they are told before they pay ([What a Payment Link Promises](../orders/draft-orders-and-quotes.md#what-a-payment-link-promises)).
+- **You cannot change a quote that was ordered or is being paid.** A quote with only custom items can now be paid.
+- **A custom item that is taxable needs a tax group.** You choose it in the quote. Without one no tax is added, and you now get a warning. Quotes you already saved keep their price.
+
+**Prices and tax**
+
+- **Prices with and without tax can be in one basket.** Each line is taxed correctly.
+- **Selling abroad with destination VAT:** product pages and baskets show the price with the VAT of the shopper's country, which is what checkout charged already.
+- **The shopper pays exactly the total on the page.** When the total changes at the last moment, they see the new one before anything is charged. In a foreign currency the total can differ by some cents from before.
+- **When you raise a fixed delivery price,** shoppers who are in checkout keep the old one for at most 30 minutes.
+- **Payment method fees** are shown including tax where prices are.
+- **When your tax provider does not answer,** sales and refunds are sent again for about eight days, and post-purchase offers are refused instead of charging an estimate.
+
+**Pages and emails for customers**
+
+- **No cancellation email while a customer is still ordering.** Changing the email address or country in checkout replaces the unpaid order, and that used to send one.
+- **An order paid with a gift card and a card** shows both payments, and no longer an amount that is still due. Order emails and invoices (PDF and HTML) do the same. They say *Remaining due* instead of *Balance After Credit*, and only when money is due.
+- **A payment or download link that does not work** opens a page of your shop instead of a line of code. Somebody who must sign in first gets a button to `/account`.
+- **Back in stock emails and reminders of a left basket** show the prices as in the shop, with tax where the shop shows it.
+- **Statuses in email subjects** are words, such as *Ready to Fulfill* instead of *ReadyToFulfill*.
+
+**Subscriptions**
+
+- **Existing subscriptions keep their price** and are not charged for delivery. To change that, the customer has to subscribe again.
+- **A dearer address or a higher quantity** is saved only after the customer, or staff, agrees to the new total.
+- **A renewal goes on hold** when it is not clear what was paid for.
+
+**Gift cards and downloads**
+
+- **A gift card follows the money.** It is issued when the order is paid and not on hold, and suspended or taken back when the money goes back. When it is not clear, you decide ([When a Bought Card Is Issued](../products/gift-cards.md#when-a-bought-card-is-issued)).
+- **A card can be reloaded only when you ticked *Can be reloaded*** while issuing it. Cards issued on the Gift Cards screen before had no such choice and cannot be reloaded; adjust their balance instead.
+- **Full codes are hidden.** Reading one needs a permission and is recorded in the audit trail.
+- **Digital parts of a bundle are delivered.** Buyers need an account for such a bundle.
+- **Download links stop while an order is on hold,** and get the lost time back.
+
+**Customers and accounts**
+
+- **Orders placed without signing in** show in the account with the same address only after the member confirms that address. The account has a button for it. The same goes for gift cards sent to an email address.
+- **A guest who signs in while a basket is being paid** keeps two baskets apart instead of getting one with everything. The other comes back afterwards.
+- **Erasing a customer is refused while a payment has no clear answer,** as it is with open orders. Staff can go on with a tick box.
+
+**Marketing and reviews**
+
+- **The link in a recovery email opens a page with a button.** The basket is restored after the click, so mail scanners no longer count as recovered baskets.
+- **An automatic upsell adds one unit, once.** What the shopper removes stays out.
+- **Your own tracking scripts no longer run** on pages with a secret link, such as recovery, unsubscribe and the return from a payment. Purchases are still tracked on the confirmation page.
+
+**Imports and Config Sync**
+
+- **An import removes nothing without your confirmation.** Blank cells and missing pictures, variants or rates only count after you tick the box in step 4 ([What an Import Changes](../products/product-import-export.md#what-an-import-changes)).
+- **Unclear rows are errors.** A number that cannot be read, an unknown warehouse or a row that fits two records is never guessed.
+- **An import of your own export does not end a hold,** and a shipped order no longer becomes *Completed*.
+- **Imports run one after the other,** on all servers.
+- **Adding or removing a product option keeps the variants,** with their stock, SKU and price.
+- **uSync and Umbraco Deploy:** a setting that is missing from a file stays as it is on the target, and a file with an error changes nothing. The files change once. uSync imports Merchello's files at every start only when `Merchello:uSync:ImportAtStartup` is `true`.
+
+### What You May See for Old Orders
+
+- **Reports for past periods can change.** Sales, tax and customer value go up where a paid order was lowered and the difference refunded, or where an order was paid twice and one payment refunded: that refund was subtracted twice. Customer spend goes down by store credit for returns, so customers can enter or leave a segment. If you filed tax with the old report, compare those periods.
+- **Customer statements** can show other figures for customers who paid again after a refund, were refunded a part payment, or paid too much. They now close with what the invoices say is due. New line types are *Credit Reversal* and *Rounding*.
+- **Orders that were refunded before the upgrade** ask for nothing when all payments together reach the total. The new rule for refunds counts from the next refund or change. Did you add an item after a refund, and is it not paid yet? Write that order down before you upgrade, because its page may no longer show the amount as due. When the customer pays, use **Record Payment**.
+- **Orders on hold** can say "No reason was recorded".
+- **Internal notes of older orders** can hold texts that are not meant for others. Check them before you send the order to a supplier.
+- **Returns that were in `Processing`** are never sent again by themselves. Look at the gateway and answer ([Returns](../orders/returns-and-rma.md#when-a-refund-does-not-finish)).
+- **Paid subscriptions that were not set up** are listed on the order. Look in the provider's dashboard before you set one up. Renewal invoices of 0.00 on the day of a skipped delivery at Stripe were made by mistake.
+- **Bundles with a digital part** that were paid before the upgrade: send the files with the automation action **Regenerate Download Links**.
+- **Orders placed without signing in** before the upgrade stay visible in the account.
+- **Exports:** export again before you move orders or Merchello Extended files. Older files do not hold the exact amount paid or the order status.
+
+### What Developers Must Change
+
+**Build your own code again** against the new packages, also class libraries and packages of others that use Merchello. The source compiles, because every new interface member has a default. But constructors and some factory methods have new optional parameters, and a DLL that was built against an older version then stops with a `MissingMethodException`.
+
+**Your own checkout page or headless shop**
+
+- **Express wallets:** use `amount` from `GET /express-config` and `total` from `POST /express/quote`, never your own sum. Send `approvedTotal` and `approvedCurrency` with `POST /express`, and `customerData` with `/express-payment-intent`. A wallet amount below the order total is refused ([Express Checkout](../checkout/express-checkout.md#never-charge-more-than-the-wallet-showed)).
+- **Before you confirm a payment**, call `POST /payment-session/check`. When a payment is refused, read `GET /payment-session/hold` ([Checkout API](../api/checkout-api.md)).
+- **Keep the `idempotencyKey`** until `isPaymentAttemptOver` is `true`. `status: "unconfirmed"` is not a decline.
+- **Send the total that your page shows** as `orderTotalShown` and `orderCurrencyShown` when you pay. Without them, Merchello cannot warn the shopper when the order costs something else ([Checkout API](../api/checkout-api.md)).
+- **`errorMessageKey: "checkout.totalChangedPayAgain"`:** load `/state` again, show the new total and let the buyer press Pay again. For quotes, send back `basket.quoteTotal` as `quoteTotalShown` and show `formattedChangedQuoteTax`. `/draft/{token}` can answer `410`.
+- **AI agent checkouts:** when `isAgentCheckout` is `true` in `/state`, call `POST /payment-session/start` when the buyer presses Pay.
+- **Recovery links:** use `POST /recover/{token}` when the shopper presses a button. `GET` still works for scripts and servers, but is obsolete.
+- **Subscriptions:** show `renewalTotal`, not `amount × quantity`. `PUT .../shipping-address` answers `409` with the new total when it is higher. Repeat it with `confirmedRenewalTotal`.
+- **`isShippingPending`** means that the delivery cost is not known yet. Show "Calculated at checkout", not free delivery.
+- **Post-purchase page:** send the preview's `total` as `shownTotal` to `/add`. `400` can mean that the total changed, and `409` with `isPending: true` that a payment is still being processed. `canRetry: true` means try later. Guests get `404`.
+- **Answers that changed:** `/api/merchello/account/*` gives `404` with `code: "no_customer"` for a member without a customer, `/storefront/basket/update` gives `400` when there is no basket, and `/pay` and `/process-direct-payment` return an object with `errorMessage` instead of plain text. `paymentMethod` of an order can name more than one method.
+- **Payment and download links** (`/checkout/draft/{token}`, `/api/merchello/downloads/{token}`) that do not work answer with a page when the request accepts `text/html`. Leave that out of `Accept` to get JSON.
+
+**Your own views, emails and texts**
+
+| Your copy of | Change |
+| --- | --- |
+| `Views/Checkout/_Layout.cshtml` | Put `@if (!Model.HasTokenInAddress)` around `analytics.js`, the custom script and other tracking. |
+| `Views/Checkout/_OrderSummary.cshtml`, `OrderStatus.cshtml` | Add the row for `AdjustmentsAfterTax`, or the rows may not add up to the total. Show `Payments` and `AmountDue` instead of your own sum of gift cards, or an order that is paid can show an amount due. For the row *Refunded*, use `RefundedAmount` and `FormattedRefundedAmount`. An older copy keeps working without the new rows. |
+| `Views/Checkout/RecoveryStatus.cshtml` | Add the button for `SignInUrl`. |
+| `Views/Reviews/Submit.cshtml` | Remove the script that changes the address. With it, the page breaks on a reload. |
+| The emails `LowStockAlert`, `OrderConfirmation` and `ShipmentPickedUp` | Take over the change to show the name of the warehouse instead of its ID, and to leave the customer's name out of the pickup address. Older copies keep working. |
+| The three emails about a left basket | Use `AbandonedCartItems(n.LineItems, n.TotalRows)` to show delivery, discount and tax as well. |
+| `Views/Checkout/PostPurchase.cshtml` | Add `data-post-purchase-subtitle` to the subtitle, so that it follows the offer. |
+| The recovery page | New view `RecoveryContinue.cshtml`. Do not submit its form by script. |
+| Any email template | Search for a letter directly before `@if` (`[a-z]@if`). That code is printed in the email. Change `contact us@if (…) { … }` to `contact us@{ if (…) { … } }` ([Email](../email/email-overview.md)). |
+| Subscription emails | Use `sub.GetRenewalTotal()` for the amount. `sub.Amount` is one unit without delivery. |
+| Order and shipment emails | Use `InvoiceLineItemsTable(items, invoice)` instead of `LineItemsTable`. |
+| The order status email | `{{Reason}}` no longer has internal reasons. |
+| `Price` and `ProductCard` widgets | Show the tax rate with `ToString("0.####")`. With `"0.##"`, 8.875% shows as 8.88%. |
+| A widget view | End script addresses with `?v=@MerchelloAssets.Version` (`@using Merchello.Widgets`). |
+| Checkout translations | Add the new keys, such as `checkout.paymentNeedsCheck`, `checkout.paymentCheckKeepsFailing`, `checkout.totalChangedPayAgain`, `checkout.quoteTaxChanged` and `checkout.recoveryContinue…`. Until you do, shoppers see the built-in text. |
+| Views that show prices abroad | Pass the home rate from `GetCrossBorderHomeTaxRateAsync` to `GetDisplayPriceAdjustment` and `GetCatalogPriceDisplayMultiplier`. |
+| Category pages that sort by price | Set `GetShownPricesAsync` to sort by the prices on the page ([example](./starter-site-walkthrough.md#categorycontroller)). |
+
+**Your own providers**
+
+| Provider | Change |
+| --- | --- |
+| Payment: refunds | **Return `RefundResult.Refused(...)` when the gateway clearly said no.** `Failure(...)` now means "nobody knows": the refund counts as made and blocks others until staff answer. |
+| Payment: charges | Return `PaymentResult.Declined(...)` for a clear decline and `TransientFailure(...)` when you cannot tell. Use the codes `payment_not_found` and `invoice_mismatch` only when they are certain. |
+| Payment: currency | A payment in another currency than its invoice is refused. When you leave `CurrencyCode` out, it is that of the invoice. |
+| Payment: customer | `CustomerId` on a payment request can be empty, or the invoice ID when a card is kept for one order only. |
+| Payment: captures and links | Implement `IPaymentCaptureProvider`, so that a lost capture can be repeated. `DeactivatePaymentLinkAsync` returns `true` only when nobody can pay with the link any more. |
+| Payment: webhooks | A failed `WebhookProcessingResult` is answered with `500` instead of `400`, so the gateway sends the event again. |
+| Payment: subscriptions | Bill `RenewalTotal`, and set `SupportsRenewalShipping`. |
+| Payment: AI agents | Implement `IAgentPaymentProvider` when an agent can finish a payment with your method. |
+| Payment adapter (JavaScript) | Call `onChargeSent` and `onChargeAnswered`, or return `status: "unconfirmed"`. |
+| Tax with transaction recording | A request without an answer is sent again with the same reference, so a repeat must be safe. Return `Refused(...)` when nothing was recorded. Renewals come with an empty `TransactionId`. |
+| Fulfilment | Return `FulfilmentOrderResult.Unclear(...)` after a timeout and `Refused(...)` after a clear no. Throw when the inventory cannot be read. |
+| Shipping | Set `ShippingRateQuote.Outage` when the carrier is down. An exception in a delivery date method no longer counts as "available, no surcharge". |
+
+The guides under [Custom Payment Providers](../extending/creating-payment-providers.md), [Tax](../extending/creating-tax-providers.md), [Fulfilment](../extending/creating-fulfilment-providers.md) and [Shipping](../extending/creating-shipping-providers.md) have the details.
+
+**Your own handlers and services**
+
+- **When handlers run:** handlers that can stop a change run before it, outside the database transaction (except `ProductSaving` when a product is updated). What they save stays saved when the change is stopped. `InvoiceSaving` shows the expected invoice number; the saved one can be higher. Handlers of `*Created`, `*Saved` and `*Changed` run a little later than before ([Notifications](../notifications/notification-system.md)).
+- **Handlers can run twice** for the same order when the site stopped in between. Check the order or invoice ID before you do something outside Merchello. The methods of an `IOrderStatusHandler` can run twice when the database is busy: only change the order there.
+- **If you removed `FulfilmentOrderSubmissionHandler` to send paid orders yourself,** Merchello now sends them after about 15 minutes. To prevent that, leave no fulfilment provider enabled, or cancel `FulfilmentSubmittingNotification` (this also stops your own calls to `IFulfilmentSubmissionService.SubmitOrderAsync`).
+- **Reminders of a left basket:** `LineItems` and `FormattedTotal` in `CheckoutAbandonedFirstNotification`, `CheckoutAbandonedReminderNotification` and `CheckoutAbandonedFinalNotification` now have the prices that the checkout shows: with tax where the shop shows it, and with add-ons. `BasketTotal` is unchanged.
+- **`BalanceDue`** of `CalculatePaymentStatus` no longer has money that was refunded and is not owed. That part is in the new `RefundedNotOwed`. Add the two to get the old figure.
+- **`InvoicePaidByEditNotification`** is new. Listen to it as well if you listen to `PaymentCreated` or `PaymentCaptured` to find paid invoices.
+- **`OrderStatusChanged`** is now also published for shipments, expired checkouts, imports and late payments. Check `SuppressCustomerMessages` before you message a customer. The shipment notifications and `InvoiceCancelledNotification` have the same property.
+- **New exceptions:** `LockBusyException` when an order stays busy for 30 seconds (nothing was saved), and `StoreSettingsUnavailableException` when the settings cannot be read. Do not catch the last one to use other values.
+- **An `IPriceAdjuster`** with a taxed charge gives slightly less VAT when the order has a discount, because the discount goes to the goods first. Changing or refunding an older order of this kind can move its tax by some cents. With an external tax provider the adjuster sees your shop's own tax rates. The order takes over the adjustments that the shopper saw. Your adjuster is no longer asked again when the order is made, unless the basket changed or had no adjustments.
+- **Baskets:** do not set `ConcurrencyStamp` on a new basket, and clear it when you copy one under a new ID. `SaveBasketAsync` throws `DbUpdateConcurrencyException` when a stored basket is gone.
+- **Saving a card from your own code:** set `SignedInCustomerId` next to `SavePaymentMethod`, or the card is kept for that order only.
+- **`UpdateShippingAddressAsync`** of `ISubscriptionService` refuses a move that makes the subscription dearer. Use the overload with `ConfirmedRenewalTotal`.
+- **`ImportPackageJsonAsync` and `ImportFromFolderAsync`** import the good items before they throw.
+- **Your own version of a built-in service** keeps working as before, but misses the new protection against double payments and lost money. The easiest way is to derive from the built-in class. If you wrap it instead, let your class implement the extra interface as well, and pass its calls to the built-in service:
+
+    | You replaced | Also implement |
+    | --- | --- |
+    | `IInvoiceService` | `ICheckoutInvoiceService` and `IInvoiceDeletionService` |
+    | `ICheckoutService` | `IAgentCheckoutBuyerService` |
+    | `ICheckoutPaymentsOrchestrationService` | `ICheckoutPaymentSessionCheckService` |
+    | `IPaymentLinkService` | `IPaymentLinkConfirmationService` |
+    | `IPaymentService` | No interface: your class must derive from `PaymentService` |
+
+- **Changed types:** `GiftCardListItemDto.Code`, `UpdateWarehouseStockDto.Stock` and `TrackStock`, and the lists in `StoreConfigSnapshotDto` are nullable. Amounts and quantities in the settings of Automate actions are `string`, because they can hold a binding.
+
+**API clients**
+
+| Endpoint | What is different |
+| --- | --- |
+| Gift cards | `code` is `null` except in the answer that creates a card. Call `POST /gift-cards/{id}/reveal-code` when you need it. Search with `POST /gift-cards/by-code` and `/search`, because the `GET` versions put codes into server logs. |
+| Refunds | An idempotency key belongs to one refund. Use a new key after a refusal. |
+| Returns | `POST /returns/{id}/refund` can answer `400` after a part was refunded: read the return. Send `manualAmountPaid` for the part you paid by hand, and `unconfirmedRefunds` for a refund without an answer. Cancelling with `refundsNotMade` needs a signed-in user, so an API key gets `401`. |
+| Orders | `balanceDue`, `balanceStatus` and `isOverdue` no longer count money that was refunded on a paid order. A paid order of 80 with 30 refunded had a `balanceDue` of 30, and now has 0. Webhooks, automations and AI tools have the same. A payment link for such an order is refused. The line of a gift card cannot be changed or removed. |
+| Settings, stores, products | Use the new `PATCH` endpoints to change single values. `PUT` still replaces everything. When you send back a `version` that is out of date, you get `409` ([Admin API](../api/admin-api.md#changing-store-settings-and-assignments)). |
+| Discounts | When you send back `dateUpdated` and somebody saved in between, you get `409`. |
+| Stock | Fields that you leave out stay as they are, also `stock`. Send `expectedStock` to be warned about changes. |
+| Imports | A commit clears and removes nothing unless you send `clearBlankValues` with the fingerprint from the preview. |
+| Exports | There are new columns. Read by name, not by position. More than 50,000 orders give `400`. |
+| Draft orders | Send the `id` of each line. A line without `id` counts as new. |
+| Customers | `DELETE` answers `200` with `warnings` when something is left to do, otherwise `204`. `POST /customers/{id}/erase` gives `409` while a payment has no clear answer. |
+| `POST /orders/delete` | Also returns `refused`, with the reasons. |
+| Deactivating a payment link | Answers `400` when the provider does not close it. |
+
+**Webhooks, automations and AI agents**
+
+- **`order.status_changed`** arrives for more changes. [`reason`](../webhooks/webhooks-overview.md#orderstatus_changed-reasons) says what happened. Ignore orders you do not know: some were never paid. Automations that email customers should filter on the new status and the reason.
+- **Update Order Status** no longer ends a hold when there is something to check, for example an open dispute or a missing payment. Tick **Release Holds Despite Warnings** to keep the old behaviour. Pay-later orders need this.
+- **A setting that refers to an empty value** (`$Section:Key`) makes the step fail instead of meaning "everything".
+- **AI agents (UCP)** follow the rules of the checkout page: they pay the method fee, must give the required fields, and hand over to the buyer (`requires_escalation`) where the shop needs an account, agreed terms or a card payment. Read `status`, not only the HTTP code. See [UCP](../ucp/ucp-overview.md).
+    - An agent pays only the total it was shown. If something changed, it gets `total_changed` or `checkout_changed` and nothing is charged.
+    - `totals` can have a row `adjustment`, for what your shop adds or takes off after tax. `order.adjusted` is also sent when a refund fails later.
+    - `complete_in_progress` means that the payment is not certain yet. Do not pay again.
+    - Card gateways such as Stripe and Braintree are no longer offered to agents. The buyer pays on the checkout page.
+    - A purchase order needs a number. A customer with an account or account terms places it on the checkout page.
+    - Order emails and webhooks go out once the order is paid, not when the agent tries to pay. Buyers of an agent get no emails about a left basket.
+
+### Permissions and Settings
+
+| Change | What happens |
+| --- | --- |
+| **Manage Gift Cards** (`Merchello.GiftCards.Manage`) is new | Needed to issue or change a gift card, also for Automate. Groups and API keys with `Merchello.Discounts.Write` get it once, at the first start. |
+| **Reveal Gift Card Codes** (`Merchello.GiftCards.ViewCodes`) is new | Needed to read a full code. Granted in the same way. Groups with only `Merchello.Discounts.Read` no longer see codes. Take it away from API keys that do not need it. |
+| Gift cards through an AI assistant | Needs `Merchello.GiftCards.Manage` as well as `Merchello.Orders.Write`. If AI write proposals are on at the first start, every group with `Merchello.Orders.Write` gets it once. |
+| Config Sync with markets | Importing needs `Merchello.Catalog.Write` as well, exporting needs `Merchello.Catalog.Read`. |
+| Users and API keys that are limited to some stores | Can no longer save the translation of a collection or a filter, because all stores share these. |
+| MCP connections | Customer names need `customers:read`, and the number of orders of a customer needs `orders:read`. `Merchello:Mcp:AllowCopilotWriteProposals` must be `true` for product imports by Copilot as well. |
+| `StaleRunTimeoutMinutes` of `Merchello:DataSync` and `Merchello:ProductSync` | Now the minutes without a sign of life. The default is `10` (it was `120` and `60`). |
+| `Merchello:CarrierQuoteTimeoutSeconds` | New, default `10`. |
+| `Merchello:uSync:ImportAtStartup` | New, default `false`. |
+
+On SQL Server we now recommend [`READ_COMMITTED_SNAPSHOT`](../advanced/umbraco-ef-core.md#read-committed-snapshot). Merchello does not switch it on for you.
+
+### Going Back to 2.14.2 { #going-back }
+
+**Restore the database, the site files and the Data Protection keys from your backup.** Orders and payments made since then are missing: enter them again from the gateway's list.
+
+We do not support going back with the upgraded database. In our test 2.14.2 started on it and could sell, but we did not test payments, refunds or shipping. If you have no other way:
+
+1. **Before you go back,** stop new orders. Answer every open question about a refund or capture, finish returns in `Processing`, handle orders that wait for a confirmation from the fulfilment provider, and issue waiting gift cards. Look at every order with a fulfilment error: send it, or cancel it if it was refunded. 2.14.2 does not know these questions: it can pay, refund or send again, also an order that was refunded in full, and it does not retry an order that never reached the provider.
+2. **Wait until this query returns no rows.** 2.14.2 would send these messages with encrypted content or with `[hidden]` in the subject. If rows stay, stop the site and set `Status = 5` on exactly those rows.
+
+    ```sql
+    SELECT Id, DeliveryType, Topic, EntityId FROM merchelloOutboundDeliveries
+    WHERE Status IN (0, 1, 4)
+      AND (RequestBody LIKE 'dp::v1::%' OR EmailSubject <> REPLACE(EmailSubject, '[hidden]', ''))
+    ```
+
+3. **Leave the new migrations in place.** Undoing them cuts tax rates to two decimals on SQL Server.
+4. **Use the gateway's dashboard** to capture or refund payments that WorldPay, TrueLayer or Stripe Pay by Bank took with the new version.
+5. **Check by hand:** tax rates with more than two decimals before you save them, renewals with free delivery or a change that waits for approval, and who may use gift cards. That follows `Merchello.Discounts.Write` again.
+
+If you upgrade again later, first look at the list of transactions at your tax provider. Sales from the time in between can be sent to it up to 180 days later.
 
 ---
 
@@ -79,7 +403,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
    - **WorldPay / Braintree:** set WorldPay `webhookSecret`; map Braintree Merchant Account IDs per non-default currency.
    - **Unpaid checkout invoices:** `UnpaidInvoiceExpirationJob` (`UnpaidInvoiceExpirationHours = 24`; `0` disables) auto-pauses on v1→v2 detection until confirmed in Step 2 of the Upgrade Assistant.
    - **Containers / multi-node:** persist and share ASP.NET Core Data Protection keys (protects provider secrets, webhook credentials, FTP passwords, UCP signing keys, confirmation cookies).
-6. **Boot the application:** `RunMerchMigration` automatically applies all pending EF Core migrations across **42** dual-provider parity migrations (SQLite & SQL Server) covering schema hardening, Store Mode, UCP sessions/idempotency, unified defaults, DataSync, multi-channel feeds, tax exemptions/capture/inventory ledger, customer privacy/GDPR, MCP server, Multi-Store, Markets/Price Lists/Localization, Subscriptions/Selling Plans, Bundles/Search, Gift Cards, Draft Orders, Custom Statuses, Document Templates, Reviews, Returns/RMA, Catalog Ops/Backorders, Smart Collections, Order Ops/Checkout Notes, Product SEO Redirects/History, Click & Collect Local Pickup, Order Attribution, Waitlist, M2M API Keys, Webhook Circuit Breakers, and Compliance Audit Trail. `EnsureMerchelloPermissionsHandler` automatically backfills all **20** granular `Merchello.*` verbs onto existing `Merchello.Section` groups (`Merchello.GranularPermissionsSeeded.v1` + `Merchello.GranularPermissionsSeeded.v2`, adding `Merchello.Reviews.Read` and `Merchello.Reviews.Write`).
+6. **Boot the application:** `RunMerchMigration` automatically applies all pending EF Core migrations across **45** dual-provider parity migrations (SQLite & SQL Server) covering schema hardening, Store Mode, UCP sessions/idempotency, unified defaults, DataSync, multi-channel feeds, tax exemptions/capture/inventory ledger, customer privacy/GDPR, MCP server, Multi-Store, Markets/Price Lists/Localization, Subscriptions/Selling Plans, Bundles/Search, Gift Cards, Draft Orders, Custom Statuses, Document Templates, Reviews, Returns/RMA, Catalog Ops/Backorders, Smart Collections, Order Ops/Checkout Notes, Product SEO Redirects/History, Click & Collect Local Pickup, Order Attribution, Waitlist, M2M API Keys, Webhook Circuit Breakers, and Compliance Audit Trail. `EnsureMerchelloPermissionsHandler` automatically backfills the granular `Merchello.*` verbs onto existing `Merchello.Section` groups (`Merchello.GranularPermissionsSeeded.v1` to `.v3`; `.v2` adds the two review verbs, `.v3` gives the two gift card verbs to groups with `Merchello.Discounts.Write`).
 7. **Complete the 4-step Backoffice Upgrade Assistant** as an Administrator.
 8. **Review custom C# code & regenerated OpenAPI clients** against §1–§6 below (or run `.\scripts\upgrade-v1-to-v2.ps1`).
 
@@ -140,7 +464,7 @@ Fresh installs default to **Simple Mode** (+ 5-step Setup Wizard). Existing v1.x
 
 1. Upgrade `Umbraco.Cms*` (and optional `uSync` / `Umbraco.AI` / `Umbraco.Automate`) to `18.x`.
 2. Upgrade all Merchello packages from `2.x` to matching **`3.x`** releases (`dotnet add package Umbraco.Community.Merchello --version 3.*`, plus `--version 3.*` on any installed `.AI`, `.Automate`, `.Search`, `.uSync`, `.Deploy`, or `.Testing` companion packages).
-3. **Database compatibility:** The EF Core schema and all 42 dual-provider migration IDs are identical between `2.x` and `3.x` — zero destructive data migration required.
+3. **Database compatibility:** The EF Core schema and all 45 dual-provider migration IDs are identical between `2.x` and `3.x` — zero destructive data migration required.
 4. **Umbraco 18 API changes for custom C#/TS code:**
    - Replace `IEfCoreScope<MerchelloDbContext>` with **`IEFCoreScope<MerchelloDbContext>`**.
    - Migrate any host `SwaggerGenOptions` to native `Microsoft.AspNetCore.OpenApi` (`OpenApiOptions`); `3.x` removes `CustomOperationHandler` and `MerchelloOperationSecurityFilter` ([OpenAPI Docs](../api/openapi-swagger.md)).

@@ -40,7 +40,7 @@ Add `.AsNoTracking()` for read-only queries (`ExecuteWithContextAsync`); use `.A
 
 ## Rule 3: Background Jobs (`HostedServiceRuntimeGate`)
 
-Merchello registers **29 `BackgroundService` workers** in `MerchelloBuilderExtensions.BackgroundJobs.cs`. Singleton workers must isolate `AsyncLocal`, wait for `RuntimeLevel.Run` on a scheduling node, skip DB work while `ISeedDataInstallationState.IsInstalling`, retry transient SQLite locks, and create a fresh DI scope per cycle (iterating stores via `IStoreContext.BeginScope(...)` when store-scoped):
+Merchello registers **32 `BackgroundService` workers** in `MerchelloBuilderExtensions.BackgroundJobs.cs`. Singleton workers must isolate `AsyncLocal`, wait for `RuntimeLevel.Run` on a scheduling node, skip DB work while `ISeedDataInstallationState.IsInstalling`, retry transient SQLite locks, and create a fresh DI scope per cycle (iterating stores via `IStoreContext.BeginScope(...)` when store-scoped):
 
 | Method | Behavior |
 | --- | --- |
@@ -83,6 +83,10 @@ public class MyBackgroundJob(
     }
 }
 ```
+
+## Use SQL Server for a Live Shop { #sql-server-for-a-live-shop }
+
+SQLite is fine for development, tests and demos. Use SQL Server for a live shop. On SQLite, a sign-in, a new account or a content save can hang for several minutes when several people are busy at once. The cause is in Umbraco, also without Merchello ([issue #24383](https://github.com/umbraco/Umbraco-CMS/issues/24383)). Umbraco lists the fix for 17.10, 18.5 and 19.1. Saving Backoffice users and user groups can still hang in later versions ([issue #25200](https://github.com/umbraco/Umbraco-CMS/issues/25200)).
 
 ## SQL Server: Turn On `READ_COMMITTED_SNAPSHOT` { #read-committed-snapshot }
 

@@ -29,6 +29,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 !!! warning "Why persistent Data Protection keys are mandatory in containers & multi-node hosting"
     Merchello encrypts provider credentials, webhook signing secrets/auth headers, Supplier Direct FTP/SFTP passwords, UCP signing keys, and `Merchello.ConfirmationToken` cookies with ASP.NET Core Data Protection. Ephemeral or unshared keys break secret decryption on restart and order confirmation cookies behind load balancers.
 
+- [ ] **Use SQL Server, not SQLite:** On SQLite, sign-ins and saves can hang for minutes when several people are busy at once ([details](../advanced/umbraco-ef-core.md#sql-server-for-a-live-shop)).
 - [ ] **SQL Server only: consider `READ_COMMITTED_SNAPSHOT`:** With this database setting, reads don't wait for requests that are saving, which prevents deadlocks between the two. Azure SQL Database has it on already. Merchello never turns it on for you: read [what it costs and how to turn it on](../advanced/umbraco-ef-core.md#read-committed-snapshot).
 - [ ] **Configure `Merchello:ReverseProxy` behind load balancers/CDNs:** If running behind Nginx, Cloudflare, Azure Front Door, or container ingress, set `"Merchello:ReverseProxy": { "Enabled": true, "KnownProxies": [...], "KnownNetworks": [...] }` so rate limiting, audit logging, and store resolution observe real client IPs without trusting spoofed `X-Forwarded-For` headers ([Configuration Reference](./configuration-reference.md#merchelloreverseproxy-reverseproxysettings)).
 - [ ] **Configure `Merchello:DownloadTokenSecret` (digital products):** Provide a cryptographically random secret (**≥ 32 characters**, e.g. `openssl rand -hex 32`) via environment variables or Key Vault (`DownloadLinkFactory` fails closed otherwise). *(Optional: set `Merchello:OrderStatusTokenSecret` if you prefer an explicit env-var key over the auto-generated database key for guest order-status links.)*
@@ -104,6 +105,6 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
     ---
 
-    Schedules and monitoring for all 31 hosted background workers.
+    Schedules and monitoring for all 32 hosted background workers.
 
 </div>

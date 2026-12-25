@@ -147,6 +147,7 @@ Handlers run in ascending `[NotificationHandlerPriority(N)]` order (default `100
 |--------------|------------|----------------------------|
 | `PaymentCreatingNotification` | Yes | Pre-save validation/modification |
 | `PaymentCreatedNotification` | No | `DigitalProductPaymentHandler` (1500), `AbandonedCheckoutConversionHandler` (1500), `GiftCardPurchaseFulfilmentHandler` / `SubscriptionCheckoutHandler` (1550), `PaymentPostPurchaseHandler` (1700), `FulfilmentOrderSubmissionHandler` (1800), `PaymentLinkLifecycleHandler` (1900), `InvoiceTimelineHandler` (2000), emails (`payment.created`, `invoice.paid`), webhook (`invoice.paid`) |
+| `InvoicePaidByEditNotification` | No | An edit or a discount lowered the total to what was already paid. Starts the same work as a payment that completes the invoice |
 | `PaymentRefundingNotification` / `PaymentRefundedNotification` | Yes / No | Pre-refund validation; timeline (2000), emails (`payment.refunded`, `invoice.refunded`), webhook (`invoice.refunded`) |
 | `PaymentCapturingNotification` / `PaymentCapturedNotification` | Yes / No | Pre-capture validation; timeline, subscriptions, fulfilment, `PaymentLinkLifecycleHandler` (1900) |
 | `PaymentVoidingNotification` / `PaymentVoidedNotification` | Yes / No | Pre-void validation; timeline logging |

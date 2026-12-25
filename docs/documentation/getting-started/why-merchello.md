@@ -118,7 +118,7 @@ Storing 50,000 SKUs and variant combinations as Umbraco Document nodes slows dow
 | **Reviews, Returns/RMA & Click & Collect** | **All built-in (4 review providers, RMA, local pickup)** | Third-party / custom | Paid apps / Plus tiers |
 | **Product Bundles** | **True component warehouse inventory** | Bundle line grouping | Basic / app-dependent |
 | **Storefront Widgets & Checkout** | **30 Zero-CDN Widgets (13 Web Components + 17 Razor) + Self-Hosted Checkout** | Checkout add-on | Hosted externally (limited DOM control) |
-| **Governance, Audit Trail & API Keys** | **20-verb RBAC + Refund Caps + Audit Trail + M2M API Keys** | Partial / custom | Enterprise / Plus tiers |
+| **Governance, Audit Trail & API Keys** | **22-verb RBAC + Refund Caps + Audit Trail + M2M API Keys** | Partial / custom | Enterprise / Plus tiers |
 | **Native Umbraco.AI + Automate + MCP** | **All 3 first-party (91 MCP tools)** | Separate / partial | None (external APIs) |
 | **DevOps & Search (`uSync`, `Deploy`, `Search`, `Testing`)** | **First-party companion packages** | First-party add-ons | Manual / CLI |
 

@@ -7,7 +7,7 @@ description: How Merchello protects downloads, UCP, MCP OAuth, checkout sign-in,
 Merchello layers two rate-limiting mechanisms to protect storefront, checkout, webhook, MCP, and protocol endpoints:
 
 1. **ASP.NET Core Rate Limiter policies (`"downloads"`, `"ucp"`, `"mcp-oauth"`, `"mcp"`):** fixed-window HTTP middleware policies registered in [`MerchelloBuilderExtensions.Host.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Host.cs) (`app.UseRateLimiter()` runs at the start of `UmbracoPipelineFilter.PostPipeline`, after `UseRouting` and `UseAuthentication` so `[EnableRateLimiting]` metadata and `HttpContext.User` are visible, and before `MerchelloStoreContextMiddleware`; `RejectionStatusCode = 429`).
-2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) across **65** guarded rate-limit checks (**75** `TryAcquire` call sites across **38** controllers, middleware components, and services).
+2. **`IRateLimiter` (`AtomicRateLimiter`):** singleton in-memory per-key limiter registered in [`MerchelloBuilderExtensions.Services.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/DependencyInjection/MerchelloBuilderExtensions.Services.cs) and used by controllers, middleware and services (see the table below).
 
 ## ASP.NET Core Rate Limiter Policies
 
@@ -57,7 +57,7 @@ public interface IRateLimiter
 - **`AtomicRateLimiter`:** manages a bounded `ConcurrentDictionary<string, RateLimitBucket>` (`MaxBuckets = 50_000`) with per-bucket locks (fixed window per key, zero global contention) and a 5-minute cleanup timer.
 - **In-memory scope:** buckets live per host instance in multi-node deployments (see [Rate Limiting v2 roadmap](../planned/planned-features.md)).
 
-### Built-In `IRateLimiter` Call Sites (65 Checks / 75 Calls Across 38 Classes)
+### Built-In `IRateLimiter` Call Sites
 
 | Flow | Component(s) | Key Pattern(s) | Limit |
 | --- | --- | --- | --- |
