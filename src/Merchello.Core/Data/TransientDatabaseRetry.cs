@@ -1,12 +1,13 @@
 using Merchello.Core.Shared.Services;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Core.Data;
 
 /// <summary>
-/// Runs a database write again when it lost to another one: a deadlock on SQL Server (error 1205), or a lock on SQLite.
-/// Nothing was saved in either case.
+/// Runs a database write again when it lost to another one: a deadlock on SQL Server (error 1205), a lock on SQLite, or
+/// rows that changed between the parts of a split query, which EF Core 11 refuses. Nothing was saved in any of these cases.
 /// </summary>
 internal static class TransientDatabaseRetry
 {
@@ -24,7 +25,7 @@ internal static class TransientDatabaseRetry
     /// already undone that one too.
     /// </param>
     /// <param name="retriesSqliteLocks">
-    /// False when SQLite's own wait for a lock is long enough. Then only a SQL Server deadlock is tried again.
+    /// False when SQLite's own wait for a lock is long enough. Then a lock on SQLite is not tried again.
     /// </param>
     internal static async Task ExecuteAsync(
         Func<Task> operation,
@@ -42,7 +43,7 @@ internal static class TransientDatabaseRetry
                 return;
             }
             catch (Exception ex) when (
-                attempt < MaxAttempts && (retriesSqliteLocks ? IsTransient(ex) : IsSqlServerDeadlock(ex)))
+                attempt < MaxAttempts && (retriesSqliteLocks ? IsTransient(ex) : IsSqlServerDeadlock(ex) || ex is DbQueryConcurrencyException))
             {
                 // A deadlock is over at once. A SQLite lock lasts as long as the other write.
                 var delay = IsSqlServerDeadlock(ex)
@@ -77,7 +78,9 @@ internal static class TransientDatabaseRetry
     }
 
     internal static bool IsTransient(Exception exception) =>
-        IsSqlServerDeadlock(exception) || HostedServiceRuntimeGate.IsTransientSqliteLockException(exception);
+        IsSqlServerDeadlock(exception) ||
+        exception is DbQueryConcurrencyException ||
+        HostedServiceRuntimeGate.IsTransientSqliteLockException(exception);
 
     /// <summary>
     /// Looks at the inner exceptions too: EF Core wraps a deadlock in an <see cref="InvalidOperationException"/>.
