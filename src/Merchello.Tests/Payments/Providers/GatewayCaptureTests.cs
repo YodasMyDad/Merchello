@@ -42,7 +42,7 @@ public class GatewayCaptureTests
 
     private static PaymentCaptureRequest Request(string gateway) => new()
     {
-        TransactionId = gateway == "worldpay" ? "authorizedLink" : "pay_1",
+        TransactionId = gateway == "worldpay" ? "api:authorizedLink" : "pay_1",
         Amount = 40m,
         AuthorizedAmount = 100m,
         CurrencyCode = "EUR",

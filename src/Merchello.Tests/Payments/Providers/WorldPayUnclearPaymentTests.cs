@@ -199,8 +199,10 @@ public class WorldPayUnclearPaymentTests
     /// <summary>
     /// A payment recorded from an event or a lookup only has the payment ID, and WorldPay needs its link data for a refund.
     /// </summary>
-    [Fact]
-    public async Task Refund_OfAPaymentKnownByItsPaymentId_UsesTheLinkDataFromTheLookup()
+    [Theory]
+    [InlineData("payments/settlements/refunds/full/linkData123", "/payments/settlements/refunds/full/linkData123")]
+    [InlineData("api/payments/linkData123/refunds", "/api/payments/linkData123/refunds")]
+    public async Task Refund_OfAPaymentKnownByItsPaymentId_FollowsTheLinkFromTheLookup(string link, string path)
     {
         List<string> calls = [];
         var provider = await CreateProviderAsync(
@@ -209,11 +211,11 @@ public class WorldPayUnclearPaymentTests
                 calls.Add(request.RequestUri!.AbsolutePath);
                 return Json("{}", 202);
             },
-            _ => Json("""
+            _ => Json($$"""
                 {
                   "paymentId": "payL-1",
                   "lastEvent": "saleSucceeded",
-                  "_actions": { "refundPayment": { "href": "https://try.access.worldpay.com/payments/settlements/refunds/full/linkData123", "method": "POST" } }
+                  "_actions": { "refundPayment": { "href": "https://try.access.worldpay.com/{{link}}", "method": "POST" } }
                 }
                 """));
 
@@ -227,7 +229,7 @@ public class WorldPayUnclearPaymentTests
         });
 
         result.Success.ShouldBeTrue();
-        calls.ShouldBe(["/api/payments/linkData123/refunds"]);
+        calls.ShouldBe([path]);
         _queries.ShouldHaveSingleItem().RequestUri!.AbsolutePath.ShouldBe("/paymentQueries/payments/payL-1");
     }
 
@@ -262,7 +264,11 @@ public class WorldPayUnclearPaymentTests
         (await provider.VoidPaymentAsync("payL-1")).Success.ShouldBeTrue();
         (await provider.CapturePaymentAsync("payL-1", 20m, "GBP")).Success.ShouldBeTrue();
 
-        calls.ShouldBe(["/api/payments/linkRefund/refunds", "/api/payments/linkEvents/cancellations", "/api/payments/linkEvents/partialSettlements"]);
+        calls.ShouldBe([
+            "/payments/settlements/refunds/full/linkRefund",
+            "/payments/authorizations/cancellations/linkEvents",
+            "/payments/settlements/partials/linkEvents"
+        ]);
     }
 
     /// <summary>
@@ -314,7 +320,7 @@ public class WorldPayUnclearPaymentTests
         var result = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "linkData123",
+            TransactionId = "api:linkData123",
             Amount = 5m,
             OriginalAmount = 20m,
             CurrencyCode = "GBP"

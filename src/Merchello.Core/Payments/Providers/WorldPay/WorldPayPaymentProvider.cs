@@ -1593,20 +1593,19 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
-            if (await ResolveLinkDataAsync(config, transactionId, "settle", cancellationToken) is not { } linkData)
+            if (await ResolveAddressAsync(config, transactionId, "settle", cancellationToken) is not { } address)
             {
                 return PaymentCaptureResult.Failure(NoLinkMessage);
             }
 
-            transactionId = linkData;
             using var httpRequest = amount.HasValue
-                ? CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(transactionId, "partialSettlements"), new
+                ? CreateActionRequest(config, address, PartialSettleAction, transactionId, new
                 {
                     reference = BuildActionReference("ps", request.IdempotencyKey),
                     value = CreateValue(amount.Value, currencyCode!),
                     sequence = new { number = 1, total = 1 }
                 })
-                : CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(transactionId, "settlements"));
+                : CreateActionRequest(config, address, SettleAction, transactionId);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1615,18 +1614,20 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 LogFailedResponse("capture", response, responseBody);
 
                 var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
-                var message = error?.Message ?? $"Capture failed with status {(int)response.StatusCode}";
+                var message = DescribeFailure(address, response.StatusCode, error) ?? $"Capture failed with status {(int)response.StatusCode}";
                 return IsOutcomeUnknown(response.StatusCode, error?.ErrorName)
                     ? CaptureFailure.Unclear(message)
                     : CaptureFailure.FromStatus((int)response.StatusCode, message, error?.ErrorName);
             }
 
             // Refunds follow the links of the settlement, so its link data replaces the authorization's
-            var settledLinkData = ExtractLinkData(TryDeserialize<WorldPayPaymentResponse>(responseBody));
+            var settledTransactionId = address.IsCardPayments
+                ? ReadCardPaymentsRefundLink(responseBody)
+                : MarkPaymentsApi(ExtractLinkData(TryDeserialize<WorldPayPaymentResponse>(responseBody)));
             return PaymentCaptureResult.Successful(
-                settledLinkData ?? transactionId,
+                settledTransactionId ?? transactionId,
                 amount ?? 0m,
-                replacePaymentTransactionId: settledLinkData is not null);
+                replacePaymentTransactionId: settledTransactionId is not null);
         }
         catch (Exception ex)
         {
@@ -1653,12 +1654,12 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
 
         try
         {
-            if (await ResolveLinkDataAsync(config, transactionId, "cancel", cancellationToken) is not { } linkData)
+            if (await ResolveAddressAsync(config, transactionId, "cancel", cancellationToken) is not { } address)
             {
                 return PaymentVoidResult.Failure(NoLinkMessage);
             }
 
-            using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "cancellations"), new { });
+            using var httpRequest = CreateActionRequest(config, address, CancelAction, transactionId);
             using var response = await SendAsync(httpRequest, cancellationToken);
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1668,7 +1669,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
 
                 var error = TryDeserialize<WorldPayErrorResponse>(responseBody);
                 return PaymentVoidResult.Failure(
-                    error?.Message ?? $"Void failed with status {(int)response.StatusCode}",
+                    DescribeFailure(address, response.StatusCode, error) ?? $"Void failed with status {(int)response.StatusCode}",
                     error?.ErrorName);
             }
 
@@ -1719,20 +1720,22 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                 return RefundResult.Refused("Currency code is required for WorldPay partial refund.");
             }
 
-            if (await ResolveLinkDataAsync(config, request.TransactionId, "refund", cancellationToken) is not { } linkData)
+            if (await ResolveAddressAsync(config, request.TransactionId, "refund", cancellationToken) is not { } address)
             {
                 return RefundResult.Refused(NoLinkMessage);
             }
+
+            var correlationId = request.PaymentId.ToString();
 
             if (!isFullRefund)
             {
                 // WorldPay sends this reference back in the refund's webhooks, which is how they find the refund
                 var reference = BuildActionReference("pr", request.IdempotencyKey);
-                using var httpRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "partialRefunds"), new
+                using var httpRequest = CreateActionRequest(config, address, PartialRefundAction, correlationId, new
                 {
                     reference,
                     value = CreateValue(request.Amount!.Value, request.CurrencyCode!)
-                });
+                }, request.IdempotencyKey);
                 isSent = true;
                 using var response = await SendAsync(httpRequest, cancellationToken);
                 var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1748,14 +1751,14 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                     }
 
                     return RefundResult.Refused(
-                        error?.Message ?? $"Partial refund failed with status {(int)response.StatusCode}",
+                        DescribeFailure(address, response.StatusCode, error) ?? $"Partial refund failed with status {(int)response.StatusCode}",
                         error?.ErrorName);
                 }
 
                 return RefundResult.Successful(reference, request.Amount.Value);
             }
 
-            using var fullRefundRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "refunds"));
+            using var fullRefundRequest = CreateActionRequest(config, address, RefundAction, correlationId, idempotencyKey: request.IdempotencyKey);
             isSent = true;
             using var fullRefundResponse = await SendAsync(fullRefundRequest, cancellationToken);
             var fullRefundBody = await fullRefundResponse.Content.ReadAsStringAsync(cancellationToken);
@@ -1776,7 +1779,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
             // Fall back to authorization cancellation ONLY if the payment appears unsettled
             if (IsPotentiallyUnsettledError(fullRefundResponse.StatusCode, fullRefundError, fullRefundBody))
             {
-                using var cancelRequest = CreateHttpRequest(config, HttpMethod.Post, BuildActionUrl(linkData, "cancellations"), new { });
+                using var cancelRequest = CreateActionRequest(config, address, CancelAction, correlationId, idempotencyKey: request.IdempotencyKey);
                 using var cancelResponse = await SendAsync(cancelRequest, cancellationToken);
                 var cancelBody = await cancelResponse.Content.ReadAsStringAsync(cancellationToken);
 
@@ -1793,7 +1796,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
             }
 
             return RefundResult.Refused(
-                fullRefundError?.Message ?? $"Refund failed with status {(int)fullRefundResponse.StatusCode}",
+                DescribeFailure(address, fullRefundResponse.StatusCode, fullRefundError) ?? $"Refund failed with status {(int)fullRefundResponse.StatusCode}",
                 fullRefundError?.ErrorName);
         }
         catch (Exception ex)
@@ -2145,19 +2148,20 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
         WorldPayConfig config,
         HttpMethod method,
         string relativeUri,
-        object? body = null)
+        object? body = null,
+        string mediaType = JsonMediaType)
     {
         var request = new HttpRequestMessage(method, new Uri(config.BaseAddress!, relativeUri));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", config.BasicAuthCredentials);
         request.Headers.Add("WP-Api-Version", ApiVersion);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(mediaType));
 
         if (body is not null)
         {
             request.Content = new StringContent(
                 JsonSerializer.Serialize(body, WorldPayJsonOptions.Default),
                 Encoding.UTF8,
-                JsonMediaType);
+                mediaType);
         }
 
         return request;
@@ -2173,7 +2177,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
     /// <param name="actionName">Part of the link that is preferred, e.g. "refund".</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Null when WorldPay gives no link for this payment.</returns>
-    private async Task<string?> ResolveLinkDataAsync(
+    private async Task<WorldPayPaymentAddress?> ResolveAddressAsync(
         WorldPayConfig config,
         string transactionId,
         string actionName,
@@ -2183,14 +2187,14 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
         var id = transactionId.Trim();
         if (id.Length > maxPaymentIdLength || !id.StartsWith("pay", StringComparison.Ordinal))
         {
-            return id;
+            return ReadAddress(id);
         }
 
         var payment = await GetPaymentQueryAsync<WorldPayQueriedPayment>(
             config,
             $"{PaymentQueriesPath}/{Uri.EscapeDataString(id)}",
             cancellationToken);
-        var linkData = (payment?.Actions?.Values.Select(action => action?.Href) ?? [])
+        var address = (payment?.Actions?.Values.Select(action => action?.Href) ?? [])
             .Concat(payment?.Links?.Values.Select(ReadHref) ?? [])
             .Select(href => href?.Split('?', '#')[0].TrimEnd('/'))
             .OfType<string>()
@@ -2198,14 +2202,16 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
                            !href.Contains(PaymentQueriesPath, StringComparison.OrdinalIgnoreCase) &&
                            !href.Contains('{'))
             .OrderByDescending(IsLinkForAction)
-            .Select(href => ExtractLinkData(href) ?? NullIfWhiteSpace(Uri.UnescapeDataString(href[(href.LastIndexOf('/') + 1)..])))
-            .FirstOrDefault(data => data is not null && data != id);
-        if (linkData is null)
+            .Select(href => ExtractLinkData(href) is { } linkData
+                ? new WorldPayPaymentAddress(linkData, IsCardPayments: false)
+                : new WorldPayPaymentAddress(ReadLastSegment(href), IsCardPayments: true))
+            .FirstOrDefault(candidate => candidate.LinkData.Length > 0 && candidate.LinkData != id);
+        if (address is null)
         {
             _logger.LogWarning("WorldPay gave no link for payment {PaymentId}, so Merchello cannot change it.", id);
         }
 
-        return linkData;
+        return address;
 
         // Refund links have "settlements" in their path as well
         bool IsLinkForAction(string href) =>
@@ -2573,7 +2579,7 @@ public partial class WorldPayPaymentProvider : PaymentProviderBase
     /// Later captures, voids and refunds need the link data. The payment ID only identifies the payment in webhooks.
     /// </summary>
     private static string ResolveTransactionId(WorldPayPaymentResponse payment, Guid invoiceId) =>
-        ExtractLinkData(payment) ?? NullIfWhiteSpace(payment.PaymentId) ?? $"wp_{invoiceId:N}_{DateTime.UtcNow:yyyyMMddHHmmss}";
+        MarkPaymentsApi(ExtractLinkData(payment)) ?? NullIfWhiteSpace(payment.PaymentId) ?? $"wp_{invoiceId:N}_{DateTime.UtcNow:yyyyMMddHHmmss}";
 
     private static string? ExtractLinkData(WorldPayPaymentResponse? payment) =>
         ExtractLinkData(payment?.Links?.Self?.Href)

@@ -221,7 +221,7 @@ public class WorldPayPaymentProviderTests
             invoiceId));
         third.Success.ShouldBeTrue();
         third.Status.ShouldBe(PaymentResultStatus.Completed);
-        third.TransactionId.ShouldBe("settledLink==");
+        third.TransactionId.ShouldBe("api:settledLink==");
         third.Amount.ShouldBe(20m);
 
         calls.Select(c => c.Path).ShouldBe(
@@ -353,12 +353,12 @@ public class WorldPayPaymentProviderTests
         var card = await provider.ProcessPaymentAsync(CreateCardRequest());
         card.Success.ShouldBeTrue();
         card.Status.ShouldBe(expected);
-        card.TransactionId.ShouldBe("link123");
+        card.TransactionId.ShouldBe("api:link123");
 
         var express = await provider.ProcessExpressCheckoutAsync(CreateGooglePayRequest());
         express.Success.ShouldBeTrue();
         express.Status.ShouldBe(expected);
-        express.TransactionId.ShouldBe("link123");
+        express.TransactionId.ShouldBe("api:link123");
         express.Amount.ShouldBe(20m);
 
         foreach (var body in bodies)
@@ -474,13 +474,13 @@ public class WorldPayPaymentProviderTests
         }));
         await provider.ConfigureAsync(CreateConfig());
 
-        var full = await provider.CapturePaymentAsync("authorizedLink");
+        var full = await provider.CapturePaymentAsync("api:authorizedLink");
         full.Success.ShouldBeTrue();
-        full.TransactionId.ShouldBe("settledLink");
+        full.TransactionId.ShouldBe("api:settledLink");
         full.ReplacePaymentTransactionId.ShouldBeTrue();
         calls[0].ShouldBe(("/api/payments/authorizedLink/settlements", null));
 
-        var partial = await provider.CapturePaymentAsync("authorizedLink", 35.50m, "GBP");
+        var partial = await provider.CapturePaymentAsync("api:authorizedLink", 35.50m, "GBP");
         partial.Success.ShouldBeTrue();
         partial.AmountCaptured.ShouldBe(35.50m);
         calls[1].Path.ShouldBe("/api/payments/authorizedLink/partialSettlements");
@@ -499,10 +499,10 @@ public class WorldPayPaymentProviderTests
             StubHttpMessageHandler.JsonResponse(HttpStatusCode.Accepted, """{"outcome":"sentForSettlement"}"""))));
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.CapturePaymentAsync("authorizedLink");
+        var result = await provider.CapturePaymentAsync("api:authorizedLink");
 
         result.Success.ShouldBeTrue();
-        result.TransactionId.ShouldBe("authorizedLink");
+        result.TransactionId.ShouldBe("api:authorizedLink");
         result.ReplacePaymentTransactionId.ShouldBeFalse();
     }
 
@@ -519,7 +519,7 @@ public class WorldPayPaymentProviderTests
         }));
         await provider.ConfigureAsync(CreateConfig());
 
-        var result = await provider.VoidPaymentAsync("authorizedLink");
+        var result = await provider.VoidPaymentAsync("api:authorizedLink");
 
         result.Success.ShouldBeTrue();
         path.ShouldBe("/api/payments/authorizedLink/cancellations");
@@ -543,7 +543,7 @@ public class WorldPayPaymentProviderTests
         var full = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             OriginalAmount = 80m,
             CurrencyCode = "GBP"
         });
@@ -556,7 +556,7 @@ public class WorldPayPaymentProviderTests
         var partial = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             Amount = 15.25m,
             OriginalAmount = 80m,
             IsPartialRefund = true,
@@ -575,7 +575,7 @@ public class WorldPayPaymentProviderTests
         var unsettled = await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "unsettledLink",
+            TransactionId = "api:unsettledLink",
             Amount = 50m,
             OriginalAmount = 50m,
             CurrencyCode = "GBP"
@@ -876,7 +876,7 @@ public class WorldPayPaymentProviderTests
         async Task<string> RefundAsync() => (await provider.RefundPaymentAsync(new RefundRequest
         {
             PaymentId = Guid.NewGuid(),
-            TransactionId = "settledLink",
+            TransactionId = "api:settledLink",
             Amount = 10m,
             CurrencyCode = "GBP"
         })).RefundTransactionId!;
