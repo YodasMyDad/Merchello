@@ -29,5 +29,5 @@ export function getDiscountDisplay({ discount, preview, isCalculating, hasFailed
   // An older server does not send the list
   const previewed = preview?.discounts?.find((d) => d.id === discount.id);
   if (!previewed) return { state: "known", ...stored };
-  return { state: previewed.isRemoved ? "removed" : "known", amount: previewed.amount, value: previewed.value };
+  return { state: previewed.isRemoved ? "removed" : "known", amount: previewed.shownAmount, value: previewed.shownValue };
 }

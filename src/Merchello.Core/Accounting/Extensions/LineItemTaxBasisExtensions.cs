@@ -174,6 +174,61 @@ public static class LineItemTaxBasisExtensions
     }
 
     /// <summary>
+    /// Limits the discounts on the whole order to what is left of the lines and gift cards, so that every discount line
+    /// holds what is taken off. A fixed amount that staff entered is kept, and counts again when the order grows.
+    /// </summary>
+    /// <param name="lineItems">All lines of the invoice.</param>
+    /// <param name="onlyDiscountIds">The only discounts to change, for an invoice that is opened and was saved before there was a limit.</param>
+    internal static void CapOrderDiscounts(
+        this IReadOnlyCollection<LineItem> lineItems,
+        bool pricesIncludeTax,
+        ICurrencyService currencyService,
+        string currencyCode,
+        IReadOnlySet<Guid>? onlyDiscountIds = null)
+    {
+        var goods = lineItems.Where(li => IsPricedLine(li) || li.LineItemType == LineItemType.GiftCard).ToList();
+        var totals = goods.ToDictionary(
+            li => li.Id,
+            li => Math.Max(0m, currencyService.Round(li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax), currencyCode)));
+        var discounts = lineItems
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         !li.IsShippingDiscount() &&
+                         !li.IsPaymentFeeDiscount() &&
+                         !li.IsNonTaxReducingDiscount() &&
+                         !li.NeedsAfterTaxReverseCalculation())
+            .ToLookup(li => !string.IsNullOrEmpty(li.DependantLineItemSku) || li.GetParentLineItemId().HasValue);
+        foreach (var discount in discounts[true])
+        {
+            if (LineItemTaxCalculationExtensions.FindLinkedItem(discount, goods) is { } line)
+            {
+                var amount = currencyService.Round(discount.ToContainerDiscountAmount(Math.Abs(discount.Amount), line, pricesIncludeTax), currencyCode);
+                totals[line.Id] = Math.Max(0m, totals[line.Id] - amount);
+            }
+        }
+
+        var left = totals.Values.Sum();
+        foreach (var discount in discounts[false])
+        {
+            var amount = Math.Abs(discount.Amount);
+            if (amount > left && onlyDiscountIds?.Contains(discount.Id) != false)
+            {
+                if (discount.IsFixedAmountDiscount() &&
+                    !discount.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.DiscountId) &&
+                    discount.ReadEnteredDiscount() == null)
+                {
+                    discount.ExtendedData[Constants.ExtendedDataKeys.DiscountEnteredAmount] = discount.Amount;
+                    discount.ExtendedData[Constants.ExtendedDataKeys.DiscountEnteredIncludesTax] = pricesIncludeTax;
+                }
+
+                discount.Amount = -left;
+                discount.AmountInStoreCurrency = null;
+            }
+
+            left = Math.Max(0m, left - Math.Abs(discount.Amount));
+        }
+    }
+
+    /// <summary>
     /// Copies a restated order discount: its amount, and what was entered.
     /// </summary>
     internal static void CopyRestatedDiscountFrom(this LineItem discount, LineItem source)
@@ -201,6 +256,11 @@ public static class LineItemTaxBasisExtensions
         discount.ExtendedData.Remove(Constants.ExtendedDataKeys.DiscountEnteredIncludesTax);
     }
 
+    /// <summary>
+    /// True when the amount of an order discount was worked out from another amount that staff or the store entered.
+    /// </summary>
+    internal static bool HasEnteredDiscount(this LineItem discount) => discount.ReadEnteredDiscount().HasValue;
+
     private static (decimal Amount, bool IncludesTax)? ReadEnteredDiscount(this LineItem discount)
     {
         if (!discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountEnteredAmount, out var rawAmount) ||
@@ -226,6 +286,10 @@ public static class LineItemTaxBasisExtensions
         {
             discount.AmountInStoreCurrency = currencyService.Round(
                 discount.AmountInStoreCurrency.Value * (restated / discount.Amount), invoice.StoreCurrencyCode);
+        }
+        else if (discount.Amount == 0m)
+        {
+            discount.AmountInStoreCurrency = null;
         }
 
         discount.Amount = restated;

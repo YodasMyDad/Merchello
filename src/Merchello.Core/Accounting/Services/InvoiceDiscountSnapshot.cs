@@ -18,6 +18,7 @@ internal sealed class InvoiceDiscountSnapshot
                 .Where(LineItemTaxBasisExtensions.IsPricedLine)
                 .Select(li => new EditedDiscountLine(li, li.Quantity, o.WarehouseId, li.AmountInStoreCurrency)))
             .ToList();
+        GiftCards = orders.SelectMany(o => o.LineItems ?? []).Where(li => li.LineItemType == LineItemType.GiftCard).ToList();
         Discounts = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType == LineItemType.Discount)
@@ -30,6 +31,12 @@ internal sealed class InvoiceDiscountSnapshot
 
     /// <summary>The sellable lines.</summary>
     public IReadOnlyList<EditedDiscountLine> Lines { get; }
+
+    /// <summary>
+    /// The gift cards that were bought. An edit cannot change them. As in checkout, they count for a discount on the whole
+    /// order, but not for its minimum.
+    /// </summary>
+    public IReadOnlyList<LineItem> GiftCards { get; }
 
     /// <summary>The discount lines.</summary>
     public IReadOnlyList<LineItem> Discounts { get; }

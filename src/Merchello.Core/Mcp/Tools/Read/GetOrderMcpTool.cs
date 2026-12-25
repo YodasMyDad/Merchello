@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Authorization;
 using Merchello.Core.Mcp.Protocol;
@@ -51,6 +52,8 @@ public class GetOrderMcpTool(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
+        var prices = ShownLinePrices.For(invoice, currencyService: null);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService: null);
         var canReadCustomers = McpCustomerDetails.CanRead(context);
         return McpToolResult.Ok(new
         {
@@ -68,7 +71,11 @@ public class GetOrderMcpTool(
             currencyCode = invoice.CurrencyCode,
             storeCurrencyCode = invoice.StoreCurrencyCode,
             pricingExchangeRate = invoice.PricingExchangeRate,
-            subTotal = invoice.SubTotal,
+            pricesIncludeTax = invoice.PricesIncludeTax,
+            subTotal = prices.SubTotal,
+            discount = prices.Discount,
+            shipping = charges.Shipping,
+            paymentFee = charges.PaymentFee,
             tax = invoice.Tax,
             total = invoice.Total,
             totalInStoreCurrency = invoice.TotalInStoreCurrency,
@@ -110,7 +117,8 @@ public class GetOrderMcpTool(
                     li.Sku,
                     li.Name,
                     li.Quantity,
-                    li.Amount,
+                    Amount = prices.UnitAmount(li),
+                    lineTotal = prices.TotalAmount(li),
                     lineItemType = li.LineItemType.ToString()
                 }).ToList(),
                 shipments = (o.Shipments ?? []).Select(s => new

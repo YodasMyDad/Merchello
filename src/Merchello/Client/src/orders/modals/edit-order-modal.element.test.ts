@@ -29,16 +29,98 @@ const promotion = (id: string, name: string, amount: number): object => ({
 });
 const preview = (discounts?: DiscountPreviewDto[]): object => ({ data: { lineItems: [], warnings: [], discounts } });
 
-async function open(): Promise<MerchelloEditOrderModalElement> {
+async function open(ready = ".order-discounts-section"): Promise<MerchelloEditOrderModalElement> {
   const modal = new MerchelloEditOrderModalElement();
   document.body.append(modal);
-  await vi.waitFor(() => expect(modal.shadowRoot!.querySelector(".order-discounts-section")).not.toBeNull());
+  await vi.waitFor(() => expect(modal.shadowRoot!.querySelector(ready)).not.toBeNull());
   return modal;
 }
 
 const box = (modal: HTMLElement): string =>
   modal.shadowRoot!.querySelector(".order-discounts-section")!.textContent!.replace(/\s+/g, " ");
 const line = (modal: HTMLElement): string => modal.shadowRoot!.querySelector(".line-item")!.textContent!.replace(/\s+/g, " ");
+
+const summary = (modal: HTMLElement): string =>
+  modal.shadowRoot!.querySelector(".payment-section")!.textContent!.replace(/\s+/g, " ");
+
+describe("prices in the edit order window", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  const invoiceForExemptBuyer = {
+    id: "inv-1",
+    canEdit: true,
+    currencyCode: "GBP",
+    currencySymbol: "£",
+    storeCurrencyCode: "GBP",
+    pricesIncludeTax: true,
+    subTotal: 144, discountTotal: 12, adjustedSubTotal: 110,
+    shownSubTotal: 120, shownDiscountTotal: 10, shownAdjustedSubTotal: 110, shownShippingTotal: 0, shownPaymentFee: 0,
+    total: 110,
+    orderDiscounts: [],
+    orders: [{
+      id: "o1",
+      shippingCost: 0,
+      lineItems: [
+        { id: "l1", orderId: "o1", name: "Hoodie", lineItemType: "Product", amount: 60, shownAmount: 50, quantity: 2, discounts: [] },
+        { id: "l2", orderId: "o1", name: "Gift card", lineItemType: "GiftCard", amount: 24, shownAmount: 24, quantity: 1, discounts: [], canEdit: false, canRemove: false, canEditDiscount: false },
+      ],
+    }],
+  };
+
+  it("shows prices, discount and subtotal that add up to the total, before and after the preview", async () => {
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.getInvoiceForEdit.mockResolvedValue({ data: invoiceForExemptBuyer });
+    let finish: (result: object) => void = () => {};
+    mocks.api.previewInvoiceEdit.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const modal = await open(".line-item");
+
+    expect(line(modal)).toContain("£50.00");
+    expect(line(modal)).not.toContain("£60.00");
+    expect(summary(modal)).toContain("Subtotal £120.00");
+    expect(summary(modal)).toContain("-£10.00");
+
+    finish({
+      data: {
+        ...invoiceForExemptBuyer,
+        shownSubTotal: 121, shownDiscountTotal: 11,
+        warnings: [],
+        lineItems: [{ id: "l1", calculatedTotal: 120, discountedUnitPrice: 60, shownUnitPrice: 48.5, shownTotal: 97, shownDiscountedUnitPrice: 48.5 }],
+      },
+    });
+
+    await vi.waitFor(() => expect(line(modal)).toContain("£97.00"));
+    expect(line(modal)).toContain("£48.50");
+    expect(summary(modal)).toContain("Subtotal £121.00");
+    expect(summary(modal)).toContain("Tax (included)");
+  });
+
+  it("shows the payment fee and the shipping tax that the prices do not hold, so that the rows add up", async () => {
+    const withShipping = {
+      ...invoiceForExemptBuyer,
+      shippingTotal: 10, shownShippingTotal: 12, shownPaymentFee: 3, tax: 22, total: 125,
+      orders: [{ ...invoiceForExemptBuyer.orders[0], shippingCost: 10 }],
+    };
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.getInvoiceForEdit.mockResolvedValue({ data: withShipping });
+    mocks.api.previewInvoiceEdit.mockResolvedValue({ data: { ...withShipping, warnings: [], lineItems: [] } });
+    const modal = await open(".shipping-tax-row");
+
+    expect(summary(modal)).toContain("Tax on shipping £2.00");
+    expect(summary(modal)).toContain("Payment Fee £3.00");
+  });
+
+  it("shows gift cards, but does not let staff change them", async () => {
+    mocks.api.getTaxGroups.mockResolvedValue({ data: [] });
+    mocks.api.getInvoiceForEdit.mockResolvedValue({ data: invoiceForExemptBuyer });
+    mocks.api.previewInvoiceEdit.mockResolvedValue({ data: { ...invoiceForExemptBuyer, warnings: [], lineItems: [] } });
+    const modal = await open(".line-item");
+
+    const giftCard = modal.shadowRoot!.querySelectorAll(".line-item")[1];
+    expect(giftCard.textContent).toContain("£24.00");
+    expect(giftCard.querySelectorAll("uui-input:not([disabled])").length).toBe(0);
+    expect(giftCard.innerHTML).toContain("Gift cards cannot be changed here");
+  });
+});
 
 describe("discounts in the edit order window", () => {
   beforeEach(() => {
@@ -64,9 +146,9 @@ describe("discounts in the edit order window", () => {
 
   it("shows the previewed amount of every discount, and which one goes", async () => {
     mocks.api.previewInvoiceEdit.mockResolvedValue(preview([
-      { id: "d1", amount: 6, value: 6, isRemoved: false },
-      { id: "d2", amount: 0, value: 0, isRemoved: true },
-      { id: "d3", amount: 4, value: 4, isRemoved: false },
+      { id: "d1", amount: 6, value: 6, shownAmount: 6, shownValue: 6, isRemoved: false },
+      { id: "d2", amount: 0, value: 0, shownAmount: 0, shownValue: 0, isRemoved: true },
+      { id: "d3", amount: 4, value: 4, shownAmount: 4, shownValue: 4, isRemoved: false },
     ]));
     const modal = await open();
 

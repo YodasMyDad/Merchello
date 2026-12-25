@@ -768,10 +768,11 @@ public class CheckoutDtoMapper(
             var shippingTaxRate = confirmation.EffectiveShippingTaxRate
                 ?? (displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : null);
 
-            if (shouldAddTaxToShipping && confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0)
+            if (confirmation.ShippingIncludingTax.HasValue ||
+                (shouldAddTaxToShipping && confirmation.DisplayShipping > 0 && shippingTaxRate.HasValue && shippingTaxRate.Value > 0))
             {
-                taxInclusiveShipping = currencyService.Round(
-                    confirmation.DisplayShipping * (1 + (shippingTaxRate.Value / 100m)),
+                taxInclusiveShipping = confirmation.ShippingIncludingTax ?? currencyService.Round(
+                    confirmation.DisplayShipping * (1 + (shippingTaxRate!.Value / 100m)),
                     currency);
 
                 confirmation.DisplayShipping = taxInclusiveShipping;

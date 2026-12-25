@@ -707,7 +707,8 @@ public class OrderStatusLookupService(
             })
             .ToList();
 
-        var shippingTotal = orders.Sum(o => o.ShippingCost);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var shippingTotal = charges.Shipping;
         var primaryPayment = (invoice.Payments ?? [])
             .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess)
             .OrderByDescending(p => p.DateCreated)
@@ -743,8 +744,8 @@ public class OrderStatusLookupService(
             FormattedShipping = shippingTotal <= 0m ? "Free" : FormatAmount(shippingTotal),
             Tax = invoice.Tax,
             FormattedTax = FormatAmount(invoice.Tax),
-            PaymentFee = invoice.PaymentFee ?? 0m,
-            FormattedPaymentFee = FormatAmount(invoice.PaymentFee ?? 0m),
+            PaymentFee = charges.PaymentFee,
+            FormattedPaymentFee = FormatAmount(charges.PaymentFee),
             Total = invoice.Total,
             FormattedTotal = FormatAmount(invoice.Total),
             CurrencyCode = currencyCode,

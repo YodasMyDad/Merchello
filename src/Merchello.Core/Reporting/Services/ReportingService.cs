@@ -1544,7 +1544,10 @@ public class ReportingService(
 
                         var chunkItems = await db.LineItems
                             .AsNoTracking()
-                            .Where(li => li.Order != null && chunkIds.Contains(li.Order.InvoiceId))
+                            .Where(li => li.Order != null
+                                && chunkIds.Contains(li.Order.InvoiceId)
+                                && li.LineItemType != LineItemType.Discount
+                                && li.LineItemType != LineItemType.PaymentFee)
                             .SumAsync(li => (int?)li.Quantity, cancellationToken) ?? 0;
 
                         itemsToday += chunkItems;
@@ -1971,7 +1974,10 @@ public class ReportingService(
         decimal? PricingExchangeRate,
         string? Email);
 
-    private const int MaxOrdersExportRows = 50_000;
+    /// <summary>
+    /// The largest number of orders in one export.
+    /// </summary>
+    internal int MaxOrdersExportRows { get; init; } = 50_000;
 
     /// <inheritdoc />
     public async Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
@@ -1993,20 +1999,26 @@ public class ReportingService(
                     && i.DateCreated >= start
                     && i.DateCreated <= toDateEndOfDay)
                 .OrderBy(i => i.DateCreated)
-                .Take(MaxOrdersExportRows)
+                .Take(MaxOrdersExportRows + 1)
                 .Select(i => new
                 {
                     i.Id,
                     i.InvoiceNumber,
                     i.DateCreated,
                     BillingName = i.BillingAddress.Name,
+                    i.PricesIncludeTax,
                     i.SubTotal,
+                    i.Discount,
+                    i.AdjustedSubTotal,
+                    i.PaymentFee,
                     i.Tax,
                     i.Total,
                     i.CurrencyCode,
                     i.StoreCurrencyCode,
                     i.PricingExchangeRate,
                     i.SubTotalInStoreCurrency,
+                    i.DiscountInStoreCurrency,
+                    i.PaymentFeeInStoreCurrency,
                     i.TaxInStoreCurrency,
                     i.TotalInStoreCurrency
                 })
@@ -2015,6 +2027,11 @@ public class ReportingService(
             if (invoices.Count == 0)
             {
                 return [];
+            }
+
+            if (invoices.Count > MaxOrdersExportRows)
+            {
+                throw new OrderExportTooLargeException(MaxOrdersExportRows);
             }
 
             var invoiceIds = invoices.Select(i => i.Id).ToList();
@@ -2062,6 +2079,31 @@ public class ReportingService(
                 }
             }
 
+            // The amounts to show can only be found from the lines when tax was taken out of the prices, for example for an
+            // exempt buyer, or when the delivery is priced on another basis than the products
+            var shownByInvoice = new Dictionary<Guid, (ShownLinePrices Prices, ShownInvoiceCharges Charges)>();
+            foreach (var chunk in invoices
+                .Where(i => (i.PricesIncludeTax && i.AdjustedSubTotal != i.SubTotal - i.Discount) ||
+                            i.Total != i.SubTotal - i.Discount + (i.PaymentFee ?? 0m) + (i.PricesIncludeTax ? 0m : i.Tax) +
+                            (ordersByInvoice.GetValueOrDefault(i.Id)?.Sum(o => o.ShippingCost) ?? 0m))
+                .Select(i => i.Id)
+                .Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var chunkInvoices = await db.Invoices
+                    .AsNoTracking()
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.LineItems)
+                    .AsSplitQuery()
+                    .Where(i => chunkIds.Contains(i.Id))
+                    .ToListAsync(cancellationToken);
+                foreach (var chunkInvoice in chunkInvoices)
+                {
+                    var prices = ShownLinePrices.For(chunkInvoice, currencyService);
+                    shownByInvoice[chunkInvoice.Id] = (prices, ShownInvoiceCharges.For(chunkInvoice, prices, currencyService));
+                }
+            }
+
             List<OrderExportItemDto> result = new(invoices.Count);
 
             foreach (var invoice in invoices)
@@ -2098,21 +2140,35 @@ public class ReportingService(
                     ? null
                     : orderShippingInStoreCurrency.Sum(amount => amount!.Value);
 
+                var (shownPrices, shownCharges) = shownByInvoice.GetValueOrDefault(invoice.Id);
+                var subTotal = shownPrices?.SubTotal ?? invoice.SubTotal;
+                var discount = shownPrices?.Discount ?? invoice.Discount;
+                var shipping = shownCharges?.Shipping ?? shippingTotal;
+                var paymentFee = shownCharges?.PaymentFee ?? invoice.PaymentFee ?? 0m;
+                decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) => shown == stored
+                    ? storedInStoreCurrency
+                    : ResolveInvoiceStoreAmount(invoice.CurrencyCode, invoice.StoreCurrencyCode, invoice.PricingExchangeRate, null, shown);
+
                 result.Add(new OrderExportItemDto
                 {
                     InvoiceNumber = invoice.InvoiceNumber,
                     InvoiceDate = invoice.DateCreated,
                     PaymentStatus = paymentDetails.StatusDisplay,
                     BillingName = invoice.BillingName ?? string.Empty,
-                    SubTotal = invoice.SubTotal,
+                    PricesIncludeTax = invoice.PricesIncludeTax,
+                    SubTotal = subTotal,
+                    Discount = discount,
+                    PaymentFee = paymentFee,
                     Tax = invoice.Tax,
-                    Shipping = shippingTotal,
+                    Shipping = shipping,
                     Total = invoice.Total,
                     CurrencyCode = invoice.CurrencyCode,
                     StoreCurrencyCode = invoice.StoreCurrencyCode,
-                    SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
+                    SubTotalInStoreCurrency = ToStoreCurrency(subTotal, invoice.SubTotal, invoice.SubTotalInStoreCurrency),
+                    DiscountInStoreCurrency = ToStoreCurrency(discount, invoice.Discount, invoice.DiscountInStoreCurrency),
+                    PaymentFeeInStoreCurrency = ToStoreCurrency(paymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
                     TaxInStoreCurrency = invoice.TaxInStoreCurrency,
-                    ShippingInStoreCurrency = shippingTotalInStoreCurrency,
+                    ShippingInStoreCurrency = ToStoreCurrency(shipping, shippingTotal, shippingTotalInStoreCurrency),
                     TotalInStoreCurrency = invoice.TotalInStoreCurrency
                 });
             }

@@ -316,7 +316,7 @@ public class Phase6AuditRemediationTests : IClassFixture<ServiceTestFixture>
         });
         invalidCsv.Success.ShouldBeFalse();
 
-        // All 18 canonical columns succeed and export TrackingNumbers cleanly
+        // All canonical columns succeed and export TrackingNumbers cleanly
         var allColumnsCsv = string.Join(", ", DocumentTemplateTokenCatalog.StandardCsvColumns);
         var validCsv = await templateService.CreateAsync(new CreateDocumentTemplateParameters
         {
@@ -340,6 +340,9 @@ public class Phase6AuditRemediationTests : IClassFixture<ServiceTestFixture>
         lines.Length.ShouldBeGreaterThanOrEqualTo(2);
         lines[0].ShouldBe(string.Join(",", DocumentTemplateTokenCatalog.StandardCsvColumns));
         lines[1].ShouldContain("TRK-111; TRK-222");
+        // Last, so that files read by column position keep working
+        lines[0].ShouldEndWith(",ShippingCountry,PricesIncludeTax");
+        lines[1].ShouldEndWith(invoice.PricesIncludeTax ? ",true" : ",false");
 
         // Controller csv-columns endpoint matches catalog identically
         var controller = new DocumentTemplatesApiController(templateService, orderExportRenderer: exportRenderer);

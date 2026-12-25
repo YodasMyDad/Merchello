@@ -264,7 +264,7 @@ internal static class GdprDataManifest
          "Merchello:AddonOptionsJson Merchello:OptionTypeMapJson Merchello:RootExtendedDataJson Stripe:PriceId PayPal:PlanId Braintree:PlanId",
             "Product settings. On an invoice, every key that starts with Shopify: is removed."),
         ("AdjustedOrderShippingCost AppliedPriceAdjustments ApplyAfterTax DiscountCategory DiscountCode DiscountEnteredAmount DiscountEnteredIncludesTax DiscountId DiscountName DiscountValue " +
-         "DiscountValueType EffectiveShippingTaxRate IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
+         "DiscountValueType EffectiveShippingTaxRate HomeTaxRates IsNonTaxReducingDiscount IsTaxExempt LinePricesIncludeTax MerchelloAutoAddedByUpsellRule MerchelloUpsellImpressions " +
          "PaymentFeeMethodAlias PaymentFeeProviderAlias PostTaxAdjustmentsAmount PresentmentPriceOverrideCurrency PriceAdjusterAlias " +
          "PromotionalDiscountValue PromotionalDiscountValueType RawOrderShippingCost Reason ShippingPricesIncludeTax ShippingPricesIncludeTaxOverride " +
          "CheckoutBasketHash TaxGroupId TaxGroupName VisibleToCustomer TaxableShippingDiscountAmount DiscountRewardType IsGoogleAutoDiscount GoogleAutoDiscountOfferId " +

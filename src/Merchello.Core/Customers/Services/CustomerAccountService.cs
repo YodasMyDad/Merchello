@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -252,14 +253,17 @@ public class CustomerAccountService(
         });
 
         var orders = invoice.Orders ?? [];
-        var shippingTotal = orders.Sum(o => o.ShippingCost);
         var decimals = currencyService.GetDecimalPlaces(invoice.CurrencyCode);
+        var prices = ShownLinePrices.For(invoice, currencyService);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var shippingTotal = charges.Shipping;
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
             .Select(li =>
             {
-                var lineTotal = currencyService.Round(li.Amount * li.Quantity, invoice.CurrencyCode);
+                var unitPrice = prices.UnitPrice(li);
+                var lineTotal = currencyService.Round(prices.LineTotal(li), invoice.CurrencyCode);
                 string? imageUrl = null;
                 if (li.ExtendedData != null && li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ImageUrl, out var rawImg))
                 {
@@ -273,9 +277,9 @@ public class CustomerAccountService(
                     Name = li.Name ?? li.Sku ?? "Item",
                     Sku = li.Sku,
                     Quantity = li.Quantity,
-                    UnitPrice = li.Amount,
+                    UnitPrice = unitPrice,
                     Total = lineTotal,
-                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol, decimals),
+                    FormattedUnitPrice = currencyService.FormatWithSymbol(unitPrice, invoice.CurrencySymbol, decimals),
                     FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol, decimals),
                     ImageUrl = imageUrl
                 };
@@ -299,7 +303,7 @@ public class CustomerAccountService(
             })
             .ToList();
 
-        var paymentFee = invoice.PaymentFee ?? 0m;
+        var paymentFee = charges.PaymentFee;
         var selfServiceReturnsEnabled = true;
         if (storeSettingsService != null)
         {
@@ -322,16 +326,17 @@ public class CustomerAccountService(
             BillingAddress = MapAddressDto(invoice.BillingAddress),
             ShippingAddress = MapAddressDto(invoice.ShippingAddress),
             LineItems = lineItems,
-            SubTotal = invoice.SubTotal,
-            Discount = invoice.Discount,
+            SubTotal = prices.SubTotal,
+            Discount = prices.Discount,
             Shipping = shippingTotal,
             PaymentFee = paymentFee,
             Tax = invoice.Tax,
+            PricesIncludeTax = invoice.PricesIncludeTax,
             Total = invoice.Total,
             CurrencyCode = invoice.CurrencyCode,
             CurrencySymbol = invoice.CurrencySymbol,
-            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol, decimals),
-            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol, decimals),
+            FormattedSubTotal = currencyService.FormatWithSymbol(prices.SubTotal, invoice.CurrencySymbol, decimals),
+            FormattedDiscount = currencyService.FormatWithSymbol(prices.Discount, invoice.CurrencySymbol, decimals),
             FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol, decimals),
             FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol, decimals),
             FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol, decimals),

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -10,7 +11,10 @@ using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Accounting.Services;
@@ -25,6 +29,8 @@ public class DefaultOrderExportRenderer(
     IDocumentRazorViewRenderer? razorViewRenderer = null) : IOrderExportRenderer
 {
     private const int SqlInClauseChunkSize = 500;
+    // The number of decimals of a currency does not depend on any setting.
+    private static readonly CurrencyService Currencies = new(Options.Create(new MerchelloSettings()));
     private readonly SampleDocumentFactory _sampleDocumentFactory = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -156,12 +162,14 @@ public class DefaultOrderExportRenderer(
                 StoreCurrencyCode = invoice.StoreCurrencyCode
             });
 
+            var prices = ShownLinePrices.For(invoice, currencyService: null);
+            var charges = ShownInvoiceCharges.For(invoice, prices, currencyService: null);
             var orders = invoice.Orders?.ToList() ?? [];
-            var shippingTotal = orders.Sum(o => o.ShippingCost);
+            var shippingTotal = charges.Shipping;
             var primaryOrder = orders.FirstOrDefault();
             var itemCount = orders
                 .SelectMany(o => o.LineItems ?? [])
-                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon)
                 .Sum(li => li.Quantity);
             var trackingNumbers = string.Join("; ", orders
                 .SelectMany(o => o.Shipments ?? [])
@@ -178,19 +186,20 @@ public class DefaultOrderExportRenderer(
                 ["CustomerName"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.Name),
                 ["CustomerEmail"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.Email),
                 ["CurrencyCode"] = CsvSanitizer.EscapeCsvField(invoice.CurrencyCode),
-                ["SubTotal"] = invoice.SubTotal.ToString("F2", CultureInfo.InvariantCulture),
-                ["Discount"] = invoice.Discount.ToString("F2", CultureInfo.InvariantCulture),
-                ["Shipping"] = shippingTotal.ToString("F2", CultureInfo.InvariantCulture),
-                ["PaymentFee"] = (invoice.PaymentFee ?? 0m).ToString("F2", CultureInfo.InvariantCulture),
-                ["Tax"] = invoice.Tax.ToString("F2", CultureInfo.InvariantCulture),
-                ["Total"] = invoice.Total.ToString("F2", CultureInfo.InvariantCulture),
+                ["SubTotal"] = FormatAmount(prices.SubTotal, invoice.CurrencyCode),
+                ["Discount"] = FormatAmount(prices.Discount, invoice.CurrencyCode),
+                ["Shipping"] = FormatAmount(shippingTotal, invoice.CurrencyCode),
+                ["PaymentFee"] = FormatAmount(charges.PaymentFee, invoice.CurrencyCode),
+                ["Tax"] = FormatAmount(invoice.Tax, invoice.CurrencyCode),
+                ["Total"] = FormatAmount(invoice.Total, invoice.CurrencyCode),
                 ["PaymentStatus"] = CsvSanitizer.EscapeCsvField(paymentStatus.Status.ToString()),
                 ["OrderStatus"] = CsvSanitizer.EscapeCsvField(primaryOrder?.Status.ToString()),
                 ["CustomOrderStatus"] = CsvSanitizer.EscapeCsvField(primaryOrder?.CustomOrderStatus?.Name),
                 ["ItemCount"] = itemCount.ToString(CultureInfo.InvariantCulture),
                 ["TrackingNumbers"] = CsvSanitizer.EscapeCsvField(trackingNumbers),
                 ["BillingCountry"] = CsvSanitizer.EscapeCsvField(invoice.BillingAddress?.CountryCode),
-                ["ShippingCountry"] = CsvSanitizer.EscapeCsvField(invoice.ShippingAddress?.CountryCode)
+                ["ShippingCountry"] = CsvSanitizer.EscapeCsvField(invoice.ShippingAddress?.CountryCode),
+                ["PricesIncludeTax"] = invoice.PricesIncludeTax ? "true" : "false"
             };
 
             sb.AppendLine(string.Join(",", selectedColumns.Select(col => columnValues.GetValueOrDefault(col, string.Empty))));
@@ -203,6 +212,12 @@ public class DefaultOrderExportRenderer(
             FileName = $"Orders-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv"
         };
     }
+
+    /// <summary>
+    /// Two decimals, or more when the currency has more (such as KWD).
+    /// </summary>
+    private static string FormatAmount(decimal amount, string? currencyCode) =>
+        amount.ToString($"F{Math.Max(2, Currencies.GetDecimalPlaces(currencyCode ?? string.Empty))}", CultureInfo.InvariantCulture);
 
     private static IReadOnlyList<string> ResolveCsvColumns(string? templateContent)
     {
@@ -239,8 +254,10 @@ public class DefaultOrderExportRenderer(
                     StoreCurrencyCode = invoice.StoreCurrencyCode
                 });
 
+                var prices = ShownLinePrices.For(invoice, currencyService: null);
+                var charges = ShownInvoiceCharges.For(invoice, prices, currencyService: null);
                 var orders = invoice.Orders?.ToList() ?? [];
-                var shippingTotal = orders.Sum(o => o.ShippingCost);
+                var shippingTotal = charges.Shipping;
                 var primaryOrder = orders.FirstOrDefault();
 
                 return new XElement("Order",
@@ -250,10 +267,11 @@ public class DefaultOrderExportRenderer(
                     new XElement("CustomerName", invoice.BillingAddress?.Name ?? string.Empty),
                     new XElement("CustomerEmail", invoice.BillingAddress?.Email ?? string.Empty),
                     new XElement("CurrencyCode", invoice.CurrencyCode),
-                    new XElement("SubTotal", invoice.SubTotal),
-                    new XElement("Discount", invoice.Discount),
+                    new XElement("PricesIncludeTax", invoice.PricesIncludeTax),
+                    new XElement("SubTotal", prices.SubTotal),
+                    new XElement("Discount", prices.Discount),
                     new XElement("Shipping", shippingTotal),
-                    new XElement("PaymentFee", invoice.PaymentFee ?? 0m),
+                    new XElement("PaymentFee", charges.PaymentFee),
                     new XElement("Tax", invoice.Tax),
                     new XElement("Total", invoice.Total),
                     new XElement("PaymentStatus", paymentStatus.Status.ToString()),
@@ -266,7 +284,8 @@ public class DefaultOrderExportRenderer(
                                 new XElement("Name", li.Name ?? string.Empty),
                                 new XElement("Type", li.LineItemType.ToString()),
                                 new XElement("Quantity", li.Quantity),
-                                new XElement("UnitAmount", li.Amount),
+                                new XElement("UnitAmount", prices.UnitAmount(li)),
+                                new XElement("LineTotal", prices.TotalAmount(li)),
                                 new XElement("TaxRate", li.TaxRate)))));
             }));
 
@@ -292,8 +311,10 @@ public class DefaultOrderExportRenderer(
                 StoreCurrencyCode = invoice.StoreCurrencyCode
             });
 
+            var prices = ShownLinePrices.For(invoice, currencyService: null);
+            var charges = ShownInvoiceCharges.For(invoice, prices, currencyService: null);
             var orders = invoice.Orders?.ToList() ?? [];
-            var shippingTotal = orders.Sum(o => o.ShippingCost);
+            var shippingTotal = charges.Shipping;
             var primaryOrder = orders.FirstOrDefault();
 
             return new
@@ -304,10 +325,11 @@ public class DefaultOrderExportRenderer(
                 CustomerName = invoice.BillingAddress?.Name,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 invoice.CurrencyCode,
-                invoice.SubTotal,
-                invoice.Discount,
+                invoice.PricesIncludeTax,
+                prices.SubTotal,
+                prices.Discount,
                 Shipping = shippingTotal,
-                PaymentFee = invoice.PaymentFee ?? 0m,
+                PaymentFee = charges.PaymentFee,
                 invoice.Tax,
                 invoice.Total,
                 PaymentStatus = paymentStatus.Status.ToString(),
@@ -321,7 +343,8 @@ public class DefaultOrderExportRenderer(
                     li.Name,
                     Type = li.LineItemType.ToString(),
                     li.Quantity,
-                    UnitAmount = li.Amount,
+                    UnitAmount = prices.UnitAmount(li),
+                    LineTotal = prices.TotalAmount(li),
                     li.TaxRate
                 }).ToList()
             };

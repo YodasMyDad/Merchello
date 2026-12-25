@@ -18,6 +18,7 @@ using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Reporting.Models;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -197,12 +198,17 @@ public class OrdersApiController(
             return BadRequest($"Export date range cannot exceed {MaxExportDateRangeDays} days.");
         }
 
-        var exportItems = await reportingService.GetOrdersForExportAsync(
-            request.FromDate,
-            request.ToDate,
-            cancellationToken);
-
-        return Ok(exportItems);
+        try
+        {
+            return Ok(await reportingService.GetOrdersForExportAsync(
+                request.FromDate,
+                request.ToDate,
+                cancellationToken));
+        }
+        catch (OrderExportTooLargeException ex)
+        {
+            return BadRequest(ex.Message);
+        }
     }
 
     /// <summary>

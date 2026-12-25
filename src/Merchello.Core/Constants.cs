@@ -135,6 +135,11 @@ public static class Constants
         public const string LinePricesIncludeTax = "LinePricesIncludeTax";
 
         /// <summary>
+        /// On an invoice: the home tax rates that were taken out of its prices. Only used to show prices.
+        /// </summary>
+        public const string HomeTaxRates = "HomeTaxRates";
+
+        /// <summary>
         /// On a fixed order discount: the amount that was entered, kept while the invoice counts in other terms.
         /// </summary>
         public const string DiscountEnteredAmount = "DiscountEnteredAmount";

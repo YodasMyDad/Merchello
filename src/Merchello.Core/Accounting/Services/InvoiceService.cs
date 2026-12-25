@@ -6155,6 +6155,8 @@ public class InvoiceService(
             }
         }
 
+        InvoiceHomeTaxRates.Save(invoice, homeTaxRatesByGroup, pricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat));
+
         // Under EnableCrossBorderDynamicVat or IsTaxExempt with gross pricing, strip embedded home VAT before calling
         // external providers so Avalara/StripeTax/TaxJar calculate destination tax or record exempt net sales matching
         // the true base net charged on the invoice.
@@ -7601,6 +7603,7 @@ public class InvoiceService(
             // without holding a write EFCoreScope or DiscountUsageLocks across external tax HTTP I/O.
             Invoice? previewInvoice = null;
             Dictionary<string, object> extendedDataBefore = [];
+            Dictionary<Guid, Dictionary<string, object>> orderExtendedDataBefore = [];
             List<Order> previewOrders = [];
             List<LineItem> existingDiscountLineItems = [];
             DiscountContext? baseDiscountContext = null;
@@ -7726,6 +7729,7 @@ public class InvoiceService(
 
                     previewInvoice = invoice;
                     extendedDataBefore = new Dictionary<string, object>(invoice.ExtendedData);
+                    orderExtendedDataBefore = orders.ToDictionary(o => o.Id, o => new Dictionary<string, object>(o.ExtendedData));
                     previewOrders = orders;
                     originalStateSignature = BuildInvoiceLineStateSignature(invoice, orders);
                     return true;
@@ -8056,7 +8060,10 @@ public class InvoiceService(
                     {
                         trackedOrder.ShippingCost = previewOrder.ShippingCost;
                         trackedOrder.ShippingCostInStoreCurrency = previewOrder.ShippingCostInStoreCurrency;
-                        trackedOrder.ExtendedData = new Dictionary<string, object>(previewOrder.ExtendedData);
+                        trackedOrder.ExtendedData = ExtendedDataMerger.Merge(
+                            trackedOrder.ExtendedData,
+                            orderExtendedDataBefore.GetValueOrDefault(trackedOrder.Id, []),
+                            previewOrder.ExtendedData);
                     }
 
                     foreach (var trackedLine in trackedOrder.LineItems ?? [])

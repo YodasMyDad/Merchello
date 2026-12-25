@@ -1094,8 +1094,8 @@ public partial class PdfOrderDocumentRenderer(
         var totalsX = page.Width.Point - pdfService.Margins.Right - 220;
         var valuesX = totalsX + 130;
 
-        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
-        var (effectiveSubTotal, effectiveDiscount) = ResolveReconciledSubTotalAndDiscount(invoice, currencyCode, shippingTotal);
+        var (effectiveSubTotal, effectiveDiscount, charges) = ResolveShownTotals(invoice, currencyCode);
+        var shippingTotal = charges.Shipping;
 
         pdfService.DrawText(graphics, "Subtotal:", totalsX, y);
         pdfService.DrawText(graphics, FormatMoney(effectiveSubTotal, symbol, currencyCode), valuesX, y);
@@ -1115,10 +1115,10 @@ public partial class PdfOrderDocumentRenderer(
             y += 16;
         }
 
-        if (invoice.PaymentFee is > 0m)
+        if (charges.PaymentFee > 0m)
         {
             pdfService.DrawText(graphics, "Payment Fee:", totalsX, y);
-            pdfService.DrawText(graphics, FormatMoney(invoice.PaymentFee.Value, symbol, currencyCode), valuesX, y);
+            pdfService.DrawText(graphics, FormatMoney(charges.PaymentFee, symbol, currencyCode), valuesX, y);
             y += 16;
         }
 
@@ -1127,6 +1127,13 @@ public partial class PdfOrderDocumentRenderer(
             var taxLabel = invoice.PricesIncludeTax ? "Tax (included):" : "Tax:";
             pdfService.DrawText(graphics, taxLabel, totalsX, y);
             pdfService.DrawText(graphics, FormatMoney(invoice.Tax, symbol, currencyCode), valuesX, y);
+            y += 16;
+        }
+
+        if (charges.AdjustmentsAfterTax != 0m)
+        {
+            pdfService.DrawText(graphics, "Adjustments:", totalsX, y);
+            pdfService.DrawText(graphics, FormatMoney(charges.AdjustmentsAfterTax, symbol, currencyCode), valuesX, y);
             y += 16;
         }
 
@@ -1225,6 +1232,7 @@ public partial class PdfOrderDocumentRenderer(
     {
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
         var specs = new List<(string Header, double Weight, PdfTextAlignment Align, Func<LineItem, string> Value)>
         {
             ("Item", 210, PdfTextAlignment.Left, li => FormatLineItemDisplayPlain(li, invoiceCulture, 48))
@@ -1247,7 +1255,7 @@ public partial class PdfOrderDocumentRenderer(
 
         if (!hidePrices && pdfSettings.ShowTaxColumn)
         {
-            specs.Add(("Tax %", 50, PdfTextAlignment.Right, li => li.IsTaxable ? $"{li.TaxRate:0.##}%" : "0%"));
+            specs.Add(("Tax %", 50, PdfTextAlignment.Right, li => FormatTaxRate(li, isTaxExempt)));
         }
 
         if (!hidePrices && pdfSettings.ShowLineTotalColumn)
@@ -1263,7 +1271,7 @@ public partial class PdfOrderDocumentRenderer(
         var rows = new List<string[]>();
         foreach (var order in invoice.Orders ?? [])
         {
-            foreach (var item in (order.LineItems ?? []).Where(li => li.LineItemType != LineItemType.Discount))
+            foreach (var item in (order.LineItems ?? []).Where(li => li.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee)))
             {
                 rows.Add(specs.Select(s => s.Value(item)).ToArray());
             }
@@ -1313,6 +1321,7 @@ public partial class PdfOrderDocumentRenderer(
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, itemList);
+        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
         var rows = new List<string[]>();
         foreach (var item in itemList)
         {
@@ -1320,7 +1329,7 @@ public partial class PdfOrderDocumentRenderer(
             if (pdfSettings.ShowSkuColumn) row.Add(Truncate(item.Sku ?? string.Empty, 22));
             if (pdfSettings.ShowQuantityColumn) row.Add(item.Quantity.ToString(CultureInfo.InvariantCulture));
             if (includeUnitPrice) row.Add(FormatMoney(prices.UnitPrice(item), symbol, currencyCode));
-            if (includeTax) row.Add(item.IsTaxable ? $"{item.TaxRate:0.##}%" : "0%");
+            if (includeTax) row.Add(FormatTaxRate(item, isTaxExempt));
             if (includeLineTotal) row.Add(FormatMoney(currencyService.Round(prices.LineTotal(item), currencyCode), symbol, currencyCode));
             rows.Add(row.ToArray());
 
@@ -1344,42 +1353,12 @@ public partial class PdfOrderDocumentRenderer(
         return (columns, rows);
     }
 
-    private (decimal EffectiveSubTotal, decimal EffectiveDiscount) ResolveReconciledSubTotalAndDiscount(
+    private (decimal SubTotal, decimal Discount, ShownInvoiceCharges Charges) ResolveShownTotals(
         Invoice invoice,
-        string currencyCode,
-        decimal shippingTotal)
+        string currencyCode)
     {
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
-        if (prices.IsMixed)
-        {
-            return (prices.SubTotal, prices.Discount);
-        }
-
-        var effectiveSubTotal = invoice.SubTotal;
-        var effectiveDiscount = invoice.Discount;
-        if (InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) &&
-            invoice.PricesIncludeTax &&
-            invoice.AdjustedSubTotal < invoice.SubTotal)
-        {
-            var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
-            var rawShippingDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var rawPaymentFeeDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
-                (shippingTotal > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
-            (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
-                invoice.SubTotal,
-                invoice.Discount,
-                invoice.AdjustedSubTotal,
-                nonProductDiscount,
-                currencyCode,
-                currencyService);
-        }
-
-        return (effectiveSubTotal, effectiveDiscount);
+        return (prices.SubTotal, prices.Discount, ShownInvoiceCharges.For(invoice, prices, currencyService));
     }
 
     private void DrawPackingSlipPage(
@@ -1997,11 +1976,12 @@ public partial class PdfOrderDocumentRenderer(
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, sourceOrders.SelectMany(o => o.LineItems ?? []));
+        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
         foreach (var sourceOrder in sourceOrders)
         {
             var items = scopeLineItemsToOrder
                 ? (sourceOrder.LineItems ?? []).Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
-                : (sourceOrder.LineItems ?? []).Where(li => li.LineItemType != LineItemType.Discount);
+                : (sourceOrder.LineItems ?? []).Where(li => li.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee));
 
             foreach (var item in items)
             {
@@ -2009,7 +1989,7 @@ public partial class PdfOrderDocumentRenderer(
                 if (pdfSettings.ShowSkuColumn) sb.Append($"<td>{WebUtility.HtmlEncode(item.Sku ?? string.Empty)}</td>");
                 if (pdfSettings.ShowQuantityColumn) sb.Append($"<td class=\"num\">{item.Quantity}</td>");
                 if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(prices.UnitPrice(item), symbol, currencyCode))}</td>");
-                if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append($"<td class=\"num\">{(item.IsTaxable ? $"{item.TaxRate:0.##}%" : "0%")}</td>");
+                if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append($"<td class=\"num\">{FormatTaxRate(item, isTaxExempt)}</td>");
                 if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append($"<td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(currencyService.Round(prices.LineTotal(item), currencyCode), symbol, currencyCode))}</td>");
                 sb.Append("</tr>");
 
@@ -2044,19 +2024,20 @@ public partial class PdfOrderDocumentRenderer(
         bool hidePrices)
     {
         if (!pdfSettings.ShowTotals || hidePrices) return string.Empty;
-        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
-        var (effectiveSubTotal, effectiveDiscount) = ResolveReconciledSubTotalAndDiscount(invoice, currencyCode, shippingTotal);
+        var (effectiveSubTotal, effectiveDiscount, charges) = ResolveShownTotals(invoice, currencyCode);
+        var shippingTotal = charges.Shipping;
         var sb = new StringBuilder();
         sb.Append("<table><tbody>");
         sb.Append($"<tr><td>Subtotal</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(effectiveSubTotal, symbol, currencyCode))}</td></tr>");
         if (effectiveDiscount > 0m) sb.Append($"<tr><td>Discount</td><td class=\"num\">-{WebUtility.HtmlEncode(FormatMoney(effectiveDiscount, symbol, currencyCode))}</td></tr>");
         if (shippingTotal > 0m) sb.Append($"<tr><td>Shipping</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(shippingTotal, symbol, currencyCode))}</td></tr>");
-        if (invoice.PaymentFee is > 0m) sb.Append($"<tr><td>Payment Fee</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(invoice.PaymentFee.Value, symbol, currencyCode))}</td></tr>");
+        if (charges.PaymentFee > 0m) sb.Append($"<tr><td>Payment Fee</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(charges.PaymentFee, symbol, currencyCode))}</td></tr>");
         if (invoice.Tax > 0m)
         {
             var taxLabel = invoice.PricesIncludeTax ? "Tax (included)" : "Tax";
             sb.Append($"<tr><td>{taxLabel}</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(invoice.Tax, symbol, currencyCode))}</td></tr>");
         }
+        if (charges.AdjustmentsAfterTax != 0m) sb.Append($"<tr><td>Adjustments</td><td class=\"num\">{WebUtility.HtmlEncode(FormatMoney(charges.AdjustmentsAfterTax, symbol, currencyCode))}</td></tr>");
         sb.Append($"<tr><td><strong>Total</strong></td><td class=\"num\"><strong>{WebUtility.HtmlEncode(FormatMoney(invoice.Total, symbol, currencyCode))} {WebUtility.HtmlEncode(currencyCode)}</strong></td></tr>");
 
         var appliedCredits = GetAppliedGiftCardOrStoreCreditPayments(invoice);
@@ -2102,8 +2083,8 @@ public partial class PdfOrderDocumentRenderer(
         var symbol = !string.IsNullOrWhiteSpace(invoice.CurrencySymbol)
             ? invoice.CurrencySymbol
             : currencyService.GetCurrency(currencyCode).Symbol;
-        var shippingTotal = (invoice.Orders ?? []).Sum(o => o.ShippingCost);
-        var (effectiveSubTotal, effectiveDiscount) = ResolveReconciledSubTotalAndDiscount(invoice, currencyCode, shippingTotal);
+        var (effectiveSubTotal, effectiveDiscount, charges) = ResolveShownTotals(invoice, currencyCode);
+        var shippingTotal = charges.Shipping;
         var primaryOrder = order ?? invoice.Orders?.FirstOrDefault();
         var totalUnits = (primaryOrder?.LineItems ?? (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []))
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
@@ -2134,7 +2115,7 @@ public partial class PdfOrderDocumentRenderer(
             ["invoice.subTotal"] = hidePrices ? string.Empty : FormatMoney(effectiveSubTotal, symbol, currencyCode),
             ["invoice.discount"] = hidePrices ? string.Empty : FormatMoney(effectiveDiscount, symbol, currencyCode),
             ["invoice.shipping"] = hidePrices ? string.Empty : FormatMoney(shippingTotal, symbol, currencyCode),
-            ["invoice.paymentFee"] = hidePrices ? string.Empty : FormatMoney(invoice.PaymentFee ?? 0m, symbol, currencyCode),
+            ["invoice.paymentFee"] = hidePrices ? string.Empty : FormatMoney(charges.PaymentFee, symbol, currencyCode),
             ["invoice.tax"] = hidePrices ? string.Empty : FormatMoney(invoice.Tax, symbol, currencyCode),
             ["invoice.total"] = hidePrices ? string.Empty : $"{FormatMoney(invoice.Total, symbol, currencyCode)} {currencyCode}",
             ["invoice.paymentStatus"] = statusLabel,
@@ -2518,6 +2499,12 @@ public partial class PdfOrderDocumentRenderer(
         var decimals = currencyService.GetDecimalPlaces(currencyCode);
         return currencyService.FormatWithSymbol(amount, symbol, decimals);
     }
+
+    /// <summary>
+    /// The tax charged on a line. An exempt buyer pays none, but the line keeps the rate of its product.
+    /// </summary>
+    private static string FormatTaxRate(LineItem line, bool isTaxExempt) =>
+        line.IsTaxable && !isTaxExempt ? $"{line.TaxRate:0.##}%" : "0%";
 
     private static string Truncate(string value, int maxLength)
     {

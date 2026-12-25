@@ -21,6 +21,16 @@ public class DiscountPreviewDto
     public decimal Value { get; set; }
 
     /// <summary>
+    /// <see cref="Amount"/> in the terms of the shown line prices.
+    /// </summary>
+    public decimal ShownAmount { get; set; }
+
+    /// <summary>
+    /// <see cref="Value"/> in the terms of the shown line prices. A percentage stays the same.
+    /// </summary>
+    public decimal ShownValue { get; set; }
+
+    /// <summary>
     /// Whether saving the edit takes this discount off the invoice.
     /// </summary>
     public bool IsRemoved { get; set; }

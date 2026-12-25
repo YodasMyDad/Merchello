@@ -43,6 +43,10 @@ public class OrderDetailDto
     public decimal ShippingCost { get; set; }
     public decimal? PaymentFee { get; set; }
     public decimal Tax { get; set; }
+    /// <summary>
+    /// True when the tax is already part of the prices, so it does not come on top of the subtotal.
+    /// </summary>
+    public bool PricesIncludeTax { get; set; }
     public decimal Total { get; set; }
 
     public decimal? SubTotalInStoreCurrency { get; set; }

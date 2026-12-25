@@ -2,6 +2,7 @@ using System.Globalization;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Discounts.Models;
@@ -23,7 +24,8 @@ public partial class InvoiceEditService
     /// <summary>
     /// Gives every discount the amount the edited lines earn. A discount typed by staff keeps what was typed. A promotion
     /// is worked out from its rule; when that rule was changed or deleted since the order, the amount follows the lines.
-    /// Does nothing when no line was added, removed or changed in quantity.
+    /// When no line was added, removed or changed in quantity, only a percentage on the whole order is worked out again,
+    /// because older versions left gift cards out of the amount on its line.
     /// </summary>
     private async Task<EditedDiscountResult> RecalculateDiscountsAsync(
         Invoice invoice,
@@ -39,17 +41,17 @@ public partial class InvoiceEditService
     {
         var result = new EditedDiscountResult();
         var quantitiesBefore = before.Lines.ToDictionary(l => l.Line.Id, l => l.Quantity);
-        if (linesAfter.Count == quantitiesBefore.Count &&
-            linesAfter.All(l => quantitiesBefore.TryGetValue(l.Line.Id, out var quantity) && quantity == l.Quantity))
-        {
-            return result;
-        }
-
         var currencyCode = string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? effectiveStoreCurrency : invoice.CurrencyCode;
         var keptDiscounts = discountsAfter.Where(d => before.Discounts.Any(b => b.Id == d.Id)).ToList();
         foreach (var discount in keptDiscounts.Where(d => !IsPromotion(d)))
         {
             UpdateTypedDiscount(invoice, before, linesAfter, quantitiesBefore, discount, currencyCode);
+        }
+
+        if (linesAfter.Count == quantitiesBefore.Count &&
+            linesAfter.All(l => quantitiesBefore.TryGetValue(l.Line.Id, out var quantity) && quantity == l.Quantity))
+        {
+            return result;
         }
 
         var promotions = before.Discounts
@@ -83,7 +85,7 @@ public partial class InvoiceEditService
             orders,
             lines,
             pricesIncludeTax,
-            SumLines(lines, pricesIncludeTax, currencyCode),
+            SumOrder(before, lines, pricesIncludeTax, currencyCode),
             orders.Sum(o => o.ShippingCost),
             [],
             effectiveStoreCurrency,
@@ -254,8 +256,8 @@ public partial class InvoiceEditService
 
         void ScaleWithLines(EditedPromotion promotion)
         {
-            var totalBefore = SumLines(before.Lines, before.PricesIncludeTax, currencyCode);
-            var totalAfter = SumLines(linesAfter, invoice.PricesIncludeTax, currencyCode);
+            var totalBefore = SumOrder(before, before.Lines, before.PricesIncludeTax, currencyCode);
+            var totalAfter = SumOrder(before, linesAfter, invoice.PricesIncludeTax, currencyCode);
             foreach (var discount in promotion.After)
             {
                 var stored = before.GetAmount(discount.Id);
@@ -406,7 +408,7 @@ public partial class InvoiceEditService
         {
             if (isPercentage || isFree)
             {
-                var subTotal = SumLines(linesAfter, invoice.PricesIncludeTax, currencyCode);
+                var subTotal = SumOrder(before, linesAfter, invoice.PricesIncludeTax, currencyCode);
                 SetWorth(EstimateProposedOrderDiscountAmount(discount, subTotal, currencyCode));
             }
 
@@ -458,6 +460,17 @@ public partial class InvoiceEditService
         }
     }
 
+    /// <summary>
+    /// What a discount that staff add to the whole order is worth. The preview and the saved edit both use this.
+    /// </summary>
+    /// <param name="subTotal">The lines in the terms of the invoice, each rounded, as the totals count them.</param>
+    private decimal CalculateNewOrderDiscount(LineItemDiscountDto discount, decimal subTotal, string currencyCode) => discount.Type switch
+    {
+        DiscountValueType.Percentage => currencyService.Round(subTotal * (discount.Value / 100m), currencyCode),
+        DiscountValueType.Free => currencyService.Round(subTotal, currencyCode),
+        _ => currencyService.Round(discount.Value, currencyCode)
+    };
+
     private static void SetFixedDiscountAmount(LineItem discount, decimal amount)
     {
         discount.Amount = -amount;
@@ -481,7 +494,7 @@ public partial class InvoiceEditService
 
     /// <param name="orders">The orders as they are stored.</param>
     /// <param name="discountsAfter">The discounts that stay, with their new amounts.</param>
-    private static List<DiscountPreviewDto> PreviewDiscounts(IEnumerable<Order> orders, IReadOnlyCollection<LineItem> discountsAfter) =>
+    private List<DiscountPreviewDto> PreviewDiscounts(IEnumerable<Order> orders, IReadOnlyCollection<LineItem> discountsAfter, ShownLinePrices prices) =>
         orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType == LineItemType.Discount)
@@ -489,11 +502,16 @@ public partial class InvoiceEditService
             {
                 var after = discountsAfter.FirstOrDefault(d => d.Id == stored.Id);
                 var discount = after != null ? MapDiscountLineItem(after) : null;
+                var shownAmount = after != null ? Math.Abs(prices.DiscountAmount(after, after.Amount)) : 0m;
                 return new DiscountPreviewDto
                 {
                     Id = stored.Id,
                     Amount = discount?.Amount ?? 0m,
                     Value = discount?.Value ?? 0m,
+                    ShownAmount = shownAmount,
+                    ShownValue = discount is { Type: DiscountValueType.FixedAmount, Amount: > 0m }
+                        ? currencyService.Round(discount.Value * (shownAmount / discount.Amount), prices.CurrencyCode)
+                        : discount?.Value ?? 0m,
                     IsRemoved = discount == null
                 };
             })
@@ -553,8 +571,12 @@ public partial class InvoiceEditService
     private static EditedDiscountLine? FindLine(LineItem discount, IReadOnlyList<EditedDiscountLine> lines) =>
         IsLinkedToLine(discount) ? lines.FirstOrDefault(l => IsDiscountLinkedToLineItem(discount, l.Line)) : null;
 
-    private decimal SumLines(IReadOnlyList<EditedDiscountLine> lines, bool pricesIncludeTax, string currencyCode) =>
-        lines.Sum(l => currencyService.Round(l.Line.ToContainerAmount(l.Line.Amount * l.Quantity, pricesIncludeTax), currencyCode));
+    /// <summary>
+    /// What a discount on the whole order is worked out on: the lines and the gift cards, each rounded.
+    /// </summary>
+    private decimal SumOrder(InvoiceDiscountSnapshot before, IReadOnlyList<EditedDiscountLine> lines, bool pricesIncludeTax, string currencyCode) =>
+        lines.Sum(l => currencyService.Round(l.Line.ToContainerAmount(l.Line.Amount * l.Quantity, pricesIncludeTax), currencyCode)) +
+        before.GiftCards.Sum(g => currencyService.Round(g.Amount * g.Quantity, currencyCode));
 
     /// <summary>
     /// Builds what the discount engine needs from the lines of an invoice.

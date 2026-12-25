@@ -1275,7 +1275,7 @@ public class StatementService(
             IsCancelled = invoice.IsCancelled,
             ItemCount = invoice.Orders?
                 .SelectMany(o => o.LineItems ?? [])
-                .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+                .Where(li => li.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee))
                 .Sum(li => li.Quantity) ?? 0,
             DueDate = invoice.DueDate,
             IsOverdue = isOverdue,

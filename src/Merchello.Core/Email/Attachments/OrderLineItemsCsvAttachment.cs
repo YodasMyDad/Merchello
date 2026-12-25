@@ -65,6 +65,7 @@ public class OrderLineItemsCsvAttachment(
             // Build rows (excluding discount lines from item rows; summarize order subtotal + shipping accurately)
             var itemLines = order.LineItems.Where(li => li.LineItemType != LineItemType.Discount).ToList();
             var prices = invoice == null ? null : ShownLinePrices.For(invoice, currencyService, currencyCode, itemLines);
+            var isTaxExempt = invoice != null && InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
             decimal LineTotal(LineItem item) => prices?.LineTotal(item) ?? item.Amount * item.Quantity;
             var rows = itemLines.Select(item => new[]
             {
@@ -74,7 +75,7 @@ public class OrderLineItemsCsvAttachment(
                 CsvAttachmentHelper.FormatCurrency(prices?.UnitPrice(item) ?? item.Amount, currencySymbol, decimalPlaces),
                 CsvAttachmentHelper.FormatCurrency(LineTotal(item), currencySymbol, decimalPlaces),
                 currencyCode,
-                CsvAttachmentHelper.FormatNumber(item.TaxRate, 2),
+                CsvAttachmentHelper.FormatNumber(isTaxExempt ? 0m : item.TaxRate, 2),
                 item.IsTaxable ? "Yes" : "No"
             }).ToList();
 

@@ -232,7 +232,7 @@ internal static class InvoiceTaxShippingHelper
 
         var paymentFeeDiscount = Math.Min(rawPaymentFeeDiscount, invoiceDiscount);
         return paymentFeeDiscount +
-            (totalShipping > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoiceDiscount - paymentFeeDiscount)) : 0m);
+            Math.Min(Math.Max(0m, totalShipping), Math.Min(rawShippingDiscount, Math.Max(0m, invoiceDiscount - paymentFeeDiscount)));
     }
 
     private static bool TryReadExtendedBool(IReadOnlyDictionary<string, object>? extendedData, string key, out bool value)

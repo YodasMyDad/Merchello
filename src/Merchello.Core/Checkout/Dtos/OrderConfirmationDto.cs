@@ -220,6 +220,12 @@ public class OrderConfirmationDto
     public bool ShippingPricesIncludeTax { get; set; }
 
     /// <summary>
+    /// Shipping including its tax, when this is known from the amounts of the invoice. Null when shipping has no tax or
+    /// was priced without tax; <see cref="EffectiveShippingTaxRate"/> then gives the rate, if any.
+    /// </summary>
+    public decimal? ShippingIncludingTax { get; set; }
+
+    /// <summary>
     /// Subtotal including tax in display currency (for tax-inclusive display).
     /// </summary>
     public decimal TaxInclusiveDisplaySubTotal { get; set; }

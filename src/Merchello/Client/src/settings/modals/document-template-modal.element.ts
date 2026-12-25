@@ -41,6 +41,7 @@ const DEFAULT_CSV_EXPORT_COLUMNS = [
   "TrackingNumbers",
   "BillingCountry",
   "ShippingCountry",
+  "PricesIncludeTax",
 ];
 
 const CSV_PRESET_ACCOUNTING =

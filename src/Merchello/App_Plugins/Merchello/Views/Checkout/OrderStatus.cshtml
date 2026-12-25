@@ -740,10 +740,10 @@
                                 {
                                     <li class="py-3 flex items-center justify-between gap-3 text-sm">
                                         <div class="flex items-center gap-3 min-w-0">
-                                            <div class="relative h-12 w-12 shrink-0 rounded-lg border border-gray-200 bg-surface overflow-hidden flex items-center justify-center">
+                                            <div class="relative h-12 w-12 shrink-0 rounded-lg border border-gray-200 bg-surface flex items-center justify-center">
                                                 @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
                                                 {
-                                                    <img src="@item.ImageUrl" alt="@item.Name" class="h-full w-full object-cover" loading="lazy" />
+                                                    <img src="@item.ImageUrl" alt="@item.Name" class="h-full w-full rounded-lg object-cover" loading="lazy" />
                                                 }
                                                 else
                                                 {

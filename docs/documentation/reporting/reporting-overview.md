@@ -128,7 +128,7 @@ Returns `DimensionalSalesReportDto` sliced across 12 dimensions (`Channel` via `
 GET /umbraco/api/v1/reporting/payment-reconciliation?startDate=2026-11-01&endDate=2026-11-30
 ```
 
-Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `GrossSettledAmount`, `SettledAmount` (net payout), `ProviderFeesAmount` (`GrossSettledAmount - SettledAmount`), `RealizedFxVariance` (`GrossSettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate` (amount-weighted).
+Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `GrossSettledAmount`, `SettledAmount` (net payout), `ProviderFeesAmount` (`GrossSettledAmount - SettledAmount`), `RealizedFxVariance` (`GrossSettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate` (amount-weighted). Payments, refunds and disputes count on the day they happened, also when their invoice was cancelled or deleted later, so the figures match those of the payment provider.
 
 ### 6. Inventory Valuation, Sell-Through, Low Stock & Dead Stock
 
@@ -165,7 +165,7 @@ Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 - **`GET /umbraco/api/v1/orders/stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`: `Merchello.Orders.Read` or `Merchello.Reports.Read`)* → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
 - **`GET /umbraco/api/v1/orders/dashboard-stats`** *(requires `MerchelloAuthorizationPolicies.OrdersReadOrReportsRead`)* → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
-- **`POST /umbraco/api/v1/orders/export`** *(requires composite `MerchelloAuthorizationPolicies.OrdersExport`: **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export`)* → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields.
+- **`POST /umbraco/api/v1/orders/export`** *(requires composite `MerchelloAuthorizationPolicies.OrdersExport`: **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export`)* → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields. `SubTotal - Discount + Shipping + PaymentFee` is the `Total`; add `Tax` when `PricesIncludeTax` is `false`. For a tax-exempt buyer in a shop with tax-inclusive prices, `SubTotal` and `Discount` are without tax, as charged. `Shipping` and `PaymentFee` include their tax when `PricesIncludeTax` is `true` and are without tax otherwise, whichever way the shipping prices were entered. One export holds at most 50,000 orders: a larger range returns `400` with a message to choose a shorter one.
 
 ## API Summary
 

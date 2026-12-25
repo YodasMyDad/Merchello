@@ -370,6 +370,8 @@ export interface OrderDetailDto {
   shippingCost: number;
   paymentFee?: number | null;
   tax: number;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
   total: number;
   subTotalInStoreCurrency?: number | null;
   discountTotalInStoreCurrency?: number | null;
@@ -1241,13 +1243,19 @@ export interface OrderExportItemDto {
   invoiceDate: string;
   paymentStatus: string;
   billingName: string;
+  /** Whether the tax is already part of the subtotal, so it does not come on top */
+  pricesIncludeTax: boolean;
   subTotal: number;
+  discount: number;
+  paymentFee: number;
   tax: number;
   shipping: number;
   total: number;
   currencyCode: string;
   storeCurrencyCode: string;
   subTotalInStoreCurrency: number | null;
+  discountInStoreCurrency: number | null;
+  paymentFeeInStoreCurrency: number | null;
   taxInStoreCurrency: number | null;
   shippingInStoreCurrency: number | null;
   totalInStoreCurrency: number | null;
@@ -1295,6 +1303,15 @@ export interface InvoiceForEditDto {
   discountTotal: number;
   /** Subtotal after discounts (SubTotal - DiscountTotal) */
   adjustedSubTotal: number;
+  /** Subtotal in the terms of the shown line prices. Differs from subTotal when tax was taken out of the prices. */
+  shownSubTotal: number;
+  /** Discount that goes with shownSubTotal (always positive) */
+  shownDiscountTotal: number;
+  /** shownSubTotal less shownDiscountTotal */
+  shownAdjustedSubTotal: number;
+  /** The shipping and payment fee that make the summary rows add up to the total. */
+  shownShippingTotal: number;
+  shownPaymentFee: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount */
@@ -1342,7 +1359,10 @@ export interface LineItemForEditDto {
   selectedOptions: SelectedOptionDto[];
   productId: string | null;
   quantity: number;
+  /** The stored price, which edits and discounts work with */
   amount: number;
+  /** The price to show, so that the lines add up to the subtotal shown */
+  shownAmount: number;
   originalAmount: number | null;
   imageUrl: string | null;
   isTaxable: boolean;
@@ -1574,10 +1594,21 @@ export interface PreviewEditResultDto {
   discountTotal: number;
   /** Subtotal after discounts (SubTotal - DiscountTotal) */
   adjustedSubTotal: number;
+  /** Subtotal in the terms of the shown line prices. Differs from subTotal when tax was taken out of the prices. */
+  shownSubTotal: number;
+  /** Discount that goes with shownSubTotal (always positive) */
+  shownDiscountTotal: number;
+  /** shownSubTotal less shownDiscountTotal */
+  shownAdjustedSubTotal: number;
+  /** The shipping and payment fee that make the summary rows add up to the total. */
+  shownShippingTotal: number;
+  shownPaymentFee: number;
   /** Total shipping cost across all orders */
   shippingTotal: number;
   /** Tax amount calculated on discounted amounts */
   tax: number;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
   /** Grand total (AdjustedSubTotal + Tax + ShippingTotal) */
   total: number;
   totalInStoreCurrency?: number | null;
@@ -1602,6 +1633,10 @@ export interface DiscountPreviewDto {
   amount: number;
   /** Percentage or fixed amount after the edit */
   value: number;
+  /** amount in the terms of the shown line prices */
+  shownAmount: number;
+  /** value in the terms of the shown line prices. A percentage stays the same. */
+  shownValue: number;
   /** Whether saving the edit takes this discount off the invoice */
   isRemoved: boolean;
 }
@@ -1614,6 +1649,12 @@ export interface LineItemPreviewDto {
   calculatedTotal: number;
   /** Discounted unit price (original price - per-unit discount) */
   discountedUnitPrice: number;
+  /** Unit price to show, so that the lines add up to the subtotal shown */
+  shownUnitPrice: number;
+  /** calculatedTotal in the same terms as shownUnitPrice */
+  shownTotal: number;
+  /** discountedUnitPrice in the same terms as shownUnitPrice */
+  shownDiscountedUnitPrice: number;
   /** Calculated discount amount for this line item */
   discountAmount: number;
   /** Tax amount for this line item */

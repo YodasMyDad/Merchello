@@ -403,8 +403,8 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("</mj-section>");
         }
 
-        // Calculate shipping total from orders
-        var shippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0;
+        var charges = ShownInvoiceCharges.For(invoice, prices, _currencyService);
+        var shippingTotal = charges.Shipping;
 
         // Totals
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
@@ -433,11 +433,11 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("      </tr>");
         }
 
-        if (invoice.PaymentFee is > 0m)
+        if (charges.PaymentFee > 0m)
         {
             sb.AppendLine("      <tr>");
             sb.AppendLine("        <td style=\"padding: 5px 0;\">Payment Fee</td>");
-            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(invoice.PaymentFee.Value, currencyCode, currencySymbol))}</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(charges.PaymentFee, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 
@@ -446,6 +446,14 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("      <tr>");
             sb.AppendLine($"        <td style=\"padding: 5px 0;\">Discount</td>");
             sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">-{HtmlEncode(FormatCurrency(prices.Discount, currencyCode, currencySymbol))}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
+        if (charges.AdjustmentsAfterTax != 0m)
+        {
+            sb.AppendLine("      <tr>");
+            sb.AppendLine("        <td style=\"padding: 5px 0;\">Adjustments</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(charges.AdjustmentsAfterTax, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 

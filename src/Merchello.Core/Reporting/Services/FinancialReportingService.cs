@@ -1201,12 +1201,11 @@ public class FinancialReportingService(
         {
             (rawPayments, priorOpenDisputes) = await scope.ExecuteWithContextAsync(async db =>
             {
+                // Money stays in the report when its invoice is cancelled or deleted: it was still taken, refunded or disputed
                 var periodPayments = await db.Payments
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
                     .Where(p => p.PaymentSuccess
-                        && !p.Invoice.IsDeleted
-                        && !p.Invoice.IsCancelled
                         && p.DateCreated >= start
                         && p.DateCreated <= end)
                     .Select(p => new PaymentReconProjection(
@@ -1238,9 +1237,7 @@ public class FinancialReportingService(
                         && p.DateDisputedUtc.HasValue
                         && p.DateDisputedUtc.Value >= start
                         && p.DateDisputedUtc.Value <= end
-                        && (p.DateCreated < start || p.DateCreated > end)
-                        && !p.Invoice.IsDeleted
-                        && !p.Invoice.IsCancelled)
+                        && (p.DateCreated < start || p.DateCreated > end))
                     .Select(p => new PaymentReconProjection(
                         p.PaymentProviderAlias,
                         p.PaymentMethod,

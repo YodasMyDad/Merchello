@@ -348,14 +348,15 @@ public class CustomEmailCopyRenderer(
 
         var allLineItems = invoice.Orders?
             .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon)
             .ToList() ?? [];
         var parentItems = allLineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Where(li => li.LineItemType is not LineItemType.Addon)
             .ToList();
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
 
         if (parentItems.Count > 0)
         {
@@ -411,7 +412,7 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("</mj-section>");
         }
 
-        var shippingTotal = invoice.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+        var shippingTotal = charges.Shipping;
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
         sb.AppendLine("  <mj-column>");
         sb.AppendLine("    <mj-table>");
@@ -424,13 +425,17 @@ public class CustomEmailCopyRenderer(
         {
             sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Shipping</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(shippingTotal, currencyCode, symbol))}</td></tr>");
         }
-        if (invoice.PaymentFee is > 0m)
+        if (charges.PaymentFee > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Payment Fee</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.PaymentFee.Value, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Payment Fee</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(charges.PaymentFee, currencyCode, symbol))}</td></tr>");
         }
         if (invoice.Tax > 0m)
         {
-            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Tax</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.Tax, currencyCode, symbol))}</td></tr>");
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">{(invoice.PricesIncludeTax ? "Tax (included)" : "Tax")}</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.Tax, currencyCode, symbol))}</td></tr>");
+        }
+        if (charges.AdjustmentsAfterTax != 0m)
+        {
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Adjustments</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(charges.AdjustmentsAfterTax, currencyCode, symbol))}</td></tr>");
         }
         sb.AppendLine($"      <tr style=\"border-top: 2px solid #333;\"><td style=\"padding: 8px 0; font-weight: bold;\">Total</td><td style=\"padding: 8px 0; text-align: right; font-weight: bold;\">{HtmlEncode(FormatMoney(invoice.Total, currencyCode, symbol))} {HtmlEncode(currencyCode)}</td></tr>");
         sb.AppendLine("    </mj-table>");

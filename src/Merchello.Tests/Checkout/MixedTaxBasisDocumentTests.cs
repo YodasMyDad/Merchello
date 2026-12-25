@@ -52,7 +52,9 @@ public class MixedTaxBasisDocumentTests(ServiceTestFixture fixture) : IClassFixt
         { false, true, false, [120m, 240m, 105m, 345m, 34.5m, 310.5m] },
         { true, false, true, [100m, 200m, 100m, 300m, 30m, 270m] },
         { false, true, true, [100m, 200m, 100m, 300m, 30m, 270m] },
-        // One kind of price: the stored prices.
+        // Tax in every price, and a buyer who does not pay it: the prices without tax.
+        { true, true, true, [100m, 200m, 100m, 300m, 30m, 270m] },
+        // One kind of price that was charged as it is: the stored prices.
         { true, true, false, [120m, 240m, 105m, 345m, 34.5m, 310.5m] },
         { false, false, false, [100m, 200m, 100m, 300m, 30m, 310.5m] },
         { false, false, true, [100m, 200m, 100m, 300m, 30m, 270m] }
@@ -130,6 +132,93 @@ public class MixedTaxBasisDocumentTests(ServiceTestFixture fixture) : IClassFixt
         rows.Clear();
         (await renderer.RenderPackingSlipPdfAsync(invoice.Orders!.Single().Id, hidePrices: false)).ShouldNotBeNull();
         rows.ShouldContain(row => row.Contains(store.ListProduct.Name!) && row.Contains(Money(shown[1])));
+    }
+
+    /// <summary>
+    /// The Tax % column holds the tax that was charged, and an amount added after tax has a row, so the rows add up.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "20%", "5%", 1.25)]
+    [InlineData(true, "0%", "0%", -1.25)]
+    public async Task DocumentsAndEmails_ShowTheTaxChargedAndAdjustmentsAfterTax(bool isExempt, string listRate, string storeRate, double adjustment)
+    {
+        using var store = await CreateStoreAsync(storeGross: true, listGross: true);
+        var invoiceId = (await CheckOutAsync(store, isExempt)).Id;
+        await using (var db = fixture.CreateDbContext())
+        {
+            var stored = await db.Invoices.SingleAsync(i => i.Id == invoiceId);
+            stored.Total += (decimal)adjustment;
+            stored.ExtendedData = new Dictionary<string, object>(stored.ExtendedData) { [Constants.ExtendedDataKeys.PostTaxAdjustmentsAmount] = (decimal)adjustment };
+            db.Entry(stored).Property(i => i.ExtendedData).IsModified = true;
+            await db.SaveChangesAsync();
+        }
+
+        await using var read = fixture.CreateDbContext();
+        var invoice = await read.Invoices.AsNoTracking().Include(i => i.Payments).Include(i => i.Orders)!.ThenInclude(o => o.LineItems).SingleAsync(i => i.Id == invoiceId);
+        var order = invoice.Orders!.Single();
+        order.Invoice = invoice;
+        var shown = adjustment < 0 ? "-£1.25" : "£1.25";
+        var currencyService = fixture.GetService<ICurrencyService>();
+        var (pdfService, rows) = RecordingPdfService.Create(fixture.GetService<IPdfService>());
+        var renderer = ActivatorUtilities.CreateInstance<PdfOrderDocumentRenderer>(fixture.GetService<IServiceProvider>(), pdfService);
+
+        // The tax column is off unless the merchant turns it on.
+        (await fixture.GetService<IDocumentTemplateService>().CreateAsync(new CreateDocumentTemplateParameters
+        {
+            Alias = "own-pdf",
+            Name = "Own PDF",
+            TemplateType = DocumentTemplateType.Print,
+            EntityType = DocumentEntityType.Invoice,
+            PdfSettings = new DocumentTemplatePdfSettings { ShowTaxColumn = true }
+        })).Success.ShouldBeTrue();
+        (await renderer.RenderInvoicePdfAsync(invoiceId, "own-pdf")).ShouldNotBeNull();
+        rows.ShouldContain(row => row.StartsWith(store.ListProduct.Name!) && row.Contains($"| {listRate} |"));
+        rows.ShouldContain(row => row.StartsWith(store.StoreProduct.Name!) && row.Contains($"| {storeRate} |"));
+        AssertAdjustment();
+
+        (await new InvoiceSavedPdfAttachment(pdfService, NullLogger<InvoiceSavedPdfAttachment>.Instance, currencyService)
+            .GenerateAsync(CreateModel(new InvoiceSavedNotification(invoice)))).ShouldNotBeNull();
+        AssertAdjustment();
+        (await new OrderInvoicePdfAttachment(pdfService, NullLogger<OrderInvoicePdfAttachment>.Instance, currencyService)
+            .GenerateAsync(CreateModel(new OrderCreatedNotification(order)))).ShouldNotBeNull();
+        AssertAdjustment();
+
+        var template = await fixture.GetService<IDocumentTemplateService>().CreateAsync(new CreateDocumentTemplateParameters
+        {
+            Alias = "own-invoice",
+            Name = "Own invoice",
+            TemplateType = DocumentTemplateType.Print,
+            EntityType = DocumentEntityType.Invoice,
+            OutputFormat = DocumentOutputFormat.Html,
+            TemplateContent = "{{block:lineItems}}{{block:totals}}",
+            PdfSettings = new DocumentTemplatePdfSettings { ShowTaxColumn = true }
+        });
+        var html = System.Net.WebUtility.HtmlDecode(Encoding.UTF8.GetString((await renderer.RenderBatchPrintAsync(new RenderOrderDocumentParameters
+        {
+            InvoiceIds = [invoiceId],
+            TemplateId = template.ResultObject!.Id
+        }))!.Content));
+        html.ShouldContain($">{listRate}<");
+        html.ShouldContain($">{storeRate}<");
+        html.ShouldContain($"<td>Adjustments</td><td class=\"num\">{shown}</td>");
+
+        Render(CreateMjmlHelper(currencyService).OrderSummary(invoice)).ShouldContain($">{shown}<");
+        var ownCopy = fixture.GetService<ICustomEmailCopyRenderer>().Render(
+            new EmailConfiguration { Name = "Own copy", Topic = Constants.EmailTopics.InvoiceCreated, UseCustomCopy = true, BodyContent = "<p>Hello</p>", IncludeOrderSummary = true },
+            CreateModel(new InvoiceSavedNotification(invoice)),
+            typeof(InvoiceSavedNotification),
+            new EmailStoreContext { Name = "Store", CurrencyCode = "GBP", CurrencySymbol = "£" },
+            new EmailThemeSettings());
+        System.Net.WebUtility.HtmlDecode(ownCopy.Html).ShouldContain($">{shown}<");
+        var csv = Encoding.UTF8.GetString((await new OrderLineItemsCsvAttachment(NullLogger<OrderLineItemsCsvAttachment>.Instance, currencyService)
+            .GenerateAsync(CreateModel(new OrderCreatedNotification(order))))!.Content);
+        csv.ShouldContain(isExempt ? ",GBP,0.00," : ",GBP,20.00,");
+
+        void AssertAdjustment()
+        {
+            rows[rows.IndexOf("Adjustments:") + 1].ShouldBe(shown);
+            rows.Clear();
+        }
     }
 
     [Theory]

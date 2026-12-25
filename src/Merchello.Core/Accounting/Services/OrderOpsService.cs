@@ -1409,7 +1409,7 @@ public class OrderOpsService(
                     .AsNoTracking()
                     .Where(d => deliveryIds.Contains(d.Id))
                     .OrderByDescending(d => d.DateCreated)
-                    .ToListAsync(ct));
+                    .ToListAsync(CancellationToken.None));
             readScope.Complete();
         }
 
@@ -1423,7 +1423,7 @@ public class OrderOpsService(
             $"Resent {emailLabel} email to {recipientSummary}",
             parameters.AuthorId,
             parameters.AuthorName,
-            ct);
+            CancellationToken.None);
 
         result.ResultObject = new ResendOrderEmailResultDto
         {
@@ -1699,6 +1699,19 @@ public class OrderOpsService(
                 $"Original discounts on {invoice.InvoiceNumber} were not copied automatically. Re-apply any still-valid discounts on the new draft order.");
         }
 
+        var personalisedNames = orders
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.Quantity > 0 && li.GetCustomProperties().Values.Any(v => !string.IsNullOrWhiteSpace(v)))
+            .Select(li => string.IsNullOrWhiteSpace(li.Name) ? (li.Sku ?? "Item") : li.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (personalisedNames.Count > 0 || orders.Any(o => CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(o.CustomPropertiesJson).Count > 0))
+        {
+            result.AddWarningMessage(personalisedNames.Count > 0
+                ? $"Personalisation and uploaded files on {invoice.InvoiceNumber} were not copied: {string.Join(", ", personalisedNames)}. Look up the details on the original order and add them to the draft notes."
+                : $"Custom details on {invoice.InvoiceNumber} were not copied. Look them up on the original order and add them to the draft notes.");
+        }
+
         if (hadSubscriptionLines)
         {
             result.AddWarningMessage(hadZeroTrialLines
@@ -1773,6 +1786,8 @@ public class OrderOpsService(
 
         foreach (var config in configs)
         {
+            // Once one e-mail is queued, the others follow even if staff close the page
+            var sendToken = queued.Count == 0 ? ct : CancellationToken.None;
             var delivery = await emailService.QueueDeliveryAsync(
                 config,
                 notification,
@@ -1780,14 +1795,14 @@ public class OrderOpsService(
                 entityType,
                 toOverride: recipientOverride,
                 suppressReviewAfs: true,
-                ct);
+                sendToken);
             queued.Add(delivery);
 
             if (delivery.Status == OutboundDeliveryStatus.Pending)
             {
                 try
                 {
-                    if (await emailService.TryDeliverInlineAsync(delivery.Id, ct))
+                    if (await emailService.TryDeliverInlineAsync(delivery.Id, CancellationToken.None))
                     {
                         delivered++;
                     }

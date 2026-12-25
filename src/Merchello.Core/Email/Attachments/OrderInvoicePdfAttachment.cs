@@ -148,11 +148,12 @@ public class OrderInvoicePdfAttachment(
                     : [order];
 
                 var prices = ShownLinePrices.For(invoice, currencyService, currencyCode, order.LineItems);
+                var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
                 foreach (var invoiceOrder in ordersToInclude)
                 {
                     if (invoiceOrder.LineItems == null) continue;
 
-                    foreach (var item in invoiceOrder.LineItems.Where(li => li.LineItemType != LineItemType.Discount))
+                    foreach (var item in invoiceOrder.LineItems.Where(li => li.LineItemType is not (LineItemType.Discount or LineItemType.PaymentFee)))
                     {
                         rows.Add(
                         [
@@ -169,7 +170,7 @@ public class OrderInvoicePdfAttachment(
                 yPosition += 20;
 
                 // Shipping line (sum across all orders on the invoice to match invoice totals)
-                var totalShippingCost = ordersToInclude.Sum(o => o.ShippingCost);
+                var totalShippingCost = invoice.Orders is { Count: > 0 } ? charges.Shipping : order.ShippingCost;
                 if (totalShippingCost > 0)
                 {
                     var shippingX = page.Width.Point - pdfService.Margins.Right - 150;
@@ -192,10 +193,24 @@ public class OrderInvoicePdfAttachment(
                     yPosition += 18;
                 }
 
+                if (charges.PaymentFee > 0)
+                {
+                    pdfService.DrawText(graphics, "Payment Fee:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(charges.PaymentFee, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                    yPosition += 18;
+                }
+
                 if (invoice.Tax > 0)
                 {
-                    pdfService.DrawText(graphics, "Tax:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, invoice.PricesIncludeTax ? "Tax (included):" : "Tax:", totalsX, yPosition);
                     pdfService.DrawText(graphics, FormatCurrency(invoice.Tax, currencySymbol, currencyCode), totalsX + 80, yPosition);
+                    yPosition += 18;
+                }
+
+                if (charges.AdjustmentsAfterTax != 0m)
+                {
+                    pdfService.DrawText(graphics, "Adjustments:", totalsX, yPosition);
+                    pdfService.DrawText(graphics, FormatCurrency(charges.AdjustmentsAfterTax, currencySymbol, currencyCode), totalsX + 80, yPosition);
                     yPosition += 18;
                 }
 

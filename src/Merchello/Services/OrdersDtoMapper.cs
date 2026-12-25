@@ -2,6 +2,7 @@ using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
@@ -174,10 +175,20 @@ public class OrdersDtoMapper(
             .Where(li => li.LineItemType == LineItemType.Discount)
             .ToList();
 
-        var discountTotal = invoice.Discount;
+        // The stored prices can hold tax that was not charged, or mix prices with and without tax
+        var prices = ShownLinePrices.For(invoice, _currencyService);
+        var charges = ShownInvoiceCharges.For(invoice, prices, _currencyService);
+        decimal? ToStoreCurrency(decimal shown, decimal stored, decimal? storedInStoreCurrency) =>
+            shown == stored || storedInStoreCurrency == null
+                ? storedInStoreCurrency
+                : !isMultiCurrency
+                    ? shown
+                    : invoice.PricingExchangeRate is > 0m
+                        ? _currencyService.Round(shown * invoice.PricingExchangeRate.Value, invoice.StoreCurrencyCode)
+                        : null;
 
         // Map discount line items to DTOs for display (including type/value/reason/visibility from ExtendedData)
-        var discounts = discountLineItems.Select(MapDiscountLineItem).ToList();
+        var discounts = discountLineItems.Select(d => MapDiscountLineItem(d, prices)).ToList();
 
         // Map addresses with country name lookup
         var billingAddress = await MapAddressAsync(invoice.BillingAddress, ct);
@@ -190,7 +201,8 @@ public class OrdersDtoMapper(
                 shippingOptionNames,
                 productImages,
                 orderFulfilmentContexts,
-                paymentDetails.Status))
+                paymentDetails.Status,
+                prices))
             .ToList();
 
         var mergedExtendedData = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -270,17 +282,18 @@ public class OrdersDtoMapper(
             PricingExchangeRate = invoice.PricingExchangeRate,
             PricingExchangeRateSource = invoice.PricingExchangeRateSource,
             PricingExchangeRateTimestampUtc = invoice.PricingExchangeRateTimestampUtc,
-            SubTotal = invoice.SubTotal,
-            DiscountTotal = discountTotal,
+            SubTotal = prices.SubTotal,
+            DiscountTotal = prices.Discount,
             Discounts = discounts,
-            ShippingCost = shippingCost,
-            PaymentFee = invoice.PaymentFee,
+            ShippingCost = charges.Shipping,
+            PaymentFee = invoice.PaymentFee == null && charges.PaymentFee == 0m ? null : charges.PaymentFee,
             Tax = invoice.Tax,
+            PricesIncludeTax = invoice.PricesIncludeTax,
             Total = invoice.Total,
-            SubTotalInStoreCurrency = invoice.SubTotalInStoreCurrency,
-            DiscountTotalInStoreCurrency = invoice.DiscountInStoreCurrency,
-            ShippingCostInStoreCurrency = shippingCostInStoreCurrency,
-            PaymentFeeInStoreCurrency = invoice.PaymentFeeInStoreCurrency,
+            SubTotalInStoreCurrency = ToStoreCurrency(prices.SubTotal, invoice.SubTotal, invoice.SubTotalInStoreCurrency),
+            DiscountTotalInStoreCurrency = ToStoreCurrency(prices.Discount, invoice.Discount, invoice.DiscountInStoreCurrency),
+            ShippingCostInStoreCurrency = ToStoreCurrency(charges.Shipping, shippingCost, shippingCostInStoreCurrency),
+            PaymentFeeInStoreCurrency = ToStoreCurrency(charges.PaymentFee, invoice.PaymentFee ?? 0m, invoice.PaymentFeeInStoreCurrency),
             TaxInStoreCurrency = invoice.TaxInStoreCurrency,
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
@@ -321,7 +334,7 @@ public class OrdersDtoMapper(
                 Author = n.Author,
                 IsVisibleToCustomer = n.VisibleToCustomer
             }).ToList() ?? [],
-            ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon),
+            ItemCount = GetItemCount(orders, li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard or LineItemType.Addon),
             CanFulfill = !invoice.IsCancelled && mappedOrders.Any(o => o.CanFulfill),
             DueDate = invoice.DueDate,
             IsOverdue = !invoice.IsCancelled &&
@@ -532,7 +545,8 @@ public class OrdersDtoMapper(
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages,
         IReadOnlyDictionary<Guid, (string? WarehouseName, string? ProviderKey, string? ProviderName, SupplierDirectSubmissionTrigger SubmissionTrigger, string? PickupAddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> orderFulfilmentContexts,
-        InvoicePaymentStatus invoicePaymentStatus)
+        InvoicePaymentStatus invoicePaymentStatus,
+        ShownLinePrices prices)
     {
         orderFulfilmentContexts.TryGetValue(order.Id, out var fulfilmentContext);
 
@@ -604,11 +618,12 @@ public class OrdersDtoMapper(
         var lineItems = order.LineItems?
             .Where(li => li.LineItemType == LineItemType.Product
                       || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard
                       || li.LineItemType == LineItemType.Addon)
             .ToList() ?? [];
 
         var parentLineItems = lineItems
-            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .Where(li => li.LineItemType != LineItemType.Addon)
             .ToList();
 
         var addonLineItems = lineItems
@@ -646,10 +661,10 @@ public class OrdersDtoMapper(
                 var childAddons = linkedAddons
                     .GroupBy(addon => addon.Id)
                     .Select(group => group.First())
-                    .Select(addon => MapLineItem(addon, productImages, parentLineItem.Sku, parentLineItem.Id, true, []))
+                    .Select(addon => MapLineItem(addon, prices, productImages, parentLineItem.Sku, parentLineItem.Id, true, []))
                     .ToList();
 
-                return MapLineItem(parentLineItem, productImages, null, null, false, childAddons);
+                return MapLineItem(parentLineItem, prices, productImages, null, null, false, childAddons);
             })
             .ToList();
 
@@ -662,6 +677,7 @@ public class OrdersDtoMapper(
             .Where(addon => !mappedAddonIds.Contains(addon.Id))
             .Select(addon => MapLineItem(
                 addon,
+                prices,
                 productImages,
                 addon.DependantLineItemSku,
                 addon.GetParentLineItemId(),
@@ -838,7 +854,7 @@ public class OrdersDtoMapper(
         return string.IsNullOrWhiteSpace(summary) ? null : summary;
     }
 
-    private static DiscountLineItemDto MapDiscountLineItem(LineItem d)
+    private static DiscountLineItemDto MapDiscountLineItem(LineItem d, ShownLinePrices prices)
     {
         var type = DiscountValueType.FixedAmount;
         if (d.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
@@ -891,7 +907,7 @@ public class OrdersDtoMapper(
         {
             Id = d.Id,
             Name = d.Name,
-            Amount = Math.Abs(d.Amount),
+            Amount = Math.Abs(prices.DiscountAmount(d, d.Amount)),
             Type = type,
             Value = value,
             Reason = reason,
@@ -906,6 +922,7 @@ public class OrdersDtoMapper(
 
     private static LineItemDto MapLineItem(
         LineItem lineItem,
+        ShownLinePrices prices,
         Dictionary<Guid, string?> productImages,
         string? parentLineItemSku,
         Guid? parentLineItemId,
@@ -936,11 +953,11 @@ public class OrdersDtoMapper(
                         ValueName = o.ValueName
                     }).ToList(),
             Quantity = lineItem.Quantity,
-            Amount = lineItem.Amount,
-            OriginalAmount = lineItem.OriginalAmount,
+            Amount = prices.UnitPrice(lineItem),
+            OriginalAmount = lineItem.OriginalAmount is { } originalAmount ? prices.Convert(lineItem, originalAmount) : null,
             ImageUrl = imageUrl,
             // Backend is single source of truth for calculated total
-            CalculatedTotal = lineItem.Amount * lineItem.Quantity,
+            CalculatedTotal = prices.LineTotal(lineItem),
             LineItemType = lineItem.LineItemType.ToString(),
             ChildLineItems = childLineItems,
             ParentLineItemSku = resolvedParentLineItemSku,

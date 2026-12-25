@@ -99,6 +99,8 @@ export interface PortalOrderDetail extends PortalOrderItem {
   subTotal: number;
   discount: number;
   tax: number;
+  /** Whether the tax is already part of the prices, so it does not come on top of the subtotal */
+  pricesIncludeTax?: boolean;
   shipping: number;
   paymentFee?: number;
   formattedSubTotal?: string;
@@ -4000,15 +4002,22 @@ export class MerchelloAccountPortalElement extends LitElement {
                     </div>
                   `
                 : nothing}
-              <div class="totals-row">
-                <dt>${this._t("account.tax", "Tax")}</dt>
-                <dd class="numeric">${taxFormatted}</dd>
-              </div>
+              ${o.pricesIncludeTax
+                ? nothing
+                : html`
+                    <div class="totals-row">
+                      <dt>${this._t("account.tax", "Tax")}</dt>
+                      <dd class="numeric">${taxFormatted}</dd>
+                    </div>
+                  `}
               <div class="totals-row totals-grand">
                 <dt>${this._t("account.total", "Total")}</dt>
                 <dd class="numeric">${totalFormatted}</dd>
               </div>
             </dl>
+            ${o.pricesIncludeTax && o.tax > 0
+              ? html`<p class="muted small">${this._t("checkout.includingTaxAmount", "Including {0} in tax", taxFormatted)}</p>`
+              : nothing}
           </div>
 
           ${billingLines.length > 0 || shippingLines.length > 0

@@ -2924,7 +2924,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 ` : nothing}
                 ${order.tax > 0 ? html`
                   <div class="summary-row">
-                    <span>${localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
+                    <span>${order.pricesIncludeTax
+                      ? localizeTerm(this, "merchelloOrders_taxIncluded", "Tax (included)")
+                      : localizeTerm(this, "merchelloCommon_tax", "Tax")}</span>
                     <span></span>
                     <span>
                       ${formatCurrency(order.tax, order.currencyCode, order.currencySymbol)}

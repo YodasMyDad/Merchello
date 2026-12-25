@@ -332,29 +332,10 @@ public class OrderConfirmationService(
             }
         }
 
-        var isTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice);
-        var paymentFee = invoice.PaymentFee ?? 0m;
+        var charges = ShownInvoiceCharges.For(invoice, prices, currencyService);
+        var paymentFee = charges.PaymentFee;
         var effectiveSubTotal = prices.SubTotal;
         var effectiveDiscount = prices.Discount;
-        if (!prices.IsMixed && isTaxExempt && invoice.PricesIncludeTax && invoice.AdjustedSubTotal < invoice.SubTotal)
-        {
-            var allInvoiceLines = (invoice.Orders ?? []).SelectMany(o => o.LineItems ?? []).ToList();
-            var rawShippingDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsShippingDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var rawPaymentFeeDiscount = allInvoiceLines
-                .Where(li => li.LineItemType == LineItemType.Discount && li.IsPaymentFeeDiscount())
-                .Sum(li => Math.Abs(li.Amount));
-            var nonProductDiscount = Math.Min(rawPaymentFeeDiscount, invoice.Discount) +
-                (totalShipping > 0m ? Math.Min(rawShippingDiscount, Math.Max(0m, invoice.Discount - Math.Min(rawPaymentFeeDiscount, invoice.Discount))) : 0m);
-            (effectiveSubTotal, effectiveDiscount) = InvoiceTaxShippingHelper.ReconcileTaxExemptGrossSubTotalAndDiscount(
-                invoice.SubTotal,
-                invoice.Discount,
-                invoice.AdjustedSubTotal,
-                nonProductDiscount,
-                currencyCode,
-                currencyService);
-        }
 
         List<SubscriptionListItemDto> subscriptions = [];
         if (subscriptionService != null && !invoice.IsDeleted)
@@ -399,14 +380,14 @@ public class OrderConfirmationService(
             FormattedSubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             Discount = effectiveDiscount,
             FormattedDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
-            Shipping = totalShipping,
-            FormattedShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            Shipping = charges.Shipping,
+            FormattedShipping = currencyService.FormatAmount(charges.Shipping, currencyCode),
             PaymentFee = paymentFee,
             FormattedPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
             Tax = invoice.Tax,
             IsTaxEstimated = isTaxEstimated,
             TaxEstimationReason = taxEstimationReason,
-            IsTaxExempt = isTaxExempt,
+            IsTaxExempt = InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice),
             FormattedTax = currencyService.FormatAmount(invoice.Tax, currencyCode),
             Total = invoice.Total,
             FormattedTotal = currencyService.FormatAmount(invoice.Total, currencyCode),
@@ -419,8 +400,9 @@ public class OrderConfirmationService(
             FormattedDisplaySubTotal = currencyService.FormatAmount(effectiveSubTotal, currencyCode),
             DisplayDiscount = effectiveDiscount,
             FormattedDisplayDiscount = currencyService.FormatAmount(effectiveDiscount, currencyCode),
-            DisplayShipping = totalShipping,
-            FormattedDisplayShipping = currencyService.FormatAmount(totalShipping, currencyCode),
+            DisplayShipping = charges.Shipping,
+            FormattedDisplayShipping = currencyService.FormatAmount(charges.Shipping, currencyCode),
+            ShippingIncludingTax = charges.Shipping == totalShipping ? null : Math.Max(charges.Shipping, totalShipping),
             DisplayPaymentFee = paymentFee,
             FormattedDisplayPaymentFee = currencyService.FormatAmount(paymentFee, currencyCode),
             DisplayTax = invoice.Tax,
