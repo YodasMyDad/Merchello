@@ -21,7 +21,8 @@ public class CheckoutExceptionFilter(
         if (path is null || !path.StartsWith("/api/merchello/checkout", StringComparison.OrdinalIgnoreCase))
             return;
 
-        if (context.Exception is OperationCanceledException && context.HttpContext.RequestAborted.IsCancellationRequested)
+        if (context.HttpContext.RequestAborted.IsCancellationRequested &&
+            IsClientAbortException(context.Exception))
         {
             // The browser broke the request off, so nobody reads the answer
             logger.LogDebug("The browser broke off {Method} {Path}", request.Method, path);
@@ -48,5 +49,18 @@ public class CheckoutExceptionFilter(
         };
 
         context.ExceptionHandled = true;
+    }
+
+    private static bool IsClientAbortException(Exception? exception)
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is OperationCanceledException or IOException or BadHttpRequestException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

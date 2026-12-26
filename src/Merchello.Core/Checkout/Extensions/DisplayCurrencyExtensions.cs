@@ -66,11 +66,14 @@ public static class DisplayCurrencyExtensions
                                 bool.TryParse(rawExempt, out parsedExempt);
         var isTaxExemptBasket = hasExplicitExempt
             ? parsedExempt
-            : basket.IsTaxExempt || (basket.Tax == 0m &&
-                                     basket.AdjustedSubTotal > 0m &&
-                                     basket.LineItems.Any(li =>
-                                         li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
-                                         li.IsTaxable && li.TaxRate > 0m));
+            : basket.IsTaxExempt ||
+              (protectedData.TryGetValue(Constants.ExtendedDataKeys.CalculatedTaxExempt, out var rawCalcExempt) &&
+               bool.TryParse(rawCalcExempt, out var parsedCalcExempt) && parsedCalcExempt) ||
+              (basket.Tax == 0m &&
+               basket.AdjustedSubTotal > 0m &&
+               basket.LineItems.Any(li =>
+                   li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                   li.IsTaxable && li.TaxRate > 0m));
 
         // Use basket's effective shipping tax rate when context rate is null (proportional mode),
         // follow what the lines' prices include, and never inflate prices with tax for exempt buyers.
@@ -102,9 +105,11 @@ public static class DisplayCurrencyExtensions
         // Cap payment fee discount contribution to what could have applied (cannot exceed total basket.Discount)
         paymentFeeDiscount = Math.Min(paymentFeeDiscount, basket.Discount);
         // Only include post-tax IAmountAdjuster adjustments here (never pre-tax IPriceAdjuster items whose IsTaxable is false).
-        var postTaxAdjustments = basket.AppliedPriceAdjustments
-            .Where(a => a.IsPostTax)
-            .Sum(a => a.Amount);
+        // When a store-currency basket is reloaded from the database, AppliedPriceAdjustments is empty and the
+        // persisted amounts live in ShownPriceAdjustments inside ProtectedExtendedDataJson.
+        var postTaxAdjustments = basket.AppliedPriceAdjustments.Count > 0
+            ? basket.AppliedPriceAdjustments.Where(a => a.IsPostTax).Sum(a => a.Amount)
+            : ShownPriceAdjustments.Read(basket)?.AmountAdjustments.Sum(a => a.Amount) ?? 0m;
 
         // For B2B tax-exempt gross baskets where home VAT was stripped, reconcile both displayed SubTotal and Discount
         // (even when Discount > 0) so DisplaySubTotal - DisplayDiscount + DisplayShipping == DisplayTotal.
@@ -309,7 +314,7 @@ public static class DisplayCurrencyExtensions
         var resultWithDiscount = baseResult with { TaxInclusiveDiscount = accurateTaxInclusiveDiscount };
 
         var displayPaymentFeeIncTax = currencyService.Round((paymentFeeNet + paymentFeeTax) * rate, currency);
-        var displayPostTaxAdjustments = currencyService.Round(postTaxAdjustments * rate, currency);
+        var displayPostTaxAdjustments = resultWithDiscount.AdjustmentsAfterTax;
 
         // Use centralized reconciliation method (excluding payment fee & payment fee discount mismatch from subtotal)
         var reconciledGrossSubTotal = ReconcileTaxInclusiveSubTotal(
@@ -320,7 +325,29 @@ public static class DisplayCurrencyExtensions
             currencyService.Round(cappedProductDiscount + cappedShippingDiscount, currency),
             displayPaymentFeeIncTax + displayPostTaxAdjustments);
 
-        return resultWithDiscount with { TaxInclusiveSubTotal = reconciledGrossSubTotal };
+        // N-268: With a single discounted item, ReconcileTaxInclusiveSubTotal intentionally keeps TaxInclusiveSubTotal
+        // equal to the single line item's gross price. If net-to-gross rounding leaves a 1-minor-unit gap between the
+        // displayed rows and the exact total, absorb that single minor unit into TaxInclusiveDiscount so every row sums
+        // cleanly to Total without altering the item's displayed price.
+        var finalTaxInclusiveDiscount = accurateTaxInclusiveDiscount;
+        if (productItems.Count == 1 && accurateTaxInclusiveDiscount > 0m)
+        {
+            var shownChargesWithoutFeeDiscount = currencyService.Round(cappedProductDiscount + cappedShippingDiscount, currency);
+            var discrepancy = currencyService.Round(
+                resultWithDiscount.Total - (reconciledGrossSubTotal + resultWithDiscount.TaxInclusiveShipping + displayPaymentFeeIncTax + displayPostTaxAdjustments - shownChargesWithoutFeeDiscount),
+                currency);
+            var minorUnit = currencyService.FromMinorUnits(1, currency);
+            if (Math.Abs(discrepancy) == minorUnit && accurateTaxInclusiveDiscount - discrepancy > 0m)
+            {
+                finalTaxInclusiveDiscount = currencyService.Round(accurateTaxInclusiveDiscount - discrepancy, currency);
+            }
+        }
+
+        return resultWithDiscount with
+        {
+            TaxInclusiveSubTotal = reconciledGrossSubTotal,
+            TaxInclusiveDiscount = finalTaxInclusiveDiscount
+        };
     }
 
     /// <summary>
@@ -379,6 +406,19 @@ public static class DisplayCurrencyExtensions
             taxInclusiveShipping = shipping;
         }
 
+        // When a negative post-tax adjustment exceeds the pre-adjustment basket total, basket.Total is floored at 0;
+        // clamp the displayed adjustment to the applied portion so displayed rows sum cleanly to DisplayTotal.
+        if (displayTotal == 0m && displayPostTaxAdjustments < 0m)
+        {
+            var preAdjustmentDisplayTotal = displayContext.CatalogPricesIncludeTax
+                ? currencyService.Round(displaySubTotal - displayDiscount + shipping + displayPaymentFee, currency)
+                : currencyService.Round(displaySubTotal - displayDiscount + netShipping + displayPaymentFee + currencyService.Round(taxAmount * rate, currency), currency);
+            if (preAdjustmentDisplayTotal >= 0m && preAdjustmentDisplayTotal + displayPostTaxAdjustments < 0m)
+            {
+                displayPostTaxAdjustments = -preAdjustmentDisplayTotal;
+            }
+        }
+
         // Reconcile tax to prevent rounding discrepancies when currency conversion AND DisplayIncTax are both active.
         // Subtract payment fees (plus payment-fee discount already included in displayDiscount) and post-tax adjusters
         // so non-tax components are never falsely absorbed into DisplayTax.
@@ -413,7 +453,8 @@ public static class DisplayCurrencyExtensions
             taxInclusiveSubTotal,
             taxIncludedMessage,
             taxInclusiveShipping,
-            taxInclusiveDiscount
+            taxInclusiveDiscount,
+            displayPostTaxAdjustments
         );
     }
 

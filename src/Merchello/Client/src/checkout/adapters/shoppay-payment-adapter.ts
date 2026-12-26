@@ -488,6 +488,7 @@ async function handlePaymentConfirmationRequested(
       paymentMethodData,
       formData: {
         locale: resolvePaymentLocale(config),
+        ...(config.sourceIdentifier ? { sourceIdentifier: config.sourceIdentifier } : {}),
       },
       savePaymentMethod: vault.savePaymentMethod,
       setAsDefaultMethod: vault.setAsDefaultMethod,

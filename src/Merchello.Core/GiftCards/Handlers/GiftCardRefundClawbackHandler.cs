@@ -16,6 +16,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
@@ -131,6 +132,11 @@ public class GiftCardRefundClawbackHandler(
             }
 
             await ReviewAsync(invoiceId, trigger.Value, notification.Payment.Id, cancellationToken);
+            if (trigger == PurchasedGiftCardReviewTrigger.DisputeLost)
+            {
+                await WarnAboutReturnStoreCreditAsync(invoiceId, cancellationToken);
+            }
+
             if (notification.ReversedChargeback != null)
             {
                 await TellAboutCancelledCardsAsync(invoiceId, cancellationToken);
@@ -159,6 +165,12 @@ public class GiftCardRefundClawbackHandler(
                         await db.GiftCards.AnyAsync(g => g.SourceInvoiceId == invoiceId, cancellationToken) ||
                         await db.Orders.AnyAsync(
                             o => o.InvoiceId == invoiceId && o.LineItems!.Any(l => l.LineItemType == LineItemType.GiftCard),
+                            cancellationToken) ||
+                        await db.Returns.AnyAsync(
+                            r => r.InvoiceId == invoiceId &&
+                                 r.Status == ReturnStatus.Completed &&
+                                 r.GiftCardId != null &&
+                                 r.RefundPaymentId == null,
                             cancellationToken),
                         await db.Invoices.Where(i => i.Id == invoiceId).Select(i => i.StoreId).FirstOrDefaultAsync(cancellationToken)));
                     scope.Complete();
@@ -435,6 +447,57 @@ public class GiftCardRefundClawbackHandler(
         }
 
         await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, notes, onlyOnce: false);
+    }
+
+    /// <summary>
+    /// Store credit issued for a return on this invoice is not revoked automatically when a chargeback is lost,
+    /// because it may share a reloadable customer store-credit balance. Alert staff so they can review and suspend it.
+    /// </summary>
+    private async Task WarnAboutReturnStoreCreditAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        List<(Guid GiftCardId, string RmaNumber, decimal RefundAmount)> storeCreditReturns;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            storeCreditReturns = (await scope.ExecuteWithContextAsync(async db => await db.Returns
+                .AsNoTracking()
+                .Where(r => r.InvoiceId == invoiceId &&
+                            r.Status == ReturnStatus.Completed &&
+                            r.GiftCardId != null &&
+                            r.RefundPaymentId == null)
+                .Select(r => new { GiftCardId = r.GiftCardId!.Value, r.RmaNumber, r.RefundAmount })
+                .ToListAsync(cancellationToken)))
+                .Select(r => (r.GiftCardId, r.RmaNumber, r.RefundAmount))
+                .ToList();
+            scope.Complete();
+        }
+
+        if (storeCreditReturns.Count == 0)
+        {
+            return;
+        }
+
+        List<string> notes = [];
+        foreach (var group in storeCreditReturns.GroupBy(r => r.GiftCardId))
+        {
+            var card = await giftCardService.GetGiftCardAsync(group.Key, cancellationToken);
+            if (card == null || card.Status is GiftCardStatus.Cancelled or GiftCardStatus.Expired)
+            {
+                continue;
+            }
+
+            var rmas = string.Join(", ", group.Select(r => r.RmaNumber).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct());
+            var returnLabel = string.IsNullOrWhiteSpace(rmas) ? "a return on this order" : $"return {rmas}";
+            var creditedTotal = group.Sum(r => r.RefundAmount);
+            var masked = giftCardService.MaskCode(card.Code);
+
+            notes.Add(card.CurrentBalance > 0m
+                ? FormattableString.Invariant(
+                    $"A payment dispute was lost on this invoice, but store credit {masked} ({card.CurrentBalance:0.00} {card.CurrencyCode} remaining; {creditedTotal:0.00} {card.CurrencyCode} issued for {returnLabel}) is still usable. Review and suspend or adjust it under Gift cards if needed.")
+                : FormattableString.Invariant(
+                    $"A payment dispute was lost on this invoice, and store credit {masked} ({creditedTotal:0.00} {card.CurrencyCode} issued for {returnLabel}) has already been used. Review under Gift cards."));
+        }
+
+        await GiftCardStaffNotes.AddAsync(efCoreScopeProvider, logger, invoiceId, notes, onlyOnce: true);
     }
 
     // Store credit, for example for a return, was not bought on this invoice.

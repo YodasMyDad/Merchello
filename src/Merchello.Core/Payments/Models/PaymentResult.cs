@@ -39,6 +39,12 @@ public class PaymentResult
     public string? GatewayReference { get; init; }
 
     /// <summary>
+    /// Optional additional per-payment gateway references (e.g., Shop Pay per-session <c>sourceIdentifier</c> alongside
+    /// the Shopify order ID) so synchronous responses and webhooks still reconcile when one side lacks the primary ID.
+    /// </summary>
+    public IReadOnlyList<string>? AdditionalGatewayReferences { get; init; }
+
+    /// <summary>
     /// Current status of the payment.
     /// </summary>
     public PaymentResultStatus Status { get; init; }

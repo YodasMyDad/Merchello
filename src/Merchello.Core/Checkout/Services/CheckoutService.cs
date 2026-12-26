@@ -632,12 +632,15 @@ public partial class CheckoutService(
 
                 if (resolvedCustomerId.HasValue && userBasket == null)
                 {
-                    // A quote is never the customer's own cart: only the payment link opens it
-                    userBasket = await scopedBaskets
+                    // A quote is never the customer's own cart: only the payment link opens it.
+                    // When a member has a set-aside basket and empties the recovered one (N-246), prefer the non-empty basket.
+                    var memberBaskets = await scopedBaskets
                         .Where(AgentBasket.IsOwnBasket)
                         .Where(QuotedBasket.IsOrdinary)
+                        .Where(b => b.CustomerId == resolvedCustomerId)
                         .OrderByDescending(b => b.DateUpdated) // An older one is set aside, see KeepApartAsync
-                        .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
+                        .ToListAsync(cancellationToken);
+                    userBasket = memberBaskets.FirstOrDefault(b => b.LineItems.Count > 0) ?? memberBaskets.FirstOrDefault();
                 }
 
                 if (parsedCookieBasketId.HasValue && anonBasket == null)
@@ -2311,7 +2314,20 @@ public partial class CheckoutService(
                     saveScope.Complete();
                 }
 
-                if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                if (httpContextAccessor.HttpContext != null)
+                {
+                    // N-246: If the shopper just emptied a recovered basket while a set-aside basket exists,
+                    // clear the per-request cache so the immediate GetBasket call can return to the set-aside basket.
+                    if (basket.LineItems.Count == 0 &&
+                        (basket.CustomerId.HasValue || SetAsideBasketCookie.Read(httpContextAccessor.HttpContext, storeContext).Count > 0))
+                    {
+                        httpContextAccessor.HttpContext.Items.Remove(BasketCacheKey);
+                    }
+                    else
+                    {
+                        httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                    }
+                }
                 break;
             }
             catch (DbUpdateConcurrencyException ex)
@@ -2510,7 +2526,20 @@ public partial class CheckoutService(
                     saveScope.Complete();
                 }
 
-                if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                if (httpContextAccessor.HttpContext != null)
+                {
+                    // N-246: If the shopper just emptied a recovered basket while a set-aside basket exists,
+                    // clear the per-request cache so the immediate GetBasket call can return to the set-aside basket.
+                    if (basket.LineItems.Count == 0 &&
+                        (basket.CustomerId.HasValue || SetAsideBasketCookie.Read(httpContextAccessor.HttpContext, storeContext).Count > 0))
+                    {
+                        httpContextAccessor.HttpContext.Items.Remove(BasketCacheKey);
+                    }
+                    else
+                    {
+                        httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+                    }
+                }
                 break;
             }
             catch (DbUpdateConcurrencyException ex)
@@ -7062,7 +7091,8 @@ public partial class CheckoutService(
     }
 
     /// <summary>
-    /// The basket a guest goes on with: the one in their cookie, or when that is gone one that was set aside.
+    /// The basket a guest goes on with: the one in their cookie, or when that is gone or emptied (N-246),
+    /// one that was set aside with items.
     /// </summary>
     private async Task<Guid?> ReturnToSetAsideBasketAsync(
         Guid? cookieBasketId,
@@ -7070,29 +7100,40 @@ public partial class CheckoutService(
         CancellationToken cancellationToken)
     {
         List<Guid> candidates = cookieBasketId is { } id ? [id, .. setAsideIds] : setAsideIds;
-        List<Guid> existing;
+        Dictionary<Guid, bool> existingHasItems;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            existing = await scope.ExecuteWithContextAsync(async db => await db.Baskets
+            var loaded = await scope.ExecuteWithContextAsync(async db => await db.Baskets
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, b => b.StoreId)
                 .Where(b => candidates.Contains(b.Id))
-                .Select(b => b.Id)
+                .Select(b => new { b.Id, b.LineItems })
                 .ToListAsync(cancellationToken));
+            existingHasItems = loaded.ToDictionary(b => b.Id, b => b.LineItems.Count > 0);
             scope.Complete();
         }
 
         var httpContext = httpContextAccessor.HttpContext;
-        if (existing.Count == 0)
+        if (existingHasItems.Count == 0)
         {
             SetAsideBasketCookie.Delete(httpContext, _settings.Cookies, storeContext);
             return cookieBasketId;
         }
 
-        var basketId = candidates.First(existing.Contains);
-        if (cookieBasketId == null && httpContext != null && !httpContext.Response.HasStarted)
+        // Prefer the first candidate that still has items; fall back to the first existing candidate if all are empty.
+        var basketId = candidates.FirstOrDefault(id => existingHasItems.TryGetValue(id, out var hasItems) && hasItems);
+        if (basketId == Guid.Empty)
         {
-            // Not while the cookie still names an ordered basket: the return page of the payment recognises the shopper by it.
+            basketId = candidates.First(existingHasItems.ContainsKey);
+        }
+
+        // Update the basket cookie when there was no cookie OR when the cookie pointed to a basket that still exists
+        // as empty (N-246). Never overwrite a cookie that points to a deleted/ordered basket: the payment return page
+        // recognises the shopper by that ID.
+        var shouldUpdateCookie = cookieBasketId == null ||
+            (basketId != cookieBasketId.Value && existingHasItems.TryGetValue(cookieBasketId.Value, out var cookieHasItems) && !cookieHasItems);
+        if (shouldUpdateCookie && httpContext != null && !httpContext.Response.HasStarted)
+        {
             httpContext.Response.Cookies.Append(
                 StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext),
                 basketId.ToString(),

@@ -327,6 +327,13 @@ public static class Constants
         /// <summary>Set on a basket with goods to deliver that has no delivery cost yet: its shipping of 0 is not free delivery.</summary>
         public const string IsShippingPending = "IsShippingPending";
 
+        /// <summary>
+        /// Display-only flag set when the basket's last calculation resolved a tax-exempt buyer (in Basket.ProtectedExtendedDataJson),
+        /// so store-currency display after a reload keeps shipping tax-free even when all product lines are zero-rated (N-269).
+        /// Never read as an override by <c>CustomerTaxExemption.ResolveAsync</c>.
+        /// </summary>
+        public const string CalculatedTaxExempt = "CalculatedTaxExempt";
+
         /// <summary>The totals of a basket in the shopper's currency, as its order will have them (in Basket.ProtectedExtendedDataJson).</summary>
         public const string OrderCurrencyTotals = "OrderCurrencyTotals";
 

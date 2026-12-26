@@ -37,6 +37,11 @@ public class RecordPaymentParameters
     public string? GatewayReference { get; init; }
 
     /// <summary>
+    /// Optional additional per-payment gateway references to match and persist alongside <see cref="GatewayReference"/>.
+    /// </summary>
+    public IReadOnlyList<string>? AdditionalGatewayReferences { get; init; }
+
+    /// <summary>
     /// Optional idempotency key to deduplicate payment records.
     /// </summary>
     public string? IdempotencyKey { get; init; }
