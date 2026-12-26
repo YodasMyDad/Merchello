@@ -278,7 +278,17 @@ public class StarterAndWorkflowHardeningTests
 
         // Publish must be gated behind a protected deployment environment.
         releaseYml.ShouldContain("environment: nuget-release");
-        releaseYml.ShouldContain("needs: [validate-and-test, build-packages]");
+
+        // Nothing is packed or published unless every part of the tests passed. Without its own condition a job is
+        // skipped when a job it needs failed, was cancelled or was skipped.
+        var jobs = GetJobs(releaseYml);
+        jobs["build-packages"].ShouldContain("\n    needs: [validate-and-test, dotnet-tests]\n");
+        jobs["publish-nuget"].ShouldContain("\n    needs: [validate-and-test, dotnet-tests, build-packages]\n");
+        // The parts come from the released commit: this file can be older or newer than its scripts.
+        jobs["dotnet-tests"].ShouldContain("part: ${{ fromJSON(needs.validate-and-test.outputs.test_parts) }}");
+        jobs["dotnet-tests"].ShouldContain("bash scripts/ci/run-tests.sh release ${{ matrix.part }} ");
+        jobs["validate-and-test"].ShouldContain("bash scripts/ci/assert-test-parts.sh");
+        jobs.Values.ShouldAllBe(job => !Regex.IsMatch(job, @"(?m)^\s+(- )?(if|continue-on-error):"));
 
         // Release validation must run marketplace parity, EF pending-model-changes, and JSON NuGet vulnerability checks.
         releaseYml.ShouldContain("scripts/ci/assert-marketplace-parity.sh");
@@ -310,6 +320,33 @@ public class StarterAndWorkflowHardeningTests
         }
 
         privilegedJobs.ShouldContain("release.yml/publish-nuget");
+    }
+
+    [Fact]
+    public void CiWorkflow_TheCheckThatTheMainBranchWaitsForFailsUnlessTheChecksAndEveryPartPassed()
+    {
+        var jobs = GetJobs(File.ReadAllText(Path.Combine(GetRepoRoot(), ".github", "workflows", "ci.yml")));
+
+        // The ruleset of main names these two checks. A check with another name would block every change for ever.
+        jobs["client-tests"].ShouldContain("\n    name: Client Tests\n");
+        var gate = jobs["dotnet-tests"];
+        gate.ShouldContain("\n    name: .NET Tests\n");
+        // GitHub takes a skipped job for a passed check, so the job always runs and looks at the results itself.
+        gate.ShouldContain("\n    if: always()\n");
+        gate.ShouldContain("\n    needs: [dotnet-checks, sqlite-tests]\n");
+        gate.ShouldContain("CHECKS: ${{ needs.dotnet-checks.result }}\n");
+        gate.ShouldContain("TESTS: ${{ needs.sqlite-tests.result }}\n");
+        gate.ShouldContain("[[ \"${CHECKS}\" == \"success\" && \"${TESTS}\" == \"success\" ]]");
+        jobs["dotnet-checks"].ShouldContain("bash scripts/ci/assert-test-parts.sh");
+        jobs.Values.ShouldAllBe(job => !job.Contains("continue-on-error"));
+    }
+
+    private static Dictionary<string, string> GetJobs(string workflow)
+    {
+        var content = workflow.ReplaceLineEndings("\n");
+        return Regex.Split(content[content.IndexOf("\njobs:\n", StringComparison.Ordinal)..], @"(?m)^  (?=[\w-]+:$)")
+            .Skip(1)
+            .ToDictionary(job => job[..job.IndexOf(':')]);
     }
 
     [Theory]

@@ -1,6 +1,6 @@
 # Umbraco.Community.Merchello.uSync
 
-Companion uSync integration for **Merchello** on Umbraco 17 LTS (`2.x`, `[17.4.0, 18.0.0)`), Umbraco 18 (`3.x`, `[18.0.0, 19.0.0)`), and Umbraco 19 (`4.x`, `[19.0.0, 20.0.0)`).
+Companion uSync integration for **Merchello** on Umbraco 17 LTS (`2.x`, `[17.4.0, 18.0.0)`), Umbraco 18 (`3.x`, `[18.1.0, 19.0.0)`), and Umbraco 19 (`4.x`, `[19.0.0, 20.0.0)`).
 
 ## What It Syncs
 

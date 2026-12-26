@@ -18,24 +18,9 @@ permissions:
 
 jobs:
   validate-and-test:
-    name: Validate & Run Tests
-    timeout-minutes: 60
+    name: Validate & Client Tests
+    timeout-minutes: 30
     runs-on: ubuntu-latest
-
-    # A throwaway SQL Server for the tests that need a real one. The password only exists for this run.
-    services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
-        env:
-          ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: Merchello-ci-${{ github.run_id }}
-        ports:
-          - 1433:1433
-        options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $MSSQL_SA_PASSWORD -Q 'SELECT 1' -b"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 24
 
     outputs:
       tag: ${{ steps.release.outputs.tag }}
@@ -43,6 +28,7 @@ jobs:
       is_prerelease: ${{ steps.release.outputs.is_prerelease }}
       commit_sha: ${{ steps.release.outputs.commit_sha }}
       dotnet_version: ${{ steps.release.outputs.dotnet_version }}
+      test_parts: ${{ steps.test_parts.outputs.numbers }}
 
     steps:
       - name: Checkout trusted dispatch ref for validation
@@ -158,11 +144,10 @@ jobs:
         with:
           dotnet-version: ${{ steps.release.outputs.dotnet_version }}
 
-      - name: Restore, build, verify migrations & vulnerabilities, and test .NET solution
+      - name: Restore, build, and verify migrations & vulnerabilities
         shell: bash
         env:
           DOTNET_VERSION: ${{ steps.release.outputs.dotnet_version }}
-          MERCHELLO_TEST_SQLSERVER: Server=localhost,1433;User ID=sa;Password=Merchello-ci-${{ github.run_id }};TrustServerCertificate=True
         run: |
           set -euo pipefail
           dotnet restore src/Merchello.sln
@@ -176,14 +161,73 @@ jobs:
           dotnet ef migrations has-pending-model-changes --no-build --configuration Release --project src/Merchello.Core.SqlServer --startup-project src/Merchello.Core.SqlServer
 
           bash scripts/ci/assert-no-high-vulnerabilities.sh src/Merchello.sln
-          dotnet test src/Merchello.Tests/Merchello.Tests.csproj -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type none -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Verify the test parts are every test, each once
+        id: test_parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/assert-test-parts.sh
+          numbers="$(bash scripts/ci/run-tests.sh parts)"
+          echo "numbers=[${numbers}]" >> "$GITHUB_OUTPUT"
+
+  # Every test of the suite: on SQLite, and on SQL Server for the tests that need one. ci.yml also runs the whole suite
+  # on SQL Server.
+  dotnet-tests:
+    name: .NET Tests (part ${{ matrix.part }})
+    # More than twice the expected time: some of the machines of GitHub need nearly twice as long as others.
+    timeout-minutes: 90
+    needs: [validate-and-test]
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # From the released commit, because this file can come from another branch.
+        part: ${{ fromJSON(needs.validate-and-test.outputs.test_parts) }}
+
+    # A throwaway SQL Server for the tests that need a real one. The password only exists for this run.
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Merchello-ci-${{ github.run_id }}
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P $MSSQL_SA_PASSWORD -Q 'SELECT 1' -b"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+
+    env:
+      MERCHELLO_TEST_SQLSERVER: Server=localhost,1433;User ID=sa;Password=Merchello-ci-${{ github.run_id }};TrustServerCertificate=True
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate-and-test.outputs.commit_sha }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ needs.validate-and-test.outputs.dotnet_version }}
+
+      - name: Build tests
+        run: dotnet build src/Merchello.Tests/Merchello.Tests.csproj -c Release
+
+      - name: Run tests
+        run: bash scripts/ci/run-tests.sh release ${{ matrix.part }} --blame-hang-timeout 10m --blame-hang-dump-type none
 
   # Runs npm and MSBuild, so code from hundreds of packages. It must never get the NuGet token or write access:
   # it hands the finished packages to publish-nuget as an artifact.
   build-packages:
     name: Build & Pack
     timeout-minutes: 40
-    needs: [validate-and-test]
+    # No `if` here or in publish-nuget: then a part that failed, was cancelled or was skipped stops the release.
+    needs: [validate-and-test, dotnet-tests]
     runs-on: ubuntu-latest
 
     steps:
@@ -468,7 +512,7 @@ jobs:
     name: Publish Release
     # Starts after the approval of the environment.
     timeout-minutes: 20
-    needs: [validate-and-test, build-packages]
+    needs: [validate-and-test, dotnet-tests, build-packages]
     runs-on: ubuntu-latest
     environment: nuget-release
     permissions:
