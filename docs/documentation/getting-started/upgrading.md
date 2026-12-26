@@ -340,7 +340,7 @@ The guides under [Custom Payment Providers](../extending/creating-payment-provid
     - `complete_in_progress` means that the payment is not certain yet. Do not pay again.
     - Card gateways such as Stripe and Braintree are no longer offered to agents. The buyer pays on the checkout page.
     - A purchase order needs a number. A customer with an account or account terms places it on the checkout page.
-    - Order emails and webhooks go out once the order is paid, not when the agent tries to pay. Buyers of an agent get no emails about a left basket.
+    - Order emails and webhooks go out once the order is paid, not when the agent tries to pay. Buyers of an agent get no emails about a left basket. If staff recorded the payment of an agent's order in the old version while its checkout was still open, "Order Confirmed" and the `order.created` webhook are sent once more at the first start. Nothing is charged again.
 
 ### Permissions and Settings
 
