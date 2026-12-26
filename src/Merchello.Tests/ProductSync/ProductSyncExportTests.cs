@@ -1,4 +1,5 @@
 using Merchello.Core.ProductSync.Models;
+using Merchello.Core.ProductSync.Services;
 using Merchello.Core.Products.Models;
 using Merchello.Tests.DataSync;
 using Merchello.Tests.TestInfrastructure;
@@ -39,5 +40,15 @@ public class ProductSyncExportTests : IClassFixture<ServiceTestFixture>
 
         CsvTestEditor.Cell(csv, "Variant SKU", "MUG", "Status").ShouldBe(expectedStatus);
         CsvTestEditor.Cell(csv, "Variant SKU", "MUG", "Published").ShouldBe(expectedPublished);
+    }
+
+    [Theory]
+    [InlineData("/media/abc123/picture.png", "https://shop.example.com", "https://shop.example.com/media/abc123/picture.png")]
+    [InlineData("/media/abc123/picture.png", "https://shop.example.com/eu", "https://shop.example.com/media/abc123/picture.png")]
+    [InlineData("/images/banner.png", "https://shop.example.com/eu", "https://shop.example.com/eu/images/banner.png")]
+    [InlineData("https://cdn.example.com/picture.png", "https://shop.example.com", "https://cdn.example.com/picture.png")]
+    public void BuildAbsoluteUrl_ResolvesRootRelativePathsAgainstWebsiteUrl(string input, string websiteUrl, string expected)
+    {
+        ProductSyncService.BuildAbsoluteUrl(input, websiteUrl).ShouldBe(expected);
     }
 }

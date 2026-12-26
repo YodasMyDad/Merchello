@@ -425,7 +425,7 @@ public class InventoryImportSafetyTests : IClassFixture<ServiceTestFixture>
 
     private static string Edit(string csv, string sku, string column, string value)
     {
-        var lines = csv.Split("\r\n");
+        var lines = csv.Split(["\r\n", "\n"], StringSplitOptions.None);
         var index = Array.IndexOf(lines[0].TrimStart('\uFEFF').Split(','), column);
         index.ShouldBeGreaterThanOrEqualTo(0);
         for (var i = 1; i < lines.Length; i++)
