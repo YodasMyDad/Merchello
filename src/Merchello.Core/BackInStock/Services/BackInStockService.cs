@@ -1188,12 +1188,12 @@ public class BackInStockService(
         var cleanRoot = (rootUrl ?? string.Empty).Trim();
         var cleanVariant = (variantUrl ?? string.Empty).Trim();
 
-        if (!string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanVariant, UriKind.Absolute, out _))
+        if (!string.IsNullOrEmpty(cleanVariant) && IsAbsoluteHttpUrl(cleanVariant))
         {
             return cleanVariant;
         }
 
-        if (string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanRoot, UriKind.Absolute, out _))
+        if (string.IsNullOrEmpty(cleanVariant) && IsAbsoluteHttpUrl(cleanRoot))
         {
             return cleanRoot;
         }
@@ -1257,13 +1257,18 @@ public class BackInStockService(
             return null;
         }
 
-        if (Uri.TryCreate(resolved, UriKind.Absolute, out _))
+        if (IsAbsoluteHttpUrl(resolved))
         {
             return resolved;
         }
 
         return StoreUrlHelper.BuildOriginRootUrl(baseUrl, resolved);
     }
+
+    private static bool IsAbsoluteHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+         uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
 
     private static BackInStockSubscriptionDto MapToDto(BackInStockSubscription sub)
     {

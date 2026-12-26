@@ -143,7 +143,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
     {
         await SeedAwkwardCatalogAsync();
         var csv = await _runner.ExportAsync(DataSyncEntityType.Products);
-        var headers = csv.Split("\r\n")[0].TrimStart('\uFEFF').Split(',');
+        var headers = csv.Split(["\r\n", "\n"], StringSplitOptions.None)[0].TrimStart('\uFEFF').Split(',');
         var blank = string.Join(',', headers) + "\r\n" + string.Join(',', headers.Select(h => h switch
         {
             "Handle" => "full",
@@ -754,7 +754,7 @@ public class ProductImportSafetyTests : IClassFixture<ServiceTestFixture>
         copy = CsvTestEditor.Edit(copy, "Handle", "copy-2", "Title", "Copy two");
         copy = CsvTestEditor.Edit(copy, "Handle", "copy-2", "Variant SKU", "COPY-2");
 
-        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv.TrimEnd() + "\r\n" + copy.TrimEnd().Split("\r\n")[^1] + "\r\n");
+        var run = await _runner.ImportAsync(DataSyncEntityType.Products, csv.TrimEnd() + "\r\n" + copy.TrimEnd().Split(["\r\n", "\n"], StringSplitOptions.None)[^1] + "\r\n");
 
         (run.ItemsCreated, run.ItemsUpdated).ShouldBe((1, 1));
         (await RootAsync(original)).RootName.ShouldBe("Widget COPY-1");

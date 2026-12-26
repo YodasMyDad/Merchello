@@ -2002,7 +2002,9 @@ internal sealed class ProductFeedCatalogPipeline(
 
     private static string? BuildProductLink(string baseUrl, string? rootUrl, string? variantUrl)
     {
-        if (Uri.TryCreate(variantUrl, UriKind.Absolute, out var absoluteVariant))
+        if (Uri.TryCreate(variantUrl, UriKind.Absolute, out var absoluteVariant) &&
+            (absoluteVariant.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             absoluteVariant.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {
             return absoluteVariant.ToString();
         }
