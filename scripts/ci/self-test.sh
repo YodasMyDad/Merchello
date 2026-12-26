@@ -305,20 +305,93 @@ echo "{}" > "${fake_repo}/umbraco-marketplace.json"
 expect_exit 1 "root umbraco-marketplace.json fails marketplace parity" bash "${script_dir}/assert-marketplace-parity.sh" "${fake_repo}"
 rm -f "${fake_repo}/umbraco-marketplace.json"
 
-echo "run-sql-server-tests.sh"
-expect_exit 64 "a part that does not exist fails" bash "${script_dir}/run-sql-server-tests.sh" 3
-# Without this setting `dotnet test` exits 0 when its filter matches no test. The stand-in for dotnet behaves the same.
+echo "run-tests.sh"
+expect_exit 64 "a run that does not exist fails" bash "${script_dir}/run-tests.sh" mysql 1
+expect_exit 64 "a missing part fails" bash "${script_dir}/run-tests.sh" sqlite
+expect_exit 64 "part 0 fails" bash "${script_dir}/run-tests.sh" sqlite 0
+expect_exit 64 "a part that does not exist fails" bash "${script_dir}/run-tests.sh" sqlite 99
+
+# Without this setting `dotnet test` exits 0 when its filter matches no test. This stand-in for dotnet behaves the same.
+# It also saves the filter it gets.
 no_tests_setting="-- RunConfiguration.TreatNoTestsAsError=true"
 mkdir -p "${work_dir}/bin"
-printf '#!/usr/bin/env bash\n[[ "$*" != *" %s" ]]\n' "${no_tests_setting}" > "${work_dir}/bin/dotnet"
+cat <<EOF > "${work_dir}/bin/dotnet"
+#!/usr/bin/env bash
+while [[ \$# -gt 0 && "\$1" != "--filter" ]]; do shift; done
+printf '%s' "\$2" > "${work_dir}/filter.txt"
+[[ "\$*" != *" ${no_tests_setting}" ]]
+EOF
 chmod +x "${work_dir}/bin/dotnet"
-for part in 1 2; do
-  expect_exit 1 "part ${part} fails when no test matches" env "PATH=${work_dir}/bin:${PATH}" bash "${script_dir}/run-sql-server-tests.sh" "${part}" --logger trx
+part_numbers="$(bash "${script_dir}/run-tests.sh" parts)"
+# The guard assert-test-parts.sh compares the release run with the whole suite. The other two runs must be the same
+# parts, only without the tests of one category.
+for part in ${part_numbers//,/}; do
+  for run_and_category in "release|" "sqlite|Category!=SqlServer&" "sqlserver|Category!=Stress&"; do
+    run="${run_and_category%%|*}"
+    expect_exit 1 "${run} part ${part} fails when no test matches" \
+      env "PATH=${work_dir}/bin:${PATH}" bash "${script_dir}/run-tests.sh" "${run}" "${part}" --logger trx
+    filter="$(cat "${work_dir}/filter.txt")"
+    [[ "${run}" == "release" ]] && release_filter="${filter}"
+    if [[ "${release_filter}" == "(FullyQualifiedName"*")" && "${filter}" == "${run_and_category#*|}${release_filter}" ]]; then
+      pass "${run} part ${part} has the right filter"
+    else
+      fail "${run} part ${part} has the wrong filter: ${filter}"
+    fi
+  done
 done
+
+# The last part names everything the other parts have, so its filter is the list of their folders.
+tests_dir="${script_dir}/../../src/Merchello.Tests"
+while read -r folder; do
+  expect_exit 0 "${folder} is a folder of the tests" test -d "${tests_dir}/${folder}"
+done < <(grep -oE 'Merchello\.Tests\.[A-Za-z0-9_]+' <<< "${release_filter}" | sed 's/.*\.//' | sort -u)
+
 workflows_dir="${script_dir}/../../.github/workflows"
-expect_exit 0 "the workflows run dotnet test" grep -rqE "dotnet test .*\.csproj" "${workflows_dir}"
-expect_exit 1 "every dotnet test in the workflows fails when no test matches" \
-  bash -c 'grep -rhE "dotnet test .*\.csproj" "$1" | grep -vE -- "$2\$"' _ "${workflows_dir}" "${no_tests_setting}"
+expect_exit 1 "the workflows run tests only through run-tests.sh" grep -rnE "dotnet (vs)?test " "${workflows_dir}"
+expect_exit 0 "both test jobs of ci.yml run every part" \
+  test "$(grep -cE "^ +part: \[${part_numbers}\]"$'\r?$' "${workflows_dir}/ci.yml")" == 2
+
+echo "assert-test-parts.sh"
+# This stand-in for dotnet prints 0.txt for the first listing (all tests) and N.txt for part N.
+cat <<EOF > "${work_dir}/bin/dotnet"
+#!/usr/bin/env bash
+call="\$(cat "${work_dir}/listings/call")"
+echo \$((call + 1)) > "${work_dir}/listings/call"
+echo "The following Tests are available:"
+cat "${work_dir}/listings/\${call}.txt"
+EOF
+reset_listings() {
+  local part
+  rm -rf "${work_dir}/listings"
+  mkdir -p "${work_dir}/listings"
+  echo 0 > "${work_dir}/listings/call"
+  for part in ${part_numbers//,/}; do
+    # A theory whose arguments are different in every process.
+    printf '    Tests.Area%s.Fact\n    Tests.Area%s.Theory(id: %s)\n' "${part}" "${part}" "${RANDOM}" > "${work_dir}/listings/${part}.txt"
+    printf '    Tests.Area%s.Fact\n    Tests.Area%s.Theory(id: %s)\n' "${part}" "${part}" "${RANDOM}" >> "${work_dir}/listings/0.txt"
+  done
+}
+expect_parts() {
+  expect_exit "$1" "$2" env "PATH=${work_dir}/bin:${PATH}" bash "${script_dir}/assert-test-parts.sh"
+}
+reset_listings
+expect_parts 0 "parts that are every test once pass"
+reset_listings
+echo "    Tests.NewArea.Fact" >> "${work_dir}/listings/0.txt"
+expect_parts 1 "a test in no part fails"
+reset_listings
+echo "    Tests.Area1.Fact" >> "${work_dir}/listings/2.txt"
+expect_parts 1 "a test in two parts fails"
+reset_listings
+sed -i '$d' "${work_dir}/listings/1.txt"
+echo "    Tests.Area2.Fact" >> "${work_dir}/listings/1.txt"
+expect_parts 1 "one test missing and another one double fails"
+reset_listings
+: > "${work_dir}/listings/2.txt"
+expect_parts 1 "a part without tests fails"
+reset_listings
+rm "${work_dir}/listings/2.txt"
+expect_parts 1 "a listing that fails is not taken for an empty one"
 
 if (( failures > 0 )); then
   echo "${failures} self-test case(s) failed."
