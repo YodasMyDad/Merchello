@@ -162,7 +162,9 @@ export interface CheckoutBasketDto {
   adjustedSubTotal: number;
   tax: number;
   shipping: number;
+  isShippingPending?: boolean;
   paymentFee?: number | null;
+  adjustmentsAfterTax?: number | null;
   total: number;
   isTaxEstimated: boolean;
   taxEstimationReason?: string | null;
@@ -175,6 +177,7 @@ export interface CheckoutBasketDto {
   formattedTax: string;
   formattedShipping: string;
   formattedPaymentFee?: string | null;
+  formattedAdjustmentsAfterTax?: string | null;
   formattedTotal: string;
   currency: string;
   currencySymbol: string;
@@ -183,12 +186,14 @@ export interface CheckoutBasketDto {
   displayTax: number;
   displayShipping: number;
   displayPaymentFee?: number | null;
+  displayAdjustmentsAfterTax?: number | null;
   displayTotal: number;
   formattedDisplaySubTotal: string;
   formattedDisplayDiscount: string;
   formattedDisplayTax: string;
   formattedDisplayShipping: string;
   formattedDisplayPaymentFee?: string | null;
+  formattedDisplayAdjustmentsAfterTax?: string | null;
   formattedDisplayTotal: string;
   displayCurrencyCode: string;
   displayCurrencySymbol: string;

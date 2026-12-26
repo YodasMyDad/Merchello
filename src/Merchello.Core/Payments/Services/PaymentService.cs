@@ -667,6 +667,7 @@ public partial class PaymentService(
                         ProviderAlias = request.ProviderAlias,
                         TransactionId = paymentResult.TransactionId ?? Guid.NewGuid().ToString("N"),
                         GatewayReference = paymentResult.GatewayReference,
+                        AdditionalGatewayReferences = paymentResult.AdditionalGatewayReferences,
                         IdempotencyKey = idempotencyKey,
                         Amount = paymentResult.Amount ?? request.Amount ?? 0,
                         SettlementCurrencyCode = paymentResult.SettlementCurrency,
@@ -1218,17 +1219,39 @@ public partial class PaymentService(
                     }
 
                     var gatewayReference = parameters.GatewayReference?.Trim();
-                    var isWebhook = !string.IsNullOrEmpty(parameters.WebhookEventId);
-                    if (existingPayment == null && !string.IsNullOrEmpty(gatewayReference))
+                    var allGatewayReferences = new List<string>();
+                    if (!string.IsNullOrEmpty(gatewayReference))
                     {
-                        if (await IsReferenceKnownElsewhereAsync(db, basketInvoiceIds, parameters.InvoiceId, gatewayReference, cancellationToken))
+                        allGatewayReferences.Add(gatewayReference);
+                    }
+
+                    if (parameters.AdditionalGatewayReferences is { Count: > 0 })
+                    {
+                        foreach (var extraRef in parameters.AdditionalGatewayReferences)
                         {
-                            logger.LogWarning(
-                                "Payment {GatewayReference} is already recorded on another invoice of the same basket; not recording it on invoice {InvoiceId}.",
-                                gatewayReference,
-                                parameters.InvoiceId);
-                            result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
-                            return false;
+                            var trimmed = extraRef?.Trim();
+                            if (!string.IsNullOrEmpty(trimmed) &&
+                                !allGatewayReferences.Contains(trimmed, StringComparer.Ordinal))
+                            {
+                                allGatewayReferences.Add(trimmed);
+                            }
+                        }
+                    }
+
+                    var isWebhook = !string.IsNullOrEmpty(parameters.WebhookEventId);
+                    if (existingPayment == null && allGatewayReferences.Count > 0)
+                    {
+                        foreach (var candidateRef in allGatewayReferences)
+                        {
+                            if (await IsReferenceKnownElsewhereAsync(db, basketInvoiceIds, parameters.InvoiceId, candidateRef, cancellationToken))
+                            {
+                                logger.LogWarning(
+                                    "Payment {GatewayReference} is already recorded on another invoice of the same basket; not recording it on invoice {InvoiceId}.",
+                                    candidateRef,
+                                    parameters.InvoiceId);
+                                result.AddErrorMessage("Payment identifier is already associated with a different invoice.");
+                                return false;
+                            }
                         }
 
                         var providerPayments = await db.Payments
@@ -1237,11 +1260,17 @@ public partial class PaymentService(
                                         p.PaymentProviderAlias == parameters.ProviderAlias)
                             .ToListAsync(cancellationToken);
                         // Checkout knows it has just made a new charge. A webhook may be about one saved without its reference.
-                        existingPayment = PaymentGatewayReferences.Find(invoice, providerPayments, gatewayReference) ??
+                        existingPayment = allGatewayReferences
+                            .Select(candidateRef => PaymentGatewayReferences.Find(invoice, providerPayments, candidateRef))
+                            .FirstOrDefault(matched => matched != null) ??
                             (isWebhook ? PaymentGatewayReferences.FindWithoutReference(invoice, providerPayments, roundedPaymentAmount) : null);
                         if (existingPayment != null)
                         {
-                            await SaveGatewayReferenceAsync(db, parameters.InvoiceId, gatewayReference, existingPayment.Id, cancellationToken);
+                            foreach (var candidateRef in allGatewayReferences)
+                            {
+                                await SaveGatewayReferenceAsync(db, parameters.InvoiceId, candidateRef, existingPayment.Id, cancellationToken);
+                            }
+
                             if (!isWebhook)
                             {
                                 // The webhook was faster than the response, which has the ID that captures and refunds need
@@ -1457,9 +1486,9 @@ public partial class PaymentService(
                         neededStock = await LatePaymentHandler.ApplyAsync(db, parameters.InvoiceId, payment, logger, cancellationToken, heldOrders);
                     }
 
-                    if (!string.IsNullOrEmpty(gatewayReference))
+                    foreach (var candidateRef in allGatewayReferences)
                     {
-                        await SaveGatewayReferenceAsync(db, parameters.InvoiceId, gatewayReference, payment.Id, cancellationToken);
+                        await SaveGatewayReferenceAsync(db, parameters.InvoiceId, candidateRef, payment.Id, cancellationToken);
                     }
 
                     if (account.IsTest)

@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
+using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Notifications;
@@ -192,8 +193,60 @@ public class FulfilmentSubmissionService(
             providerConfig,
             cancellationToken);
 
+        if (parameters.Source == FulfilmentSubmissionSource.PaymentCreated &&
+            !submitResult.Success &&
+            (!effectiveConfig.IsEnabled ||
+             submitResult.Messages.Any(m => m.Message?.Contains("is disabled", StringComparison.OrdinalIgnoreCase) == true)))
+        {
+            await AddDisabledProviderStaffNoteAsync(order, effectiveConfig);
+        }
+
         await PublishSubmissionNotificationsAsync(submitResult, effectiveConfig, cancellationToken);
         return result;
+    }
+
+    private async Task AddDisabledProviderStaffNoteAsync(Order order, FulfilmentProviderConfiguration providerConfig)
+    {
+        var providerLabel = !string.IsNullOrWhiteSpace(providerConfig.DisplayName)
+            ? providerConfig.DisplayName.Trim()
+            : providerConfig.ProviderKey;
+        var description =
+            $"Order {order.Id} was paid while fulfilment provider '{providerLabel}' was disabled, so it was not submitted automatically. Enable the provider and submit it manually, or fulfil it in-house.";
+
+        try
+        {
+            await TransientDatabaseRetry.ExecuteAsync(async () =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                {
+                    await DeadlockPriority.YieldToOthersAsync(db, CancellationToken.None);
+                    await OrderRowLock.AcquireInvoiceAsync(db, order.InvoiceId, CancellationToken.None);
+                    var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == order.InvoiceId);
+                    if (invoice == null || invoice.Notes.Any(n => n.Description == description))
+                    {
+                        return false;
+                    }
+
+                    var nowUtc = DateTime.UtcNow;
+                    invoice.Notes.Add(new InvoiceNote
+                    {
+                        DateCreated = nowUtc,
+                        Author = "System",
+                        VisibleToCustomer = false,
+                        Description = description
+                    });
+                    invoice.DateUpdated = nowUtc;
+                    await db.SaveChangesAsync();
+                    return true;
+                });
+                scope.Complete();
+            }, logger, "Recording disabled fulfilment provider note", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not add staff note for order {OrderId} paid while fulfilment provider {ProviderKey} was disabled.", order.Id, providerConfig.ProviderKey);
+        }
     }
 
     public Task<CrudResult<Order>> RetryOrderAsync(

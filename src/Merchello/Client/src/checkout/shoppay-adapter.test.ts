@@ -385,7 +385,10 @@ describe("Shop Pay Payment Adapter", () => {
     expect(sentBody.invoiceId).toBe("11111111-1111-1111-1111-111111111111");
     expect(sentBody.paymentMethodData).toEqual({ type: "shop_pay", cardLast4: "4242" });
     expect(sentBody.paymentMethodToken).toBe("one-time-token");
-    expect(sentBody.formData).toEqual({ locale: expect.any(String) });
+    expect(sentBody.formData).toEqual({
+      locale: expect.any(String),
+      sourceIdentifier: "11111111-1111-1111-1111-111111111111",
+    });
 
     expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledOnce();
     expect(harness.completePaymentConfirmationRequestMock).toHaveBeenCalledWith({});

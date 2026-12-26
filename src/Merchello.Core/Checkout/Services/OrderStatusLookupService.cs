@@ -659,10 +659,7 @@ public class OrderStatusLookupService(
 
         var hasDigitalProducts = orders.Any(o =>
             string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase)) ||
-            orders.SelectMany(o => o.LineItems ?? []).Any(li =>
-                li.IncludesDownload() ||
-                li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var phys) &&
-                string.Equals(phys.UnwrapJsonElement()?.ToString(), "false", StringComparison.OrdinalIgnoreCase));
+            orders.SelectMany(o => o.LineItems ?? []).Any(li => li.IncludesDownload());
 
         var deliveryMethods = orders
             .Where(o => !(string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase) && o.ShippingCost == 0m))

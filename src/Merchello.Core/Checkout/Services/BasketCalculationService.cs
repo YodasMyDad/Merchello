@@ -1375,6 +1375,15 @@ public class BasketCalculationService(
             protectedData.Remove(Constants.ExtendedDataKeys.IsShippingPending);
         }
 
+        if (basket.IsTaxExempt)
+        {
+            protectedData[Constants.ExtendedDataKeys.CalculatedTaxExempt] = "true";
+        }
+        else
+        {
+            protectedData.Remove(Constants.ExtendedDataKeys.CalculatedTaxExempt);
+        }
+
         if (basket.EffectiveShippingTaxRate.HasValue)
         {
             protectedData[Constants.ExtendedDataKeys.EffectiveShippingTaxRate] =
@@ -1428,6 +1437,7 @@ public class BasketCalculationService(
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingContextSignature)
             | protectedData.Remove(Constants.ExtendedDataKeys.RawQuotedShippingIsExplicitSelection)
             | protectedData.Remove(Constants.ExtendedDataKeys.IsShippingPending)
+            | protectedData.Remove(Constants.ExtendedDataKeys.CalculatedTaxExempt)
             | protectedData.Remove(Constants.ExtendedDataKeys.EffectiveShippingTaxRate)
             | protectedData.Remove(Constants.ExtendedDataKeys.PaymentFeeTax)
             | protectedData.Remove(Constants.ExtendedDataKeys.OrderCurrencyTotals)

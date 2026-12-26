@@ -468,6 +468,9 @@ public class CheckoutDtoMapper(
         var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
         var storePaymentFee = basket.PaymentFee ?? 0m;
         var displayPaymentFee = basket.GetDisplayPaymentFee(displayAmounts, effectiveContext, currencyService);
+        var storeAdjustmentsAfterTax = basket.AppliedPriceAdjustments.Count > 0
+            ? basket.AppliedPriceAdjustments.Where(a => a.IsPostTax).Sum(a => a.Amount)
+            : ShownPriceAdjustments.Read(basket)?.AmountAdjustments.Sum(a => a.Amount) ?? 0m;
 
         return new CheckoutBasketDto
         {
@@ -480,7 +483,9 @@ public class CheckoutDtoMapper(
             AdjustedSubTotal = basket.AdjustedSubTotal,
             Tax = basket.Tax,
             Shipping = basket.Shipping,
+            IsShippingPending = basket.IsShippingPending(),
             PaymentFee = storePaymentFee,
+            AdjustmentsAfterTax = storeAdjustmentsAfterTax,
             Total = basket.Total,
             IsTaxEstimated = basket.IsTaxEstimated,
             TaxEstimationReason = basket.TaxEstimationReason,
@@ -494,6 +499,7 @@ public class CheckoutDtoMapper(
             FormattedTax = currencyService.FormatWithSymbol(basket.Tax, storeCurrencySymbol, storeDecimalPlaces),
             FormattedShipping = currencyService.FormatWithSymbol(basket.Shipping, storeCurrencySymbol, storeDecimalPlaces),
             FormattedPaymentFee = currencyService.FormatWithSymbol(storePaymentFee, storeCurrencySymbol, storeDecimalPlaces),
+            FormattedAdjustmentsAfterTax = currencyService.FormatWithSymbol(storeAdjustmentsAfterTax, storeCurrencySymbol, storeDecimalPlaces),
             FormattedTotal = currencyService.FormatWithSymbol(basket.Total, storeCurrencySymbol, storeDecimalPlaces),
             Currency = effectiveStoreCurrencyCode,
             CurrencySymbol = storeCurrencySymbol,
@@ -504,12 +510,14 @@ public class CheckoutDtoMapper(
             DisplayTax = displayAmounts.Tax,
             DisplayShipping = displayAmounts.Shipping,
             DisplayPaymentFee = displayPaymentFee,
+            DisplayAdjustmentsAfterTax = displayAmounts.AdjustmentsAfterTax,
             DisplayTotal = displayAmounts.Total,
             FormattedDisplaySubTotal = currencyService.FormatWithSymbol(displayAmounts.SubTotal, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayDiscount = currencyService.FormatWithSymbol(displayAmounts.Discount, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayTax = currencyService.FormatWithSymbol(displayAmounts.Tax, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayShipping = currencyService.FormatWithSymbol(displayAmounts.Shipping, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayPaymentFee = currencyService.FormatWithSymbol(displayPaymentFee, displayCurrencySymbol, displayDecimalPlaces),
+            FormattedDisplayAdjustmentsAfterTax = currencyService.FormatWithSymbol(displayAmounts.AdjustmentsAfterTax, displayCurrencySymbol, displayDecimalPlaces),
             FormattedDisplayTotal = currencyService.FormatWithSymbol(displayAmounts.Total, displayCurrencySymbol, displayDecimalPlaces),
             DisplayCurrencyCode = displayCurrencyCode,
             DisplayCurrencySymbol = displayCurrencySymbol,
@@ -805,6 +813,20 @@ public class CheckoutDtoMapper(
             taxInclusiveShipping,
             taxInclusiveDiscount,
             paymentFeeIncludingTax + confirmation.DisplayAdjustmentsAfterTax);
+
+        // N-268: For a single discounted item shown inc-tax, keep subtotal aligned with the line item and absorb
+        // a 1-minor-unit net-to-gross rounding gap into TaxInclusiveDisplayDiscount so rows sum cleanly to DisplayTotal.
+        if (shouldAddTaxToItems && productItemCount == 1 && taxInclusiveDiscount > 0m)
+        {
+            var discrepancy = currencyService.Round(
+                confirmation.DisplayTotal - (taxInclusiveSubTotal + taxInclusiveShipping + paymentFeeIncludingTax + confirmation.DisplayAdjustmentsAfterTax - taxInclusiveDiscount),
+                currency);
+            var minorUnit = currencyService.FromMinorUnits(1, currency);
+            if (Math.Abs(discrepancy) == minorUnit && taxInclusiveDiscount - discrepancy > 0m)
+            {
+                taxInclusiveDiscount = currencyService.Round(taxInclusiveDiscount - discrepancy, currency);
+            }
+        }
 
         if (shouldAddTaxToItems && paymentFeeIncludingTax > confirmation.PaymentFee)
         {
