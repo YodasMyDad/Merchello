@@ -44,7 +44,7 @@ Each Merchello major version targets one Umbraco major release line. All **11 lo
 | Merchello Line | Target Framework | Umbraco CMS Range | `Umbraco.AI.Core` *(optional)* | `Umbraco.Automate.Core` *(optional)* | `Umbraco.Cms.Search.Core` *(optional)* | `uSync.BackOffice` *(optional)* |
 | --- | --- | --- | --- | --- | --- | --- |
 | **`2.x`** | `net10.0` | `[17.4.0, 18.0.0)` (Umbraco 17 LTS) | `[17.9.0, 18.0.0)` | `[17.6.0, 18.0.0)` | `[17.2.0, 18.0.0)` | `[17.6.0, 18.0.0)` |
-| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `[18.0.0, 19.0.0)` | `[18.0.0, 19.0.0)` |
+| **`3.x`** | `net10.0` | `[18.0.0, 19.0.0)` (Umbraco 18) | `[18.9.0, 19.0.0)` | `[18.6.0, 19.0.0)` | `[18.2.0, 19.0.0)` | `[18.3.0, 19.0.0)` |
 | **`4.x`** | `net11.0` | `[19.0.0, 20.0.0)` (Umbraco 19) | `[19.0.0, 20.0.0)` | `[19.0.0, 20.0.0)` | Built into Umbraco 19 Core | `[19.0.0, 20.0.0)` |
 
 !!! tip "Upgrading an existing store?"
