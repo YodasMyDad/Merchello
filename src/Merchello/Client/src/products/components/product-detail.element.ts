@@ -768,16 +768,27 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   /**
-   * Gets the currently active tab based on the route path
+   * Gets the currently active tab based on the route path.
+   * Falls back to "details" if a bookmarked or typed URL targets a tab that does not exist
+   * for the loaded product (for example, basic-info or stock on a multi-variant product).
    */
   private _getActiveTab(): string {
-    if (this._activePath.includes("tab/basic-info")) return "basic-info";
+    const isLoaded = Boolean(this._product);
+    if (this._activePath.includes("tab/basic-info")) {
+      return !isLoaded || this._isSingleVariant() ? "basic-info" : "details";
+    }
     if (this._activePath.includes("tab/media")) return "media";
-    if (this._activePath.includes("tab/shipping")) return "shipping";
+    if (this._activePath.includes("tab/shipping")) {
+      return !isLoaded || !this._formData.isDigitalProduct ? "shipping" : "details";
+    }
     if (this._activePath.includes("tab/seo")) return "seo";
     if (this._activePath.includes("tab/feed")) return "feed";
-    if (this._activePath.includes("tab/stock")) return "stock";
-    if (this._activePath.includes("tab/variants")) return "variants";
+    if (this._activePath.includes("tab/stock")) {
+      return !isLoaded || (this._isSingleVariant() && !this._formData.isDigitalProduct) ? "stock" : "details";
+    }
+    if (this._activePath.includes("tab/variants")) {
+      return !isLoaded || (this._product?.variants?.length ?? 0) > 1 ? "variants" : "details";
+    }
     if (this._activePath.includes("tab/options")) return "options";
     if (this._activePath.includes("tab/filters")) return "filters";
     // Handle Element Type content tabs

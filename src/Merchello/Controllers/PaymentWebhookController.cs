@@ -562,6 +562,7 @@ public class PaymentWebhookController(
                                 TransactionId = result.TransactionId,
                                 OriginalTransactionId = result.OriginalTransactionId,
                                 GatewayReference = ResolveGatewayReference(providerAlias, result),
+                                AdditionalGatewayReferences = result.AdditionalGatewayReferences,
                                 IdempotencyKey = result.IdempotencyKey,
                                 WebhookEventId = webhookEventId,
                                 Amount = result.Amount.Value,

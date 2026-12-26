@@ -75,6 +75,11 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
       b.formattedDisplayPaymentFee ||
       b.formattedPaymentFee ||
       formatCurrency(displayPaymentFee, symbol, decimals, locale);
+    const displayAdjustmentsAfterTax = b.displayAdjustmentsAfterTax ?? b.adjustmentsAfterTax ?? 0;
+    const formattedAdjustmentsAfterTax =
+      b.formattedDisplayAdjustmentsAfterTax ||
+      b.formattedAdjustmentsAfterTax ||
+      formatCurrency(displayAdjustmentsAfterTax, symbol, decimals, locale);
 
     return html`
       <div class="-mx-4 lg:mx-0 checkout-summary-bg lg:bg-transparent">
@@ -444,6 +449,15 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                       ${b.isTaxEstimated && b.taxEstimationReason
                         ? html`<p class="text-[11px] text-gray-500 mt-0.5">${b.taxEstimationReason}</p>`
                         : nothing}
+                    </div>
+                  `
+                : nothing}
+
+              ${displayAdjustmentsAfterTax !== 0
+                ? html`
+                    <div class="flex justify-between" data-testid="checkout-adjustments-row">
+                      <span class="text-gray-600">${this.engine.t("checkout.adjustments", "Adjustments")}</span>
+                      <span class="font-medium text-gray-900">${formattedAdjustmentsAfterTax}</span>
                     </div>
                   `
                 : nothing}

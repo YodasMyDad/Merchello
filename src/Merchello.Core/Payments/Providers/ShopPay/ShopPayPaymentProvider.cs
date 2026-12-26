@@ -632,17 +632,34 @@ public partial class ShopPayPaymentProvider(
                 var processingStatusState = GetStringProperty(receiptElement, "processingStatusType");
                 var normalizedStatus = processingStatusState?.Trim().ToUpperInvariant();
                 var amount = request.Amount.Value;
+                var rawSourceIdentifier =
+                    request.FormData?.GetValueOrDefault("sourceIdentifier")
+                    ?? request.Metadata?.GetValueOrDefault("sourceIdentifier");
+                var sessionSourceRef = IsSessionSourceIdentifier(rawSourceIdentifier, request.InvoiceId)
+                    ? rawSourceIdentifier!.Trim()
+                    : null;
 
-                return normalizedStatus switch
+                if (normalizedStatus == "COMPLETED")
                 {
-                    "COMPLETED" => new PaymentResult
+                    var shopifyOrderId = await FindOrderIdAsync(config, receiptToken, cancellationToken);
+                    var primaryGatewayReference = shopifyOrderId ?? sessionSourceRef;
+                    var additionalGatewayReferences = shopifyOrderId != null && sessionSourceRef != null
+                        ? new[] { sessionSourceRef }
+                        : null;
+
+                    return new PaymentResult
                     {
                         Success = true,
                         TransactionId = receiptToken,
-                        GatewayReference = await FindOrderIdAsync(config, receiptToken, cancellationToken),
+                        GatewayReference = primaryGatewayReference,
+                        AdditionalGatewayReferences = additionalGatewayReferences,
                         Amount = amount,
                         Status = PaymentResultStatus.Completed
-                    },
+                    };
+                }
+
+                return normalizedStatus switch
+                {
                     // "ready" is only queued: Shopify has not authorised the payment yet. "action required" means
                     // the Shop Pay window runs 3D Secure itself once the submission has been accepted.
                     "READY" or "PENDING" or "PROCESSING" or "ACTION_REQUIRED" =>
@@ -1322,15 +1339,25 @@ public partial class ShopPayPaymentProvider(
             ? webhookId
             : $"{topic}:{transactionId}";
 
+        var shopifyOrderId = (order.AdminGraphqlApiId ?? ExtractJsonIdString(order.Id)) is { Length: > 0 } orderId
+            ? NormalizeShopifyGid(orderId, "Order")
+            : null;
+        var sessionSourceRef = IsSessionSourceIdentifier(order.SourceIdentifier, invoiceId)
+            ? order.SourceIdentifier!.Trim()
+            : null;
+        var primaryGatewayReference = shopifyOrderId ?? sessionSourceRef;
+        var additionalGatewayReferences = shopifyOrderId != null && sessionSourceRef != null
+            ? new[] { sessionSourceRef }
+            : null;
+
         return new WebhookProcessingResult
         {
             Success = true,
             EventType = eventType,
             EventId = eventId,
             TransactionId = transactionId,
-            GatewayReference = (order.AdminGraphqlApiId ?? ExtractJsonIdString(order.Id)) is { Length: > 0 } orderId
-                ? NormalizeShopifyGid(orderId, "Order")
-                : null,
+            GatewayReference = primaryGatewayReference,
+            AdditionalGatewayReferences = additionalGatewayReferences,
             InvoiceId = invoiceId,
             Amount = amount,
             CurrencyCode = currency
@@ -1741,6 +1768,21 @@ public partial class ShopPayPaymentProvider(
     /// </summary>
     private static string BuildSourceIdentifier(Guid invoiceId) =>
         invoiceId == Guid.Empty ? Guid.NewGuid().ToString() : $"{invoiceId}-{Guid.NewGuid().ToString("N")[..12]}";
+
+    /// <summary>
+    /// True when <paramref name="sourceIdentifier"/> carries a per-session random suffix (<c>{invoiceId}-{12 hex}</c>)
+    /// rather than a legacy bare invoice GUID, making it unique to a single Shop Pay payment attempt (and matching
+    /// <paramref name="expectedInvoiceId"/> when supplied).
+    /// </summary>
+    private static bool IsSessionSourceIdentifier(string? sourceIdentifier, Guid? expectedInvoiceId = null)
+    {
+        const int guidLength = 36;
+        var value = sourceIdentifier?.Trim() ?? string.Empty;
+        return value.Length > guidLength + 1 &&
+               value[guidLength] == '-' &&
+               Guid.TryParseExact(value[..guidLength], "D", out var parsedInvoiceId) &&
+               (!expectedInvoiceId.HasValue || expectedInvoiceId.Value == Guid.Empty || parsedInvoiceId == expectedInvoiceId.Value);
+    }
 
     /// <summary>
     /// The invoice of a source identifier. Earlier versions sent only the invoice ID.

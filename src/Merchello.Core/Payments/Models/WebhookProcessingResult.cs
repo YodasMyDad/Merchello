@@ -37,6 +37,12 @@ public class WebhookProcessingResult
     public string? GatewayReference { get; init; }
 
     /// <summary>
+    /// Optional additional per-payment gateway references (e.g., Shop Pay per-session <c>source_identifier</c> alongside
+    /// the Shopify order ID) so synchronous responses and webhooks still reconcile without an Admin API token.
+    /// </summary>
+    public IReadOnlyList<string>? AdditionalGatewayReferences { get; init; }
+
+    /// <summary>
     /// The idempotency key the payment was made with, when the provider stored it with the payment and the event has it.
     /// It names a payment exactly, also when its answer was lost and nothing else about it is known.
     /// </summary>

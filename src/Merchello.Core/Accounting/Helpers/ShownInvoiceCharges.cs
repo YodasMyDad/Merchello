@@ -38,19 +38,36 @@ internal sealed record ShownInvoiceCharges(decimal Shipping, decimal PaymentFee)
     /// <param name="currencyService">Used for rounding. Null rounds with the default settings.</param>
     public static ShownInvoiceCharges For(Invoice invoice, ShownLinePrices prices, ICurrencyService? currencyService)
     {
-        var adjustments = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService ?? DefaultCurrencies);
+        var effectiveCurrency = currencyService ?? DefaultCurrencies;
+        var adjustments = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, effectiveCurrency);
+        var shipping = invoice.Orders is { Count: > 0 } ? invoice.Orders.Sum(o => o.ShippingCost) : 0m;
+        var paymentFee = invoice.PaymentFee ?? 0m;
+
+        // N-271: When a negative post-tax adjustment exceeds the pre-adjustment total (for example after an edit
+        // removes or reduces items), invoice.Total is floored at 0. Clamp the shown adjustment to the portion that
+        // actually applied so displayed rows still sum to 0 instead of a negative amount.
+        if (invoice.Total == 0m && adjustments < 0m)
+        {
+            var preAdjustmentBase = prices.SubTotal - prices.Discount + shipping + paymentFee + prices.PaymentFeeDiscount +
+                                    (invoice.PricesIncludeTax ? 0m : invoice.Tax);
+            if (preAdjustmentBase >= 0m && preAdjustmentBase + adjustments < 0m)
+            {
+                adjustments = effectiveCurrency.Round(-preAdjustmentBase, prices.CurrencyCode);
+            }
+        }
+
         var charges = invoice.Orders is not { Count: > 0 }
-            ? new ShownInvoiceCharges(0m, invoice.PaymentFee ?? 0m)
+            ? new ShownInvoiceCharges(0m, paymentFee)
             : For(
                 prices,
                 invoice.PricesIncludeTax,
-                invoice.Orders.Sum(o => o.ShippingCost),
-                invoice.PaymentFee ?? 0m,
+                shipping,
+                paymentFee,
                 invoice.Tax,
                 invoice.Total - adjustments,
                 GetShippingTaxRate(invoice),
                 InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(invoice.ExtendedData, storeShippingPricesIncludeTax: false),
-                currencyService);
+                effectiveCurrency);
         return charges with { AdjustmentsAfterTax = adjustments };
     }
 

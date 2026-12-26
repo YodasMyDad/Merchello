@@ -530,8 +530,9 @@ public partial class InvoiceEditService(
         var adjustedSubTotal = calcResult.AdjustedSubTotal;
         var effectiveShippingTotal = calcResult.Shipping;
         var tax = isTaxExempt ? 0m : calcResult.Tax;
-        var editPostTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
-        var total = Math.Max(0m, currencyService.Round(calcResult.Total + editPostTaxDelta, currencyCode));
+        var rawEditPostTaxDelta = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
+        var total = Math.Max(0m, currencyService.Round(calcResult.Total + rawEditPostTaxDelta, currencyCode));
+        var editPostTaxDelta = currencyService.Round(total - calcResult.Total, currencyCode);
 
         var paymentDetails = CalculateInvoicePaymentStatus(invoice, total, currencyCode, storeCurrencyCode);
 
@@ -1611,6 +1612,7 @@ public partial class InvoiceEditService(
             decimal paymentFeeTotal;
             decimal netShippingTotal;
             decimal total;
+            decimal effectivePreviewPostTaxDelta;
 
             if (!effectiveIsTaxExempt &&
                 orchestrationResult.Success &&
@@ -1700,7 +1702,9 @@ public partial class InvoiceEditService(
 
                 var previewPostTaxDeltaExternal = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
                 tax = currencyService.Round(providerBaseTax + previewFeeTax, currencyCode);
-                total = Math.Max(0m, currencyService.Round(adjustedSubTotal + exclusiveTaxToAdd + previewFeeTax + netShippingTotal + baseResult.PaymentFee + previewPostTaxDeltaExternal, currencyCode));
+                var previewPreAdjustmentExternal = currencyService.Round(adjustedSubTotal + exclusiveTaxToAdd + previewFeeTax + netShippingTotal + baseResult.PaymentFee, currencyCode);
+                total = Math.Max(0m, currencyService.Round(previewPreAdjustmentExternal + previewPostTaxDeltaExternal, currencyCode));
+                effectivePreviewPostTaxDelta = currencyService.Round(total - previewPreAdjustmentExternal, currencyCode);
             }
             else
             {
@@ -1766,6 +1770,7 @@ public partial class InvoiceEditService(
                 netShippingTotal = calcResult.NetShipping;
                 tax = effectiveIsTaxExempt ? 0m : calcResult.Tax;
                 total = Math.Max(0m, currencyService.Round(calcResult.Total + previewPostTaxDelta, currencyCode));
+                effectivePreviewPostTaxDelta = currencyService.Round(total - calcResult.Total, currencyCode);
             }
 
             // Build per-line-item preview DTOs using updated tax rates (including any external provider line rates)
@@ -1782,7 +1787,7 @@ public partial class InvoiceEditService(
                 previewPricesIncludeTax && (effectiveIsTaxExempt || previewDynamicVat) ? previewHomeRates : null,
                 currencyCode,
                 currencyService);
-            var adjustmentsAfterTax = InvoicePostTaxAdjustmentHelper.GetPostTaxAdjustmentsDelta(invoice, currencyService);
+            var adjustmentsAfterTax = effectivePreviewPostTaxDelta;
             var charges = ShownInvoiceCharges.For(
                 prices,
                 previewPricesIncludeTax,
