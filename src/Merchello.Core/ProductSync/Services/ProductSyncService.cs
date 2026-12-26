@@ -2861,7 +2861,7 @@ public partial class ProductSyncService(
         return BuildAbsoluteUrl(mediaPath, storeWebsiteUrl);
     }
 
-    private static string? BuildAbsoluteUrl(string? pathOrUrl, string? websiteUrl)
+    internal static string? BuildAbsoluteUrl(string? pathOrUrl, string? websiteUrl)
     {
         if (string.IsNullOrWhiteSpace(pathOrUrl))
         {
@@ -2869,13 +2869,19 @@ public partial class ProductSyncService(
         }
 
         var trimmed = pathOrUrl.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absolute))
+        // On Unix, Uri.TryCreate("/media/x.png", UriKind.Absolute, ...) parses as a file:// URI,
+        // so only HTTP/HTTPS URLs are treated as already absolute.
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var absolute) &&
+            (absolute.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             absolute.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {
             return absolute.ToString();
         }
 
         if (string.IsNullOrWhiteSpace(websiteUrl) ||
-            !Uri.TryCreate(websiteUrl, UriKind.Absolute, out _))
+            !Uri.TryCreate(websiteUrl, UriKind.Absolute, out var websiteUri) ||
+            (!websiteUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+             !websiteUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {
             return pathOrUrl;
         }

@@ -401,7 +401,8 @@ public class ShippingImportSafetyTests : IClassFixture<ServiceTestFixture>
     {
         var option = await TieredOptionAsync();
         var csv = await _runner.ExportAsync(DataSyncEntityType.Shipping);
-        var original = csv.Split("\r\n").Single(l => l.Contains(option.ShippingCosts.Single().Id.ToString("D")));
+        var original = csv.Split(["\r\n", "\n"], StringSplitOptions.None)
+            .Single(l => l.Contains(option.ShippingCosts.Single().Id.ToString("D")));
 
         await _runner.ImportAsync(DataSyncEntityType.Shipping, csv.TrimEnd() + "\r\n" + original.Replace(",GB,GB,", ",FR,FR,").Replace("4.00", "6.00") + "\r\n");
 
