@@ -1393,6 +1393,10 @@ public partial class PaymentService(
                             }
 
                             await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
+                            await PaymentFollowUp.StartAsync(
+                                db,
+                                [(parameters.InvoiceId, PaymentFollowUp.CapturedEntry(existingPayment.Id, newlyCaptured))],
+                                cancellationToken);
                             await db.SaveChangesAsync(cancellationToken);
 
                             capturedTransitionPayment = existingPayment;
@@ -1519,6 +1523,13 @@ public partial class PaymentService(
                     if (payment.PaymentSuccess)
                     {
                         await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
+                        if (!isCancelledBefore && payment.PaymentType == PaymentType.Payment)
+                        {
+                            await PaymentFollowUp.StartAsync(
+                                db,
+                                [(parameters.InvoiceId, PaymentFollowUp.CreatedEntry(payment.Id))],
+                                cancellationToken);
+                        }
                     }
 
                     db.Payments.Add(payment);
@@ -1647,6 +1658,11 @@ public partial class PaymentService(
                 await notificationPublisher.PublishAsync(
                     new PaymentCapturedNotification(capturedTransitionPayment, capturedTransitionAmount),
                     CancellationToken.None);
+                await PaymentFollowUp.FinishAfterPublishAsync(
+                    efCoreScopeProvider,
+                    capturedTransitionPayment.InvoiceId,
+                    PaymentFollowUp.CapturedEntry(capturedTransitionPayment.Id, capturedTransitionAmount),
+                    logger);
             }
             catch (Exception ex)
             {
@@ -1699,6 +1715,14 @@ public partial class PaymentService(
                 CancellationToken.None);
             using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
             await notificationPublisher.PublishAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
+            if (payment.PaymentSuccess && payment.PaymentType == PaymentType.Payment)
+            {
+                await PaymentFollowUp.FinishAfterPublishAsync(
+                    efCoreScopeProvider,
+                    payment.InvoiceId,
+                    PaymentFollowUp.CreatedEntry(payment.Id),
+                    logger);
+            }
         }
         catch (Exception ex)
         {
@@ -2737,6 +2761,10 @@ public partial class PaymentService(
 
                         await PaymentAttemptLedger.MarkSettledByStaffAsync(db, payment, cancellationToken);
                         await PaidOrderSubmission.StartAsync(db, [parameters.InvoiceId], cancellationToken);
+                        await PaymentFollowUp.StartAsync(
+                            db,
+                            [(parameters.InvoiceId, PaymentFollowUp.CreatedEntry(payment.Id))],
+                            cancellationToken);
                         db.Payments.Add(payment);
                         await db.SaveChangesAsync(cancellationToken);
 
@@ -2787,6 +2815,11 @@ public partial class PaymentService(
                     CancellationToken.None);
                 using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(createdPayment), CancellationToken.None);
+                await PaymentFollowUp.FinishAfterPublishAsync(
+                    efCoreScopeProvider,
+                    createdPayment.InvoiceId,
+                    PaymentFollowUp.CreatedEntry(createdPayment.Id),
+                    logger);
             }
             catch (Exception ex)
             {
@@ -3585,6 +3618,10 @@ public partial class PaymentService(
                     if (createdPayments.Count > 0)
                     {
                         await PaidOrderSubmission.StartAsync(db, createdPayments.Select(p => p.InvoiceId), cancellationToken);
+                        await PaymentFollowUp.StartAsync(
+                            db,
+                            createdPayments.Select(p => (p.InvoiceId, PaymentFollowUp.CreatedEntry(p.Id))),
+                            cancellationToken);
                         await db.SaveChangesAsync(cancellationToken);
                     }
 
@@ -3632,6 +3669,11 @@ public partial class PaymentService(
                     CancellationToken.None);
                 using var notifyStoreScope = storeContext.BeginResolvedStoreScope(notifyScopeTarget);
                 await notificationPublisher.PublishAsync(new PaymentCreatedNotification(payment), CancellationToken.None);
+                await PaymentFollowUp.FinishAfterPublishAsync(
+                    efCoreScopeProvider,
+                    payment.InvoiceId,
+                    PaymentFollowUp.CreatedEntry(payment.Id),
+                    logger);
             }
             catch (Exception ex)
             {
@@ -4088,6 +4130,10 @@ public partial class PaymentService(
                     }
 
                     await PaidOrderSubmission.StartAsync(db, [tracked.InvoiceId], postCaptureCt);
+                    await PaymentFollowUp.StartAsync(
+                        db,
+                        [(tracked.InvoiceId, PaymentFollowUp.CapturedEntry(tracked.Id, actualCapturedAmount))],
+                        postCaptureCt);
                     await db.SaveChangesAsync(postCaptureCt);
 
                     capturedPayment = tracked;
@@ -4124,6 +4170,11 @@ public partial class PaymentService(
                 await notificationPublisher.PublishAsync(
                     new PaymentCapturedNotification(capturedPayment, actualCapturedAmount),
                     CancellationToken.None);
+                await PaymentFollowUp.FinishAfterPublishAsync(
+                    efCoreScopeProvider,
+                    capturedPayment.InvoiceId,
+                    PaymentFollowUp.CapturedEntry(capturedPayment.Id, actualCapturedAmount),
+                    logger);
             }
             catch (Exception ex)
             {
@@ -4828,6 +4879,7 @@ public partial class PaymentService(
         var result = new CrudResult<Payment?>();
         Payment? updatedPayment = null;
         Payment? reversedChargeback = null;
+        string? previousDisputeStatus = null;
         var wasNeverOpened = false;
 
         // Resolve invoice ID up front so we can serialize dispute mutations under the per-invoice lock
@@ -4853,6 +4905,7 @@ public partial class PaymentService(
         {
             updatedPayment = null;
             reversedChargeback = null;
+            previousDisputeStatus = null;
             wasNeverOpened = false;
             using var scope = efCoreScopeProvider.CreateScope();
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -4927,6 +4980,9 @@ public partial class PaymentService(
                             return true;
                         }
 
+                        previousDisputeStatus = payment.IsDisputed
+                            ? "open"
+                            : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
                         wasNeverOpened = isLost &&
                                          !payment.IsDisputed &&
                                          (history is { IsEmpty: false } ? !history.WasOpened : string.IsNullOrWhiteSpace(payment.DisputeStatus));
@@ -5195,7 +5251,8 @@ public partial class PaymentService(
                             updatedPayment.DisputeStatus,
                             parameters.Amount)
                         {
-                            ReversedChargeback = reversedChargeback
+                            ReversedChargeback = reversedChargeback,
+                            PreviousStatus = previousDisputeStatus
                         },
                         CancellationToken.None);
                 }

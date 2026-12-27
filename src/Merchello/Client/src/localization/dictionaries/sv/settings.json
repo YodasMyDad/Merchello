@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Styr hur snabbkassaknappar (Apple Pay, Google Pay, PayPal, Link) placeras på kassasidan.",
     "expressCheckoutLayoutLabel": "Layout för snabbkassa",
     "expressCheckoutLayoutSingleColumn": "En kolumn (staplade i full bredd)",
-    "expressCheckoutLayoutTwoColumns": "Två kolumner (full bredd när 1 knapp visas)"
+    "expressCheckoutLayoutTwoColumns": "Två kolumner (full bredd när 1 knapp visas)",
+    "abandonedFinishedRetentionDaysLabel": "Ta bort avslutade poster efter (dagar)",
+    "abandonedFinishedRetentionDaysDescription": "Ta automatiskt bort utgångna och konverterade övergivna varukorgar efter detta antal dagar (0 = spara alltid).",
+    "backInStockFinishedRetentionDaysLabel": "Ta bort avslutade poster efter (dagar)",
+    "backInStockFinishedRetentionDaysDescription": "Ta automatiskt bort aviserade, avregistrerade och utgångna väntelisteposter efter detta antal dagar (0 = spara alltid)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

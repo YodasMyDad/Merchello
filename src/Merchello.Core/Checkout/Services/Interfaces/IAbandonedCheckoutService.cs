@@ -204,4 +204,11 @@ public interface IAbandonedCheckoutService
     /// Expires old recovery tokens past the expiry threshold.
     /// </summary>
     Task ExpireOldRecoveriesAsync(TimeSpan expiryThreshold, CancellationToken ct = default);
+
+    /// <summary>
+    /// Hard-deletes expired and converted abandoned checkouts older than the retention period.
+    /// Returns the number of deleted rows.
+    /// </summary>
+    Task<int> PurgeFinishedCheckoutsAsync(TimeSpan retentionPeriod, CancellationToken ct = default)
+        => Task.FromResult(0);
 }

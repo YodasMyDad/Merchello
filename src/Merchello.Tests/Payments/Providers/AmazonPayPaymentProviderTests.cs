@@ -727,10 +727,13 @@ public class AmazonPayPaymentProviderTests
         await provider.ConfigureAsync(CreateConfig(isTestMode: true));
 
         var templates = await provider.GetWebhookEventTemplatesAsync();
-        templates.Count.ShouldBe(6);
+        templates.Count.ShouldBe(9);
         templates.ShouldContain(t => t.EventType == "CHARGE.CAPTURED");
         templates.ShouldContain(t => t.EventType == "REFUND.REFUNDED");
         templates.ShouldContain(t => t.EventType == "REFUND.DECLINED" && t.MerchelloEventType == WebhookEventType.RefundFailed);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.ACTION_REQUIRED" && t.MerchelloEventType == WebhookEventType.DisputeOpened);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.RESOLVED_WON" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
+        templates.ShouldContain(t => t.EventType == "CHARGEBACK.RESOLVED_LOST" && t.MerchelloEventType == WebhookEventType.DisputeResolved);
 
         var invoiceId = Guid.NewGuid();
         var (payload, headers) = await provider.GenerateTestWebhookPayloadAsync(new TestWebhookParameters

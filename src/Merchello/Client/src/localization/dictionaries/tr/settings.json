@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Ödeme sayfasında hızlı ödeme cüzdan düğmelerinin (Apple Pay, Google Pay, PayPal, Link) nasıl düzenleneceğini belirleyin.",
     "expressCheckoutLayoutLabel": "Hızlı Ödeme Düzeni",
     "expressCheckoutLayoutSingleColumn": "Tek Sütun (Tam genişlikte alt alta)",
-    "expressCheckoutLayoutTwoColumns": "İki Sütun (1 düğme için tam genişliğe geçer)"
+    "expressCheckoutLayoutTwoColumns": "İki Sütun (1 düğme için tam genişliğe geçer)",
+    "abandonedFinishedRetentionDaysLabel": "Tamamlanan Kayıtları Şu Süre Sonra Sil (Gün)",
+    "abandonedFinishedRetentionDaysDescription": "Süresi dolan ve dönüştürülen terk edilmiş sepetleri bu kadar gün sonra otomatik olarak sil (0 = süresiz sakla).",
+    "backInStockFinishedRetentionDaysLabel": "Tamamlanan Kayıtları Şu Süre Sonra Sil (Gün)",
+    "backInStockFinishedRetentionDaysDescription": "Bildirimi gönderilen, aboneliği iptal edilen ve süresi dolan bekleme listesi kayıtlarını bu kadar gün sonra otomatik olarak sil (0 = süresiz sakla)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

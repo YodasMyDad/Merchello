@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Controle como os botões de pagamento expresso (Apple Pay, Google Pay, PayPal, Link) são apresentados na página de checkout.",
     "expressCheckoutLayoutLabel": "Esquema de pagamento expresso",
     "expressCheckoutLayoutSingleColumn": "Coluna única (empilhados a largura total)",
-    "expressCheckoutLayoutTwoColumns": "Duas colunas (ajusta para largura total com 1 botão)"
+    "expressCheckoutLayoutTwoColumns": "Duas colunas (ajusta para largura total com 1 botão)",
+    "abandonedFinishedRetentionDaysLabel": "Eliminar registos concluídos após (dias)",
+    "abandonedFinishedRetentionDaysDescription": "Eliminar automaticamente checkouts abandonados expirados e convertidos após este número de dias (0 = manter sempre).",
+    "backInStockFinishedRetentionDaysLabel": "Eliminar registos concluídos após (dias)",
+    "backInStockFinishedRetentionDaysDescription": "Eliminar automaticamente entradas da lista de espera notificadas, canceladas e expiradas após este número de dias (0 = manter sempre)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Adicionar e-mail personalizado",

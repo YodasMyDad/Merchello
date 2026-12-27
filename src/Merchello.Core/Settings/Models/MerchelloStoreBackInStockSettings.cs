@@ -29,4 +29,9 @@ public class MerchelloStoreBackInStockSettings
     /// Automatically expire active waitlist subscriptions older than this many days (0 = never expire; default 90).
     /// </summary>
     public int ExpireAfterDays { get; set; } = 90;
+
+    /// <summary>
+    /// Hard-delete finished (notified, unsubscribed, or expired) waitlist subscriptions older than this many days (0 = keep forever; default 90).
+    /// </summary>
+    public int FinishedRetentionDays { get; set; } = 90;
 }

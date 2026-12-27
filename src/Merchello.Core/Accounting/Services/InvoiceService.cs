@@ -163,13 +163,47 @@ public class InvoiceService(
     // The second of two calls returns when the notifications are sent, so its page can show what the handlers made
     private static readonly RequestLock DeferredNotificationLocks = new(1024, holdsBackNotifications: false);
 
-    public async Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
+    public Task<CrudResult<Invoice>> CreateOrderFromBasketAsync(
         Basket basket,
         CheckoutSession checkoutSession,
         InvoiceSource? source = null,
         CancellationToken cancellationToken = default,
         string? purchaseOrder = null,
-        bool suppressNotifications = false)
+        bool suppressNotifications = false) =>
+        CreateOrderFromBasketInternalAsync(
+            basket,
+            checkoutSession,
+            source,
+            cancellationToken,
+            purchaseOrder,
+            suppressNotifications,
+            enforceCreditLimitCustomerId: null);
+
+    public Task<CrudResult<Invoice>> CreateOrderFromBasketWithCreditLimitAsync(
+        Basket basket,
+        CheckoutSession checkoutSession,
+        Guid creditLimitCustomerId,
+        InvoiceSource? source = null,
+        CancellationToken cancellationToken = default,
+        string? purchaseOrder = null,
+        bool suppressNotifications = false) =>
+        CreateOrderFromBasketInternalAsync(
+            basket,
+            checkoutSession,
+            source,
+            cancellationToken,
+            purchaseOrder,
+            suppressNotifications,
+            enforceCreditLimitCustomerId: creditLimitCustomerId);
+
+    private async Task<CrudResult<Invoice>> CreateOrderFromBasketInternalAsync(
+        Basket basket,
+        CheckoutSession checkoutSession,
+        InvoiceSource? source,
+        CancellationToken cancellationToken,
+        string? purchaseOrder,
+        bool suppressNotifications,
+        Guid? enforceCreditLimitCustomerId)
     {
         Guid? linkedDraftOrderId = null;
         var protectedData = basket.GetProtectedExtendedData();
@@ -193,7 +227,8 @@ public class InvoiceService(
                         cancellationToken,
                         purchaseOrder,
                         suppressNotifications,
-                        onHoldEnded)),
+                        onHoldEnded,
+                        enforceCreditLimitCustomerId)),
                     cancellationToken)
                 : CreateOrderFromBasketCoreAsync(
                     basket,
@@ -201,7 +236,9 @@ public class InvoiceService(
                     source,
                     cancellationToken,
                     purchaseOrder,
-                    suppressNotifications);
+                    suppressNotifications,
+                    onDraftHoldEnded: null,
+                    enforceCreditLimitCustomerId: enforceCreditLimitCustomerId);
 
         var isPaidByBuyer = protocolSessionStore != null &&
                             !IsAgentOrder(source) &&
@@ -333,7 +370,8 @@ public class InvoiceService(
         CancellationToken cancellationToken = default,
         string? purchaseOrder = null,
         bool suppressNotifications = false,
-        Action<DraftOrder>? onDraftHoldEnded = null)
+        Action<DraftOrder>? onDraftHoldEnded = null,
+        Guid? enforceCreditLimitCustomerId = null)
     {
         var result = new CrudResult<Invoice>();
         var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
@@ -2283,6 +2321,29 @@ public class InvoiceService(
                             var (createdInvoice, createdOrders, pendingSupersededReleases) =
                                 await scope.ExecuteWriteWithContextAsync<(Invoice? Invoice, List<Order> Orders, List<StockReleaseItem> PendingSupersededReleases)>(async db =>
                                 {
+                                    // Acquire cross-node trade-credit lock FIRST (lock order: customer credit -> invoice -> order)
+                                    // and verify live balance before generating numbers, superseding invoices, or committing.
+                                    if (enforceCreditLimitCustomerId is { } creditCustomerId)
+                                    {
+                                        await CustomerCreditDbLock.LockAsync(db, creditCustomerId, cancellationToken);
+                                        var creditError = await CustomerCreditDbLock.CheckLimitAsync(
+                                            db,
+                                            _paymentService,
+                                            currencyService,
+                                            storeContext,
+                                            preparedInvoice.StoreCurrencyCode ?? runtimeSettings?.Merchello.StoreCurrencyCode ?? _settings.StoreCurrencyCode,
+                                            creditCustomerId,
+                                            preparedInvoice.BasketId,
+                                            invoiceToPayId: null,
+                                            additionalStoreExposure: preparedInvoice.TotalInStoreCurrency ?? preparedInvoice.Total,
+                                            cancellationToken);
+                                        if (creditError != null)
+                                        {
+                                            result.AddErrorMessage(creditError);
+                                            return (null, [], []);
+                                        }
+                                    }
+
                                     // Generate next invoice number using configured generator/template (unique index prevents duplicates).
                                     // A number that a handler chose is kept, unless it is taken.
                                     if (!hasOwnNumber)
@@ -5353,6 +5414,72 @@ public class InvoiceService(
                 return purchaseOrder;
             },
             cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<string?>> SetPurchaseOrderWithCreditLimitAsync(
+        Guid invoiceId,
+        string purchaseOrder,
+        Guid creditLimitCustomerId,
+        Guid? basketId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<string?>();
+        var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
+        var fallbackStoreCurrency = runtimeSettings?.Merchello.StoreCurrencyCode ?? _settings.StoreCurrencyCode;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+        {
+            await CustomerCreditDbLock.LockAsync(db, creditLimitCustomerId, cancellationToken);
+            await OrderRowLock.AcquireInvoiceAsync(db, invoiceId, cancellationToken);
+
+            var invoice = await db.Invoices
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
+            if (invoice == null)
+            {
+                result.AddErrorMessage("Invoice not found.");
+                return false;
+            }
+
+            if (invoice.IsCancelled)
+            {
+                result.AddErrorMessage("Invoice is cancelled.");
+                return false;
+            }
+
+            var effectiveBasketId = basketId ?? invoice.BasketId;
+            var additionalExposure = invoice.CustomerId == creditLimitCustomerId
+                ? 0m
+                : invoice.TotalInStoreCurrency ?? invoice.Total;
+
+            var creditError = await CustomerCreditDbLock.CheckLimitAsync(
+                db,
+                _paymentService,
+                currencyService,
+                storeContext,
+                invoice.StoreCurrencyCode ?? fallbackStoreCurrency,
+                creditLimitCustomerId,
+                effectiveBasketId,
+                invoiceToPayId: invoice.Id,
+                additionalStoreExposure: additionalExposure,
+                cancellationToken);
+            if (creditError != null)
+            {
+                result.AddErrorMessage(creditError);
+                return false;
+            }
+
+            invoice.PurchaseOrder = purchaseOrder;
+            invoice.DateUpdated = DateTime.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+            result.ResultObject = purchaseOrder;
+            return true;
+        });
+        scope.Complete();
+
+        return result;
     }
 
     /// <inheritdoc />

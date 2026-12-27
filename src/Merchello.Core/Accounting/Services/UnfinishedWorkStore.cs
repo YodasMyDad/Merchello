@@ -79,6 +79,93 @@ internal static class UnfinishedWorkStore
         }
     }
 
+    /// <summary>
+    /// Removes a single comma-delimited entry from <see cref="UnfinishedWork.Detail"/>, removing the mark altogether
+    /// when no entries remain. Leaves other concurrently recorded entries intact.
+    /// </summary>
+    public static async Task FinishEntryAsync(
+        IEFCoreScopeProvider<MerchelloDbContext> scopes,
+        Guid invoiceId,
+        string key,
+        string entry,
+        ILogger logger)
+    {
+        try
+        {
+            await TransientDatabaseRetry.ExecuteAsync(
+                async () =>
+                {
+                    using var scope = scopes.CreateScope();
+                    await scope.ExecuteWriteWithContextAsync(db => TryRemoveEntryAsync(db, invoiceId, key, entry, CancellationToken.None));
+                    scope.Complete();
+                },
+                logger,
+                $"Saving that follow-up entry {entry} of invoice {invoiceId} is done",
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not save that follow-up entry {Entry} of invoice {InvoiceId} is done.", entry, invoiceId);
+        }
+    }
+
+    private static async Task<bool> TryRemoveEntryAsync(
+        MerchelloDbContext db,
+        Guid invoiceId,
+        string key,
+        string entry,
+        CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var before = await db.Invoices
+                .AsNoTracking()
+                .Where(i => i.Id == invoiceId)
+                .Select(i => i.ExtendedData)
+                .FirstOrDefaultAsync(ct);
+            if (before == null || UnfinishedWork.Get(before, key) is not { } current)
+            {
+                return false;
+            }
+
+            var remaining = string.IsNullOrWhiteSpace(current.Detail)
+                ? []
+                : current.Detail
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(item => !string.Equals(item, entry, StringComparison.Ordinal))
+                    .ToList();
+
+            var after = new Dictionary<string, object>(before);
+            if (remaining.Count == 0)
+            {
+                after.Remove(key);
+            }
+            else
+            {
+                var updated = current with { Detail = string.Join(',', remaining) };
+                if (updated == current)
+                {
+                    return false;
+                }
+
+                updated.Set(after, key);
+            }
+
+            if (await db.Invoices
+                    .Where(i => i.Id == invoiceId && i.ExtendedData == before)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(i => i.ExtendedData, after)
+                            .SetProperty(i => i.DateUpdated, DateTime.UtcNow),
+                        ct) == 1)
+            {
+                return true;
+            }
+        }
+
+        throw new InvalidOperationException($"The data of invoice {invoiceId} kept changing.");
+    }
+
     /// <summary>Removes the mark although the work is not done, and tells staff on the invoice.</summary>
     /// <returns>False when another server was first.</returns>
     public static async Task<bool> StopAsync(

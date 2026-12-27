@@ -3556,13 +3556,23 @@ public class CheckoutPaymentsOrchestrationService(
                 }
             }
 
-            var createResult = await invoiceService.CreateOrderFromBasketAsync(
-                currentBasket,
-                session,
-                source: null,
-                cancellationToken: cancellationToken,
-                purchaseOrder: request.OrderTotalShown == null ? purchaseOrderNumber : null, // Its number makes an order final
-                suppressNotifications: true);
+            var createResult = creditLockedPoCustomer?.CreditLimit != null &&
+                               invoiceService is ICheckoutInvoiceService checkoutInvoiceForCreate
+                ? await checkoutInvoiceForCreate.CreateOrderFromBasketWithCreditLimitAsync(
+                    currentBasket,
+                    session,
+                    creditLockedPoCustomer.Id,
+                    source: null,
+                    cancellationToken: cancellationToken,
+                    purchaseOrder: request.OrderTotalShown == null ? purchaseOrderNumber : null, // Its number makes an order final
+                    suppressNotifications: true)
+                : await invoiceService.CreateOrderFromBasketAsync(
+                    currentBasket,
+                    session,
+                    source: null,
+                    cancellationToken: cancellationToken,
+                    purchaseOrder: request.OrderTotalShown == null ? purchaseOrderNumber : null, // Its number makes an order final
+                    suppressNotifications: true);
             if (!createResult.Success || createResult.ResultObject == null)
             {
                 var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
@@ -3632,7 +3642,15 @@ public class CheckoutPaymentsOrchestrationService(
 
         if (purchaseOrderNumber != null && string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
         {
-            var purchaseOrderResult = await invoiceService.UpdatePurchaseOrderAsync(invoice.Id, purchaseOrderNumber, cancellationToken);
+            var purchaseOrderResult = creditLockedPoCustomer?.CreditLimit != null &&
+                                      invoiceService is ICheckoutInvoiceService checkoutInvoiceForPo
+                ? await checkoutInvoiceForPo.SetPurchaseOrderWithCreditLimitAsync(
+                    invoice.Id,
+                    purchaseOrderNumber,
+                    creditLockedPoCustomer.Id,
+                    currentBasket.Id,
+                    cancellationToken)
+                : await invoiceService.UpdatePurchaseOrderAsync(invoice.Id, purchaseOrderNumber, cancellationToken);
             if (!purchaseOrderResult.Success)
             {
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto

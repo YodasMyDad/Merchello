@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Bepaal hoe express checkout-knoppen (Apple Pay, Google Pay, PayPal, Link) op de afrekenpagina worden weergegeven.",
     "expressCheckoutLayoutLabel": "Indeling express checkout",
     "expressCheckoutLayoutSingleColumn": "Eén kolom (volledige breedte onder elkaar)",
-    "expressCheckoutLayoutTwoColumns": "Twee kolommen (schakelt naar volledige breedte bij 1 knop)"
+    "expressCheckoutLayoutTwoColumns": "Twee kolommen (schakelt naar volledige breedte bij 1 knop)",
+    "abandonedFinishedRetentionDaysLabel": "Voltooide records verwijderen na (dagen)",
+    "abandonedFinishedRetentionDaysDescription": "Verwijder verlopen en geconverteerde verlaten winkelwagens automatisch na dit aantal dagen (0 = altijd bewaren).",
+    "backInStockFinishedRetentionDaysLabel": "Voltooide records verwijderen na (dagen)",
+    "backInStockFinishedRetentionDaysDescription": "Verwijder gemelde, afgemelde en verlopen wachtlijstvermeldingen automatisch na dit aantal dagen (0 = altijd bewaren)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Aangepaste e-mail toevoegen",

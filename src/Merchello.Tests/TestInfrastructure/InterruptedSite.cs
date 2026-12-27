@@ -11,10 +11,15 @@ using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Protocols.UCP.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Webhooks.Handlers;
@@ -25,6 +30,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core.Events;
@@ -207,6 +213,12 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
             .AddSingleton(_fixture.GetService<IPaymentService>())
             .AddSingleton(downloads ?? Mock.Of<IDigitalProductService>())
             .AddSingleton(_fixture.GetService<IStoreContext>())
+            .AddSingleton(_fixture.GetService<IUcpOrderMapper>())
+            .AddSingleton(_fixture.GetService<IUcpWebhookDeliveryService>())
+            .AddSingleton(_fixture.GetService<IOptions<ProtocolSettings>>())
+            .AddSingleton(_fixture.GetService<IOptions<MerchelloSettings>>())
+            .AddSingleton(_fixture.GetService<IMerchelloStoreSettingsService>())
+            .AddSingleton<ILogger<UcpOrderWebhookHandler>>(NullLogger<UcpOrderWebhookHandler>.Instance)
             .BuildServiceProvider();
         var errors = new ErrorLogger();
         await new UnfinishedOrderJob(
@@ -243,6 +255,9 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
         AddHandlers<OrderSavedNotification>();
         AddHandlers<SubscriptionRenewedNotification>();
         AddHandlers<DigitalProductDeliveredNotification>();
+        AddHandlers<PaymentCreatedNotification>();
+        AddHandlers<PaymentCapturedNotification>();
+        AddHandlers<InvoicePaidByEditNotification>();
         return new MerchelloNotificationPublisher(
             services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             NullLogger<MerchelloNotificationPublisher>.Instance);

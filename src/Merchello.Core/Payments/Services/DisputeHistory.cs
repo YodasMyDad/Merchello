@@ -61,6 +61,56 @@ internal sealed class DisputeHistory
     }
 
     /// <summary>
+    /// Returns the most recent provider dispute ID recorded for <paramref name="paymentId"/>, or <c>null</c> when none is stored.
+    /// </summary>
+    public static string? FindLatestDisputeId(Dictionary<string, object> extendedData, Guid paymentId)
+    {
+        if (!extendedData.TryGetValue(Key, out var raw) || raw.UnwrapJsonElement()?.ToString() is not { Length: > 0 } text)
+        {
+            return null;
+        }
+
+        List<string>? entries;
+        try
+        {
+            entries = JsonSerializer.Deserialize<List<string>>(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        if (entries is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var paymentPrefix = $"{paymentId:N}:";
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            var entry = entries[i];
+            if (!entry.StartsWith(paymentPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var rest = entry[paymentPrefix.Length..];
+            var markerIdx = rest.IndexOf(":resolved:", StringComparison.OrdinalIgnoreCase);
+            if (markerIdx < 0)
+            {
+                markerIdx = rest.LastIndexOf(":opened", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (markerIdx > 0)
+            {
+                return rest[..markerIdx];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Whether a webhook with this outcome says nothing new: it is a repeat, or older than what is known.
     /// </summary>
     public bool IsKnown(string outcome, DateTime? atUtc)

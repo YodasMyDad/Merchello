@@ -720,34 +720,27 @@ public static class DisplayCurrencyExtensions
         ICurrencyService currencyService,
         bool ratesIncludeTax = false)
     {
-        var rate = displayContext.ExchangeRate;
-        var currency = displayContext.CurrencyCode;
+        var convertedCost = currencyService.Round(cost * displayContext.ExchangeRate, displayContext.CurrencyCode);
+        var enableCrossBorder = displayContext.ShippingPricesIncludeTax &&
+                                !displayContext.IsTaxExempt &&
+                                (displayContext.CrossBorderHomeShippingTaxRate.HasValue ||
+                                 CrossBorderTax.ReplacesHomeTax(displayContext.CrossBorderHomeTaxCountryCode, displayContext.TaxCountryCode));
+        var homeRate = displayContext.IsTaxExempt
+            ? displayContext.HomeShippingTaxRate ?? displayContext.CrossBorderHomeShippingTaxRate
+            : displayContext.CrossBorderHomeShippingTaxRate;
 
-        var destinationTaxRate = displayContext.IsShippingTaxable ? displayContext.ShippingTaxRate : 0m;
-        if (displayContext.ShippingPricesIncludeTax &&
-            !ratesIncludeTax &&
-            destinationTaxRate.HasValue &&
-            CrossBorderTax.Applies(displayContext.CrossBorderHomeShippingTaxRate, destinationTaxRate.Value))
-        {
-            return CrossBorderTax.ConvertShipping(
-                currencyService.Round(cost * rate, currency),
-                displayContext.CrossBorderHomeShippingTaxRate.Value,
-                destinationTaxRate.Value,
-                currencyService,
-                currency);
-        }
-
-        if (displayContext.DisplayPricesIncTax &&
-            !displayContext.ShippingPricesIncludeTax &&
-            !ratesIncludeTax &&
-            displayContext.IsShippingTaxable &&
-            displayContext.ShippingTaxRate.HasValue)
-        {
-            var shippingTaxRate = displayContext.ShippingTaxRate.Value;
-            return currencyService.Round(currencyService.Round(cost * rate, currency) * TaxMultiplier(shippingTaxRate), currency);
-        }
-
-        return currencyService.Round(cost * rate, currency);
+        return HomeShippingTaxRateHelper.ApplyShippingOptionTaxAdjustment(
+            convertedCost,
+            displayContext.CurrencyCode,
+            currencyService,
+            shippingPricesIncludeTax: displayContext.ShippingPricesIncludeTax,
+            displayPricesIncTax: displayContext.DisplayPricesIncTax,
+            isTaxExempt: displayContext.IsTaxExempt,
+            isShippingTaxable: displayContext.IsShippingTaxable,
+            enableCrossBorderDynamicVat: enableCrossBorder,
+            homeShippingTaxRate: homeRate,
+            destinationShippingTaxRate: displayContext.ShippingTaxRate,
+            ratesIncludeTax: ratesIncludeTax);
     }
 
     /// <summary>

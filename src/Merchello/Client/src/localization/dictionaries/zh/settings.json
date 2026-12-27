@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "控制结账页面上快捷结账钱包按钮（Apple Pay、Google Pay、PayPal、Link）的排列方式。",
     "expressCheckoutLayoutLabel": "快捷结账布局",
     "expressCheckoutLayoutSingleColumn": "单列（全宽纵向排列）",
-    "expressCheckoutLayoutTwoColumns": "两列（仅1个按钮时自动全宽）"
+    "expressCheckoutLayoutTwoColumns": "两列（仅1个按钮时自动全宽）",
+    "abandonedFinishedRetentionDaysLabel": "已完成记录保留天数",
+    "abandonedFinishedRetentionDaysDescription": "超过此天数后自动删除已过期和已转化的弃单记录（0 = 永久保留）。",
+    "backInStockFinishedRetentionDaysLabel": "已完成记录保留天数",
+    "backInStockFinishedRetentionDaysDescription": "超过此天数后自动删除已通知、已退订和已过期的到货通知记录（0 = 永久保留）。"
   },
   "merchelloEmail": {
     "addCustomEmail": "添加自定义邮件",

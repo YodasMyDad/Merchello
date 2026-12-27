@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Payments.Services.Interfaces;
@@ -193,6 +194,19 @@ public interface IPaymentService
     Task<CrudResult<Payment?>> RecordPaymentDisputeAsync(
         RecordPaymentDisputeParameters parameters,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Manually resolves an open payment dispute (won or lost) or reverses a lost chargeback (won on appeal)
+    /// from the Backoffice when a payment provider does not emit a closing webhook (e.g., Quickpay or WorldPay).
+    /// </summary>
+    Task<CrudResult<Payment?>> ResolvePaymentDisputeManuallyAsync(
+        ResolvePaymentDisputeParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<Payment?>();
+        result.AddErrorMessage("Manual dispute resolution is not supported by this payment service implementation.");
+        return Task.FromResult(result);
+    }
 
     /// <summary>
     /// Reconcile an inbound payment failure or cancellation webhook from a payment provider.

@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -12,11 +13,15 @@ using Merchello.Core.Locality.Models;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.UCP;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
+using Merchello.Core.Tax.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -39,7 +44,11 @@ public class CheckoutProtocolStateService(
     ILogger<CheckoutProtocolStateService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IPresentmentTotalsService? presentmentTotalsService = null,
-    IBasketCalculationService? basketCalculationService = null) : ICheckoutProtocolStateService
+    IBasketCalculationService? basketCalculationService = null,
+    ITaxProviderManager? taxProviderManager = null,
+    ITaxService? taxService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ICheckoutProtocolStateService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -143,7 +152,17 @@ public class CheckoutProtocolStateService(
             ShippingAddress = MapAddress(basket.ShippingAddress),
             ShippingSameAsBilling = session.ShippingSameAsBilling,
             Discounts = discounts,
-            Fulfillment = MapFulfillment(basket, orderGroups, session, currencyCode, effectiveStoreCurrency, pricingRate),
+            Fulfillment = await MapFulfillmentAsync(
+                basket,
+                orderGroups,
+                session,
+                currencyCode,
+                effectiveStoreCurrency,
+                pricingRate,
+                effectiveSettings,
+                effectivePricesIncludeTax,
+                effectiveShippingPricesIncludeTax,
+                cancellationToken),
             Totals = totals,
             Messages = messages,
             ContinueUrl = isTerminal ? null : $"{storePathPrefix}/checkout/{basketId}",
@@ -567,21 +586,99 @@ public class CheckoutProtocolStateService(
         };
     }
 
-    private CheckoutFulfillmentState? MapFulfillment(
+    private async Task<CheckoutFulfillmentState?> MapFulfillmentAsync(
         Basket basket,
         OrderGroupingResult? orderGroups,
         CheckoutSession? session,
         string currency,
         string storeCurrencyCode,
-        decimal pricingRate)
+        decimal pricingRate,
+        MerchelloSettings effectiveSettings,
+        bool effectivePricesIncludeTax,
+        bool effectiveShippingPricesIncludeTax,
+        CancellationToken ct)
     {
-        // Abroad and without tax, a delivery price with home tax in it costs something else than the shop entered
-        var enteredShipping = PresentmentTotalsService.GetStoreShipping(basket).Shipping;
-        var shippingFactor = enteredShipping > 0m && basket.Shipping > 0m ? basket.Shipping / enteredShipping : 1m;
         var hasShippingAddress = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode);
         if ((orderGroups?.Groups == null || orderGroups.Groups.Count == 0) && !hasShippingAddress)
         {
             return null;
+        }
+
+        var destCountry = !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode)
+            ? basket.ShippingAddress.CountryCode
+            : effectiveSettings.DefaultShippingCountry;
+        var destRegion = basket.ShippingAddress.CountyState?.RegionCode;
+        var isTaxExempt = basket.IsTaxExempt;
+        var enableCrossBorderDynamicVat = effectiveShippingPricesIncludeTax &&
+                                          !isTaxExempt &&
+                                          effectiveSettings.ReplacesHomeTax(destCountry);
+
+        decimal? homeShippingTaxRate = null;
+        var isShippingTaxable = !isTaxExempt;
+        decimal? destShippingTaxRate = isTaxExempt ? 0m : basket.EffectiveShippingTaxRate;
+
+        if (effectiveShippingPricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat))
+        {
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
+                basket.StoreId,
+                multiStoreService,
+                ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            var protectedData = basket.GetProtectedExtendedData();
+            homeShippingTaxRate = HomeShippingTaxRateHelper.ReadProtectedHomeShippingTaxRate(protectedData);
+
+            var homeCountry = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
+                ? effectiveSettings.HomeTaxCountryCode
+                : (effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+
+            if (!homeShippingTaxRate.HasValue && taxProviderManager != null)
+            {
+                var homeShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(homeCountry, null, ct);
+                homeShippingTaxRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(homeShipConfig);
+            }
+
+            if (!isTaxExempt && taxProviderManager != null && !string.IsNullOrWhiteSpace(destCountry))
+            {
+                var destShipConfig = await taxProviderManager.GetShippingTaxConfigurationAsync(destCountry, destRegion, ct);
+                if (destShipConfig.Mode == ShippingTaxMode.NotTaxed)
+                {
+                    isShippingTaxable = false;
+                    destShippingTaxRate = 0m;
+                }
+                else if (destShipConfig.Mode == ShippingTaxMode.FixedRate && destShipConfig.Rate.HasValue)
+                {
+                    isShippingTaxable = true;
+                    destShippingTaxRate = Math.Max(0m, destShipConfig.Rate.Value);
+                }
+            }
+
+            if ((!homeShippingTaxRate.HasValue || (isShippingTaxable && !destShippingTaxRate.HasValue)) &&
+                basket.LineItems.Count > 0)
+            {
+                Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
+                if (isTaxExempt && !homeShippingTaxRate.HasValue && taxService != null)
+                {
+                    homeTaxRatesByGroup = new Dictionary<Guid, decimal>();
+                    foreach (var groupId in basket.LineItems
+                                 .Where(li => li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
+                                 .Select(li => li.TaxGroupId!.Value)
+                                 .Distinct())
+                    {
+                        homeTaxRatesByGroup[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, ct);
+                    }
+                }
+
+                var (proportionalHomeRate, proportionalDestRate) = HomeShippingTaxRateHelper.ResolveProportionalShippingRates(
+                    basket.LineItems,
+                    effectivePricesIncludeTax,
+                    homeTaxRatesByGroup);
+                homeShippingTaxRate ??= proportionalHomeRate;
+                if (isShippingTaxable)
+                {
+                    destShippingTaxRate ??= proportionalDestRate;
+                }
+            }
         }
 
         var mappedAddress = MapAddress(basket.ShippingAddress);
@@ -625,14 +722,31 @@ public class CheckoutProtocolStateService(
                             ?? (session?.SelectedShippingOptions.TryGetValue(g.GroupId, out var selId) == true
                                 ? selId
                                 : null),
-                        Options = g.AvailableShippingOptions.Select(opt => new FulfillmentOptionState
+                        Options = g.AvailableShippingOptions.Select(opt =>
                         {
-                            OptionId = opt.SelectionKey,
-                            Title = opt.Name,
-                            Description = opt.DeliveryTimeDescription,
-                            Amount = ToMinorUnits(ConvertAmountForDisplay(opt.Cost * shippingFactor, currency, storeCurrencyCode, pricingRate), currency),
-                            Currency = currency,
-                            EstimatedDeliveryDays = opt.DaysTo > 0 ? opt.DaysTo : null
+                            var presentmentCost = ConvertAmountForDisplay(opt.Cost, currency, storeCurrencyCode, pricingRate);
+                            var adjustedCost = HomeShippingTaxRateHelper.ApplyShippingOptionTaxAdjustment(
+                                presentmentCost,
+                                currency,
+                                currencyService,
+                                shippingPricesIncludeTax: effectiveShippingPricesIncludeTax,
+                                displayPricesIncTax: false,
+                                isTaxExempt: isTaxExempt,
+                                isShippingTaxable: isShippingTaxable,
+                                enableCrossBorderDynamicVat: enableCrossBorderDynamicVat,
+                                homeShippingTaxRate: homeShippingTaxRate,
+                                destinationShippingTaxRate: destShippingTaxRate,
+                                ratesIncludeTax: opt.RatesIncludeTax);
+
+                            return new FulfillmentOptionState
+                            {
+                                OptionId = opt.SelectionKey,
+                                Title = opt.Name,
+                                Description = opt.DeliveryTimeDescription,
+                                Amount = ToMinorUnits(adjustedCost, currency),
+                                Currency = currency,
+                                EstimatedDeliveryDays = opt.DaysTo > 0 ? opt.DaysTo : null
+                            };
                         }).ToList()
                     }).ToList()
                 }

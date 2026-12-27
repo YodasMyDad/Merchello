@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Control how express checkout wallet buttons (Apple Pay, Google Pay, PayPal, Link) are arranged on the checkout page.",
     "expressCheckoutLayoutLabel": "Express Checkout Layout",
     "expressCheckoutLayoutSingleColumn": "Single Column (Stacked full width)",
-    "expressCheckoutLayoutTwoColumns": "Two Columns (Collapses to full width for 1 button)"
+    "expressCheckoutLayoutTwoColumns": "Two Columns (Collapses to full width for 1 button)",
+    "abandonedFinishedRetentionDaysLabel": "Delete Finished Records After (Days)",
+    "abandonedFinishedRetentionDaysDescription": "Automatically delete expired and converted abandoned checkouts after this many days (0 = keep forever).",
+    "backInStockFinishedRetentionDaysLabel": "Delete Finished Records After (Days)",
+    "backInStockFinishedRetentionDaysDescription": "Automatically delete notified, unsubscribed, and expired waitlist entries after this many days (0 = keep forever)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

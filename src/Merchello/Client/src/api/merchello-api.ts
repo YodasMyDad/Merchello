@@ -616,6 +616,7 @@ import type {
   ProcessRefundDto,
   CapturePaymentDto,
   VoidPaymentDto,
+  ResolvePaymentDisputeDto,
   PreviewRefundRequestDto,
   RefundPreviewDto,
   InvoiceNoteDto,
@@ -1380,6 +1381,7 @@ export interface StoreConfigurationAbandonedCheckoutDto {
   reminderEmailDelayHours: number;
   finalEmailDelayHours: number;
   maxRecoveryEmails: number;
+  finishedRetentionDays: number;
 }
 
 export interface StoreConfigurationEmailThemeDto {
@@ -1445,6 +1447,7 @@ export interface StoreConfigurationBackInStockDto {
   notificationBatchSize: number;
   maxNotificationsPerRun: number;
   expireAfterDays: number;
+  finishedRetentionDays: number;
 }
 
 export interface BackInStockSubscriptionDto {
@@ -2426,6 +2429,10 @@ export const MerchelloApi = {
   /** Void/release an authorized payment prior to capture */
   voidPayment: (paymentId: string, data?: VoidPaymentDto) =>
     apiPost<PaymentDto>(`payments/${paymentId}/void`, data ?? {}),
+
+  /** Manually resolve an open payment dispute (won/lost) or mark a lost chargeback as won on appeal */
+  resolvePaymentDispute: (paymentId: string, data: ResolvePaymentDisputeDto) =>
+    apiPost<PaymentDto>(`payments/${paymentId}/dispute/resolve`, data),
 
   // ============================================
   // Payment Links API

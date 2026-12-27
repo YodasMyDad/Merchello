@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Models;
 
@@ -117,4 +118,40 @@ public interface ICheckoutInvoiceService
     /// </summary>
     Task<bool> NeedsSignInForPurchaseOrderAsync(string? billingEmail, CancellationToken cancellationToken = default) =>
         Task.FromResult(true);
+
+    /// <summary>
+    /// Creates an invoice from a basket while holding a cross-node database credit lock for
+    /// <paramref name="creditLimitCustomerId"/> and re-checking the live credit limit inside the commit transaction.
+    /// </summary>
+    Task<CrudResult<Invoice>> CreateOrderFromBasketWithCreditLimitAsync(
+        Basket basket,
+        CheckoutSession checkoutSession,
+        Guid creditLimitCustomerId,
+        InvoiceSource? source = null,
+        CancellationToken cancellationToken = default,
+        string? purchaseOrder = null,
+        bool suppressNotifications = false) =>
+        this is IInvoiceService invoiceService
+            ? invoiceService.CreateOrderFromBasketAsync(
+                basket,
+                checkoutSession,
+                source,
+                cancellationToken,
+                purchaseOrder,
+                suppressNotifications)
+            : Task.FromResult(new CrudResult<Invoice>());
+
+    /// <summary>
+    /// Sets the purchase order number on an existing unpaid invoice while holding a cross-node database credit lock
+    /// for <paramref name="creditLimitCustomerId"/> and verifying the live credit limit inside the commit transaction.
+    /// </summary>
+    Task<CrudResult<string?>> SetPurchaseOrderWithCreditLimitAsync(
+        Guid invoiceId,
+        string purchaseOrder,
+        Guid creditLimitCustomerId,
+        Guid? basketId = null,
+        CancellationToken cancellationToken = default) =>
+        this is IInvoiceService invoiceService
+            ? invoiceService.UpdatePurchaseOrderAsync(invoiceId, purchaseOrder, cancellationToken)
+            : Task.FromResult(new CrudResult<string?>());
 }

@@ -161,6 +161,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@orders/modals/generate-statement-modal.element.js"),
   },
 
+  // Resolve payment dispute modal (manual Won / Lost resolution for Quickpay/WorldPay etc.)
+  {
+    type: "modal",
+    alias: "Merchello.ResolveDispute.Modal",
+    name: "Merchello Resolve Dispute Modal",
+    js: () => import("@orders/modals/resolve-dispute-modal.element.js"),
+  },
+
   // Workspace for orders list (when clicking "Orders" in tree)
   {
     type: "workspace",

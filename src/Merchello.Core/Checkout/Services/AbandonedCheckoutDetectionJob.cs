@@ -127,58 +127,76 @@ public class AbandonedCheckoutDetectionJob(
                 var storeSettingsService = sp.GetService<IMerchelloStoreSettingsService>();
                 var effectiveAbandonment = abandonmentThreshold;
                 var effectiveExpiry = expiryThreshold;
+                var isEnabled = true;
+                var finishedRetentionDays = Math.Clamp(_settings.FinishedRetentionDays, 0, 3650);
                 if (storeSettingsService != null)
                 {
                     var storeAbandoned = (await storeSettingsService.GetRuntimeSettingsAsync(token)).AbandonedCheckout;
-                    if (!storeAbandoned.Enabled)
-                    {
-                        return;
-                    }
-
+                    isEnabled = storeAbandoned.Enabled;
                     effectiveAbandonment = TimeSpan.FromHours(Math.Max(0.5, storeAbandoned.AbandonmentThresholdHours));
                     effectiveExpiry = TimeSpan.FromDays(Math.Max(1, storeAbandoned.RecoveryExpiryDays));
+                    finishedRetentionDays = Math.Clamp(storeAbandoned.FinishedRetentionDays, 0, 3650);
                 }
 
                 var service = sp.GetRequiredService<IAbandonedCheckoutService>();
-                // Isolate each step (DB steps retry SQLite locks locally inside AbandonedCheckoutService)
-                // so a failure in step 3 never triggers an outer whole-store replay of step 2's external emails.
-                try
+                if (isEnabled)
                 {
-                    await service.DetectAbandonedCheckoutsAsync(effectiveAbandonment, token);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
-                {
-                    logger.LogError(ex, "Error running abandoned checkout detection step.");
+                    // Isolate each step (DB steps retry SQLite locks locally inside AbandonedCheckoutService)
+                    // so a failure in step 3 never triggers an outer whole-store replay of step 2's external emails.
+                    try
+                    {
+                        await service.DetectAbandonedCheckoutsAsync(effectiveAbandonment, token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogError(ex, "Error running abandoned checkout detection step.");
+                    }
+
+                    try
+                    {
+                        await service.SendScheduledRecoveryEmailsAsync(token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogError(ex, "Error running abandoned checkout recovery emails step.");
+                    }
+
+                    try
+                    {
+                        await service.ExpireOldRecoveriesAsync(effectiveExpiry, token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogError(ex, "Error running abandoned checkout expiry step.");
+                    }
                 }
 
-                try
+                if (finishedRetentionDays > 0)
                 {
-                    await service.SendScheduledRecoveryEmailsAsync(token);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
-                {
-                    logger.LogError(ex, "Error running abandoned checkout recovery emails step.");
-                }
-
-                try
-                {
-                    await service.ExpireOldRecoveriesAsync(effectiveExpiry, token);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
-                {
-                    logger.LogError(ex, "Error running abandoned checkout expiry step.");
+                    try
+                    {
+                        await service.PurgeFinishedCheckoutsAsync(TimeSpan.FromDays(finishedRetentionDays), token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (!IsDatabaseNotReadyException(ex))
+                    {
+                        logger.LogError(ex, "Error running abandoned checkout retention purge step.");
+                    }
                 }
             },
             ct);

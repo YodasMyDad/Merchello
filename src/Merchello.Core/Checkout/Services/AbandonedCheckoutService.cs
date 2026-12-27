@@ -2112,6 +2112,38 @@ public class AbandonedCheckoutService(
         }
     }
 
+    public async Task<int> PurgeFinishedCheckoutsAsync(TimeSpan retentionPeriod, CancellationToken ct = default)
+    {
+        if (retentionPeriod <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        var cutoffUtc = DateTime.UtcNow - retentionPeriod;
+
+        var deletedCount = await TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var deleted = await scope.ExecuteWriteWithContextAsync(db => db.AbandonedCheckouts
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                .Where(ac =>
+                    (ac.Status == AbandonedCheckoutStatus.Converted &&
+                     (ac.DateConverted ?? ac.LastActivityUtc) < cutoffUtc) ||
+                    (ac.Status == AbandonedCheckoutStatus.Expired &&
+                     (ac.DateExpired ?? ac.DateAbandoned ?? ac.LastActivityUtc) < cutoffUtc))
+                .ExecuteDeleteAsync(ct));
+            scope.Complete();
+            return deleted;
+        }, logger, "purge finished abandoned checkouts", ct);
+
+        if (deletedCount > 0)
+        {
+            logger.LogInformation("Purged {Count} finished abandoned checkout(s) older than {CutoffUtc:O}", deletedCount, cutoffUtc);
+        }
+
+        return deletedCount;
+    }
+
     // =====================================================
     // Shared Static Mapping & Formatting Helpers
     // =====================================================
