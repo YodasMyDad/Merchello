@@ -507,12 +507,75 @@ internal static class QuoteTax
     }
 
     /// <summary>
-    /// The display context with the tax on delivery that this quote has, for amounts that are shown without the basket.
+    /// Enriches the display context with basket-specific shipping tax context (quote terms, tax-exemption status,
+    /// gross shipping override, and proportional home/destination shipping tax rates) so displayed shipping options
+    /// match checkout totals before an option is selected.
     /// </summary>
-    public static StorefrontDisplayContext ForQuote(this StorefrontDisplayContext context, Basket? basket) =>
-        QuotedBasket.GetTerms(basket) is { Payable: { } payable } quote
-            ? WithShippingTax(context, quote, payable)
-            : context;
+    public static StorefrontDisplayContext ForQuote(this StorefrontDisplayContext context, Basket? basket)
+    {
+        if (context == null || basket == null)
+        {
+            return context!;
+        }
+
+        if (QuotedBasket.GetTerms(basket) is { Payable: { } payable } quote)
+        {
+            return WithShippingTax(context, quote, payable) with
+            {
+                IsTaxExempt = basket.IsTaxExempt
+            };
+        }
+
+        var protectedData = basket.GetProtectedExtendedData();
+        var effectiveShippingPricesIncludeTax = context.ShippingPricesIncludeTax;
+        if (protectedData.TryGetValue(Constants.ExtendedDataKeys.ShippingPricesIncludeTaxOverride, out var rawOverride) &&
+            bool.TryParse(rawOverride, out var parsedOverride))
+        {
+            effectiveShippingPricesIncludeTax = parsedOverride;
+        }
+
+        var isTaxExempt = basket.IsTaxExempt;
+        var replacesHomeTax = effectiveShippingPricesIncludeTax &&
+                              !isTaxExempt &&
+                              Tax.Services.CrossBorderTax.ReplacesHomeTax(context.CrossBorderHomeTaxCountryCode, context.TaxCountryCode);
+
+        var savedHomeRate = effectiveShippingPricesIncludeTax
+            ? Accounting.Helpers.HomeShippingTaxRateHelper.ReadProtectedHomeShippingTaxRate(protectedData)
+            : null;
+
+        decimal? proportionalHomeRate = null;
+        decimal? proportionalDestRate = null;
+        var needsProportional =
+            (!isTaxExempt && context.IsShippingTaxable && context.ShippingTaxMode != Tax.Providers.Models.ShippingTaxMode.NotTaxed && !context.ShippingTaxRate.HasValue && !basket.EffectiveShippingTaxRate.HasValue) ||
+            (replacesHomeTax && !context.CrossBorderHomeShippingTaxRate.HasValue && !savedHomeRate.HasValue) ||
+            (isTaxExempt && effectiveShippingPricesIncludeTax && !context.HomeShippingTaxRate.HasValue && !savedHomeRate.HasValue);
+
+        if (needsProportional && basket.LineItems.Count > 0)
+        {
+            (proportionalHomeRate, proportionalDestRate) = Accounting.Helpers.HomeShippingTaxRateHelper.ResolveProportionalShippingRates(
+                basket.LineItems,
+                basket.PricesIncludeTax);
+        }
+
+        var effectiveDestRate = isTaxExempt
+            ? 0m
+            : context.ShippingTaxRate ?? basket.EffectiveShippingTaxRate ?? proportionalDestRate;
+        var effectiveCrossBorderHomeRate = replacesHomeTax
+            ? context.CrossBorderHomeShippingTaxRate ?? savedHomeRate ?? proportionalHomeRate
+            : context.CrossBorderHomeShippingTaxRate;
+        var effectiveHomeRate = effectiveShippingPricesIncludeTax
+            ? context.HomeShippingTaxRate ?? savedHomeRate ?? effectiveCrossBorderHomeRate ?? proportionalHomeRate
+            : context.HomeShippingTaxRate;
+
+        return context with
+        {
+            ShippingPricesIncludeTax = effectiveShippingPricesIncludeTax,
+            IsTaxExempt = isTaxExempt,
+            ShippingTaxRate = effectiveDestRate,
+            CrossBorderHomeShippingTaxRate = effectiveCrossBorderHomeRate,
+            HomeShippingTaxRate = effectiveHomeRate
+        };
+    }
 
     private static StorefrontDisplayContext WithShippingTax(StorefrontDisplayContext context, QuoteTerms quote, QuoteAmounts payable) =>
         context with

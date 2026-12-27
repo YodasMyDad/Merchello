@@ -855,13 +855,13 @@ public class StatementService(
         CancellationToken cancellationToken = default) =>
         GetOutstandingBalanceAsync(
             customerId,
-            invoice => invoice.BasketId != basketId || invoice.Id == invoiceToPayId || IsPlaced(invoice),
+            invoice => invoice.BasketId != basketId || invoice.Id == invoiceToPayId || IsPlacedForCreditLimit(invoice),
             cancellationToken);
 
     /// <summary>
     /// Whether the checkout has finished with this invoice, as <see cref="InvoiceService.GetPaidInvoiceForBasketAsync"/> has it.
     /// </summary>
-    private static bool IsPlaced(Invoice invoice) =>
+    internal static bool IsPlacedForCreditLimit(Invoice invoice) =>
         invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true ||
         !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
         invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished);

@@ -205,13 +205,15 @@ public class FulfilmentSubmissionService(
         return result;
     }
 
+    internal const string WaitingForEnabledProviderKey = "Fulfilment:WaitingForEnabledProvider";
+
     private async Task AddDisabledProviderStaffNoteAsync(Order order, FulfilmentProviderConfiguration providerConfig)
     {
         var providerLabel = !string.IsNullOrWhiteSpace(providerConfig.DisplayName)
             ? providerConfig.DisplayName.Trim()
             : providerConfig.ProviderKey;
         var description =
-            $"Order {order.Id} was paid while fulfilment provider '{providerLabel}' was disabled, so it was not submitted automatically. Enable the provider and submit it manually, or fulfil it in-house.";
+            $"Order {order.Id} was paid while fulfilment provider '{providerLabel}' was disabled, so it was not submitted automatically. It will be submitted automatically once the provider is re-enabled, or you can fulfil it in-house.";
 
         try
         {
@@ -221,22 +223,43 @@ public class FulfilmentSubmissionService(
                 await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
                     await DeadlockPriority.YieldToOthersAsync(db, CancellationToken.None);
-                    await OrderRowLock.AcquireInvoiceAsync(db, order.InvoiceId, CancellationToken.None);
+                    await OrderRowLock.AcquireAsync(db, order.Id, CancellationToken.None);
                     var invoice = await db.Invoices.FirstOrDefaultAsync(i => i.Id == order.InvoiceId);
-                    if (invoice == null || invoice.Notes.Any(n => n.Description == description))
+                    var trackedOrder = await db.Orders.FirstOrDefaultAsync(o => o.Id == order.Id);
+                    var changed = false;
+                    var nowUtc = DateTime.UtcNow;
+
+                    if (trackedOrder != null &&
+                        trackedOrder.Status is OrderStatus.Pending or OrderStatus.ReadyToFulfill &&
+                        string.IsNullOrWhiteSpace(trackedOrder.FulfilmentProviderReference))
+                    {
+                        var orderData = new Dictionary<string, object>(trackedOrder.ExtendedData)
+                        {
+                            [WaitingForEnabledProviderKey] = providerConfig.ProviderKey
+                        };
+                        trackedOrder.ExtendedData = orderData;
+                        trackedOrder.DateUpdated = nowUtc;
+                        changed = true;
+                    }
+
+                    if (invoice != null && !invoice.Notes.Any(n => n.Description == description))
+                    {
+                        invoice.Notes.Add(new InvoiceNote
+                        {
+                            DateCreated = nowUtc,
+                            Author = "System",
+                            VisibleToCustomer = false,
+                            Description = description
+                        });
+                        invoice.DateUpdated = nowUtc;
+                        changed = true;
+                    }
+
+                    if (!changed)
                     {
                         return false;
                     }
 
-                    var nowUtc = DateTime.UtcNow;
-                    invoice.Notes.Add(new InvoiceNote
-                    {
-                        DateCreated = nowUtc,
-                        Author = "System",
-                        VisibleToCustomer = false,
-                        Description = description
-                    });
-                    invoice.DateUpdated = nowUtc;
                     await db.SaveChangesAsync();
                     return true;
                 });

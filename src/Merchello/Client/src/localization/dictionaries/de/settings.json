@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Steuern Sie, wie Express-Checkout-Wallet-Buttons (Apple Pay, Google Pay, PayPal, Link) auf der Checkout-Seite angeordnet werden.",
     "expressCheckoutLayoutLabel": "Express-Checkout-Layout",
     "expressCheckoutLayoutSingleColumn": "Eine Spalte (untereinander in voller Breite)",
-    "expressCheckoutLayoutTwoColumns": "Zwei Spalten (volle Breite bei nur 1 Button)"
+    "expressCheckoutLayoutTwoColumns": "Zwei Spalten (volle Breite bei nur 1 Button)",
+    "abandonedFinishedRetentionDaysLabel": "Abgeschlossene Einträge löschen nach (Tagen)",
+    "abandonedFinishedRetentionDaysDescription": "Abgelaufene und abgeschlossene abgebrochene Checkouts nach dieser Anzahl von Tagen automatisch löschen (0 = dauerhaft behalten).",
+    "backInStockFinishedRetentionDaysLabel": "Abgeschlossene Einträge löschen nach (Tagen)",
+    "backInStockFinishedRetentionDaysDescription": "Benachrichtigte, abgemeldete und abgelaufene Wartelisteneinträge nach dieser Anzahl von Tagen automatisch löschen (0 = dauerhaft behalten)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Benutzerdefinierte E-Mail hinzufügen",

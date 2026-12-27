@@ -29,7 +29,7 @@ public class ConfigSyncRoundTripTests(ServiceTestFixture fixture) : IClassFixtur
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     /// <summary>Release 2.14.2 did not export these.</summary>
-    private static readonly string[] UnknownToOldFiles = ["StoreName", "StoreLogoMediaKey", ".Ucp.", "ShippingPricesIncludeTax", "AttachmentAliases"];
+    private static readonly string[] UnknownToOldFiles = ["StoreName", "StoreLogoMediaKey", ".Ucp.", "ShippingPricesIncludeTax", "AttachmentAliases", "FinishedRetentionDays"];
 
     private static readonly string[] LeftOut =
     [

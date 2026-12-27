@@ -1312,9 +1312,25 @@ public class StorefrontContextService(
             }
         }
 
+        var resolvedHomeCountry = !string.IsNullOrWhiteSpace(crossBorderHomeTaxCountryCode)
+            ? crossBorderHomeTaxCountryCode
+            : (_storeSettingsService != null
+                ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.HomeTaxCountryCode
+                : _settings.HomeTaxCountryCode);
+        if (string.IsNullOrWhiteSpace(resolvedHomeCountry))
+        {
+            resolvedHomeCountry = _settings.DefaultShippingCountry ?? Constants.FallbackCountryCode;
+        }
+
+        decimal? configuredHomeShippingTaxRate = null;
+        if (shippingPricesIncludeTax)
+        {
+            configuredHomeShippingTaxRate = HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(
+                await taxProviderManager.GetShippingTaxConfigurationAsync(resolvedHomeCountry, null, ct));
+        }
+
         var homeShippingTaxRate = shippingPricesIncludeTax && CrossBorderTax.ReplacesHomeTax(crossBorderHomeTaxCountryCode, countryCode)
-            ? HomeShippingTaxRateHelper.ResolveHomeShippingTaxRate(
-                await taxProviderManager.GetShippingTaxConfigurationAsync(crossBorderHomeTaxCountryCode, null, ct))
+            ? configuredHomeShippingTaxRate
             : null;
 
         return new StorefrontDisplayContext(
@@ -1333,7 +1349,8 @@ public class StorefrontContextService(
             ShippingPricesIncludeTax: shippingPricesIncludeTax)
         {
             CrossBorderHomeTaxCountryCode = crossBorderHomeTaxCountryCode,
-            CrossBorderHomeShippingTaxRate = homeShippingTaxRate
+            CrossBorderHomeShippingTaxRate = homeShippingTaxRate,
+            HomeShippingTaxRate = configuredHomeShippingTaxRate
         };
     }
 

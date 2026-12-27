@@ -72,7 +72,6 @@ public class MerchelloStoreFactory
 
         if (cloneSource != null)
         {
-            store.AllowedUserGroupKeys = [.. cloneSource.AllowedUserGroupKeys ?? []];
             store.Checkout = DeepCloneJson(cloneSource.Checkout);
             store.Policies = DeepCloneJson(cloneSource.Policies);
             store.Email = DeepCloneJson(cloneSource.Email);

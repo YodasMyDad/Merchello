@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "결제 페이지에서 간편 결제 지갑 버튼(Apple Pay, Google Pay, PayPal, Link)의 배열 방식을 설정합니다.",
     "expressCheckoutLayoutLabel": "간편 결제 레이아웃",
     "expressCheckoutLayoutSingleColumn": "단일 열 (전체 너비로 세로 배치)",
-    "expressCheckoutLayoutTwoColumns": "2열 (버튼이 1개일 때는 전체 너비로 표시)"
+    "expressCheckoutLayoutTwoColumns": "2열 (버튼이 1개일 때는 전체 너비로 표시)",
+    "abandonedFinishedRetentionDaysLabel": "완료된 기록 삭제 기간 (일)",
+    "abandonedFinishedRetentionDaysDescription": "만료되거나 전환된 이탈 장바구니 기록을 지정된 일수 후 자동 삭제합니다 (0 = 영구 보관).",
+    "backInStockFinishedRetentionDaysLabel": "완료된 기록 삭제 기간 (일)",
+    "backInStockFinishedRetentionDaysDescription": "알림 완료, 구독 취소 또는 만료된 재입고 대기 기록을 지정된 일수 후 자동 삭제합니다 (0 = 영구 보관)."
   },
   "merchelloEmail": {
     "addCustomEmail": "사용자 지정 이메일 추가",

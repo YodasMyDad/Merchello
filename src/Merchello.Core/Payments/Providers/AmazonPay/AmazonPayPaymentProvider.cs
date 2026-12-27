@@ -11,6 +11,7 @@ using Amazon.Pay.API.Types;
 using Amazon.Pay.API.WebStore;
 using Amazon.Pay.API.WebStore.Charge;
 using Amazon.Pay.API.WebStore.CheckoutSession;
+using Amazon.Pay.API.WebStore.Dispute;
 using Amazon.Pay.API.WebStore.Interfaces;
 using Amazon.Pay.API.WebStore.Refund;
 using Amazon.Pay.API.WebStore.Types;
@@ -1361,6 +1362,65 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                     reason: reason);
             }
 
+            if (objectType is "CHARGEBACK" or "DISPUTE")
+            {
+                if (client is not IDisputesClient disputesClient)
+                {
+                    return WebhookProcessingResult.Failure(
+                        "Amazon Pay client does not support dispute lookups.");
+                }
+
+                var dispute = await Task.Run(() => disputesClient.GetDispute(objectId), cancellationToken);
+                if (!dispute.Success)
+                {
+                    return WebhookProcessingResult.Failure(
+                        $"Failed to retrieve authoritative Amazon Pay dispute '{objectId}' (HTTP {dispute.Status}).");
+                }
+
+                Guid? invoiceId = null;
+                if (!string.IsNullOrWhiteSpace(ipn.ChargePermissionId))
+                {
+                    var permission = await Task.Run(() => client.GetChargePermission(ipn.ChargePermissionId), cancellationToken);
+                    if (permission.Success)
+                    {
+                        invoiceId = ParseGuidOrNull(permission.MerchantMetadata?.MerchantReferenceId);
+                    }
+                }
+
+                if (!invoiceId.HasValue && !string.IsNullOrWhiteSpace(dispute.ChargeId))
+                {
+                    var charge = await Task.Run(() => client.GetCharge(dispute.ChargeId), cancellationToken);
+                    if (charge.Success)
+                    {
+                        invoiceId = ParseGuidOrNull(charge.MerchantMetadata?.MerchantReferenceId);
+                        if (!invoiceId.HasValue && !string.IsNullOrWhiteSpace(charge.ChargePermissionId))
+                        {
+                            var permission = await Task.Run(() => client.GetChargePermission(charge.ChargePermissionId), cancellationToken);
+                            if (permission.Success)
+                            {
+                                invoiceId = ParseGuidOrNull(permission.MerchantMetadata?.MerchantReferenceId);
+                            }
+                        }
+                    }
+                }
+
+                var disputeReason = dispute.StatusDetails?.ReasonDescription
+                    ?? dispute.StatusDetails?.ReasonCode
+                    ?? dispute.FilingReason;
+
+                return MapDisputeStateToWebhookResult(
+                    disputeState: dispute.StatusDetails?.State,
+                    resolution: dispute.StatusDetails?.Resolution,
+                    disputeId: dispute.DisputeId ?? objectId,
+                    originalChargeId: dispute.ChargeId ?? ipn.ChargeId,
+                    invoiceId: invoiceId,
+                    amount: dispute.DisputeAmount?.Amount,
+                    currencyCode: dispute.DisputeAmount?.CurrencyCode?.ToString(),
+                    eventId: eventId,
+                    reason: disputeReason,
+                    occurredAtUtc: dispute.StatusDetails?.LastUpdatedTimestamp);
+            }
+
             return WebhookProcessingResult.Successful(
                 eventType: WebhookEventType.Unknown,
                 transactionId: objectId,
@@ -1435,6 +1495,30 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 Description = "Fired when an Amazon Pay refund that was accepted is later declined.",
                 Category = WebhookEventCategory.Refund,
                 MerchelloEventType = WebhookEventType.RefundFailed
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.ACTION_REQUIRED",
+                DisplayName = "Chargeback Opened (Action Required)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is opened and requires merchant response.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeOpened
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.RESOLVED_WON",
+                DisplayName = "Chargeback Resolved (Merchant Won)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is resolved in the merchant's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
+            },
+            new()
+            {
+                EventType = "CHARGEBACK.RESOLVED_LOST",
+                DisplayName = "Chargeback Resolved (Buyer Won)",
+                Description = "Fired when an Amazon Pay dispute or chargeback is resolved in the buyer's favor.",
+                Category = WebhookEventCategory.Dispute,
+                MerchelloEventType = WebhookEventType.DisputeResolved
             }
         ];
 
@@ -1457,18 +1541,26 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
         }
 
         var normalizedEvent = (parameters.EventType ?? "CHARGE.CAPTURED").Trim().ToUpperInvariant();
-        var (objectType, state) = normalizedEvent switch
+        var (objectType, state, resolution) = normalizedEvent switch
         {
-            "CHARGE.AUTHORIZED" => ("CHARGE", "Authorized"),
-            "CHARGE.DECLINED" => ("CHARGE", "Declined"),
-            "CHARGE.CANCELED" or "CHARGE.CANCELLED" => ("CHARGE", "Canceled"),
-            "REFUND.REFUNDED" => ("REFUND", "Refunded"),
-            "REFUND.DECLINED" => ("REFUND", "Declined"),
-            _ => ("CHARGE", "Captured")
+            "CHARGE.AUTHORIZED" => ("CHARGE", "Authorized", (string?)null),
+            "CHARGE.DECLINED" => ("CHARGE", "Declined", (string?)null),
+            "CHARGE.CANCELED" or "CHARGE.CANCELLED" => ("CHARGE", "Canceled", (string?)null),
+            "REFUND.REFUNDED" => ("REFUND", "Refunded", (string?)null),
+            "REFUND.DECLINED" => ("REFUND", "Declined", (string?)null),
+            "CHARGEBACK.ACTION_REQUIRED" => ("CHARGEBACK", "ActionRequired", (string?)null),
+            "CHARGEBACK.RESOLVED_WON" => ("CHARGEBACK", "Resolved", "MerchantWon"),
+            "CHARGEBACK.RESOLVED_LOST" => ("CHARGEBACK", "Resolved", "BuyerWon"),
+            _ => ("CHARGE", "Captured", (string?)null)
         };
 
         var objectId = string.IsNullOrWhiteSpace(parameters.TransactionId)
-            ? (objectType == "REFUND" ? $"S01-REF-{Guid.NewGuid():N}"[..24] : $"S01-CHG-{Guid.NewGuid():N}"[..24])
+            ? objectType switch
+            {
+                "REFUND" => $"S01-REF-{Guid.NewGuid():N}"[..24],
+                "CHARGEBACK" => $"S01-DSP-{Guid.NewGuid():N}"[..24],
+                _ => $"S01-CHG-{Guid.NewGuid():N}"[..24]
+            }
             : parameters.TransactionId.Trim();
         var currency = string.IsNullOrWhiteSpace(parameters.Currency)
             ? "USD"
@@ -1481,11 +1573,12 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             ObjectType = objectType,
             ObjectId = objectId,
             ChargePermissionId = $"S01-CP-{Guid.NewGuid():N}"[..24],
-            ChargeId = objectType == "REFUND" ? $"S01-CHG-{Guid.NewGuid():N}"[..24] : objectId,
+            ChargeId = objectType is "REFUND" or "CHARGEBACK" ? $"S01-CHG-{Guid.NewGuid():N}"[..24] : objectId,
             NotificationType = "STATE_CHANGE",
             NotificationId = notificationId,
             NotificationVersion = "V2",
             State = state,
+            Resolution = resolution,
             Amount = parameters.Amount,
             CurrencyCode = currency,
             MerchantReferenceId = parameters.InvoiceId?.ToString()
@@ -1656,6 +1749,21 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
                 reason: null);
         }
 
+        if (objectType is "CHARGEBACK" or "DISPUTE")
+        {
+            return MapDisputeStateToWebhookResult(
+                disputeState: ipn.State,
+                resolution: ipn.Resolution,
+                disputeId: objectId,
+                originalChargeId: ipn.ChargeId,
+                invoiceId: invoiceId,
+                amount: ipn.Amount,
+                currencyCode: ipn.CurrencyCode,
+                eventId: eventId,
+                reason: null,
+                occurredAtUtc: null);
+        }
+
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.Unknown,
             transactionId: objectId,
@@ -1767,6 +1875,71 @@ public partial class AmazonPayPaymentProvider : PaymentProviderBase
             currencyCode: currencyCode,
             originalTransactionId: originalChargeId,
             reason: reason);
+    }
+
+    private static WebhookProcessingResult MapDisputeStateToWebhookResult(
+        string? disputeState,
+        string? resolution,
+        string disputeId,
+        string? originalChargeId,
+        Guid? invoiceId,
+        decimal? amount,
+        string? currencyCode,
+        string eventId,
+        string? reason,
+        DateTime? occurredAtUtc)
+    {
+        var normalizedState = disputeState?.Trim().ToLowerInvariant();
+        if (normalizedState is "actionrequired" or "underreview" or "open")
+        {
+            var opened = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeOpened,
+                transactionId: disputeId,
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId,
+                currencyCode: currencyCode,
+                originalTransactionId: originalChargeId,
+                reason: reason);
+            opened.OccurredAtUtc = occurredAtUtc;
+            return opened;
+        }
+
+        if (normalizedState is "resolved" or "closed")
+        {
+            var normalizedResolution = resolution?.Trim().ToLowerInvariant();
+            var outcome = normalizedResolution switch
+            {
+                "merchantwon" or "nofault" => "won",
+                "buyerwon" => "lost",
+                _ => "resolved_unknown"
+            };
+
+            var resolved = WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.DisputeResolved,
+                transactionId: disputeId,
+                invoiceId: invoiceId,
+                amount: amount,
+                eventId: eventId,
+                currencyCode: currencyCode,
+                originalTransactionId: originalChargeId,
+                reason: reason,
+                disputeOutcome: outcome);
+            resolved.OccurredAtUtc = occurredAtUtc;
+            return resolved;
+        }
+
+        var unknown = WebhookProcessingResult.Successful(
+            eventType: WebhookEventType.Unknown,
+            transactionId: disputeId,
+            invoiceId: invoiceId,
+            amount: amount,
+            eventId: eventId,
+            currencyCode: currencyCode,
+            originalTransactionId: originalChargeId,
+            reason: reason);
+        unknown.OccurredAtUtc = occurredAtUtc;
+        return unknown;
     }
 
     private IWebStoreClient CreateClient(AmazonPayConfig config) =>

@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Zadana država dostave",
     "storeMode": "Način rada trgovine",
     "cloneSettingsFrom": "Kloniraj postavke iz",
-    "cloneSettingsHint": "Kopiju mogu otvoriti iste korisničke grupe kao i izvornu trgovinu. Narudžbe, kupci i tajni ključevi pružatelja usluga ne kopiraju se.",
+    "cloneSettingsHint": "Isključuje narudžbe, kupce i tajne ključeve pružatelja usluga.",
     "initialRoutingHeading": "Početno usmjeravanje izloga trgovine (neobavezno)",
     "hostname": "Naziv hosta",
     "initialHostname": "Početni naziv hosta",

@@ -121,6 +121,7 @@ type NumericFieldKey =
   | "backInStockNotificationBatchSize"
   | "backInStockMaxNotificationsPerRun"
   | "backInStockExpireAfterDays"
+  | "backInStockFinishedRetentionDays"
   | "returnsWindowDays"
   | "returnsRestockingFeePercentage"
   | "reviewsMaxPhotosPerReview"
@@ -151,6 +152,7 @@ const DEFAULT_BACK_IN_STOCK_CONFIG: StoreConfigurationBackInStockDto = {
   notificationBatchSize: 100,
   maxNotificationsPerRun: 500,
   expireAfterDays: 90,
+  finishedRetentionDays: 90,
 };
 
 @customElement("merchello-store-configuration-tabs")
@@ -473,6 +475,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         const err = this._numericErrors[key];
         if (err) return { tab: "store", message: err };
       }
+    }
+    if (this._numericErrors.backInStockFinishedRetentionDays) {
+      return { tab: "store", message: this._numericErrors.backInStockFinishedRetentionDays };
     }
 
     if (returns.enableCustomerSelfServiceReturns) {
@@ -2012,6 +2017,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "reminderEmailDelayHours", value: configuration.abandonedCheckout.reminderEmailDelayHours },
       { alias: "finalEmailDelayHours", value: configuration.abandonedCheckout.finalEmailDelayHours },
       { alias: "maxRecoveryEmails", value: configuration.abandonedCheckout.maxRecoveryEmails },
+      { alias: "finishedRetentionDays", value: configuration.abandonedCheckout.finishedRetentionDays },
     ];
   }
 
@@ -2024,6 +2030,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const rawMaxEmails = this._getNumberFromPropertyValue(
       values.maxRecoveryEmails,
       this._configuration.abandonedCheckout.maxRecoveryEmails,
+    );
+
+    const rawRetentionDays = this._getNumberFromPropertyValue(
+      values.finishedRetentionDays,
+      this._configuration.abandonedCheckout.finishedRetentionDays,
     );
 
     this._configuration = {
@@ -2063,6 +2074,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           this._configuration.abandonedCheckout.finalEmailDelayHours,
         ),
         maxRecoveryEmails: Math.max(0, Math.min(3, Math.trunc(rawMaxEmails))),
+        finishedRetentionDays: Math.max(0, Math.min(3650, Math.trunc(rawRetentionDays))),
       },
     };
     this._markDirty();
@@ -2783,6 +2795,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "merchelloSettings_backInStockExpireDaysLabel",
       "Expire Subscriptions After (Days)",
     );
+    const finishedRetentionDaysLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockFinishedRetentionDaysLabel",
+      "Delete Finished Records After (Days)",
+    );
 
     const manageWaitlistLabel = localizeTerm(
       this,
@@ -2970,6 +2987,42 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               </umb-property-layout>
             `
           : nothing}
+
+        <umb-property-layout
+          label=${finishedRetentionDaysLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_backInStockFinishedRetentionDaysDescription",
+            "Automatically delete notified, unsubscribed, and expired waitlist entries after this many days (0 = keep forever).",
+          )}>
+          <div slot="editor">
+            <uui-input
+              label=${finishedRetentionDaysLabel}
+              type="number"
+              min="0"
+              max="3650"
+              ?disabled=${!canWriteSettings}
+              ?error=${Boolean(this._numericErrors.backInStockFinishedRetentionDays)}
+              .value=${this._numericDrafts.backInStockFinishedRetentionDays ?? String(bis.finishedRetentionDays)}
+              @input=${(e: Event) =>
+                this._handleIntegerDraftInput(
+                  "backInStockFinishedRetentionDays",
+                  (e.target as HTMLInputElement).value,
+                  0,
+                  3650,
+                  localizeTerm(
+                    this,
+                    "merchelloSettings_rangeErrorMin0Max3650",
+                    "Enter a whole number between 0 and 3,650.",
+                  ),
+                  (val) => this._updateBackInStockConfig({ finishedRetentionDays: val }),
+                )}
+            ></uui-input>
+            ${this._numericErrors.backInStockFinishedRetentionDays
+              ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockFinishedRetentionDays}</div>`
+              : nothing}
+          </div>
+        </umb-property-layout>
       </uui-box>
     `;
   }
@@ -4403,6 +4456,22 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   : nothing}
               `
             : nothing}
+          <umb-property
+            alias="finishedRetentionDays"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_abandonedFinishedRetentionDaysLabel",
+              "Delete Finished Records After (Days)",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_abandonedFinishedRetentionDaysDescription",
+              "Automatically delete expired and converted abandoned checkouts after this many days (0 = keep forever).",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
+            .config=${[{ alias: "min", value: 0 }, { alias: "max", value: 3650 }]}>
+          </umb-property>
         </umb-property-dataset>
       </uui-box>
     `;

@@ -279,7 +279,7 @@ internal static class GdprDataManifest
             "The tax record. The fingerprint is made of amounts and the tax provider's reference only. An open request has amounts, references and the names of the goods."),
         ("AcceptedWithoutPayment CancelledAuthorizations CancelledByExpirationJob CheckoutPaymentMethodAlias CheckoutPaymentProviderAlias DraftOrderId DraftOrderNumber InvoiceReminder:LastOverdueSent " +
          "InvoiceReminder:LastSent InvoiceReminder:OverdueCount LastPaymentFailure LatePaymentAfterExpiration LatePaymentHold LatePaymentReceivedUtc " +
-         "LatePaymentUnreservedStock Merchello:PaidBeforeEdit Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks Merchello:Unfinished:Announcements Merchello:Unfinished:Renewal Merchello:Unfinished:Submission NotificationsPublished PaymentAccounts PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
+         "LatePaymentUnreservedStock Merchello:PaidBeforeEdit Merchello:PendingCaptures Merchello:ProcessedDisputeEvents Merchello:ProcessedFailureWebhooks Merchello:Unfinished:Announcements Merchello:Unfinished:Payment Merchello:Unfinished:Renewal Merchello:Unfinished:Submission Merchello:Unfinished:UcpOrderEvent NotificationsPublished PaymentAccounts PaymentAttempts PaymentCaptureAttempts PaymentGatewayReferences PaymentLink:Amount PaymentLink:CreatedAt PaymentLink:Currency " +
          "PaymentLink:ProviderAlias PaymentLink:ProviderDisplayName PaymentLink:ProviderId PaymentLink:StillLive PaymentSessions PendingGiftCardCoverage PendingPaymentInitiatedUtc " +
          "PendingPaymentProviderAlias PendingPaymentTransactionId ProviderInvoiceId TestModePayments UcpAgentId UcpProtocol",
             "Payment progress: amounts, dates and gateway references. Needed to settle or refund a payment."),
@@ -291,7 +291,7 @@ internal static class GdprDataManifest
             "Post-purchase offer progress. The saved method it points at is deleted. A pending charge is needed to settle the payment."),
         ("DeliveryMethod FileName RemotePath ShipBobCreatedAt ShipBobOrderNumber ShipBobReferenceId ShipBobStatus Fulfilment:ErrorCode Fulfilment:EveryAttemptRefused Fulfilment:SubmissionUnclear " +
          "Fulfilment:ExplodedBundleComponents Fulfilment:ProviderShipmentId Fulfilment:ProviderStatus Fulfilment:StatusAllocatedQuantities " +
-         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Fulfilment:SubmissionAttempt Fulfilment:NotSent Merchello:UnallocatedLineItemIds",
+         "Fulfilment:StatusUpdatedAt Fulfilment:BundleContents Fulfilment:CancelledByProvider Fulfilment:ParcelGoods Fulfilment:ReleasedQuantities Fulfilment:SeenBeforeSent Fulfilment:SubmissionAttempt Fulfilment:NotSent Fulfilment:WaitingForEnabledProvider Merchello:UnallocatedLineItemIds",
             "Delivery progress and the warehouse's references."),
         ("DataSync:ExternalFulfillmentId DataSync:HistoricalExchangeRate DataSync:LastSyncRunId DataSync:RunId DataSync:SourceShopCurrency",
             "Where an imported order came from. The import's own records are cleared."),
@@ -353,6 +353,8 @@ internal static class GdprDataManifest
         ("Merchello.Core/Payments/Services/SavedPaymentMethodService.cs: key", "Copies between saved payment methods. The row is deleted."),
         ("Merchello.Core/Payments/Services/PaymentService.cs: pendingCaptureKey", "The gateway reference of a capture, inside Merchello:PendingCaptures."),
         ("Merchello.Core/Products/Services/ProductCatalogOpsService.cs: key", "Copies a product."),
+        ("Merchello.Core/Products/Services/ProductSavingGraphSync.cs: key", "Copies product extended data changes made by a ProductSavingNotification handler. Catalogue data, holds no customers."),
+        ("Merchello.Core/Products/Services/ProductSavingGraphSync.cs: k", "Copies product extended data changes made by a ProductSavingNotification handler. Catalogue data, holds no customers."),
         ("Merchello.Core/ProductSync/Services/ProductSyncService.cs: key", "Product columns that an import file changed. The keys are listed under product settings."),
         ("Merchello.Core/DataSync/Services/Processors/ProductExtendedReader.cs: key", "The extended data column of a product import file."),
         ("Merchello.Core/DataSync/Services/Processors/ProductDataSyncProcessor.cs: $\"Shopify:Metafield:{kvp.Key}\"", "Extra columns of a product import file."),

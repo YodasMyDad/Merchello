@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Kiểm soát cách sắp xếp các nút ví thanh toán nhanh (Apple Pay, Google Pay, PayPal, Link) trên trang thanh toán.",
     "expressCheckoutLayoutLabel": "Bố cục thanh toán nhanh",
     "expressCheckoutLayoutSingleColumn": "Một cột (xếp dọc toàn chiều rộng)",
-    "expressCheckoutLayoutTwoColumns": "Hai cột (tự mở rộng toàn chiều rộng nếu chỉ có 1 nút)"
+    "expressCheckoutLayoutTwoColumns": "Hai cột (tự mở rộng toàn chiều rộng nếu chỉ có 1 nút)",
+    "abandonedFinishedRetentionDaysLabel": "Xóa bản ghi đã hoàn tất sau (ngày)",
+    "abandonedFinishedRetentionDaysDescription": "Tự động xóa các đơn thanh toán bị bỏ dở đã hết hạn và đã chuyển đổi sau số ngày này (0 = giữ mãi mãi).",
+    "backInStockFinishedRetentionDaysLabel": "Xóa bản ghi đã hoàn tất sau (ngày)",
+    "backInStockFinishedRetentionDaysDescription": "Tự động xóa các mục danh sách chờ đã thông báo, đã hủy đăng ký và đã hết hạn sau số ngày này (0 = giữ mãi mãi)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",

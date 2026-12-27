@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Domyślny kraj wysyłki",
     "storeMode": "Tryb sklepu",
     "cloneSettingsFrom": "Sklonuj ustawienia z",
-    "cloneSettingsHint": "Kopię mogą otwierać te same grupy użytkowników co oryginalny sklep. Zamówienia, klienci i poufne dane dostawców nie są kopiowane.",
+    "cloneSettingsHint": "Wyklucza zamówienia, klientów i poufne dane dostawców.",
     "initialRoutingHeading": "Początkowy routing witryny sklepowej (opcjonalnie)",
     "hostname": "Nazwa hosta",
     "initialHostname": "Początkowa nazwa hosta",

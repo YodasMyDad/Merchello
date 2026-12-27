@@ -2589,7 +2589,7 @@ public partial class ProductService(
 
             if (request.Tags is { Count: > 0 })
             {
-                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
+                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, persistToDbContext: true, cancellationToken);
             }
 
             // Create default variant
@@ -2802,6 +2802,19 @@ public partial class ProductService(
         if (viewAlias != null) productRoot.ViewAlias = NullIfWhiteSpace(viewAlias.Trim());
     }
 
+    internal static void ApplyWarehouseStockDelta(ProductWarehouse target, int? stock, int? reservedStock)
+    {
+        if (stock.HasValue)
+        {
+            target.Stock = stock.Value;
+        }
+
+        if (reservedStock.HasValue)
+        {
+            target.ReservedStock = reservedStock.Value;
+        }
+    }
+
     /// <summary>
     /// Updates an existing product root
     /// </summary>
@@ -2828,13 +2841,106 @@ public partial class ProductService(
             return result;
         }
 
-        ProductRoot? productRoot = null;
         MerchelloStoreRuntimeSettings? runtimeSettings = null;
         if (request.WarehouseIds == null && request.IsDigitalProduct == false && _storeSettingsService != null)
         {
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
+        var nowUtc = DateTime.UtcNow;
+        string? resolvedElementTypeAlias = null;
+        ProductRoot? proposedRoot = null;
+
+        // Phase 1: Load the product root in a short read scope and construct the proposed state
+        // so ProductSavingNotification can run completely outside any write transaction.
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            var prepared = await readScope.ExecuteWithContextAsync<bool>(async db =>
+            {
+                proposedRoot = await db.RootProducts
+                    .AsNoTrackingWithIdentityResolution()
+                    .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductRootCollections)
+                        .ThenInclude(prc => prc.Collection)
+                    .Include(pr => pr.ProductRootTags)
+                        .ThenInclude(prt => prt.ProductTag)
+                    .Include(pr => pr.ProductRootWarehouses)
+                    .Include(pr => pr.Products)
+                        .ThenInclude(p => p.ProductWarehouses)
+                    .AsSplitQuery()
+                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
+
+                if (proposedRoot == null)
+                {
+                    result.AddErrorMessage("Product root not found");
+                    return false;
+                }
+
+                if (request.CheckBeforeSave?.Invoke(proposedRoot) is { } preCheckProblem)
+                {
+                    result.AddErrorMessage(preCheckProblem);
+                    return false;
+                }
+
+                if (request.ElementTypeAlias != null)
+                {
+                    var alias = request.ElementTypeAlias.Trim();
+                    if (!string.IsNullOrWhiteSpace(alias))
+                    {
+                        var isSameAlias = string.Equals(proposedRoot.ElementTypeAlias, alias, StringComparison.OrdinalIgnoreCase);
+                        if (!isSameAlias)
+                        {
+                            var elementType = await GetProductElementTypeAsync(alias, cancellationToken);
+                            if (elementType == null)
+                            {
+                                result.AddErrorMessage($"Element Type '{alias}' not found or is not an Element Type");
+                                return false;
+                            }
+
+                            resolvedElementTypeAlias = elementType.Alias;
+                        }
+                        else
+                        {
+                            resolvedElementTypeAlias = alias;
+                        }
+                    }
+                }
+
+                return await ApplyUpdateProductRootChangesAsync(
+                    db,
+                    proposedRoot,
+                    request,
+                    resolvedElementTypeAlias,
+                    allowedWarehouseIds,
+                    runtimeSettings,
+                    nowUtc,
+                    persistToDbContext: false,
+                    result,
+                    cancellationToken);
+            });
+
+            readScope.Complete();
+            if (!prepared || proposedRoot == null)
+            {
+                return result;
+            }
+        }
+
+        // Phase 2: Publish cancelable ProductSavingNotification outside any DB scope or write transaction.
+        // Handlers may inspect/modify the full entity graph (scalars, ExtendedData, variants, collections, tags, warehouses) or cancel.
+        var beforeSaving = ProductSavingGraphSync.Capture(proposedRoot);
+        var savingNotification = new ProductSavingNotification(proposedRoot);
+        if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
+        {
+            result.AddErrorMessage(savingNotification.CancelReason ?? "Product update cancelled");
+            return result;
+        }
+
+        var handlerDelta = ProductSavingGraphSync.ComputeDelta(beforeSaving, proposedRoot);
+
+        // Phase 3: Short atomic write scope — re-load tracked entity, re-run CheckBeforeSave under row lock,
+        // re-apply DTO changes + replay all handler mutations, and save.
+        ProductRoot? productRoot = null;
         const int maxUpdateTagRetryAttempts = 3;
         bool saved = false;
         string? previousRootUrl = null;
@@ -2856,373 +2962,63 @@ public partial class ProductService(
                         }
 
                         productRoot = await db.RootProducts
-                        .Include(pr => pr.Collections)
-                .Include(pr => pr.ProductRootTags)
-                    .ThenInclude(prt => prt.ProductTag)
-                .Include(pr => pr.ProductRootWarehouses)
-                .Include(pr => pr.Products)
-                    .ThenInclude(p => p.ProductWarehouses)
-                .AsSplitQuery()
-                .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
+                            .Include(pr => pr.Collections)
+                            .Include(pr => pr.ProductRootCollections)
+                                .ThenInclude(prc => prc.Collection)
+                            .Include(pr => pr.ProductRootTags)
+                                .ThenInclude(prt => prt.ProductTag)
+                            .Include(pr => pr.ProductRootWarehouses)
+                            .Include(pr => pr.Products)
+                                .ThenInclude(p => p.ProductWarehouses)
+                            .AsSplitQuery()
+                            .FirstOrDefaultAsync(pr => pr.Id == productRootId, cancellationToken);
 
-            if (productRoot == null)
-            {
-                result.AddErrorMessage("Product root not found");
-                return false;
-            }
-
-            if (request.CheckBeforeSave?.Invoke(productRoot) is { } rootProblem)
-            {
-                result.AddErrorMessage(rootProblem);
-                return false;
-            }
-
-            previousRootUrl = productRoot.RootUrl;
-
-            // Reject flipping IsDigitalProduct = true while variant options or multiple variants exist
-            if (request.IsDigitalProduct == true &&
-                (productRoot.ProductOptions.Any(o => o.IsVariant) || productRoot.Products.Count > 1))
-            {
-                result.AddErrorMessage("Digital products cannot have variant options. Remove variant options before enabling digital product mode.");
-                return false;
-            }
-
-            // Update simple properties BEFORE publishing Saving notification so handlers see the proposed state
-            if (request.RootName != null)
-            {
-                productRoot.RootName = request.RootName;
-
-                // For single-variant products, sync variant name with root name
-                if (productRoot.Products.Count == 1)
-                {
-                    var singleVariant = productRoot.Products.First();
-                    singleVariant.Name = request.RootName;
-                }
-            }
-            if (request.RootUrl != null)
-            {
-                // Without a URL the product has no page, so a cleared URL is generated again
-                productRoot.RootUrl = string.IsNullOrWhiteSpace(request.RootUrl)
-                    ? slugHelper.GenerateSlug(productRoot.RootName ?? "")
-                    : request.RootUrl;
-            }
-            if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = NullIfWhiteSpace(request.GoogleShoppingFeedCategory);
-            if (request.ClearVendor)
-            {
-                productRoot.Vendor = null;
-            }
-            else if (request.Vendor != null)
-            {
-                var trimmedVendor = request.Vendor.Trim();
-                productRoot.Vendor = string.IsNullOrWhiteSpace(trimmedVendor)
-                    ? null
-                    : (trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor);
-            }
-            if (request.ShoppingFeedBrand != null)
-            {
-                var trimmedBrand = request.ShoppingFeedBrand.Trim();
-                productRoot.ShoppingFeedBrand = string.IsNullOrWhiteSpace(trimmedBrand) ? null : trimmedBrand;
-            }
-            if (request.ShoppingFeedCondition != null)
-            {
-                productRoot.ShoppingFeedCondition = NormalizeShoppingFeedCondition(request.ShoppingFeedCondition);
-            }
-            if (request.DefaultPackageConfigurations != null)
-            {
-                productRoot.DefaultPackageConfigurations = request.DefaultPackageConfigurations
-                    .Select(p => new ProductPackage
-                    {
-                        Weight = p.Weight,
-                        LengthCm = p.LengthCm,
-                        WidthCm = p.WidthCm,
-                        HeightCm = p.HeightCm
-                    }).ToList();
-            }
-            if (request.IsDigitalProduct.HasValue) productRoot.IsDigitalProduct = request.IsDigitalProduct.Value;
-            if (request.RootImages != null) productRoot.RootImages = request.RootImages.Select(g => g.ToString()).ToList();
-
-            if (!TryApplyDigitalProductSettings(
-                    productRoot,
-                    request.DigitalDeliveryMethod,
-                    request.DigitalFileIds,
-                    request.DownloadLinkExpiryDays,
-                    request.MaxDownloadsPerLink,
-                    applyDefaults: false,
-                    result))
-            {
-                return false;
-            }
-
-            ApplyPageSettings(
-                productRoot,
-                request.Description,
-                request.PageTitle,
-                request.MetaDescription,
-                request.CanonicalUrl,
-                request.NoIndex,
-                request.OpenGraphImage,
-                request.ViewAlias);
-
-            if (request.ElementTypeAlias != null)
-            {
-                var alias = request.ElementTypeAlias.Trim();
-                if (string.IsNullOrWhiteSpace(alias))
-                {
-                    productRoot.ElementTypeAlias = null;
-                    productRoot.ElementPropertyData = null;
-                }
-                else
-                {
-                    var isSameAlias = string.Equals(productRoot.ElementTypeAlias, alias, StringComparison.OrdinalIgnoreCase);
-                    if (!isSameAlias)
-                    {
-                        var elementType = await GetProductElementTypeAsync(alias, cancellationToken);
-                        if (elementType == null)
+                        if (productRoot == null)
                         {
-                            result.AddErrorMessage($"Element Type '{alias}' not found or is not an Element Type");
+                            result.AddErrorMessage("Product root not found");
                             return false;
                         }
 
-                        alias = elementType.Alias;
-                        productRoot.ElementPropertyData = null;
-                    }
-
-                    productRoot.ElementTypeAlias = alias;
-                }
-            }
-
-            if (request.ElementProperties != null)
-            {
-                if (string.IsNullOrWhiteSpace(productRoot.ElementTypeAlias))
-                {
-                    result.AddErrorMessage("Element properties were provided without an Element Type selection");
-                    return false;
-                }
-
-                productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
-            }
-            var nowUtc = DateTime.UtcNow;
-            var previousStatus = productRoot.Status;
-            var previousPublishAtUtc = productRoot.PublishAtUtc;
-            var previousUnpublishAtUtc = productRoot.UnpublishAtUtc;
-            if (request.Status.HasValue) productRoot.Status = request.Status.Value;
-            if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
-            else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = ProductScheduleRules.ToUtc(request.PublishAtUtc);
-            if (request.ClearUnpublishAtUtc) productRoot.UnpublishAtUtc = null;
-            else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = ProductScheduleRules.ToUtc(request.UnpublishAtUtc);
-            ProductScheduleRules.DiscardSpentDates(
-                productRoot, previousStatus, previousPublishAtUtc, previousUnpublishAtUtc, nowUtc);
-            if (request.IsSubscriptionProduct.HasValue) productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct.Value;
-            if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
-            if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
-            if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
-            if (request.StripePriceId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
-            if (request.PayPalPlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
-            if (request.BraintreePlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
-
-            // Update tax group
-            if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
-            {
-                var newTaxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId.Value], cancellationToken);
-                if (newTaxGroup == null)
-                {
-                    result.AddErrorMessage("Tax group not found");
-                    return false;
-                }
-                productRoot.TaxGroup = newTaxGroup;
-                productRoot.TaxGroupId = request.TaxGroupId.Value;
-            }
-
-            // Update product type
-            if (request.ProductTypeId.HasValue && request.ProductTypeId.Value != productRoot.ProductTypeId)
-            {
-                var newProductType = await db.ProductTypes.FindAsync([request.ProductTypeId.Value], cancellationToken);
-                if (newProductType == null)
-                {
-                    result.AddErrorMessage("Product type not found");
-                    return false;
-                }
-                productRoot.ProductType = newProductType;
-                productRoot.ProductTypeId = request.ProductTypeId.Value;
-            }
-
-            // Diff Manual collections in place so existing Featured SortOrder and Automated memberships are preserved
-            if (request.CollectionIds != null)
-            {
-                var desiredIds = request.CollectionIds.Distinct().ToHashSet();
-                var manualToRemove = productRoot.Collections
-                    .Where(c => c.CollectionType == CollectionType.Manual && !desiredIds.Contains(c.Id))
-                    .ToList();
-                foreach (var collection in manualToRemove)
-                {
-                    productRoot.Collections.Remove(collection);
-                }
-
-                var existingIds = productRoot.Collections.Select(c => c.Id).ToHashSet();
-                var idsToAdd = desiredIds.Where(id => !existingIds.Contains(id)).ToList();
-                if (idsToAdd.Count > 0)
-                {
-                    var manualToAdd = await db.ProductCollections
-                        .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
-                        .ToListAsync(cancellationToken);
-                    if (manualToAdd.Count > 0)
-                    {
-                        var addIds = manualToAdd.Select(c => c.Id).ToList();
-                        var existingSorts = await db.ProductRootCollections
-                            .AsNoTracking()
-                            .Where(prc => addIds.Contains(prc.CollectionId))
-                            .Select(prc => new { prc.CollectionId, prc.SortOrder })
-                            .ToListAsync(cancellationToken);
-                        var nextSortByCol = existingSorts
-                            .GroupBy(x => x.CollectionId)
-                            .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
-
-                        foreach (var collection in manualToAdd)
+                        if (request.CheckBeforeSave?.Invoke(productRoot) is { } rootProblem)
                         {
-                            var nextSort = nextSortByCol.GetValueOrDefault(collection.Id, 0);
-                            nextSortByCol[collection.Id] = nextSort + 1;
-                            var link = _collectionFactory.CreateMembership(collection.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
-                            link.Collection = collection;
-                            link.ProductRoot = productRoot;
-                            db.ProductRootCollections.Add(link);
+                            result.AddErrorMessage(rootProblem);
+                            return false;
                         }
-                    }
-                }
-            }
 
-            // Update normalized tags when provided
-            if (request.Tags != null)
-            {
-                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
-            }
+                        previousRootUrl = productRoot.RootUrl;
 
-            // Update warehouses by diffing in place (avoids EF Core composite PK tracking conflicts)
-            if (request.WarehouseIds != null)
-            {
-                var desiredWarehouseIds = request.WarehouseIds.Distinct().ToList();
-                var validWarehouseIds = desiredWarehouseIds.Count > 0
-                    ? (await db.Warehouses
-                        .Where(w => desiredWarehouseIds.Contains(w.Id))
-                        .Select(w => w.Id)
-                        .ToListAsync(cancellationToken))
-                        .ToHashSet()
-                    : [];
-
-                var validDesiredIds = desiredWarehouseIds
-                    .Where(validWarehouseIds.Contains)
-                    .ToList();
-                var desiredSet = validDesiredIds.ToHashSet();
-
-                var existingByWarehouseId = productRoot.ProductRootWarehouses
-                    .ToDictionary(prw => prw.WarehouseId);
-
-                foreach (var existing in productRoot.ProductRootWarehouses.ToList())
-                {
-                    if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(existing.WarehouseId))
-                    {
-                        continue;
-                    }
-
-                    if (!desiredSet.Contains(existing.WarehouseId))
-                    {
-                        productRoot.ProductRootWarehouses.Remove(existing);
-                        db.ProductRootWarehouses.Remove(existing);
-                    }
-                }
-
-                var priority = 1;
-                foreach (var warehouseId in validDesiredIds)
-                {
-                    if (existingByWarehouseId.TryGetValue(warehouseId, out var existing))
-                    {
-                        existing.PriorityOrder = priority++;
-                    }
-                    else
-                    {
-                        var added = new ProductRootWarehouse
+                        if (!await ApplyUpdateProductRootChangesAsync(
+                                db,
+                                productRoot,
+                                request,
+                                resolvedElementTypeAlias,
+                                allowedWarehouseIds,
+                                runtimeSettings,
+                                nowUtc,
+                                persistToDbContext: true,
+                                result,
+                                cancellationToken))
                         {
-                            ProductRootId = productRoot.Id,
-                            WarehouseId = warehouseId,
-                            PriorityOrder = priority++
-                        };
-                        productRoot.ProductRootWarehouses.Add(added);
-                        db.ProductRootWarehouses.Add(added);
-                    }
-                }
-            }
-            else if (!productRoot.IsDigitalProduct &&
-                     productRoot.ProductRootWarehouses.Count == 0 &&
-                     runtimeSettings?.IsSimpleMode == true)
-            {
-                Guid? defaultWarehouseId = runtimeSettings.DefaultWarehouseId;
-                if (defaultWarehouseId.HasValue &&
-                    allowedWarehouseIds != null &&
-                    !allowedWarehouseIds.Contains(defaultWarehouseId.Value))
-                {
-                    defaultWarehouseId = null;
-                }
-
-                if (!defaultWarehouseId.HasValue)
-                {
-                    IQueryable<Warehouses.Models.Warehouse> warehouseQuery = db.Warehouses.AsNoTracking();
-                    if (allowedWarehouseIds != null)
-                    {
-                        var allowedList = allowedWarehouseIds.ToList();
-                        warehouseQuery = warehouseQuery.Where(w => allowedList.Contains(w.Id));
-                    }
-
-                    defaultWarehouseId = await warehouseQuery
-                        .OrderBy(w => w.DateCreated)
-                        .Select(w => (Guid?)w.Id)
-                        .FirstOrDefaultAsync(cancellationToken);
-                }
-
-                if (defaultWarehouseId.HasValue)
-                {
-                    var added = new ProductRootWarehouse
-                    {
-                        ProductRootId = productRoot.Id,
-                        WarehouseId = defaultWarehouseId.Value,
-                        PriorityOrder = 1
-                    };
-                    productRoot.ProductRootWarehouses.Add(added);
-                    db.ProductRootWarehouses.Add(added);
-
-                    foreach (var variant in productRoot.Products)
-                    {
-                        if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == defaultWarehouseId.Value))
-                        {
-                            var pw = new ProductWarehouse
-                            {
-                                ProductId = variant.Id,
-                                WarehouseId = defaultWarehouseId.Value,
-                                // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
-                                TrackStock = variant.ProductWarehouses.Any(existing => existing.TrackStock)
-                            };
-                            variant.ProductWarehouses.Add(pw);
-                            db.ProductWarehouses.Add(pw);
+                            return false;
                         }
+
+                        await ProductSavingGraphSync.ApplyToTrackedAsync(
+                            db,
+                            productRoot,
+                            handlerDelta,
+                            _collectionFactory,
+                            _tagFactory,
+                            cancellationToken);
+
+                        await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
+                        return result.Success;
+                    });
+
+                    if (saved && result.Success)
+                    {
+                        scope.Complete();
                     }
                 }
-            }
-
-            // Publish "Before" notification - handlers can inspect/modify proposed state or cancel
-            var savingNotification = new ProductSavingNotification(productRoot);
-            if (await notificationPublisher.PublishCancelableAsync(savingNotification, cancellationToken))
-            {
-                result.AddErrorMessage(savingNotification.CancelReason ?? "Product update cancelled");
-                return false;
-            }
-
-            await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-            return result.Success;
-            });
-
-            if (saved && result.Success)
-            {
-                scope.Complete();
-            }
-        }
                 break;
             }
             catch (DbUpdateException ex) when (tagAttempt < maxUpdateTagRetryAttempts &&
@@ -3261,6 +3057,396 @@ public partial class ProductService(
         }
 
         return result;
+    }
+
+    private async Task<bool> ApplyUpdateProductRootChangesAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        UpdateProductRootDto request,
+        string? resolvedElementTypeAlias,
+        HashSet<Guid>? allowedWarehouseIds,
+        MerchelloStoreRuntimeSettings? runtimeSettings,
+        DateTime nowUtc,
+        bool persistToDbContext,
+        CrudResult<ProductRoot> result,
+        CancellationToken cancellationToken)
+    {
+        // Reject flipping IsDigitalProduct = true while variant options or multiple variants exist
+        if (request.IsDigitalProduct == true &&
+            (productRoot.ProductOptions.Any(o => o.IsVariant) || productRoot.Products.Count > 1))
+        {
+            result.AddErrorMessage("Digital products cannot have variant options. Remove variant options before enabling digital product mode.");
+            return false;
+        }
+
+        if (request.RootName != null)
+        {
+            productRoot.RootName = request.RootName;
+
+            // For single-variant products, sync variant name with root name
+            if (productRoot.Products.Count == 1)
+            {
+                var singleVariant = productRoot.Products.First();
+                singleVariant.Name = request.RootName;
+            }
+        }
+
+        if (request.RootUrl != null)
+        {
+            // Without a URL the product has no page, so a cleared URL is generated again
+            productRoot.RootUrl = string.IsNullOrWhiteSpace(request.RootUrl)
+                ? slugHelper.GenerateSlug(productRoot.RootName ?? "")
+                : request.RootUrl;
+        }
+
+        if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = NullIfWhiteSpace(request.GoogleShoppingFeedCategory);
+        if (request.ClearVendor)
+        {
+            productRoot.Vendor = null;
+        }
+        else if (request.Vendor != null)
+        {
+            var trimmedVendor = request.Vendor.Trim();
+            productRoot.Vendor = string.IsNullOrWhiteSpace(trimmedVendor)
+                ? null
+                : (trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor);
+        }
+
+        if (request.ShoppingFeedBrand != null)
+        {
+            var trimmedBrand = request.ShoppingFeedBrand.Trim();
+            productRoot.ShoppingFeedBrand = string.IsNullOrWhiteSpace(trimmedBrand) ? null : trimmedBrand;
+        }
+
+        if (request.ShoppingFeedCondition != null)
+        {
+            productRoot.ShoppingFeedCondition = NormalizeShoppingFeedCondition(request.ShoppingFeedCondition);
+        }
+
+        if (request.DefaultPackageConfigurations != null)
+        {
+            productRoot.DefaultPackageConfigurations = request.DefaultPackageConfigurations
+                .Select(p => new ProductPackage
+                {
+                    Weight = p.Weight,
+                    LengthCm = p.LengthCm,
+                    WidthCm = p.WidthCm,
+                    HeightCm = p.HeightCm
+                }).ToList();
+        }
+
+        if (request.IsDigitalProduct.HasValue) productRoot.IsDigitalProduct = request.IsDigitalProduct.Value;
+        if (request.RootImages != null) productRoot.RootImages = request.RootImages.Select(g => g.ToString()).ToList();
+
+        if (!TryApplyDigitalProductSettings(
+                productRoot,
+                request.DigitalDeliveryMethod,
+                request.DigitalFileIds,
+                request.DownloadLinkExpiryDays,
+                request.MaxDownloadsPerLink,
+                applyDefaults: false,
+                result))
+        {
+            return false;
+        }
+
+        ApplyPageSettings(
+            productRoot,
+            request.Description,
+            request.PageTitle,
+            request.MetaDescription,
+            request.CanonicalUrl,
+            request.NoIndex,
+            request.OpenGraphImage,
+            request.ViewAlias);
+
+        if (request.ElementTypeAlias != null)
+        {
+            var alias = request.ElementTypeAlias.Trim();
+            if (string.IsNullOrWhiteSpace(alias))
+            {
+                productRoot.ElementTypeAlias = null;
+                productRoot.ElementPropertyData = null;
+            }
+            else
+            {
+                var targetAlias = resolvedElementTypeAlias ?? alias;
+                var isSameAlias = string.Equals(productRoot.ElementTypeAlias, targetAlias, StringComparison.OrdinalIgnoreCase);
+                if (!isSameAlias)
+                {
+                    productRoot.ElementPropertyData = null;
+                }
+
+                productRoot.ElementTypeAlias = targetAlias;
+            }
+        }
+
+        if (request.ElementProperties != null)
+        {
+            if (string.IsNullOrWhiteSpace(productRoot.ElementTypeAlias))
+            {
+                result.AddErrorMessage("Element properties were provided without an Element Type selection");
+                return false;
+            }
+
+            productRoot.ElementPropertyData = SerializeElementProperties(request.ElementProperties);
+        }
+
+        var previousStatus = productRoot.Status;
+        var previousPublishAtUtc = productRoot.PublishAtUtc;
+        var previousUnpublishAtUtc = productRoot.UnpublishAtUtc;
+        if (request.Status.HasValue) productRoot.Status = request.Status.Value;
+        if (request.ClearPublishAtUtc) productRoot.PublishAtUtc = null;
+        else if (request.PublishAtUtc.HasValue) productRoot.PublishAtUtc = ProductScheduleRules.ToUtc(request.PublishAtUtc);
+        if (request.ClearUnpublishAtUtc) productRoot.UnpublishAtUtc = null;
+        else if (request.UnpublishAtUtc.HasValue) productRoot.UnpublishAtUtc = ProductScheduleRules.ToUtc(request.UnpublishAtUtc);
+        ProductScheduleRules.DiscardSpentDates(
+            productRoot, previousStatus, previousPublishAtUtc, previousUnpublishAtUtc, nowUtc);
+        if (request.IsSubscriptionProduct.HasValue) productRoot.IsSubscriptionProduct = request.IsSubscriptionProduct.Value;
+        if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
+        if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
+        if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
+        if (request.StripePriceId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
+        if (request.PayPalPlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
+        if (request.BraintreePlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
+
+        // Update tax group
+        if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
+        {
+            var newTaxGroup = persistToDbContext
+                ? await db.TaxGroups.FindAsync([request.TaxGroupId.Value], cancellationToken)
+                : await db.TaxGroups.AsNoTracking().FirstOrDefaultAsync(t => t.Id == request.TaxGroupId.Value, cancellationToken);
+            if (newTaxGroup == null)
+            {
+                result.AddErrorMessage("Tax group not found");
+                return false;
+            }
+
+            productRoot.TaxGroup = newTaxGroup;
+            productRoot.TaxGroupId = request.TaxGroupId.Value;
+        }
+
+        // Update product type
+        if (request.ProductTypeId.HasValue && request.ProductTypeId.Value != productRoot.ProductTypeId)
+        {
+            var newProductType = persistToDbContext
+                ? await db.ProductTypes.FindAsync([request.ProductTypeId.Value], cancellationToken)
+                : await db.ProductTypes.AsNoTracking().FirstOrDefaultAsync(pt => pt.Id == request.ProductTypeId.Value, cancellationToken);
+            if (newProductType == null)
+            {
+                result.AddErrorMessage("Product type not found");
+                return false;
+            }
+
+            productRoot.ProductType = newProductType;
+            productRoot.ProductTypeId = request.ProductTypeId.Value;
+        }
+
+        // Diff Manual collections in place so existing Featured SortOrder and Automated memberships are preserved
+        if (request.CollectionIds != null)
+        {
+            var desiredIds = request.CollectionIds.Distinct().ToHashSet();
+            var manualLinksToRemove = productRoot.ProductRootCollections
+                .Where(prc => prc.Collection?.CollectionType == CollectionType.Manual && !desiredIds.Contains(prc.CollectionId))
+                .ToList();
+            foreach (var link in manualLinksToRemove)
+            {
+                productRoot.ProductRootCollections.Remove(link);
+                if (link.Collection != null)
+                {
+                    productRoot.Collections.Remove(link.Collection);
+                }
+
+                if (persistToDbContext)
+                {
+                    db.ProductRootCollections.Remove(link);
+                }
+            }
+
+            var manualToRemove = productRoot.Collections
+                .Where(c => c.CollectionType == CollectionType.Manual && !desiredIds.Contains(c.Id))
+                .ToList();
+            foreach (var collection in manualToRemove)
+            {
+                productRoot.Collections.Remove(collection);
+            }
+
+            var existingIds = productRoot.Collections
+                .Select(c => c.Id)
+                .Concat(productRoot.ProductRootCollections.Select(prc => prc.CollectionId))
+                .ToHashSet();
+            var idsToAdd = desiredIds.Where(id => !existingIds.Contains(id)).ToList();
+            if (idsToAdd.Count > 0)
+            {
+                var manualToAddQuery = db.ProductCollections
+                    .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual);
+                var manualToAdd = persistToDbContext
+                    ? await manualToAddQuery.ToListAsync(cancellationToken)
+                    : await manualToAddQuery.AsNoTracking().ToListAsync(cancellationToken);
+                if (manualToAdd.Count > 0)
+                {
+                    var addIds = manualToAdd.Select(c => c.Id).ToList();
+                    var existingSorts = await db.ProductRootCollections
+                        .AsNoTracking()
+                        .Where(prc => addIds.Contains(prc.CollectionId))
+                        .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                        .ToListAsync(cancellationToken);
+                    var nextSortByCol = existingSorts
+                        .GroupBy(x => x.CollectionId)
+                        .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                    foreach (var collection in manualToAdd)
+                    {
+                        var nextSort = nextSortByCol.GetValueOrDefault(collection.Id, 0);
+                        nextSortByCol[collection.Id] = nextSort + 1;
+                        var link = _collectionFactory.CreateMembership(collection.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                        link.Collection = collection;
+                        link.ProductRoot = productRoot;
+                        productRoot.ProductRootCollections.Add(link);
+                        if (!productRoot.Collections.Any(c => c.Id == collection.Id))
+                        {
+                            productRoot.Collections.Add(collection);
+                        }
+
+                        if (persistToDbContext)
+                        {
+                            db.ProductRootCollections.Add(link);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Update normalized tags when provided
+        if (request.Tags != null)
+        {
+            await ApplyProductRootTagsAsync(db, productRoot, request.Tags, persistToDbContext, cancellationToken);
+        }
+
+        // Update warehouses by diffing in place (avoids EF Core composite PK tracking conflicts)
+        if (request.WarehouseIds != null)
+        {
+            var desiredWarehouseIds = request.WarehouseIds.Distinct().ToList();
+            var validWarehouseIds = desiredWarehouseIds.Count > 0
+                ? (await db.Warehouses
+                    .AsNoTracking()
+                    .Where(w => desiredWarehouseIds.Contains(w.Id))
+                    .Select(w => w.Id)
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet()
+                : [];
+
+            var validDesiredIds = desiredWarehouseIds
+                .Where(validWarehouseIds.Contains)
+                .ToList();
+            var desiredSet = validDesiredIds.ToHashSet();
+
+            var existingByWarehouseId = productRoot.ProductRootWarehouses
+                .ToDictionary(prw => prw.WarehouseId);
+
+            foreach (var existing in productRoot.ProductRootWarehouses.ToList())
+            {
+                if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(existing.WarehouseId))
+                {
+                    continue;
+                }
+
+                if (!desiredSet.Contains(existing.WarehouseId))
+                {
+                    productRoot.ProductRootWarehouses.Remove(existing);
+                    if (persistToDbContext)
+                    {
+                        db.ProductRootWarehouses.Remove(existing);
+                    }
+                }
+            }
+
+            var priority = 1;
+            foreach (var warehouseId in validDesiredIds)
+            {
+                if (existingByWarehouseId.TryGetValue(warehouseId, out var existing))
+                {
+                    existing.PriorityOrder = priority++;
+                }
+                else
+                {
+                    var added = new ProductRootWarehouse
+                    {
+                        ProductRootId = productRoot.Id,
+                        WarehouseId = warehouseId,
+                        PriorityOrder = priority++
+                    };
+                    productRoot.ProductRootWarehouses.Add(added);
+                    if (persistToDbContext)
+                    {
+                        db.ProductRootWarehouses.Add(added);
+                    }
+                }
+            }
+        }
+        else if (!productRoot.IsDigitalProduct &&
+                 productRoot.ProductRootWarehouses.Count == 0 &&
+                 runtimeSettings?.IsSimpleMode == true)
+        {
+            Guid? defaultWarehouseId = runtimeSettings.DefaultWarehouseId;
+            if (defaultWarehouseId.HasValue &&
+                allowedWarehouseIds != null &&
+                !allowedWarehouseIds.Contains(defaultWarehouseId.Value))
+            {
+                defaultWarehouseId = null;
+            }
+
+            if (!defaultWarehouseId.HasValue)
+            {
+                IQueryable<Warehouses.Models.Warehouse> warehouseQuery = db.Warehouses.AsNoTracking();
+                if (allowedWarehouseIds != null)
+                {
+                    var allowedList = allowedWarehouseIds.ToList();
+                    warehouseQuery = warehouseQuery.Where(w => allowedList.Contains(w.Id));
+                }
+
+                defaultWarehouseId = await warehouseQuery
+                    .OrderBy(w => w.DateCreated)
+                    .Select(w => (Guid?)w.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+            }
+
+            if (defaultWarehouseId.HasValue)
+            {
+                var added = new ProductRootWarehouse
+                {
+                    ProductRootId = productRoot.Id,
+                    WarehouseId = defaultWarehouseId.Value,
+                    PriorityOrder = 1
+                };
+                productRoot.ProductRootWarehouses.Add(added);
+                if (persistToDbContext)
+                {
+                    db.ProductRootWarehouses.Add(added);
+                }
+
+                foreach (var variant in productRoot.Products)
+                {
+                    if (!variant.ProductWarehouses.Any(pw => pw.WarehouseId == defaultWarehouseId.Value))
+                    {
+                        var pw = new ProductWarehouse
+                        {
+                            ProductId = variant.Id,
+                            WarehouseId = defaultWarehouseId.Value,
+                            // A variant tracked elsewhere starts empty here, so a sold-out one stays sold out
+                            TrackStock = variant.ProductWarehouses.Any(existing => existing.TrackStock)
+                        };
+                        variant.ProductWarehouses.Add(pw);
+                        if (persistToDbContext)
+                        {
+                            db.ProductWarehouses.Add(pw);
+                        }
+                    }
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -5664,6 +5850,7 @@ public partial class ProductService(
         MerchelloDbContext db,
         ProductRoot productRoot,
         List<string> rawTags,
+        bool persistToDbContext,
         CancellationToken cancellationToken)
     {
         var desired = ProductCatalogOpsService.NormalizeDistinctTags(rawTags);
@@ -5678,7 +5865,10 @@ public partial class ProductService(
         foreach (var link in linksToRemove)
         {
             productRoot.ProductRootTags.Remove(link);
-            db.ProductRootTags.Remove(link);
+            if (persistToDbContext)
+            {
+                db.ProductRootTags.Remove(link);
+            }
         }
 
         if (desired.Count == 0)
@@ -5687,9 +5877,11 @@ public partial class ProductService(
         }
 
         var normalizedKeys = desired.Select(t => t.Normalized).ToList();
-        var existingTags = await db.ProductTags
-            .Where(t => normalizedKeys.Contains(t.NormalizedName))
-            .ToListAsync(cancellationToken);
+        var existingTagsQuery = db.ProductTags
+            .Where(t => normalizedKeys.Contains(t.NormalizedName));
+        var existingTags = persistToDbContext
+            ? await existingTagsQuery.ToListAsync(cancellationToken)
+            : await existingTagsQuery.AsNoTracking().ToListAsync(cancellationToken);
 
         var tagsByNormalized = existingTags.ToDictionary(t => t.NormalizedName, StringComparer.OrdinalIgnoreCase);
         var currentTagIds = productRoot.ProductRootTags.Select(prt => prt.ProductTagId).ToHashSet();
@@ -5699,7 +5891,11 @@ public partial class ProductService(
             if (!tagsByNormalized.TryGetValue(normalized, out var tag))
             {
                 tag = _tagFactory.Create(display);
-                db.ProductTags.Add(tag);
+                if (persistToDbContext)
+                {
+                    db.ProductTags.Add(tag);
+                }
+
                 tagsByNormalized[normalized] = tag;
             }
 
@@ -5708,7 +5904,10 @@ public partial class ProductService(
                 var link = _tagFactory.CreateLink(productRoot.Id, tag.Id);
                 link.ProductTag = tag;
                 productRoot.ProductRootTags.Add(link);
-                db.ProductRootTags.Add(link);
+                if (persistToDbContext)
+                {
+                    db.ProductRootTags.Add(link);
+                }
             }
         }
     }

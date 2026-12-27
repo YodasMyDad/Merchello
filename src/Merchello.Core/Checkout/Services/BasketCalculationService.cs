@@ -799,6 +799,21 @@ public class BasketCalculationService(
             currentContextSignature,
             isExplicitShippingSelection,
             isShippingPending);
+        if (shippingPricesIncludeTax)
+        {
+            var resolvedHomeRateForDisplay = homeTaxRate.HasValue
+                ? Math.Max(0m, homeTaxRate.Value)
+                : HomeShippingTaxRateHelper.ResolveProportionalShippingRates(
+                    sale.LineItems,
+                    pricesIncludeTax,
+                    homeTaxRatesByGroup).HomeRate;
+            HomeShippingTaxRateHelper.SaveProtectedHomeShippingTaxRate(protectedData, resolvedHomeRateForDisplay);
+            basket.SetProtectedExtendedData(protectedData);
+        }
+        else if (protectedData.Remove(HomeShippingTaxRateHelper.ProtectedHomeShippingTaxRateKey))
+        {
+            basket.SetProtectedExtendedData(protectedData);
+        }
 
         // Amounts that come after tax, such as rounding up for charity
         List<PriceAdjustment> amountAdjustments = priceAdjusterPipeline == null

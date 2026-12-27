@@ -338,7 +338,10 @@ public class AuditTrailHandler(
         }, ct);
 
     public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
+    {
+        var oldStatus = string.IsNullOrWhiteSpace(notification.PreviousStatus) ? "open" : notification.PreviousStatus;
+        var newStatus = notification.Outcome ?? "closed";
+        return LogSafelyAsync(notification, new LogAuditEntryParameters
         {
             StoreId = notification.Payment.Invoice?.StoreId,
             EntityType = "Payment",
@@ -347,12 +350,13 @@ public class AuditTrailHandler(
             ParentEntityType = "Invoice",
             ParentEntityId = notification.Payment.InvoiceId,
             Action = AuditAction.StatusChanged,
-            ActionDescription = $"Payment dispute {notification.DisputeId} resolved ({notification.Outcome ?? "closed"}).",
+            ActionDescription = $"Payment dispute {notification.DisputeId} resolved ({newStatus}).",
             FieldName = "DisputeStatus",
-            OldValue = "open",
-            NewValue = notification.Outcome ?? "closed",
-            Changes = [new FieldChange("DisputeStatus", "open", notification.Outcome ?? "closed")]
+            OldValue = oldStatus,
+            NewValue = newStatus,
+            Changes = [new FieldChange("DisputeStatus", oldStatus, newStatus)]
         }, ct);
+    }
 
     #endregion
 
@@ -871,6 +875,25 @@ public class AuditTrailHandler(
                 suppressed is true)
             {
                 return;
+            }
+
+            if (RepeatedNotifications.IsRunning &&
+                efCoreScopeProvider != null &&
+                parameters.EntityId != Guid.Empty)
+            {
+                using var dedupScope = efCoreScopeProvider.CreateScope();
+                var alreadyLogged = await dedupScope.ExecuteWithContextAsync(async db =>
+                    await db.AuditTrailEntries
+                        .AsNoTracking()
+                        .AnyAsync(e => e.EntityType == parameters.EntityType &&
+                                       e.EntityId == parameters.EntityId &&
+                                       e.Action == parameters.Action &&
+                                       e.ActionDescription == parameters.ActionDescription, ct));
+                dedupScope.Complete();
+                if (alreadyLogged)
+                {
+                    return;
+                }
             }
 
             var effectiveParameters = parameters;

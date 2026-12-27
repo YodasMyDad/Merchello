@@ -44,9 +44,13 @@ internal static class PaidByEdit
         {
             invoice.ExtendedData[Constants.ExtendedDataKeys.PaidBeforeEdit] = true;
         }
-        else if (!wasPaid && isPaid && FindPayment(payments) != null)
+        else if (!wasPaid && isPaid && FindPayment(payments) is { } settledPayment)
         {
             await PaidOrderSubmission.StartAsync(db, [invoice.Id], cancellationToken);
+            await PaymentFollowUp.StartAsync(
+                db,
+                [(invoice.Id, PaymentFollowUp.PaidByEditEntry(settledPayment.Id))],
+                cancellationToken);
         }
 
         return !wasPaid && invoice.Total < totalBefore;
@@ -97,6 +101,11 @@ internal static class PaidByEdit
                     WasPaidBefore = invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PaidBeforeEdit)
                 },
                 CancellationToken.None);
+            await PaymentFollowUp.FinishAfterPublishAsync(
+                efCoreScopeProvider,
+                invoice.Id,
+                PaymentFollowUp.PaidByEditEntry(payment?.Id),
+                logger);
         }
         catch (Exception ex)
         {

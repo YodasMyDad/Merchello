@@ -120,7 +120,7 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
    - **Store Currency:** Base accounting currency for baskets, invoices, and reporting (e.g. `GBP`). *(Remember: currency locks permanently once the store's first invoice is created.)*
    - **Default Shipping Country:** Initial destination country before a shopper picks one (e.g. `GB`).
    - **Store Mode:** `Simple` (single managed warehouse) or `Advanced` (multi-warehouse, suppliers, 3PL).
-   - **Clone Settings From (optional):** Copy settings and templates from an existing store: store settings and policies, branding, discount rule, back-in-stock and UCP settings, email templates with their own texts, custom statuses, and document templates with their PDF settings. The copy also keeps **Per-Store Staff Access**: when only some user groups may open the existing store, only they may open the new one, until an administrator changes it. Orders, secrets and the UCP public address are not copied.
+   - **Clone Settings From (optional):** Copy settings and templates from an existing store: store settings and policies, branding, discount rule, back-in-stock and UCP settings, email templates with their own texts, custom statuses, and document templates with their PDF settings. Orders, secrets, per-store staff restrictions (`AllowedUserGroupKeys`), and the UCP public address are not copied, so the new store starts open to all Merchello staff until an administrator restricts it.
    - **Initial Routing (optional):** Set a **Hostname**, **Path Prefix** (e.g. `/uk`), **Culture** (e.g. `en-GB`), and/or **Umbraco Site Root** right on creation.
 
 ### 2. Configure General Metadata & Staff Access

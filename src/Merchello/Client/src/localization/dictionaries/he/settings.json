@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "שלוט בסידור כפתורי הארנקים לתשלום מהיר (Apple Pay, Google Pay, PayPal, Link) בעמוד התשלום.",
     "expressCheckoutLayoutLabel": "פריסת תשלום מהיר",
     "expressCheckoutLayoutSingleColumn": "עמודה אחת (נערם ברוחב מלא)",
-    "expressCheckoutLayoutTwoColumns": "שתי עמודות (מתרחב לרוחב מלא עבור כפתור אחד)"
+    "expressCheckoutLayoutTwoColumns": "שתי עמודות (מתרחב לרוחב מלא עבור כפתור אחד)",
+    "abandonedFinishedRetentionDaysLabel": "מחיקת רשומות שהסתיימו לאחר (ימים)",
+    "abandonedFinishedRetentionDaysDescription": "מחיקה אוטומטית של עגלות נטושות שפג תוקפן או שהומרו לאחר מספר ימים זה (0 = שמור תמיד).",
+    "backInStockFinishedRetentionDaysLabel": "מחיקת רשומות שהסתיימו לאחר (ימים)",
+    "backInStockFinishedRetentionDaysDescription": "מחיקה אוטומטית של רשומות רשימת המתנה שנשלחה להן התראה, שהוסרו או שפג תוקפן לאחר מספר ימים זה (0 = שמור תמיד)."
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

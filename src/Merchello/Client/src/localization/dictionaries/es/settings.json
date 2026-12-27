@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Controla cómo se organizan los botones de pago exprés (Apple Pay, Google Pay, PayPal, Link) en la página de pago.",
     "expressCheckoutLayoutLabel": "Diseño de pago exprés",
     "expressCheckoutLayoutSingleColumn": "Una columna (apilados a ancho completo)",
-    "expressCheckoutLayoutTwoColumns": "Dos columnas (pasa a ancho completo si hay 1 botón)"
+    "expressCheckoutLayoutTwoColumns": "Dos columnas (pasa a ancho completo si hay 1 botón)",
+    "abandonedFinishedRetentionDaysLabel": "Eliminar registros finalizados después de (días)",
+    "abandonedFinishedRetentionDaysDescription": "Eliminar automáticamente los pagos abandonados vencidos y convertidos después de estos días (0 = conservar siempre).",
+    "backInStockFinishedRetentionDaysLabel": "Eliminar registros finalizados después de (días)",
+    "backInStockFinishedRetentionDaysDescription": "Eliminar automáticamente las entradas de lista de espera notificadas, dadas de baja y vencidas después de estos días (0 = conservar siempre)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Añadir correo personalizado",

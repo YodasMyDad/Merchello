@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Керуйте розташуванням кнопок швидкої оплати (Apple Pay, Google Pay, PayPal, Link) на сторінці оформлення замовлення.",
     "expressCheckoutLayoutLabel": "Макет швидкої оплати",
     "expressCheckoutLayoutSingleColumn": "Одна колонка (вертикально на всю ширину)",
-    "expressCheckoutLayoutTwoColumns": "Дві колонки (повна ширина для 1 кнопки)"
+    "expressCheckoutLayoutTwoColumns": "Дві колонки (повна ширина для 1 кнопки)",
+    "abandonedFinishedRetentionDaysLabel": "Видаляти завершені записи через (днів)",
+    "abandonedFinishedRetentionDaysDescription": "Автоматично видаляти прострочені та конвертовані покинуті кошики через цю кількість днів (0 = зберігати завжди).",
+    "backInStockFinishedRetentionDaysLabel": "Видаляти завершені записи через (днів)",
+    "backInStockFinishedRetentionDaysDescription": "Автоматично видаляти сповіщені, відписані та прострочені записи списку очікування через цю кількість днів (0 = зберігати завжди)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Додати власний лист",

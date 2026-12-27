@@ -7,6 +7,8 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Services.Interfaces;
+using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Protocols.UCP.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -446,13 +448,22 @@ public class ProtocolSessionStore(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var updatedRows = await scope.ExecuteWriteWithContextAsync(async db =>
-            await db.ProtocolSessions
+        {
+            var rows = await db.ProtocolSessions
                 .Where(x => x.Id == id && x.Status != ProtocolSessionStatuses.Completed)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(x => x.Status, ProtocolSessionStatuses.Completed)
                     .SetProperty(x => x.InvoiceId, invoiceId)
                     .SetProperty(x => x.UpdatedAtUtc, now)
-                    .SetProperty(x => x.ConcurrencyStamp, newStamp), ct));
+                    .SetProperty(x => x.ConcurrencyStamp, newStamp), ct);
+
+            if (rows == 1)
+            {
+                await UcpOrderEventFollowUp.StartAsync(db, invoiceId, UcpEventSource.OrderCreated, ct);
+            }
+
+            return rows;
+        });
         scope.Complete();
         return updatedRows == 1;
     }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
@@ -282,17 +283,17 @@ public class UcpOrderWebhookHandler(
                 .CompleteAsync(this, () => Stopwatch.GetElapsedTime(started) >= limit, ct);
     }
 
-    internal async Task StoreAsync(UcpEventSource source, Guid eventId, CancellationToken ct)
+    internal async Task StoreAsync(UcpEventSource source, Guid eventId, CancellationToken ct, bool clearUnfinishedMark = true)
     {
         if (await FindUcpOrderAsync(source, ct) is { } invoice)
         {
-            await StoreAsync(source, eventId, invoice, ct);
+            await StoreAsync(source, eventId, invoice, ct, clearUnfinishedMark);
         }
     }
 
-    private async Task StoreAsync(UcpEventSource source, Guid eventId, Invoice invoice, CancellationToken ct)
+    private async Task StoreAsync(UcpEventSource source, Guid eventId, Invoice invoice, CancellationToken ct, bool clearUnfinishedMark = true)
     {
-        if (await StoreOrderWebhookAsync(invoice, source.EventType, eventId, ct) && source.DeliveredShipmentId is { } shipmentId)
+        if (await StoreOrderWebhookAsync(invoice, source.EventType, eventId, ct, clearUnfinishedMark) && source.DeliveredShipmentId is { } shipmentId)
         {
             MarkShipmentDeliveredNotified(shipmentId);
         }
@@ -319,16 +320,27 @@ public class UcpOrderWebhookHandler(
             : null;
     }
 
-    private async Task<bool> StoreOrderWebhookAsync(Invoice invoice, string eventType, Guid webhookId, CancellationToken ct)
+    private async Task<bool> StoreOrderWebhookAsync(
+        Invoice invoice,
+        string eventType,
+        Guid webhookId,
+        CancellationToken ct,
+        bool clearUnfinishedMark = true)
     {
         var storeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoice.StoreId, multiStoreService, ct);
         using var storeScope = storeContext.BeginResolvedStoreScope(storeTarget);
+
+        // Read before loading the latest order snapshot: a mutation saved after this gets a newer mark and stays.
+        var unfinishedWork = clearUnfinishedMark
+            ? UnfinishedWork.Get(invoice.ExtendedData, UnfinishedWork.UcpOrderEventKey)
+            : null;
 
         var runtimeSettings = await GetRuntimeSettingsSafeAsync(ct);
         var effectiveUcp = BuildEffectiveUcpSettings(runtimeSettings, _protocolSettings);
 
         if (!effectiveUcp.Capabilities.Order)
         {
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
@@ -336,6 +348,7 @@ public class UcpOrderWebhookHandler(
         if (string.IsNullOrWhiteSpace(webhookUrl))
         {
             logger.LogDebug("No webhook URL configured for UCP order {InvoiceId}, skipping webhook", invoice.Id);
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
@@ -351,6 +364,7 @@ public class UcpOrderWebhookHandler(
                 invoice.Id,
                 webhookUrl,
                 validationError);
+            await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
             return false;
         }
 
@@ -371,12 +385,18 @@ public class UcpOrderWebhookHandler(
                 ct);
             if (isStored is { } result)
             {
+                await ClearUnfinishedWorkAsync(invoice.Id, unfinishedWork);
                 return result;
             }
         }
 
         return false;
     }
+
+    private Task ClearUnfinishedWorkAsync(Guid invoiceId, UnfinishedWork? unfinishedWork) =>
+        unfinishedWork != null && efCoreScopeProvider != null
+            ? UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.UcpOrderEventKey, logger, unfinishedWork)
+            : Task.CompletedTask;
 
     /// <summary>
     /// Returns true when the event was stored, false when a handler cancelled it, and null when the order must be read again.
@@ -448,7 +468,7 @@ public class UcpOrderWebhookHandler(
         return null;
     }
 
-    private static string MapOrderStatusToEventType(OrderStatus status) => status switch
+    internal static string MapOrderStatusToEventType(OrderStatus status) => status switch
     {
         OrderStatus.Processing => "order.processing",
         OrderStatus.Shipped => "order.shipped",

@@ -11,6 +11,7 @@ import type { PaymentDto, PaymentStatusDto, PaymentRecordedDetail, RefundProcess
 import { InvoicePaymentStatus, PaymentCaptureStatus, PaymentType } from "@orders/types/order.types.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_REFUND_MODAL } from "@orders/modals/refund-modal.token.js";
+import { MERCHELLO_RESOLVE_DISPUTE_MODAL } from "@orders/modals/resolve-dispute-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
   getCurrentUserPermissions,
@@ -190,6 +191,47 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         composed: true
       }));
     }
+  }
+
+  private async _openResolveDisputeModal(
+    payment: PaymentDto,
+    isReversingLostChargeback: boolean,
+  ): Promise<void> {
+    if (!this.#modalManager) return;
+
+    const modal = this.#modalManager.open(this, MERCHELLO_RESOLVE_DISPUTE_MODAL, {
+      data: {
+        payment,
+        isReversingLostChargeback,
+      },
+    });
+
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected || !result) return;
+
+    await this._loadPayments();
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_disputeResolvedHeadline", "Dispute Updated"),
+        message:
+          result.outcome === "lost"
+            ? localizeTerm(
+                this,
+                "merchelloOrders_disputeResolvedLostMessage",
+                "The dispute has been marked as lost and the chargeback has been recorded.",
+              )
+            : localizeTerm(
+                this,
+                "merchelloOrders_disputeResolvedWonMessage",
+                "The dispute has been marked as won.",
+              ),
+      },
+    });
+    this.dispatchEvent(new CustomEvent<PaymentRecordedDetail>("payment-recorded", {
+      detail: { invoiceId: this.invoiceId },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
   private async _openRefundModal(payment: PaymentDto): Promise<void> {
@@ -658,6 +700,38 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                     @click=${() => this._voidAuthorization(payment)}
                   >
                     ${localizeTerm(this, "merchelloOrders_void", "Void")}
+                  </uui-button>
+                `
+              : nothing}
+            ${this._canWriteOrders &&
+            !isDebit &&
+            (payment.isDisputed || payment.disputeStatus?.toLowerCase() === "resolved_unknown")
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="warning"
+                    label=${localizeTerm(this, "merchelloOrders_resolveDispute", "Resolve Dispute")}
+                    ?disabled=${isBusy}
+                    @click=${() => this._openResolveDisputeModal(payment, false)}
+                  >
+                    ${localizeTerm(this, "merchelloOrders_resolveDispute", "Resolve Dispute")}
+                  </uui-button>
+                `
+              : nothing}
+            ${this._canWriteOrders &&
+            !isDebit &&
+            !payment.isDisputed &&
+            payment.disputeStatus?.toLowerCase() === "lost" &&
+            (payment.chargedBackAmount ?? 0) > 0
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    color="positive"
+                    label=${localizeTerm(this, "merchelloOrders_markDisputeWonAction", "Mark Dispute Won")}
+                    ?disabled=${isBusy}
+                    @click=${() => this._openResolveDisputeModal(payment, true)}
+                  >
+                    ${localizeTerm(this, "merchelloOrders_markDisputeWonAction", "Mark Dispute Won")}
                   </uui-button>
                 `
               : nothing}

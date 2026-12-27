@@ -984,7 +984,11 @@ public partial class BuckarooPaymentProvider(
             var invoiceId = ResolveInvoiceId(txNode);
 
             var isCancelAuthorize = IsCancelAuthorizeTransaction(txNode);
+            var isSepaReversal = !isCancelAuthorize && IsSepaReversalOrChargebackTransaction(txNode);
             WebhookEventType eventType;
+            string? disputeOutcome = null;
+            string? reason = null;
+            DateTime? occurredAtUtc = null;
             if (isCancelAuthorize)
             {
                 eventType = statusCode == 190 ? WebhookEventType.PaymentCancelled : WebhookEventType.Unknown;
@@ -992,6 +996,20 @@ public partial class BuckarooPaymentProvider(
                 {
                     logger.LogWarning(
                         "Ignoring non-190 Buckaroo CancelAuthorize webhook (TransactionKey={TransactionKey}, StatusCode={StatusCode}).",
+                        txKey,
+                        statusCode);
+                }
+            }
+            else if (isSepaReversal)
+            {
+                eventType = statusCode == 190 ? WebhookEventType.DisputeResolved : WebhookEventType.Unknown;
+                disputeOutcome = statusCode == 190 ? "lost" : null;
+                reason = ExtractStatusSubCodeReason(txNode);
+                occurredAtUtc = ExtractStatusDateTimeUtc(txNode);
+                if (statusCode != 190)
+                {
+                    logger.LogWarning(
+                        "Ignoring non-190 Buckaroo SEPA reversal/chargeback webhook (TransactionKey={TransactionKey}, StatusCode={StatusCode}).",
                         txKey,
                         statusCode);
                 }
@@ -1052,7 +1070,8 @@ public partial class BuckarooPaymentProvider(
                           string.Equals(relationType, "cancelauthorize", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(relationType, "authorization", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(relationType, "authorize", StringComparison.OrdinalIgnoreCase))) ||
-                        (!isCancelAuthorize && isRefund &&
+                        (isSepaReversal && IsReversalRelationType(relationType)) ||
+                        (!isCancelAuthorize && !isSepaReversal && isRefund &&
                          string.Equals(relationType, "refund", StringComparison.OrdinalIgnoreCase)) ||
                         (eventType == WebhookEventType.PaymentCompleted && !isAuthorizedOnly &&
                          (string.Equals(relationType, "capture", StringComparison.OrdinalIgnoreCase) ||
@@ -1079,6 +1098,9 @@ public partial class BuckarooPaymentProvider(
                 InvoiceId = invoiceId,
                 Amount = amount,
                 CurrencyCode = currency,
+                Reason = reason,
+                DisputeOutcome = disputeOutcome,
+                OccurredAtUtc = occurredAtUtc,
                 IsAuthorizedOnly = isAuthorizedOnly
             });
         }
@@ -1648,6 +1670,118 @@ public partial class BuckarooPaymentProvider(
         numEl.TryGetInt32(out var code)
             ? code
             : 0;
+
+    private static bool IsSepaReversalOrChargebackTransaction(JsonElement txNode)
+    {
+        if (txNode.TryGetProperty("TransactionType", out var ttEl) &&
+            ttEl.ValueKind == JsonValueKind.String)
+        {
+            var txType = ttEl.GetString()?.Trim();
+            if (string.Equals(txType, "C501", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(txType, "C502", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        if (txNode.TryGetProperty("Services", out var servicesEl) && servicesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var svc in servicesEl.EnumerateArray())
+            {
+                if (svc.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var action = svc.TryGetProperty("Action", out var actEl) ? actEl.GetString()?.Trim() : null;
+                if (string.Equals(action, "Reversal", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(action, "Storno", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(action, "Chargeback", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (txNode.TryGetProperty("RelatedTransactions", out var relEl) && relEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var rel in relEl.EnumerateArray())
+            {
+                if (rel.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var relationType = rel.TryGetProperty("RelationType", out var rtEl) ? rtEl.GetString() : null;
+                if (IsReversalRelationType(relationType))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsReversalRelationType(string? relationType)
+    {
+        if (string.IsNullOrWhiteSpace(relationType))
+        {
+            return false;
+        }
+
+        var normalized = relationType.Trim();
+        return normalized.Contains("reversal", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("storno", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("chargeback", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Contains("reject", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ExtractStatusSubCodeReason(JsonElement root)
+    {
+        if (!root.TryGetProperty("Status", out var st) || st.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (st.TryGetProperty("SubCode", out var subEl) && subEl.ValueKind == JsonValueKind.Object)
+        {
+            var code = subEl.TryGetProperty("Code", out var codeEl) ? codeEl.GetString()?.Trim() : null;
+            var description = subEl.TryGetProperty("Description", out var descEl) ? descEl.GetString()?.Trim() : null;
+            if (!string.IsNullOrWhiteSpace(code) && !string.IsNullOrWhiteSpace(description))
+            {
+                return $"{code}: {description}";
+            }
+
+            if (!string.IsNullOrWhiteSpace(code) || !string.IsNullOrWhiteSpace(description))
+            {
+                return code ?? description;
+            }
+        }
+
+        if (st.TryGetProperty("Code", out var mainEl) &&
+            mainEl.ValueKind == JsonValueKind.Object &&
+            mainEl.TryGetProperty("Description", out var mainDescEl))
+        {
+            return mainDescEl.GetString()?.Trim();
+        }
+
+        return null;
+    }
+
+    private static DateTime? ExtractStatusDateTimeUtc(JsonElement root)
+    {
+        if (root.TryGetProperty("Status", out var st) &&
+            st.ValueKind == JsonValueKind.Object &&
+            st.TryGetProperty("DateTime", out var dtEl) &&
+            dtEl.ValueKind == JsonValueKind.String &&
+            DateTimeOffset.TryParse(dtEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed.UtcDateTime;
+        }
+
+        return null;
+    }
 
     private static bool FixedTimeEqualsExact(string expected, string provided)
     {

@@ -25,7 +25,7 @@ public class StoreCopyCarriesEverySettingTests
         "Id", "StoreKey", "DisplayName", "StoreName", "IsDefault", "IsActive", "SortOrder", "StoreMode", "StoreCurrencyCode",
         "DefaultShippingCountry", "DefaultWarehouseId", "RestrictCatalogToAssignedProducts", "RestrictWarehousesToAssigned",
         "SetupCompleted", "SetupCompletedUtc", "GettingStartedDismissed", "StoreWebsiteUrl", "Mcp",
-        "OrderStatusSigningSecret", "DateCreatedUtc", "DateUpdatedUtc", "Domains", "StoreProducts", "StoreWarehouses",
+        "OrderStatusSigningSecret", "AllowedUserGroupKeys", "DateCreatedUtc", "DateUpdatedUtc", "Domains", "StoreProducts", "StoreWarehouses",
         "IsPersistedInDatabase"
     ];
 
@@ -39,6 +39,7 @@ public class StoreCopyCarriesEverySettingTests
         var copy = _factory.CreateStore("copy", "Copy", "EUR", "DE", cloneSource: source);
 
         copy.Ucp.PublicBaseUrl.ShouldBeNull("It is the address of the other store.");
+        copy.AllowedUserGroupKeys.ShouldBeEmpty("A copied store starts open to all Merchello staff until restricted.");
         source.Ucp.PublicBaseUrl = null;
         Differences(source, copy).Except(OwnStoreFields).ShouldBeEmpty();
         copy.Mcp.Enabled.ShouldBeFalse("An administrator turns access for AI assistants on for each store.");

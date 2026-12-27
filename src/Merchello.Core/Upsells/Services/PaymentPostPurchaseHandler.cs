@@ -34,6 +34,9 @@ public class PaymentPostPurchaseHandler(
     {
         try
         {
+            if (RepeatedNotifications.IsRunning)
+                return;
+
             if (!upsellSettings.Value.EnablePostPurchase)
                 return;
 

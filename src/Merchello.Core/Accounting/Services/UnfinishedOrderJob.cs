@@ -1,6 +1,8 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Services;
+using Merchello.Core.Payments.Services;
+using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services;
@@ -105,10 +107,22 @@ public class UnfinishedOrderJob(
                         .CreateInstance<SubscriptionRenewalFollowUp>(scope.ServiceProvider, logger)
                         .RepeatAsync(invoiceId, work, cancellationToken);
                 }
+                else if (key == UnfinishedWork.PaymentKey)
+                {
+                    await ActivatorUtilities
+                        .CreateInstance<PaymentFollowUp>(scope.ServiceProvider, logger)
+                        .RepeatAsync(invoiceId, work, cancellationToken);
+                }
                 else if (key == UnfinishedWork.SubmissionKey)
                 {
                     await ActivatorUtilities
                         .CreateInstance<PaidOrderSubmission>(scope.ServiceProvider, logger)
+                        .RepeatAsync(invoiceId, work, cancellationToken);
+                }
+                else if (key == UnfinishedWork.UcpOrderEventKey)
+                {
+                    await ActivatorUtilities
+                        .CreateInstance<UcpOrderEventFollowUp>(scope.ServiceProvider, logger)
                         .RepeatAsync(invoiceId, work, cancellationToken);
                 }
                 else
@@ -180,8 +194,19 @@ public class UnfinishedOrderJob(
                 .Select(key => (i.Id, i.StoreId, Key: key, Work: UnfinishedWork.Get(i.ExtendedData, key))))
             .Where(i => i.Work?.IsInterrupted(nowUtc) == true)
             .OrderBy(i => i.Work!.LastTryAtUtc)
+            .ThenBy(i => GetKeyOrder(i.Key))
             .Take(MaxInvoicesPerRun)
             .Select(i => (i.Id, i.StoreId, i.Key, i.Work!))
             .ToList();
     }
+
+    private static int GetKeyOrder(string key) => key switch
+    {
+        UnfinishedWork.AnnouncementsKey => 0,
+        UnfinishedWork.PaymentKey => 1,
+        UnfinishedWork.SubmissionKey => 2,
+        UnfinishedWork.RenewalKey => 3,
+        UnfinishedWork.UcpOrderEventKey => 4,
+        _ => 5
+    };
 }

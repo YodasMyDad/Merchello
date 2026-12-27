@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Rheolwch sut mae botymau waled talu cyflym (Apple Pay, Google Pay, PayPal, Link) yn cael eu trefnu ar y dudalen dalu.",
     "expressCheckoutLayoutLabel": "Cynllun Talu Cyflym",
     "expressCheckoutLayoutSingleColumn": "Un Golofn (wedi'u pentyrru ar led llawn)",
-    "expressCheckoutLayoutTwoColumns": "Dwy Golofn (yn ymestyn i led llawn ar gyfer 1 botwm)"
+    "expressCheckoutLayoutTwoColumns": "Dwy Golofn (yn ymestyn i led llawn ar gyfer 1 botwm)",
+    "abandonedFinishedRetentionDaysLabel": "Dileu Cofnodion Gorffenedig Ar Ôl (Dyddiau)",
+    "abandonedFinishedRetentionDaysDescription": "Dileu talu gadawedig wedi dod i ben ac wedi trosi yn awtomatig ar ôl y nifer hwn o ddyddiau (0 = cadw am byth).",
+    "backInStockFinishedRetentionDaysLabel": "Dileu Cofnodion Gorffenedig Ar Ôl (Dyddiau)",
+    "backInStockFinishedRetentionDaysDescription": "Dileu cofnodion rhestr aros wedi eu hysbysu, wedi dad-danysgrifio a wedi dod i ben yn awtomatig ar ôl y nifer hwn o ddyddiau (0 = cadw am byth)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

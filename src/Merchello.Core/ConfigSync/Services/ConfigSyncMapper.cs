@@ -330,7 +330,8 @@ internal static class ConfigSyncMapper
             FirstEmailDelayHours = Math.Clamp(abandoned.FirstEmailDelayHours, 0, 720),
             ReminderEmailDelayHours = Math.Clamp(abandoned.ReminderEmailDelayHours, 0, 720),
             FinalEmailDelayHours = Math.Clamp(abandoned.FinalEmailDelayHours, 0, 720),
-            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
+            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3),
+            FinishedRetentionDays = Math.Clamp(abandoned.FinishedRetentionDays, 0, 3650)
         };
     }
 
@@ -395,7 +396,8 @@ internal static class ConfigSyncMapper
             MinimumAvailableStock = Math.Clamp(backInStock.MinimumAvailableStock, 1, 10000),
             NotificationBatchSize = Math.Clamp(backInStock.NotificationBatchSize, 1, 1000),
             MaxNotificationsPerRun = Math.Clamp(backInStock.MaxNotificationsPerRun, 1, 5000),
-            ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650)
+            ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650),
+            FinishedRetentionDays = Math.Clamp(backInStock.FinishedRetentionDays, 0, 3650)
         };
     }
 

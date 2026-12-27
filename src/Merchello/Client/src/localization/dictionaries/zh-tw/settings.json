@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "控制結帳頁面上快速結帳錢包按鈕（Apple Pay、Google Pay、PayPal、Link）的排列方式。",
     "expressCheckoutLayoutLabel": "快速結帳版面配置",
     "expressCheckoutLayoutSingleColumn": "單欄（全寬垂直排列）",
-    "expressCheckoutLayoutTwoColumns": "兩欄（僅1個按鈕時自動全寬）"
+    "expressCheckoutLayoutTwoColumns": "兩欄（僅1個按鈕時自動全寬）",
+    "abandonedFinishedRetentionDaysLabel": "已完成記錄保留天數",
+    "abandonedFinishedRetentionDaysDescription": "超過此天數後自動刪除已過期和已轉換的棄單記錄（0 = 永久保留）。",
+    "backInStockFinishedRetentionDaysLabel": "已完成記錄保留天數",
+    "backInStockFinishedRetentionDaysDescription": "超過此天數後自動刪除已通知、已取消訂閱和已過期的補貨通知記錄（0 = 永久保留）。"
   },
   "merchelloEmail": {
     "addCustomEmail": "新增自訂電子郵件",

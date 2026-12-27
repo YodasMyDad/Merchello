@@ -18,6 +18,7 @@ using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductSync.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Protocols.Webhooks.Models;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
@@ -239,6 +240,7 @@ public class MerchelloDbContext : DbContext
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         MarkOrdersSeenBeforeSent();
+        await UcpOrderEventFollowUp.MarkTrackedChangesAsync(this, cancellationToken);
         UpdateConcurrencyTokens();
         await KeepEntriesOfOthersAsync(cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
@@ -331,6 +333,12 @@ public class MerchelloDbContext : DbContext
             if (entry.Entity.Status is OrderStatus.Cancelled or OrderStatus.Shipped or OrderStatus.Completed)
             {
                 UnsentOrder.Close(entry.Entity);
+                if (entry.Entity.ExtendedData.ContainsKey(FulfilmentSubmissionService.WaitingForEnabledProviderKey))
+                {
+                    var cleaned = new Dictionary<string, object>(entry.Entity.ExtendedData);
+                    cleaned.Remove(FulfilmentSubmissionService.WaitingForEnabledProviderKey);
+                    entry.Entity.ExtendedData = cleaned;
+                }
             }
 
             if (entry.Entity.Status is OrderStatus.Shipped or OrderStatus.Completed &&

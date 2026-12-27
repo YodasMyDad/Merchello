@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Określ sposób rozmieszczenia przycisków szybkich płatności (Apple Pay, Google Pay, PayPal, Link) na stronie kasy.",
     "expressCheckoutLayoutLabel": "Układ szybkiej płatności",
     "expressCheckoutLayoutSingleColumn": "Jedna kolumna (jeden pod drugim na pełną szerokość)",
-    "expressCheckoutLayoutTwoColumns": "Dwie kolumny (pełna szerokość dla 1 przycisku)"
+    "expressCheckoutLayoutTwoColumns": "Dwie kolumny (pełna szerokość dla 1 przycisku)",
+    "abandonedFinishedRetentionDaysLabel": "Usuń zakończone rekordy po (dniach)",
+    "abandonedFinishedRetentionDaysDescription": "Automatycznie usuwaj wygasłe i sfinalizowane porzucone koszyki po tej liczbie dni (0 = zachowaj na zawsze).",
+    "backInStockFinishedRetentionDaysLabel": "Usuń zakończone rekordy po (dniach)",
+    "backInStockFinishedRetentionDaysDescription": "Automatycznie usuwaj powiadomione, wypisane i wygasłe wpisy z listy oczekujących po tej liczbie dni (0 = zachowaj na zawsze)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj własny e-mail",
