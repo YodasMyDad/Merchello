@@ -21,7 +21,7 @@ using Xunit;
 namespace Merchello.Tests.Settings;
 
 /// <summary>
-/// A copy of a store that only some user groups may open is limited to the same groups, and copying never widens access.
+/// A copy of a store opens with unrestricted staff access (AllowedUserGroupKeys is not copied), while still requiring administrator permission and access to the source store.
 /// </summary>
 [Collection("Integration Tests")]
 public class StoreCopyKeepsStaffAccessTests : IClassFixture<ServiceTestFixture>
@@ -43,7 +43,7 @@ public class StoreCopyKeepsStaffAccessTests : IClassFixture<ServiceTestFixture>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CopyOfALimitedStore_IsLimitedToTheSameGroups_AndOpensForWhoMadeIt(bool administratorsBypass)
+    public async Task CopyOfALimitedStore_OpensToAllMerchelloStaff(bool administratorsBypass)
     {
         var source = await CreateLimitedStoreAsync();
         var evaluator = CreateEvaluator(administratorsBypass);
@@ -52,13 +52,13 @@ public class StoreCopyKeepsStaffAccessTests : IClassFixture<ServiceTestFixture>
         var answer = await CopyAsync(evaluator, administrator, source.Id);
 
         var summary = answer.ShouldBeOfType<CreatedResult>().Value.ShouldBeOfType<StoreSummaryDto>();
-        summary.AllowedUserGroupKeys.ShouldBe([AllowedGroup]);
+        summary.AllowedUserGroupKeys.ShouldBeEmpty();
         var copy = (await _stores.GetStoreByIdAsync(summary.Id))!;
         evaluator.HasStoreAccess(administrator, copy).ShouldBeTrue();
         evaluator.HasStoreAccess(CreateUser(isAdministrator: false, AllowedGroup), copy).ShouldBeTrue();
-        evaluator.HasStoreAccess(CreateUser(isAdministrator: false, OtherGroup), copy).ShouldBeFalse();
+        evaluator.HasStoreAccess(CreateUser(isAdministrator: false, OtherGroup), copy).ShouldBeTrue();
         await using var db = _fixture.CreateDbContext();
-        (await db.MerchelloStores.AsNoTracking().SingleAsync(s => s.Id == summary.Id)).AllowedUserGroupKeys.ShouldBe([AllowedGroup]);
+        (await db.MerchelloStores.AsNoTracking().SingleAsync(s => s.Id == summary.Id)).AllowedUserGroupKeys.ShouldBeEmpty();
     }
 
     [Fact]

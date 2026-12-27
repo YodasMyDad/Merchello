@@ -1997,8 +1997,7 @@ public partial class MolliePaymentProvider(
     /// </summary>
     private static List<MollieRefundResponse> FindFailedRefundsToReport(MolliePaymentResponse payment)
     {
-        if (payment.Embedded?.Refunds is not { Count: > 0 } refunds ||
-            ParseMollieAmount(payment.AmountChargedBack?.Value) is > 0m)
+        if (payment.Embedded?.Refunds is not { Count: > 0 } refunds)
         {
             return [];
         }

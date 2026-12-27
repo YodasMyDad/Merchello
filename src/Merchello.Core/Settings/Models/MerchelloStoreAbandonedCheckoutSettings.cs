@@ -19,4 +19,6 @@ public class MerchelloStoreAbandonedCheckoutSettings
     public int FinalEmailDelayHours { get; set; } = 48;
 
     public int MaxRecoveryEmails { get; set; } = 3;
+
+    public int FinishedRetentionDays { get; set; } = 90;
 }

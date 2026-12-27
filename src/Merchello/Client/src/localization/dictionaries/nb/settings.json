@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Styr hvordan hurtigbetalingsknapper (Apple Pay, Google Pay, PayPal, Link) plasseres på betalingssiden.",
     "expressCheckoutLayoutLabel": "Oppsett for hurtigbetaling",
     "expressCheckoutLayoutSingleColumn": "Én kolonne (stablet i full bredde)",
-    "expressCheckoutLayoutTwoColumns": "To kolonner (utvides til full bredde for 1 knapp)"
+    "expressCheckoutLayoutTwoColumns": "To kolonner (utvides til full bredde for 1 knapp)",
+    "abandonedFinishedRetentionDaysLabel": "Slett fullførte oppføringer etter (dager)",
+    "abandonedFinishedRetentionDaysDescription": "Slett automatisk utløpte og konverterte forlatte handlekurver etter dette antallet dager (0 = behold alltid).",
+    "backInStockFinishedRetentionDaysLabel": "Slett fullførte oppføringer etter (dager)",
+    "backInStockFinishedRetentionDaysDescription": "Slett automatisk varslede, avmeldte og utløpte ventelisteoppføringer etter dette antallet dager (0 = behold alltid)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

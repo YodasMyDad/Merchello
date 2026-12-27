@@ -8,7 +8,7 @@ namespace Merchello.Core.Accounting.Services;
 /// stays means that the site stopped in between. Only orders from versions that write the mark can have one: an imported
 /// order or an order from before the upgrade never does.
 /// </summary>
-internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtUtc, int Repeats)
+internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtUtc, int Repeats, string? Detail = null)
 {
     /// <summary>The emails, webhooks and other announcements of a new order.</summary>
     public const string AnnouncementsKey = "Merchello:Unfinished:Announcements";
@@ -19,10 +19,16 @@ internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtU
     /// <summary>Sending the orders of a payment to their fulfilment provider.</summary>
     public const string SubmissionKey = "Merchello:Unfinished:Submission";
 
+    /// <summary>The emails, downloads, gift cards, subscriptions and other follow-up of a payment.</summary>
+    public const string PaymentKey = "Merchello:Unfinished:Payment";
+
+    /// <summary>A UCP order lifecycle webhook whose event was not stored before the site stopped.</summary>
+    public const string UcpOrderEventKey = "Merchello:Unfinished:UcpOrderEvent";
+
     /// <summary>What the keys start with, to find them all at once.</summary>
     public const string KeyPrefix = "Merchello:Unfinished:";
 
-    public static readonly IReadOnlyList<string> Keys = [AnnouncementsKey, RenewalKey, SubmissionKey];
+    public static readonly IReadOnlyList<string> Keys = [AnnouncementsKey, RenewalKey, SubmissionKey, PaymentKey, UcpOrderEventKey];
 
     private const int MaxRepeats = 3;
 
@@ -35,26 +41,33 @@ internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtU
     /// <summary>Whether it was repeated so often that something else is wrong.</summary>
     public bool IsGivenUp => Repeats >= MaxRepeats;
 
-    public static UnfinishedWork Start(DateTime nowUtc) => new(nowUtc, nowUtc, 0);
+    public static UnfinishedWork Start(DateTime nowUtc, string? detail = null) => new(nowUtc, nowUtc, 0, detail);
 
     public UnfinishedWork Repeat(DateTime nowUtc) => this with { LastTryAtUtc = nowUtc, Repeats = Repeats + 1 };
 
     public static UnfinishedWork? Get(IReadOnlyDictionary<string, object> extendedData, string key)
     {
-        if (!extendedData.TryGetValue(key, out var raw) ||
-            raw.UnwrapJsonElement()?.ToString()?.Split(' ') is not [var started, var lastTry, var repeats] ||
-            !TryParseUtc(started, out var startedAtUtc) ||
-            !TryParseUtc(lastTry, out var lastTryAtUtc) ||
-            !int.TryParse(repeats, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+        if (!extendedData.TryGetValue(key, out var raw))
         {
             return null;
         }
 
-        return new UnfinishedWork(startedAtUtc, lastTryAtUtc, count);
+        var parts = raw.UnwrapJsonElement()?.ToString()?.Split(' ');
+        if (parts is not { Length: 3 or 4 } ||
+            !TryParseUtc(parts[0], out var startedAtUtc) ||
+            !TryParseUtc(parts[1], out var lastTryAtUtc) ||
+            !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+        {
+            return null;
+        }
+
+        return new UnfinishedWork(startedAtUtc, lastTryAtUtc, count, parts.Length == 4 ? parts[3] : null);
     }
 
     public void Set(IDictionary<string, object> extendedData, string key) =>
-        extendedData[key] = FormattableString.Invariant($"{StartedAtUtc:O} {LastTryAtUtc:O} {Repeats}");
+        extendedData[key] = string.IsNullOrWhiteSpace(Detail)
+            ? FormattableString.Invariant($"{StartedAtUtc:O} {LastTryAtUtc:O} {Repeats}")
+            : FormattableString.Invariant($"{StartedAtUtc:O} {LastTryAtUtc:O} {Repeats} {Detail}");
 
     private static bool TryParseUtc(string text, out DateTime value) =>
         DateTime.TryParseExact(text, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out value);

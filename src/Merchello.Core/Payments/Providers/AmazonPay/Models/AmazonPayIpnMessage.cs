@@ -43,4 +43,7 @@ internal sealed class AmazonPayIpnMessage
 
     [JsonPropertyName("ChargeId")]
     public string? ChargeId { get; init; }
+
+    [JsonPropertyName("Resolution")]
+    public string? Resolution { get; init; }
 }

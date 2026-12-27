@@ -371,10 +371,70 @@ public class BackInStockService(
         }
     }
 
+    public async Task<int> PurgeFinishedSubscriptionsAsync(
+        TimeSpan retentionPeriod,
+        CancellationToken ct = default)
+    {
+        if (retentionPeriod <= TimeSpan.Zero)
+        {
+            return 0;
+        }
+
+        var cutoffUtc = DateTime.UtcNow - retentionPeriod;
+
+        var deletedCount = await TransientDatabaseRetry.ExecuteAsync(async () =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var deleted = await scope.ExecuteWriteWithContextAsync(db => db.BackInStockSubscriptions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .Where(s =>
+                    (s.Status == BackInStockSubscriptionStatus.Notified &&
+                     (s.NotifiedAtUtc ?? s.DateCreatedUtc) < cutoffUtc) ||
+                    (s.Status == BackInStockSubscriptionStatus.Unsubscribed &&
+                     (s.UnsubscribedAtUtc ?? s.DateCreatedUtc) < cutoffUtc) ||
+                    (s.Status == BackInStockSubscriptionStatus.Expired &&
+                     (s.ExpiredAtUtc ?? s.DateCreatedUtc) < cutoffUtc))
+                .ExecuteDeleteAsync(ct));
+            scope.Complete();
+            return deleted;
+        }, logger, "purge finished back-in-stock subscriptions", ct);
+
+        if (deletedCount > 0)
+        {
+            logger.LogInformation(
+                "Purged {Count} finished back-in-stock subscription(s) older than {CutoffUtc:O}",
+                deletedCount,
+                cutoffUtc);
+        }
+
+        return deletedCount;
+    }
+
     private async Task<int> ProcessRestockNotificationsCoreAsync(CancellationToken ct)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var backInStockSettings = runtimeSettings.BackInStock;
+
+        // Purge old finished waitlist entries even when new signups/alerts are disabled
+        // so finished customer email addresses do not accumulate indefinitely.
+        if (backInStockSettings.FinishedRetentionDays > 0)
+        {
+            try
+            {
+                await PurgeFinishedSubscriptionsAsync(
+                    TimeSpan.FromDays(Math.Clamp(backInStockSettings.FinishedRetentionDays, 0, 3650)),
+                    ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error purging finished back-in-stock subscriptions.");
+            }
+        }
+
         if (!backInStockSettings.Enabled)
         {
             return 0;

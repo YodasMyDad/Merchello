@@ -36,4 +36,9 @@ public class PaymentDisputeResolvedNotification(
     /// <c>PaymentSuccess = false</c>, so it no longer counts.
     /// </summary>
     public Accounting.Models.Payment? ReversedChargeback { get; init; }
+
+    /// <summary>
+    /// Previous dispute status before this resolution (e.g., "open", "lost", "resolved_unknown").
+    /// </summary>
+    public string? PreviousStatus { get; init; }
 }

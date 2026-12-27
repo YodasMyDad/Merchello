@@ -492,6 +492,12 @@ public class InvoiceTimelineHandler(
                 }
 
                 invoice.Notes ??= [];
+                if (RepeatedNotifications.IsRunning &&
+                    invoice.Notes.Any(n => string.Equals(n.Description, description, StringComparison.Ordinal)))
+                {
+                    return false;
+                }
+
                 invoice.Notes.Add(new InvoiceNote
                 {
                     DateCreated = DateTime.UtcNow,

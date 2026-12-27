@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Contrôlez la disposition des boutons de paiement express (Apple Pay, Google Pay, PayPal, Link) sur la page de paiement.",
     "expressCheckoutLayoutLabel": "Disposition du paiement express",
     "expressCheckoutLayoutSingleColumn": "Une colonne (empilés en pleine largeur)",
-    "expressCheckoutLayoutTwoColumns": "Deux colonnes (passe en pleine largeur pour 1 bouton)"
+    "expressCheckoutLayoutTwoColumns": "Deux colonnes (passe en pleine largeur pour 1 bouton)",
+    "abandonedFinishedRetentionDaysLabel": "Supprimer les enregistrements terminés après (jours)",
+    "abandonedFinishedRetentionDaysDescription": "Supprimer automatiquement les paniers abandonnés expirés et convertis après ce nombre de jours (0 = conserver toujours).",
+    "backInStockFinishedRetentionDaysLabel": "Supprimer les enregistrements terminés après (jours)",
+    "backInStockFinishedRetentionDaysDescription": "Supprimer automatiquement les inscriptions en liste d'attente notifiées, désabonnées et expirées après ce nombre de jours (0 = conserver toujours)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ajouter un e-mail personnalisé",

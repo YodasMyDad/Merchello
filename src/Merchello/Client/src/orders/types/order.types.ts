@@ -203,6 +203,16 @@ export interface VoidPaymentDto {
   isManualVoid?: boolean;
 }
 
+/** Request to manually resolve an open payment dispute or mark a lost chargeback as won on appeal */
+export interface ResolvePaymentDisputeDto {
+  /** Resolution outcome: "won" or "lost" */
+  outcome: "won" | "lost";
+  /** Optional chargeback amount in invoice currency when resolving as "lost" */
+  amount?: number | null;
+  /** Optional internal staff note/reason */
+  reason?: string | null;
+}
+
 /** Request to preview a refund calculation */
 export interface PreviewRefundRequestDto {
   /** Specific amount to preview refund for. If null, previews full refund. */

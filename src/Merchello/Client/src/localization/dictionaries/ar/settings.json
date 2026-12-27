@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "تحكم في كيفية ترتيب أزرار محافظ الدفع السريع (Apple Pay وGoogle Pay وPayPal وLink) في صفحة إتمام الطلب.",
     "expressCheckoutLayoutLabel": "تخطيط الدفع السريع",
     "expressCheckoutLayoutSingleColumn": "عمود واحد (مكدس بعرض كامل)",
-    "expressCheckoutLayoutTwoColumns": "عمودان (يمتد للعرض الكامل عند وجود زر واحد)"
+    "expressCheckoutLayoutTwoColumns": "عمودان (يمتد للعرض الكامل عند وجود زر واحد)",
+    "abandonedFinishedRetentionDaysLabel": "حذف السجلات المنتهية بعد (أيام)",
+    "abandonedFinishedRetentionDaysDescription": "حذف عمليات الدفع المتروكة المنتهية الصلاحية والمحوّلة تلقائياً بعد هذا العدد من الأيام (0 = الاحتفاظ دائماً).",
+    "backInStockFinishedRetentionDaysLabel": "حذف السجلات المنتهية بعد (أيام)",
+    "backInStockFinishedRetentionDaysDescription": "حذف إدخالات قائمة الانتظار المُبلَّغ عنها والملغاة والمنتهية الصلاحية تلقائياً بعد هذا العدد من الأيام (0 = الاحتفاظ دائماً)."
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

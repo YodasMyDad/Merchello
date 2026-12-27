@@ -56,6 +56,17 @@ public record StorefrontDisplayContext(
     /// </summary>
     public decimal? CrossBorderHomeShippingTaxRate { get; init; }
 
+    /// <summary>
+    /// Whether the active checkout buyer is tax-exempt (e.g. authenticated B2B VAT-exempt account).
+    /// When true and <see cref="ShippingPricesIncludeTax"/> is true, embedded home VAT is stripped from displayed shipping options.
+    /// </summary>
+    public bool IsTaxExempt { get; init; }
+
+    /// <summary>
+    /// The home tax rate embedded in gross shipping prices, used to strip VAT for tax-exempt buyers even on domestic orders.
+    /// </summary>
+    public decimal? HomeShippingTaxRate { get; init; }
+
     public StorefrontDisplayContext(
         string CurrencyCode,
         string CurrencySymbol,

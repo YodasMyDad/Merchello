@@ -35,7 +35,13 @@ internal sealed class RepeatedNotifications
         using var scope = scopes.CreateScope();
         var stored = await scope.ExecuteWithContextAsync(async db =>
         {
-            List<Guid> entityIds = [invoiceId, .. await db.Orders.Where(o => o.InvoiceId == invoiceId).Select(o => o.Id).ToListAsync()];
+            var paymentIds = await db.Payments.Where(p => p.InvoiceId == invoiceId).Select(p => p.Id).ToListAsync();
+            List<Guid> entityIds =
+            [
+                invoiceId,
+                .. await db.Orders.Where(o => o.InvoiceId == invoiceId).Select(o => o.Id).ToListAsync(),
+                .. paymentIds
+            ];
             DateTime? nextRenewalAtUtc = null;
             if (subscriptionId is { } id)
             {

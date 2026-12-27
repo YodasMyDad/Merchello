@@ -426,6 +426,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<IPostcodeMatcher, PostcodeMatcher>();
 
         // Fulfilment
+        builder.Services.AddSingleton<IFulfilmentRetryTrigger, FulfilmentRetryTrigger>();
         builder.Services.AddScoped<IFulfilmentProviderManager, FulfilmentProviderManager>();
         builder.Services.AddScoped<IFulfilmentService, FulfilmentService>();
         builder.Services.AddScoped<IFulfilmentSubmissionService, FulfilmentSubmissionService>();

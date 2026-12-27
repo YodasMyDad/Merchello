@@ -38,5 +38,13 @@ public interface IBackInStockService
         Guid subscriptionId,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Hard-deletes finished (notified, unsubscribed, or expired) back-in-stock subscriptions
+    /// older than the retention period. Returns the number of deleted rows.
+    /// </summary>
+    Task<int> PurgeFinishedSubscriptionsAsync(
+        TimeSpan retentionPeriod,
+        CancellationToken ct = default) => Task.FromResult(0);
+
     string GenerateUnsubscribeToken(BackInStockSubscription subscription);
 }

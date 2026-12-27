@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Určete, jak jsou na stránce pokladny uspořádána tlačítka rychlých peněženek (Apple Pay, Google Pay, PayPal, Link).",
     "expressCheckoutLayoutLabel": "Rozvržení rychlé pokladny",
     "expressCheckoutLayoutSingleColumn": "Jeden sloupec (pod sebou na plnou šířku)",
-    "expressCheckoutLayoutTwoColumns": "Dva sloupce (pro 1 tlačítko na plnou šířku)"
+    "expressCheckoutLayoutTwoColumns": "Dva sloupce (pro 1 tlačítko na plnou šířku)",
+    "abandonedFinishedRetentionDaysLabel": "Smazat ukončené záznamy po (dnech)",
+    "abandonedFinishedRetentionDaysDescription": "Automaticky smazat vypršelé a dokončené opuštěné pokladny po tomto počtu dnů (0 = uchovat navždy).",
+    "backInStockFinishedRetentionDaysLabel": "Smazat ukončené záznamy po (dnech)",
+    "backInStockFinishedRetentionDaysDescription": "Automaticky smazat upozorněné, odhlášené a vypršelé záznamy čekací listiny po tomto počtu dnů (0 = uchovat navždy)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Přidat vlastní e-mail",

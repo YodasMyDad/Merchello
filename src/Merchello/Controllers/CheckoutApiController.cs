@@ -1571,10 +1571,11 @@ public class CheckoutApiController(
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayCurrencySymbol = displayContext.CurrencySymbol;
 
+        var basketDisplayContext = displayContext.ForQuote(activeInitBasket);
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             initResult.GroupingResult,
             initResult.AutoSelectedShippingOptions,
-            displayContext.ForQuote(activeInitBasket),
+            basketDisplayContext,
             activeInitBasket.EffectiveShippingTaxRate);
         var initPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
             initResult.GroupingResult.AvailablePickupLocations,
@@ -1582,9 +1583,9 @@ public class CheckoutApiController(
         var initSession = await checkoutSessionService.GetSessionAsync(activeInitBasket.Id, ct);
 
         // Use basket's effective shipping tax rate for combined total when context rate is null (proportional mode)
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = activeInitBasket.EffectiveShippingTaxRate };
+        var effectiveContext = basketDisplayContext.ShippingTaxRate.HasValue
+            ? basketDisplayContext
+            : basketDisplayContext with { ShippingTaxRate = activeInitBasket.EffectiveShippingTaxRate };
 
         // Apply same tax-inclusive logic to combined shipping total for consistency
         var displayCombinedShippingTotal = QuotedBasket.IsQuote(activeInitBasket)
@@ -1694,7 +1695,7 @@ public class CheckoutApiController(
                 ? checkoutDtoMapper.MapOrderGroupsToDto(
                     payload.GroupingResult,
                     payload.AutoSelectedShippingOptions,
-                    displayContext,
+                    displayContext.ForQuote(payload.Basket),
                     payload.Basket.EffectiveShippingTaxRate)
                 : [];
 
@@ -1717,15 +1718,16 @@ public class CheckoutApiController(
         }
 
         var updatedBasket = payload!.Basket;
+        var updatedBasketDisplayContext = displayContext.ForQuote(updatedBasket);
         var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
             payload.GroupingResult,
             payload.AutoSelectedShippingOptions,
-            displayContext,
+            updatedBasketDisplayContext,
             updatedBasket.EffectiveShippingTaxRate);
 
-        var effectiveContext = displayContext.ShippingTaxRate.HasValue
-            ? displayContext
-            : displayContext with { ShippingTaxRate = updatedBasket.EffectiveShippingTaxRate };
+        var effectiveContext = updatedBasketDisplayContext.ShippingTaxRate.HasValue
+            ? updatedBasketDisplayContext
+            : updatedBasketDisplayContext with { ShippingTaxRate = updatedBasket.EffectiveShippingTaxRate };
         var displayCombinedShippingTotal = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
             payload.CombinedShippingTotal,
             effectiveContext,

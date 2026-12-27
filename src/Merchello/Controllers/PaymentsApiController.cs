@@ -430,6 +430,59 @@ public class PaymentsApiController(
     }
 
     /// <summary>
+    /// Manually resolves an open payment dispute (won or lost) or marks a lost chargeback as won on appeal.
+    /// Used for gateways that do not emit a resolution webhook (such as Quickpay disputes or WorldPay reversals).
+    /// </summary>
+    [HttpPost("payments/{id:guid}/dispute/resolve")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<PaymentDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResolveDispute(
+        Guid id,
+        [FromBody] ResolvePaymentDisputeDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        var (_, scopeError) = await EnsurePaymentInStoreScopeAsync(id, cancellationToken);
+        if (scopeError != null)
+        {
+            return scopeError;
+        }
+
+        if (request == null || string.IsNullOrWhiteSpace(request.Outcome))
+        {
+            return BadRequest("Dispute outcome ('won' or 'lost') is required.");
+        }
+
+        if (currentUserPermissionService?.GetCurrentUser() is not { } currentUser)
+        {
+            return Unauthorized("Unable to resolve authenticated backoffice user.");
+        }
+
+        var resolvedBy = !string.IsNullOrWhiteSpace(currentUser.Name)
+            ? currentUser.Name
+            : currentUser.Username;
+
+        var result = await paymentService.ResolvePaymentDisputeManuallyAsync(new ResolvePaymentDisputeParameters
+        {
+            PaymentId = id,
+            Outcome = request.Outcome,
+            Amount = request.Amount,
+            Reason = request.Reason,
+            ResolvedBy = resolvedBy
+        }, cancellationToken);
+
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        var dto = await MapToPaymentDtoAsync(result.ResultObject!, cancellationToken);
+        return Ok(dto);
+    }
+
+    /// <summary>
     /// Preview a refund calculation without processing it.
     /// Returns calculated amounts and provider capabilities for UI preview.
     /// </summary>

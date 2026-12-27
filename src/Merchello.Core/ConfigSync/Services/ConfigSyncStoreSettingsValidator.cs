@@ -214,6 +214,11 @@ internal static partial class ConfigSyncStoreSettingsValidator
             {
                 errors.Add("Abandoned checkout max recovery emails must be between 0 and 3.", "abandonedCheckout.maxRecoveryEmails");
             }
+
+            if (dto.AbandonedCheckout.FinishedRetentionDays is < 0 or > 3650)
+            {
+                errors.Add("Abandoned checkout finished record retention must be between 0 and 3,650 days (0 = keep forever).", "abandonedCheckout.finishedRetentionDays");
+            }
         }
 
         if (dto.InvoiceReminders != null)
@@ -259,6 +264,11 @@ internal static partial class ConfigSyncStoreSettingsValidator
             if (dto.BackInStock.ExpireAfterDays is < 0 or > 3650)
             {
                 errors.Add("Back-in-stock expiry days must be between 0 and 3,650.", "backInStock.expireAfterDays");
+            }
+
+            if (dto.BackInStock.FinishedRetentionDays is < 0 or > 3650)
+            {
+                errors.Add("Back-in-stock finished record retention must be between 0 and 3,650 days (0 = keep forever).", "backInStock.finishedRetentionDays");
             }
         }
 

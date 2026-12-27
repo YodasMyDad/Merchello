@@ -27,7 +27,12 @@ public partial class BuckarooPaymentProvider : IPaymentCaptureProvider
         foreach (var related in ReadRelatedTransactions(original))
         {
             if (related.Type is not null &&
-                (related.Type.Contains("refund", StringComparison.OrdinalIgnoreCase) || related.Type.Contains("cancel", StringComparison.OrdinalIgnoreCase)))
+                (related.Type.Contains("refund", StringComparison.OrdinalIgnoreCase) ||
+                 related.Type.Contains("cancel", StringComparison.OrdinalIgnoreCase) ||
+                 related.Type.Contains("reversal", StringComparison.OrdinalIgnoreCase) ||
+                 related.Type.Contains("storno", StringComparison.OrdinalIgnoreCase) ||
+                 related.Type.Contains("chargeback", StringComparison.OrdinalIgnoreCase) ||
+                 related.Type.Contains("reject", StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }

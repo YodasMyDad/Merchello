@@ -55,4 +55,9 @@ public class AbandonedCheckoutSettings
     /// Maximum number of recovery emails to send per abandoned checkout.
     /// </summary>
     public int MaxRecoveryEmails { get; set; } = 3;
+
+    /// <summary>
+    /// Days to keep expired or converted abandoned checkouts before hard-deleting them (0 = keep forever; default 90).
+    /// </summary>
+    public int FinishedRetentionDays { get; set; } = 90;
 }

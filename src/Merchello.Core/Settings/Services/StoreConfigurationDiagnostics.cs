@@ -42,6 +42,7 @@ internal static class StoreConfigurationDiagnostics
         "Merchello:AbandonedCheckout:ReminderEmailDelayHours",
         "Merchello:AbandonedCheckout:FinalEmailDelayHours",
         "Merchello:AbandonedCheckout:MaxRecoveryEmails",
+        "Merchello:AbandonedCheckout:FinishedRetentionDays",
         "Merchello:Email:DefaultFromAddress",
         "Merchello:Email:DefaultFromName",
         "Merchello:Email:DefaultReplyToAddress"

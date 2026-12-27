@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Kontrolirajte kako su raspoređeni gumbi novčanika za brzu naplatu (Apple Pay, Google Pay, PayPal, Link) na stranici naplate.",
     "expressCheckoutLayoutLabel": "Raspored brze naplate",
     "expressCheckoutLayoutSingleColumn": "Jedan stupac (složeno u punoj širini)",
-    "expressCheckoutLayoutTwoColumns": "Dva stupca (prelazi na punu širinu za 1 gumb)"
+    "expressCheckoutLayoutTwoColumns": "Dva stupca (prelazi na punu širinu za 1 gumb)",
+    "abandonedFinishedRetentionDaysLabel": "Izbriši dovršene zapise nakon (dana)",
+    "abandonedFinishedRetentionDaysDescription": "Automatski izbriši istekle i dovršene napuštene narudžbe nakon ovog broja dana (0 = čuvaj zauvijek).",
+    "backInStockFinishedRetentionDaysLabel": "Izbriši dovršene zapise nakon (dana)",
+    "backInStockFinishedRetentionDaysDescription": "Automatski izbriši obaviještene, odjavljene i istekle unose s liste čekanja nakon ovog broja dana (0 = čuvaj zauvijek)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođenu e-poštu",

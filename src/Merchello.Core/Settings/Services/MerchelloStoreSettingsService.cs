@@ -265,6 +265,7 @@ public class MerchelloStoreSettingsService(
         abandonedCheckout.ReminderEmailDelayHours = abandonedSection.ReminderEmailDelayHours;
         abandonedCheckout.FinalEmailDelayHours = abandonedSection.FinalEmailDelayHours;
         abandonedCheckout.MaxRecoveryEmails = Math.Clamp(abandonedSection.MaxRecoveryEmails, 0, 3);
+        abandonedCheckout.FinishedRetentionDays = Math.Clamp(abandonedSection.FinishedRetentionDays, 0, 3650);
 
         var invoiceReminders = CloneInvoiceReminderSettings(invoiceReminderOptions.CurrentValue);
         invoiceReminders.ReminderDaysBeforeDue = remindersSection.ReminderDaysBeforeDue;
@@ -1418,7 +1419,8 @@ public class MerchelloStoreSettingsService(
                 FirstEmailDelayHours = abandoned.FirstEmailDelayHours,
                 ReminderEmailDelayHours = abandoned.ReminderEmailDelayHours,
                 FinalEmailDelayHours = abandoned.FinalEmailDelayHours,
-                MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
+                MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3),
+                FinishedRetentionDays = Math.Clamp(abandoned.FinishedRetentionDays, 0, 3650)
             },
             Email = new StoreConfigurationEmailDto
             {
@@ -1513,7 +1515,8 @@ public class MerchelloStoreSettingsService(
                 MinimumAvailableStock = Math.Clamp(backInStock.MinimumAvailableStock, 1, 10000),
                 NotificationBatchSize = Math.Clamp(backInStock.NotificationBatchSize, 1, 1000),
                 MaxNotificationsPerRun = Math.Clamp(backInStock.MaxNotificationsPerRun, 1, 5000),
-                ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650)
+                ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650),
+                FinishedRetentionDays = Math.Clamp(backInStock.FinishedRetentionDays, 0, 3650)
             }
         };
         configuration.Version = StoreConfigurationChanges.GetVersion(configuration);
@@ -1994,6 +1997,16 @@ public class MerchelloStoreSettingsService(
             {
                 result.AddErrorMessage("Back-in-stock subscription expiry must be between 0 and 3,650 days (0 = never expire).");
             }
+
+            if (backInStock.FinishedRetentionDays is < 0 or > 3650)
+            {
+                result.AddErrorMessage("Back-in-stock finished record retention must be between 0 and 3,650 days (0 = keep forever).");
+            }
+        }
+
+        if (configuration.AbandonedCheckout?.FinishedRetentionDays is < 0 or > 3650)
+        {
+            result.AddErrorMessage("Abandoned checkout finished record retention must be between 0 and 3,650 days (0 = keep forever).");
         }
     }
 
@@ -2338,7 +2351,8 @@ public class MerchelloStoreSettingsService(
             FirstEmailDelayHours = Math.Max(0, abandoned.FirstEmailDelayHours),
             ReminderEmailDelayHours = Math.Max(0, abandoned.ReminderEmailDelayHours),
             FinalEmailDelayHours = Math.Max(0, abandoned.FinalEmailDelayHours),
-            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
+            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3),
+            FinishedRetentionDays = Math.Clamp(abandoned.FinishedRetentionDays, 0, 3650)
         };
 
         store.Email = new MerchelloStoreEmailSettings
@@ -2433,7 +2447,8 @@ public class MerchelloStoreSettingsService(
                 MinimumAvailableStock = Math.Clamp(configuration.BackInStock.MinimumAvailableStock, 1, 10000),
                 NotificationBatchSize = Math.Clamp(configuration.BackInStock.NotificationBatchSize, 1, 1000),
                 MaxNotificationsPerRun = Math.Clamp(configuration.BackInStock.MaxNotificationsPerRun, 1, 5000),
-                ExpireAfterDays = Math.Clamp(configuration.BackInStock.ExpireAfterDays, 0, 3650)
+                ExpireAfterDays = Math.Clamp(configuration.BackInStock.ExpireAfterDays, 0, 3650),
+                FinishedRetentionDays = Math.Clamp(configuration.BackInStock.FinishedRetentionDays, 0, 3650)
             };
         }
     }
@@ -2607,7 +2622,8 @@ public class MerchelloStoreSettingsService(
             FirstEmailDelayHours = source.FirstEmailDelayHours,
             ReminderEmailDelayHours = source.ReminderEmailDelayHours,
             FinalEmailDelayHours = source.FinalEmailDelayHours,
-            MaxRecoveryEmails = Math.Clamp(source.MaxRecoveryEmails, 0, 3)
+            MaxRecoveryEmails = Math.Clamp(source.MaxRecoveryEmails, 0, 3),
+            FinishedRetentionDays = Math.Clamp(source.FinishedRetentionDays, 0, 3650)
         };
     }
 
@@ -2849,7 +2865,8 @@ public class MerchelloStoreSettingsService(
             MinimumAvailableStock = Math.Clamp(source.MinimumAvailableStock, 1, 10000),
             NotificationBatchSize = Math.Clamp(source.NotificationBatchSize, 1, 1000),
             MaxNotificationsPerRun = Math.Clamp(source.MaxNotificationsPerRun, 1, 5000),
-            ExpireAfterDays = Math.Clamp(source.ExpireAfterDays, 0, 3650)
+            ExpireAfterDays = Math.Clamp(source.ExpireAfterDays, 0, 3650),
+            FinishedRetentionDays = Math.Clamp(source.FinishedRetentionDays, 0, 3650)
         };
     }
 
@@ -3116,7 +3133,8 @@ public class MerchelloStoreSettingsService(
             FirstEmailDelayHours = Math.Max(0, baseAbandoned.FirstEmailDelayHours),
             ReminderEmailDelayHours = Math.Max(0, baseAbandoned.ReminderEmailDelayHours),
             FinalEmailDelayHours = Math.Max(0, baseAbandoned.FinalEmailDelayHours),
-            MaxRecoveryEmails = Math.Clamp(baseAbandoned.MaxRecoveryEmails, 0, 3)
+            MaxRecoveryEmails = Math.Clamp(baseAbandoned.MaxRecoveryEmails, 0, 3),
+            FinishedRetentionDays = Math.Clamp(baseAbandoned.FinishedRetentionDays, 0, 3650)
         };
         store.InvoiceReminders = new MerchelloStoreInvoiceRemindersSettings
         {

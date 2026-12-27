@@ -13,8 +13,10 @@ using Merchello.Core.Notifications.TaxGroup;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Tests.Checkout;
 using Merchello.Tests.TestInfrastructure;
@@ -36,7 +38,7 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
 
     public static TheoryData<string> Changes =>
     [
-        "tax group update", "tax group delete", "product create", "product clone", "product delete",
+        "tax group update", "tax group delete", "product create", "product update", "product bulk edit", "product clone", "product delete",
         "payment", "manual payment", "batch payment",
         "checkout invoice", "checkout order", "checkout order save", "manual order"
     ];
@@ -96,6 +98,126 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
     }
 
     [Fact]
+    public async Task ProductSavingHandlerMutations_AcrossScalarsAndRelations_ArePersistedForUpdateAndBulkEdit()
+    {
+        fixture.ResetDatabase();
+        fixture.ResetMocks();
+
+        var data = fixture.CreateDataBuilder();
+        var tax = data.CreateTaxGroup("Tax", 10m);
+        var type = data.CreateProductType("Type");
+        var warehouse1 = data.CreateWarehouse("Main", "GB");
+        var warehouse2 = data.CreateWarehouse("Secondary", "GB");
+        var collection = data.CreateProductCollection("Featured");
+        await data.SaveChangesAsync();
+        fixture.DbContext.ChangeTracker.Clear();
+
+        var created = await fixture.GetService<IProductService>().CreateProductRoot(new CreateProductRootDto
+        {
+            RootName = "Desk Lamp",
+            TaxGroupId = tax.Id,
+            ProductTypeId = type.Id,
+            WarehouseIds = [warehouse1.Id],
+            DefaultVariant = new CreateVariantDto { Sku = "DL-1", Price = 25m }
+        });
+        created.Success.ShouldBeTrue();
+        var rootId = created.ResultObject!.Id;
+
+        fixture.Handlers.On<ProductSavingNotification>(n => Do(() =>
+        {
+            n.Product.RootName = Adjusted;
+            n.Product.Vendor = "HandlerVendor";
+            n.Product.ExtendedData["HandlerNote"] = "enriched";
+            var variant = n.Product.Products.Single();
+            variant.Price = 42m;
+            n.Product.ProductRootCollections.Add(new ProductRootCollection
+            {
+                ProductRootId = n.Product.Id,
+                CollectionId = collection.Id,
+                SortOrder = 7,
+                IsAutomatic = false
+            });
+            n.Product.ProductRootTags.Add(new ProductRootTag
+            {
+                ProductRootId = n.Product.Id,
+                ProductTag = new ProductTag { Name = "HandlerTag", NormalizedName = "handlertag" }
+            });
+            n.Product.ProductRootWarehouses.Add(new ProductRootWarehouse
+            {
+                ProductRootId = n.Product.Id,
+                WarehouseId = warehouse2.Id,
+                PriorityOrder = 2
+            });
+            variant.ProductWarehouses.Add(new ProductWarehouse
+            {
+                ProductId = variant.Id,
+                WarehouseId = warehouse2.Id,
+                Stock = 15,
+                TrackStock = true
+            });
+        }));
+
+        var update = await fixture.GetService<IProductService>().UpdateProductRoot(rootId, new UpdateProductRootDto
+        {
+            RootName = "Requested Name"
+        });
+        update.Success.ShouldBeTrue(string.Join("; ", update.Messages.Select(m => m.Message)));
+
+        await using (var db = fixture.CreateDbContext())
+        {
+            var saved = await db.RootProducts
+                .Include(r => r.Products).ThenInclude(v => v.ProductWarehouses)
+                .Include(r => r.ProductRootCollections)
+                .Include(r => r.ProductRootTags).ThenInclude(rt => rt.ProductTag)
+                .Include(r => r.ProductRootWarehouses)
+                .SingleAsync(r => r.Id == rootId);
+
+            saved.RootName.ShouldBe(Adjusted);
+            saved.Vendor.ShouldBe("HandlerVendor");
+            saved.ExtendedData["HandlerNote"].UnwrapJsonElement()?.ToString().ShouldBe("enriched");
+            saved.Products.Single().Price.ShouldBe(42m);
+            saved.ProductRootCollections.Select(c => c.CollectionId).ShouldContain(collection.Id);
+            saved.ProductRootTags.Select(t => t.ProductTag.NormalizedName).ShouldContain("handlertag");
+            saved.ProductRootWarehouses.Select(w => w.WarehouseId).ShouldContain(warehouse2.Id);
+            saved.Products.Single().ProductWarehouses.Single(w => w.WarehouseId == warehouse2.Id).Stock.ShouldBe(15);
+        }
+
+        fixture.ResetMocks();
+        fixture.Handlers.On<ProductSavingNotification>(n => Do(() =>
+        {
+            n.Product.Vendor = "BulkHandlerVendor";
+            n.Product.ExtendedData["BulkKey"] = "yes";
+            n.Product.ProductRootCollections.Clear();
+            n.Product.ProductRootTags.Clear();
+        }));
+
+        var bulk = await fixture.GetService<IProductCatalogOpsService>().BulkEditProductsAsync(new BulkEditProductsParameters
+        {
+            Request = new BulkEditProductsDto
+            {
+                ProductRootIds = [rootId],
+                Status = ProductStatus.Archived
+            }
+        });
+        bulk.Success.ShouldBeTrue(string.Join("; ", bulk.Messages.Select(m => m.Message)));
+        bulk.ResultObject!.ProcessedRootCount.ShouldBe(1);
+
+        await using (var db = fixture.CreateDbContext())
+        {
+            var saved = await db.RootProducts
+                .Include(r => r.ProductRootCollections)
+                .Include(r => r.ProductRootTags)
+                .SingleAsync(r => r.Id == rootId);
+
+            saved.Status.ShouldBe(ProductStatus.Archived);
+            saved.Vendor.ShouldBe("BulkHandlerVendor");
+            saved.ExtendedData["BulkKey"].UnwrapJsonElement()?.ToString().ShouldBe("yes");
+            saved.ProductRootCollections.ShouldBeEmpty();
+            saved.ProductRootTags.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
     public async Task AHandlerSeesTheNumberOfAManualOrder_AndCanGiveItsOwn_UnlessItIsTaken()
     {
         fixture.ResetDatabase();
@@ -152,6 +274,25 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
             case "product create":
                 On<ProductCreatingNotification>();
                 return await CreateProductAsync();
+            case "product update":
+                var updateTarget = await SaveProductAsync();
+                On<ProductSavingNotification>();
+                return Outcome(await fixture.GetService<IProductService>().UpdateProductRoot(updateTarget, new UpdateProductRootDto { RootName = "Updated Lamp" }));
+            case "product bulk edit":
+                var bulkTarget = await SaveProductAsync();
+                On<ProductSavingNotification>();
+                var bulkResult = await fixture.GetService<IProductCatalogOpsService>().BulkEditProductsAsync(new BulkEditProductsParameters
+                {
+                    Request = new BulkEditProductsDto
+                    {
+                        ProductRootIds = [bulkTarget],
+                        Vendor = "BulkVendor"
+                    }
+                });
+                var bulkFailed = bulkResult.ResultObject?.Errors.FirstOrDefault();
+                return bulkResult.Success && bulkResult.ResultObject?.ProcessedRootCount == 1
+                    ? (true, null)
+                    : (false, bulkFailed ?? string.Join("; ", bulkResult.Messages.Select(m => m.Message)));
             case "product clone":
                 var source = await SaveProductAsync();
                 On<ProductCreatingNotification>();
@@ -199,7 +340,8 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
     {
         await using var db = fixture.CreateDbContext();
         var groups = string.Join(",", await db.TaxGroups.OrderBy(t => t.Id).Select(t => t.Name + t.TaxPercentage).ToListAsync());
-        return $"taxes {groups} products {await db.RootProducts.CountAsync()}/{await db.Products.CountAsync()} " +
+        var roots = string.Join(",", await db.RootProducts.OrderBy(p => p.Id).Select(p => $"{p.RootName}|{p.Vendor}|{p.Status}").ToListAsync());
+        return $"taxes {groups} products {await db.RootProducts.CountAsync()}/{await db.Products.CountAsync()}[{roots}] " +
                $"invoices {await db.Invoices.CountAsync()} orders {await db.Orders.CountAsync()} payments {await db.Payments.CountAsync()}";
     }
 

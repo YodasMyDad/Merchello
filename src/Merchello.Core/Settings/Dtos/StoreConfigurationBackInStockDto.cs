@@ -14,4 +14,6 @@ public class StoreConfigurationBackInStockDto
     public int MaxNotificationsPerRun { get; set; } = 500;
 
     public int ExpireAfterDays { get; set; } = 90;
+
+    public int FinishedRetentionDays { get; set; } = 90;
 }

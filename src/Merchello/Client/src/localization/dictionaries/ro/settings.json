@@ -857,7 +857,11 @@
     "expressCheckoutLayoutDescription": "Controlează modul în care sunt aranjate butoanele de plată rapidă (Apple Pay, Google Pay, PayPal, Link) pe pagina de finalizare.",
     "expressCheckoutLayoutLabel": "Aspect plată rapidă",
     "expressCheckoutLayoutSingleColumn": "O singură coloană (suprapuse pe toată lățimea)",
-    "expressCheckoutLayoutTwoColumns": "Două coloane (lățime completă pentru 1 buton)"
+    "expressCheckoutLayoutTwoColumns": "Două coloane (lățime completă pentru 1 buton)",
+    "abandonedFinishedRetentionDaysLabel": "Șterge înregistrările finalizate după (zile)",
+    "abandonedFinishedRetentionDaysDescription": "Șterge automat comenzile abandonate expirate și convertite după acest număr de zile (0 = păstrează permanent).",
+    "backInStockFinishedRetentionDaysLabel": "Șterge înregistrările finalizate după (zile)",
+    "backInStockFinishedRetentionDaysDescription": "Șterge automat intrările din lista de așteptare notificate, dezabonate și expirate după acest număr de zile (0 = păstrează permanent)."
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

@@ -10,6 +10,7 @@ using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services;
+using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Tax.Providers;
@@ -32,7 +33,8 @@ public class FulfilmentProviderManager(
     IOptions<FulfilmentSettings> settings,
     ILogger<FulfilmentProviderManager> logger,
     IProviderSettingsProtector? providerSettingsProtector = null,
-    IStoreContext? storeContext = null) : IFulfilmentProviderManager, IDisposable
+    IStoreContext? storeContext = null,
+    IFulfilmentRetryTrigger? retryTrigger = null) : IFulfilmentProviderManager, IDisposable
 {
     private static readonly TimeSpan RetiredSlotGracePeriod = TimeSpan.FromMinutes(1);
     private readonly FulfilmentSettings _settings = settings.Value;
@@ -295,7 +297,7 @@ public class FulfilmentProviderManager(
             }
         }
 
-        async Task<FulfilmentProviderConfiguration> PersistAsync()
+        async Task<(FulfilmentProviderConfiguration Saved, bool BecameEnabled)> PersistAsync()
         {
             using var scope = efCoreScopeProvider.CreateScope();
 
@@ -314,6 +316,7 @@ public class FulfilmentProviderManager(
 
                 if (existing != null)
                 {
+                    var wasEnabled = existing.IsEnabled;
                     existing.DisplayName = configuration.DisplayName;
                     existing.IsEnabled = configuration.IsEnabled;
                     existing.InventorySyncMode = configuration.InventorySyncMode;
@@ -335,7 +338,7 @@ public class FulfilmentProviderManager(
 
                     rowWriter.SetEnabled(existing, configuration.IsEnabled, isGlobalEnabled);
                     await ProviderRowWriter.SaveAsync(db, cancellationToken);
-                    return existing;
+                    return (existing, !wasEnabled && existing.IsEnabled);
                 }
 
                 var entityToAdd = new FulfilmentProviderConfiguration
@@ -359,7 +362,7 @@ public class FulfilmentProviderManager(
                 rowWriter.SetEnabled(entityToAdd, configuration.IsEnabled, isGlobalEnabled);
                 db.ProviderConfigurations.Add(entityToAdd);
                 await ProviderRowWriter.SaveAsync(db, cancellationToken);
-                return entityToAdd;
+                return (entityToAdd, entityToAdd.IsEnabled);
             });
 
             scope.Complete();
@@ -367,17 +370,22 @@ public class FulfilmentProviderManager(
         }
 
         FulfilmentProviderConfiguration result;
+        bool becameEnabled;
         try
         {
-            result = await PersistAsync();
+            (result, becameEnabled) = await PersistAsync();
         }
         catch (DbUpdateException ex)
         {
             logger.LogWarning(ex, "Concurrent write detected when saving fulfilment provider '{ProviderKey}'. Retrying as update.", normalizedKey);
-            result = await PersistAsync();
+            (result, becameEnabled) = await PersistAsync();
         }
 
         await ClearCacheAsync(targetStoreId, cancellationToken);
+        if (becameEnabled)
+        {
+            retryTrigger?.SignalProviderEnabled();
+        }
 
         return new FulfilmentProviderConfiguration
         {
@@ -399,9 +407,10 @@ public class FulfilmentProviderManager(
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
         bool success;
+        bool becameEnabled;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            success = await ProviderRowWriter.WriteAsync(scope, async db =>
+            (success, becameEnabled) = await ProviderRowWriter.WriteAsync(scope, async db =>
             {
                 var config = await db.ProviderConfigurations
                     .OfType<FulfilmentProviderConfiguration>()
@@ -410,9 +419,11 @@ public class FulfilmentProviderManager(
                 if (config == null ||
                     (config.StoreId.HasValue && config.StoreId != targetStoreId))
                 {
-                    return false;
+                    return (false, false);
                 }
 
+                bool wasEnabled;
+                bool isNowEnabled;
                 if (targetStoreId.HasValue && !config.StoreId.HasValue)
                 {
                     var existingOverride = await db.ProviderConfigurations
@@ -420,6 +431,7 @@ public class FulfilmentProviderManager(
                         .FirstOrDefaultAsync(
                             c => c.StoreId == targetStoreId && c.ProviderKey == config.ProviderKey,
                             cancellationToken);
+                    wasEnabled = existingOverride?.IsEnabled ?? config.IsEnabled;
                     if (existingOverride == null)
                     {
                         existingOverride = new FulfilmentProviderConfiguration
@@ -439,23 +451,31 @@ public class FulfilmentProviderManager(
 
                     rowWriter.SetEnabled(existingOverride, enabled, config.IsEnabled);
                     existingOverride.UpdateDate = DateTime.UtcNow;
+                    isNowEnabled = existingOverride.IsEnabled;
                 }
                 else
                 {
+                    wasEnabled = config.IsEnabled;
                     var isGlobalEnabled = await ProviderRowWriter.GetGlobalSwitchAsync<FulfilmentProviderConfiguration>(
                         db, config.StoreId, config.ProviderKey, cancellationToken);
                     rowWriter.SetEnabled(config, enabled, isGlobalEnabled);
                     config.UpdateDate = DateTime.UtcNow;
+                    isNowEnabled = config.IsEnabled;
                 }
 
                 await ProviderRowWriter.SaveAsync(db, cancellationToken);
-                return true;
+                return (true, !wasEnabled && isNowEnabled);
             });
 
             scope.Complete();
         }
 
         await ClearCacheAsync(targetStoreId, cancellationToken);
+        if (becameEnabled)
+        {
+            retryTrigger?.SignalProviderEnabled();
+        }
+
         return success;
     }
 

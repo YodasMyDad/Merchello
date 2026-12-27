@@ -139,8 +139,9 @@ public class DigitalProductPaymentHandler(
                 await AutoCompleteOrdersAsync(invoice, ct);
             }
 
-            // Only publish delivery notification when links were newly created (avoids duplicates on subsequent payments)
-            if (createdNewLinks && await ShouldSendDeliveryNotificationAsync(invoice, ct))
+            // Publish delivery notification when links were newly created, or when replaying an interrupted
+            // payment so an email/webhook missed before a crash is queued (RepeatedNotifications deduplicates stored deliveries).
+            if ((createdNewLinks || RepeatedNotifications.IsRunning) && await ShouldSendDeliveryNotificationAsync(invoice, ct))
             {
                 await notificationPublisher.PublishAsync(
                     new DigitalProductDeliveredNotification(invoice, downloadLinks),

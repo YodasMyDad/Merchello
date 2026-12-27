@@ -202,6 +202,7 @@ describe("merchello api client", () => {
         reminderEmailDelayHours: 24,
         finalEmailDelayHours: 48,
         maxRecoveryEmails: 3,
+        finishedRetentionDays: 90,
         requireMarketingConsent: false,
       },
       email: {
@@ -298,6 +299,7 @@ describe("merchello api client", () => {
         reminderEmailDelayHours: 24,
         finalEmailDelayHours: 48,
         maxRecoveryEmails: 3,
+        finishedRetentionDays: 90,
         requireMarketingConsent: false,
       },
       email: {

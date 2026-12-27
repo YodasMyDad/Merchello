@@ -381,7 +381,7 @@
     "defaultShippingCountry": "Standardland för frakt",
     "storeMode": "Butiksläge",
     "cloneSettingsFrom": "Klona inställningar från",
-    "cloneSettingsHint": "En kopia kan öppnas av samma användargrupper som den ursprungliga butiken. Beställningar, kunder och leverantörshemligheter kopieras inte.",
+    "cloneSettingsHint": "Exkluderar beställningar, kunder och leverantörshemligheter.",
     "initialRoutingHeading": "Initial dirigering för butiksfront (valfritt)",
     "hostname": "Värdnamn",
     "initialHostname": "Initialt värdnamn",
