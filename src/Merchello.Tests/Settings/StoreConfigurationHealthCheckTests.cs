@@ -8,6 +8,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Providers.ShopPay;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
@@ -144,6 +145,25 @@ public class StoreConfigurationHealthCheckTests : IDisposable
         item.Description!.ShouldContain("Merchello:DisplayPricesIncTax");
         item.Description.ShouldContain("Merchello:Store:Name");
         item.Description.ShouldNotContain("EnableCheckout");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_ReportsMoreThanOneDefaultStore(bool isSecondDefault)
+    {
+        var factory = new MerchelloStoreFactory();
+        _db.MerchelloStores.AddRange(
+            factory.CreateStore("default", "Main shop", "GBP", "GB", isDefault: true),
+            factory.CreateStore("uk", "UK shop", "GBP", "GB", isDefault: isSecondDefault, sortOrder: 1));
+        await _db.SaveChangesAsync();
+        var check = CreateCheck(new MerchelloSettings(), configValues: null, environmentName: Environments.Development);
+
+        var page = await check.GetDetailPageAsync(1, 10);
+
+        var item = page.Items.SingleOrDefault(i => i.Id == "several-default-stores");
+        (item != null).ShouldBe(isSecondDefault);
+        item?.Description!.ShouldContain("Main shop, UK shop");
     }
 
     [Fact]

@@ -128,7 +128,10 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
 Click **Manage** on a store to open its four configuration tabs. On **General & Access**:
 
 - Update **Display Name**, **Store Mode**, **Active** status, and **Sort Order** (controls order in the sidebar switcher).
-- Administrators can promote a store to **Default Store** if needed.
+- Administrators can promote a store to **Default Store**. It then serves every address that belongs to no other store.
+  - **Orders, carts and customer records stay with their store.** Records from before the shop had several stores belong to the first store (key `default`) and stay there. If that store has a record twice, for example two order statuses with the same alias, the promotion is refused with their names: rename or delete one of the two.
+  - **Provider settings change.** The default store always uses the **global** provider settings (payments, shipping, tax, fulfilment), not settings of its own. If the store has its own payment account, enter that account in the global settings, and give the other stores their own settings, before you promote it.
+  - There is one default store. If an older version left two, **Merchello → Health Checks** reports it, and the store has a button **Make this the only default store**.
 - Under **Per-Store Staff Access**, check which **Umbraco User Groups** (`AllowedUserGroupKeys`) may access this store:
   - **All unchecked (default):** Every staff member with `Merchello.Section` access can work in this store.
   - **One or more groups checked:** Only members of those User Groups (plus Umbraco Administrators) see this store in the switcher or can query its Backoffice APIs. Non-admin users attempting to pass another store's `X-Merchello-Store` header receive **`403 Forbidden`**.

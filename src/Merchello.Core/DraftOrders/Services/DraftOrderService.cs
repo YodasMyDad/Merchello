@@ -3039,12 +3039,15 @@ public partial class DraftOrderService(
     private async Task<string> GenerateNextDraftNumberAsync(Guid? storeId, int offset = 0, CancellationToken ct = default)
     {
         List<string> existingNumbers;
+
+        // Drafts without a store are from before the shop had several. They belong to the default store.
+        var isDefaultStore = storeContext?.IsDefaultStore != false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             existingNumbers = await scope.ExecuteWithContextAsync(async db =>
                 await db.DraftOrders
                     .AsNoTracking()
-                    .Where(d => d.StoreId == storeId)
+                    .Where(d => d.StoreId == storeId || (isDefaultStore && d.StoreId == null))
                     .Select(d => d.DraftNumber)
                     .ToListAsync(ct));
             scope.Complete();

@@ -900,6 +900,14 @@ public class MultiStoreIntegrationTests : IClassFixture<ServiceTestFixture>
         StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.Currency, storeContext)
             .ShouldBe($"{Constants.Cookies.Currency}_uk-flagship");
 
+        // Another default store changes no cookie name, so both stores keep their carts
+        storeContext.SetStore(Guid.NewGuid(), "uk-flagship", isDefaultStore: true, isMultiStoreActive: true);
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)
+            .ShouldBe($"{Constants.Cookies.BasketId}_uk-flagship");
+        storeContext.SetStore(Guid.NewGuid(), "default", isDefaultStore: false, isMultiStoreActive: true);
+        StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext)
+            .ShouldBe(Constants.Cookies.BasketId);
+
         // StoreRoutingHelper path prefix stripping & URL building
         StoreRoutingHelper.StripPathPrefix("uk/canvas-tote-bag", "/uk").ShouldBe("canvas-tote-bag");
         StoreRoutingHelper.StripPathPrefix("ukraine/canvas-tote-bag", "/uk").ShouldBe("ukraine/canvas-tote-bag");

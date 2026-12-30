@@ -66,7 +66,8 @@ public class ReviewDataSyncProcessor(
             return result;
         }
 
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var targetStoreId = storeContext?.GetStampStoreId();
+        var isDefaultStore = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
         var plan = context.Plan;
         var lookups = await LoadLookupsAsync(mappedRows, ct);
         var rowsByReview = GroupByReview(mappedRows, lookups);
@@ -328,6 +329,7 @@ public class ReviewDataSyncProcessor(
                         [.. preparedBatch.Select(r => r.CustomerId), .. updates.Select(u => u.CustomerId), .. current.Select(r => r.CustomerId)],
                         [.. preparedBatch.Select(r => r.InvoiceId), .. updates.Select(u => u.InvoiceId)],
                         [.. preparedBatch.Select(r => r.ProductRootId), .. updates.Select(u => u.ProductRootId), .. current.Select(r => r.ProductRootId)],
+                        isDefaultStore ? targetStoreId : null,
                         ct);
                     // Read after the locks: deleting a product deletes its reviews too
                     var tracked = await changedReviews.ToDictionaryAsync(r => r.Id, ct);

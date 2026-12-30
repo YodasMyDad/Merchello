@@ -714,6 +714,7 @@ public class OrderDataSyncProcessor(
                             OrderHoldState.SetStatus(order, OrderStatus.OnHold, details: new OrderHoldDetails("The order was on hold in the file it was imported from.", null));
                         }
 
+                        order.StoreId = invoice.StoreId;
                         order.DateCreated = createdAtUtc;
                         order.DateUpdated = fulfilledAtUtc ?? paidAtUtc ?? createdAtUtc;
                         order.ShippingProviderKey = "imported";

@@ -13,14 +13,14 @@ public static class StorefrontCookieHelper
 {
     /// <summary>
     /// Resolves the effective cookie name for the current store.
-    /// Single-store installs and the default store keep the exact legacy cookie name for 100% backwards compatibility;
-    /// non-default stores receive an isolated <c>{baseCookieName}_{storeKey}</c> cookie so shared-host path-prefix stores
-    /// never overwrite each other's baskets, currencies, or shipping countries.
+    /// The original store (key <c>default</c>) keeps the exact legacy cookie name; every other store has its own
+    /// <c>{baseCookieName}_{storeKey}</c> cookie, so stores on one host never overwrite each other's baskets, currencies
+    /// or shipping countries. Only the key counts, not which store is the default one: making another store the default
+    /// must not rename its cookies, or shoppers lose their carts.
     /// </summary>
     public static string ResolveCookieName(string baseCookieName, IStoreContext? storeContext)
     {
         if (storeContext == null ||
-            storeContext.IsDefaultStore ||
             storeContext.CurrentStoreId == Guid.Empty ||
             string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) ||
             string.Equals(storeContext.CurrentStoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase))

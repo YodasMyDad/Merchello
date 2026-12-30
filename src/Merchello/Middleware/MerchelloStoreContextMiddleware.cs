@@ -3,8 +3,10 @@ using Merchello.Core;
 using Merchello.Core.ApiKeys.Models;
 using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.Data;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -31,6 +33,9 @@ public class MerchelloStoreContextMiddleware(
     IRuntimeState? runtimeState = null)
 {
     private const string VersionedApiPathPrefix = "/umbraco/api/v";
+
+    /// <summary>What the last successful lookup said. With one store, every request is for that store.</summary>
+    private volatile bool _hasOneStore;
 
     public async Task InvokeAsync(
         HttpContext context,
@@ -155,12 +160,7 @@ public class MerchelloStoreContextMiddleware(
                 !string.IsNullOrWhiteSpace(path) &&
                 !string.Equals(path, "/", StringComparison.Ordinal))
             {
-                var (pathMatchedStore, pathMultiStore) = await multiStoreService.ResolveStoreAsync(
-                    explicitStoreToken: null,
-                    umbracoRootKey: null,
-                    context.Request.Host.Value,
-                    path,
-                    context.RequestAborted);
+                var (pathMatchedStore, pathMultiStore) = await FindStoreAsync(token: null, rootKey: null);
                 if (pathMatchedStore != null)
                 {
                     var matchedPrefix = StoreRoutingHelper.ResolveStorePathPrefixForRequest(
@@ -180,13 +180,10 @@ public class MerchelloStoreContextMiddleware(
 
             if (resolvedStore == null)
             {
-                (resolvedStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
-                    isAllRequested ? null : explicitToken,
-                    umbracoRootKey,
-                    context.Request.Host.Value,
-                    path,
-                    context.RequestAborted);
+                (resolvedStore, isMultiStoreActive) = await FindStoreAsync(isAllRequested ? null : explicitToken, umbracoRootKey);
             }
+
+            _hasOneStore = !isMultiStoreActive;
 
             var (isApiKeyRequest, pinnedApiKeyStoreId) = isBackofficeApi
                 ? ResolveApiKeyScope(context)
@@ -396,12 +393,54 @@ public class MerchelloStoreContextMiddleware(
                 return;
             }
 
-            // Never block public storefront requests if DB is still running initial startup migrations
-            logger.LogDebug(ex, "Store context resolution fell back to default store for path {Path}", path);
+            if (!CanUseDefaultStore(ex, path, hasExplicitRequestToken, isSoftBackofficePath))
+            {
+                // The default store has other prices, another currency and another cart
+                logger.LogError(ex, "Could not find out which store the request for {Path} is for. The answer is 503.", path);
+                await ServiceUnavailableResponse.WriteAsync(
+                    context,
+                    "The shop is not available at the moment. Please retry shortly.",
+                    "The shop is not available at the moment. Please try again shortly.");
+                return;
+            }
+
+            logger.LogWarning(ex, "Could not find out which store the request for {Path} is for. Using the default store.", path);
         }
 
         await next(context);
+
+        Task<(MerchelloStore? Store, bool IsMultiStoreActive)> FindStoreAsync(string? token, Guid? rootKey) =>
+            TransientDatabaseRetry.ExecuteAsync(
+                () => multiStoreService.ResolveStoreAsync(token, rootKey, context.Request.Host.Value, path, context.RequestAborted),
+                logger,
+                "Finding the store of a request",
+                context.RequestAborted,
+                retriesSqliteLocks: false);
     }
+
+    /// <summary>
+    /// Whether a request whose store is not known may go on. That is safe when the shop has no tables or only one store,
+    /// and for Umbraco's own pages, which need no store.
+    /// </summary>
+    private bool CanUseDefaultStore(Exception exception, string path, bool hasExplicitRequestToken, bool isSoftBackofficePath)
+    {
+        if (StartupStepGuard.IsMissingTableException(exception) || StartupStepGuard.IsMissingColumnException(exception))
+        {
+            return true;
+        }
+
+        if (hasExplicitRequestToken)
+        {
+            return false;
+        }
+
+        return _hasOneStore || isSoftBackofficePath || IsUmbracoPath(path);
+    }
+
+    private static bool IsUmbracoPath(string path) =>
+        path.StartsWith("/umbraco", StringComparison.OrdinalIgnoreCase) &&
+        !path.StartsWith("/umbraco/surface/", StringComparison.OrdinalIgnoreCase) &&
+        !path.StartsWith("/umbraco/merchello/", StringComparison.OrdinalIgnoreCase);
 
     private static (bool IsApiKey, Guid? PinnedStoreId) ResolveApiKeyScope(HttpContext context)
     {

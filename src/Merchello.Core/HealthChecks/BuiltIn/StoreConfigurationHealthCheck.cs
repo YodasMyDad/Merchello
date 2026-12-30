@@ -28,6 +28,7 @@ namespace Merchello.Core.HealthChecks.BuiltIn;
 /// - InstallSeedData enabled in non-Development environments
 /// - Store provider overrides whose settings cannot be read, or that run on defaults while the global settings differ
 /// - Payment provider settings that the gateway no longer accepts
+/// - More than one default store
 /// </summary>
 public class StoreConfigurationHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
@@ -126,14 +127,21 @@ public class StoreConfigurationHealthCheck(
         };
 
         bool hasPersistedStore;
+        List<string> defaultStoreNames;
         bool hasDigitalProducts;
         List<PaymentProviderSetting> paymentSettings;
         List<Guid> storesWithProviderRows;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (hasPersistedStore, hasDigitalProducts, paymentSettings, storesWithProviderRows) = await scope.ExecuteWithContextAsync(async db =>
+            (hasPersistedStore, defaultStoreNames, hasDigitalProducts, paymentSettings, storesWithProviderRows) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var persistedStore = await db.MerchelloStores.AsNoTracking().AnyAsync(ct);
+                var defaultStores = await db.MerchelloStores
+                    .AsNoTracking()
+                    .Where(s => s.IsDefault)
+                    .OrderBy(s => s.SortOrder)
+                    .Select(s => s.DisplayName == "" ? s.StoreKey : s.DisplayName)
+                    .ToListAsync(ct);
 
                 bool digitalProducts;
                 if (allowedProductRootIds is { Count: 0 })
@@ -184,7 +192,7 @@ public class StoreConfigurationHealthCheck(
                     .Distinct()
                     .ToListAsync(ct);
 
-                return (persistedStore, digitalProducts, paymentRows, storesWithRows);
+                return (persistedStore, defaultStores, digitalProducts, paymentRows, storesWithRows);
             });
             scope.Complete();
         }
@@ -198,6 +206,16 @@ public class StoreConfigurationHealthCheck(
         var testModePaymentProviders = isDevelopment
             ? []
             : await FindTestModePaymentProvidersAsync(paymentSettings, viewedStoreIds, ct);
+
+        if (defaultStoreNames.Count > 1)
+        {
+            issues.Add(new ConfigurationIssue(
+                Id: "several-default-stores",
+                Title: "More Than One Default Store",
+                Summary: $"These stores are all marked as the default store: {string.Join(", ", defaultStoreNames)}. Visitors on an address that belongs to no store get the first of them. Open the right one on the Stores page and keep it as the only default store.",
+                EditPath: "section/merchello/workspace/merchello-stores/edit/stores",
+                IsError: true));
+        }
 
         if (hasDigitalProducts &&
             (string.IsNullOrWhiteSpace(settings.DownloadTokenSecret) ||

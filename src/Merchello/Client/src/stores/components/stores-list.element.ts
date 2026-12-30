@@ -586,35 +586,44 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleReactivateStore(store: StoreSummaryDto): Promise<void> {
-    this._isBusy = true;
-    const { error } = await MerchelloApi.changeStoreMetadata(store.id, {
-      changes: [{ field: "isActive", value: true }],
+    await this._switchOn(store, "isActive", {
+      done: localizeTerm(this, "merchelloStores_storeReactivated", "Store reactivated"),
+      failed: localizeTerm(this, "merchelloStores_failedToReactivate", "Failed to reactivate store"),
     });
+  }
+
+  /** Repairs a shop in which more than one store is marked as the default store. */
+  private async _handleKeepOnlyDefault(store: StoreSummaryDto): Promise<void> {
+    const ok = await this._confirmDiscardChangesIfDirty();
+    if (!ok || !this.isConnected) return;
+    await this._switchOn(store, "isDefault", {
+      done: localizeTerm(this, "merchelloStores_storeUpdated", "Store updated"),
+      failed: localizeTerm(this, "merchelloStores_failedToUpdate", "Failed to update store"),
+    });
+  }
+
+  private async _switchOn(
+    store: StoreSummaryDto,
+    field: "isActive" | "isDefault",
+    headlines: { done: string; failed: string },
+  ): Promise<void> {
+    this._isBusy = true;
+    const { error } = await MerchelloApi.changeStoreMetadata(store.id, { changes: [{ field, value: true }] });
     if (!this.isConnected) return;
     this._isBusy = false;
 
     if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(
-            this,
-            "merchelloStores_failedToReactivate",
-            "Failed to reactivate store",
-          ),
-          message: error.message,
-        },
-      });
+      this.#notificationContext?.peek("danger", { data: { headline: headlines.failed, message: error.message } });
       return;
     }
 
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloStores_storeReactivated", "Store reactivated"),
-        message: store.displayName,
-      },
-    });
+    this.#notificationContext?.peek("positive", { data: { headline: headlines.done, message: store.displayName } });
     await refreshAccessibleStores();
     await this._loadInitial();
+  }
+
+  private _hasAnotherDefaultStore(store: StoreSummaryDto): boolean {
+    return store.isDefault && this._stores.some((other) => other.isDefault && other.id !== store.id);
   }
 
   private async _handleSaveDomains(): Promise<void> {
@@ -1549,10 +1558,34 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             : localizeTerm(
                 this,
                 "merchelloStores_statusAndDefaultDescription",
-                "Toggle storefront availability or promote this store to be the default fallback store.",
+                "Toggle storefront availability or promote this store to be the default fallback store. Orders, carts and customer records stay with the store they belong to. The default store uses the global provider settings, such as the payment account, and not its own.",
               )}
         >
           <div slot="editor" class="toggle-stack">
+            ${this._hasAnotherDefaultStore(store)
+              ? html`
+                  <div class="error-banner" role="alert">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>
+                      ${localizeTerm(
+                        this,
+                        "merchelloStores_severalDefaultStores",
+                        "Another store is marked as the default store too. Visitors on an address that belongs to no store may get the wrong one.",
+                      )}
+                    </span>
+                    ${this._isAdmin
+                      ? html`
+                          <uui-button
+                            look="secondary"
+                            ?disabled=${this._isBusy}
+                            label=${localizeTerm(this, "merchelloStores_keepOnlyDefault", "Make this the only default store")}
+                            @click=${() => void this._handleKeepOnlyDefault(store)}
+                          ></uui-button>
+                        `
+                      : nothing}
+                  </div>
+                `
+              : nothing}
             <uui-toggle
               label=${localizeTerm(this, "merchelloStores_activeStorefrontToggle", "Active storefront")}
               .checked=${this._editIsActive}
