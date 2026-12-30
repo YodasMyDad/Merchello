@@ -9,7 +9,7 @@ import {
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
-type ReturnStatus = "checking" | "success" | "pending" | "timed_out" | "error";
+type ReturnStatus = "checking" | "success" | "pending" | "timed_out" | "thanks" | "not_shown" | "error";
 
 @customElement("merchello-payment-return")
 export class MerchelloPaymentReturnElement extends LightDomElement {
@@ -96,6 +96,11 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
 
       this._message = result.message || "";
 
+      if (result.isUnknownVisitor) {
+        this._status = result.success ? "thanks" : "not_shown";
+        return;
+      }
+
       if (result.success && result.paymentId) {
         if (result.invoiceId) {
           this._status = "success";
@@ -154,7 +159,44 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
       );
   }
 
+  // The order belongs to another browser: a payment link opened on a phone, or a banking app that opens its own browser.
+  // The payment may have gone through, so this neither calls it failed nor offers to pay again.
+  private _renderUnknownVisitor(): TemplateResult {
+    const isThanked = this._status === "thanks";
+    return html`
+      <div class="space-y-4" role="status">
+        <div class="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center">
+          <svg class="w-8 h-8 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+          </svg>
+        </div>
+        <h1 class="font-heading text-2xl font-semibold text-gray-900">
+          ${isThanked
+            ? this._t("checkout.linkPaymentThanks", "Thank you")
+            : this._t("checkout.orderNotShown", "We can't show your order here")}
+        </h1>
+        <p class="text-gray-600">
+          ${isThanked
+            ? this._t("checkout.linkPaymentThanksText", "Your payment is being confirmed. You don't need to pay again.")
+            : this._t(
+                "checkout.orderNotShownText",
+                "This browser was not used to place the order. If you have paid, you don't need to pay again: check your email for the order confirmation.",
+              )}
+        </p>
+        <div class="pt-4">
+          <a href="${resolveStoreHomeUrl()}" class="checkout-button-secondary">
+            ${this._t("checkout.returnToStore", "Return to store")}
+          </a>
+        </div>
+      </div>
+    `;
+  }
+
   protected override render(): TemplateResult {
+    if (this._status === "thanks" || this._status === "not_shown") {
+      return html`<div class="w-full max-w-lg mx-auto text-center py-12">${this._renderUnknownVisitor()}</div>`;
+    }
+
     return html`
       <div class="w-full max-w-lg mx-auto text-center py-12">
         ${this._status === "checking" || (this._isChecking && this._status !== "pending")

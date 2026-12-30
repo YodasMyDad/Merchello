@@ -12,7 +12,7 @@ namespace Merchello.Core.Payments.Services;
 /// </summary>
 internal static class TestModePayments
 {
-    private const string Key = "TestModePayments";
+    internal const string Key = "TestModePayments";
 
     /// <summary>
     /// Whether payments through this gateway are tests. Providers without settings have no account, so no test mode.

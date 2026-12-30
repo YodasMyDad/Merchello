@@ -14,8 +14,8 @@ namespace Merchello.Core.Payments.Services;
 /// </summary>
 internal static class InFlightPayment
 {
-    private const string FailureKey = "LastPaymentFailure";
-    private const string SessionsKey = "PaymentSessions";
+    internal const string FailureKey = "LastPaymentFailure";
+    internal const string SessionsKey = "PaymentSessions";
     private const int MaxSessions = 10;
 
     /// <summary>

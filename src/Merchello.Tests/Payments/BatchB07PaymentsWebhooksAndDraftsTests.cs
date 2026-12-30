@@ -435,9 +435,9 @@ public class BatchB07PaymentsWebhooksAndDraftsTests : IClassFixture<ServiceTestF
         Guid observedLinkStoreId = Guid.Empty;
         var linkServiceMock = new Mock<IPaymentLinkService>();
         linkServiceMock
-            .Setup(s => s.GetPaymentLinkForInvoiceAsync(invoiceB.Id, It.IsAny<CancellationToken>()))
+            .Setup(s => s.DeactivatePaymentLinkAsync(invoiceB.Id, It.IsAny<CancellationToken>()))
             .Callback(() => observedLinkStoreId = storeContext.CurrentStoreId)
-            .ReturnsAsync((PaymentLinkInfo?)null);
+            .ReturnsAsync(new CrudResult<bool>());
 
         var lifecycleHandler = new PaymentLinkLifecycleHandler(
             linkServiceMock.Object,

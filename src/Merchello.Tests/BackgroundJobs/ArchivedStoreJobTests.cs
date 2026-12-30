@@ -85,7 +85,7 @@ public class ArchivedStoreJobTests(ServiceTestFixture fixture) : IClassFixture<S
         var listed = GetType().GetMethod(nameof(Job_WorksForAnArchivedStore_OnlyWhenItFinishesBusiness))!
             .GetCustomAttributes<InlineDataAttribute>()
             .SelectMany(row => row.GetData(null!))
-            .Select(row => ((Type)row[0]).Name)
+            .Select(row => ((Type)row[0]!).Name)
             // Its cycle has no method of its own. ReviewInvitationJobTests covers it.
             .Append(nameof(ReviewInvitationJob))
             .Distinct();

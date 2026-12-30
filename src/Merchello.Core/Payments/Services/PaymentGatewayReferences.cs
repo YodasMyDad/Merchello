@@ -12,7 +12,7 @@ namespace Merchello.Core.Payments.Services;
 /// </summary>
 internal static class PaymentGatewayReferences
 {
-    private const string Key = "PaymentGatewayReferences";
+    internal const string Key = "PaymentGatewayReferences";
 
     /// <summary>
     /// The payment known by this reference, or null.

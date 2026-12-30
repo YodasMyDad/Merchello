@@ -98,11 +98,11 @@ public class PostPurchaseUpsellService(
     private readonly MerchelloSettings _storeSettings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private const string PostPurchaseEligibleKey = PostPurchaseInvoiceState.EligibleKey;
-    private const string PostPurchaseWindowStartKey = "PostPurchaseWindowStartUtc";
-    private const string PostPurchaseWindowEndsKey = "PostPurchaseWindowEndsUtc";
-    private const string PostPurchaseProviderAliasKey = "PostPurchaseProviderAlias";
-    private const string PostPurchaseSavedMethodIdKey = "PostPurchaseSavedMethodId";
-    private const string PostPurchasePendingVaultProviderKey = "PostPurchasePendingVaultProvider";
+    internal const string PostPurchaseWindowStartKey = "PostPurchaseWindowStartUtc";
+    internal const string PostPurchaseWindowEndsKey = "PostPurchaseWindowEndsUtc";
+    internal const string PostPurchaseProviderAliasKey = "PostPurchaseProviderAlias";
+    internal const string PostPurchaseSavedMethodIdKey = "PostPurchaseSavedMethodId";
+    internal const string PostPurchasePendingVaultProviderKey = "PostPurchasePendingVaultProvider";
     private const string PendingChargeMessage =
         "The payment for your extra item is still being processed. We will add the item to your order once it goes through. Please do not pay again.";
 

@@ -520,6 +520,11 @@ public class OrdersApiController(
             return BadRequest("Property alias is required.");
         }
 
+        if (InternalInvoiceFields.Contains(request.Alias))
+        {
+            return BadRequest($"'{request.Alias.Trim()}' is a field that Merchello keeps itself. It cannot be changed here.");
+        }
+
         if (await EnsureInvoiceInStoreScopeAsync(invoiceId, ct) is { } scopeError)
         {
             return scopeError;
