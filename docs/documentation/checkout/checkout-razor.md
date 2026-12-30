@@ -59,6 +59,8 @@ window.MerchelloCheckout.on('checkout:purchase', (data) => {
 
 Events: `checkout:begin`, `checkout:add_contact_info`, `checkout:add_shipping_info`, `checkout:add_payment_info`, `checkout:purchase`, `checkout:error` (helpers: `onAny`, `off`, `mapToGA4Item`, `mapToMetaContents`, `getContentIds`, `getTotalQuantity`).
 
+`checkout:error` has `error_type`, `error_message` and `step` (`payment` or `checkout`). The types are `payment_failed`, `payment_refused` (nothing was charged, for example because the total changed), `payment_unconfirmed` (it is not known yet whether the shopper paid) and `checkout_failed`.
+
 ### Level 3: Inject Custom Markup via Named Slots
 
 To add trust badges, notices, or promo banners without rebuilding the checkout UI, copy [SinglePage.cshtml](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/App_Plugins/Merchello/Views/Checkout/SinglePage.cshtml) to `~/Views/Checkout/SinglePage.cshtml` (keeping `#checkout-initial-data` and `<merchello-checkout>` intact) and add `data-checkout-slot` children:

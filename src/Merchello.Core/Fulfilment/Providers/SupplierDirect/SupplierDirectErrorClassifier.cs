@@ -1,3 +1,5 @@
+using Renci.SshNet.Common;
+
 namespace Merchello.Core.Fulfilment.Providers.SupplierDirect;
 
 /// <summary>
@@ -26,6 +28,7 @@ public static class SupplierDirectErrorClassifier
             IOException when exception.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase) => ErrorClassification.TransientNetwork,
             IOException when exception.Message.Contains("connection", StringComparison.OrdinalIgnoreCase) => ErrorClassification.TransientNetwork,
             TimeoutException => ErrorClassification.TransientNetwork,
+            SshOperationTimeoutException => ErrorClassification.TransientNetwork,
             OperationCanceledException => ErrorClassification.TransientNetwork,
 
             // Permission errors - need external intervention

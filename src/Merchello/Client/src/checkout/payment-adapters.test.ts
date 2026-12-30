@@ -1138,21 +1138,29 @@ describe("Payment & Express Adapters", () => {
       errorMessage?: string;
     }>;
 
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(html502Response()));
-    const pp502 = await onApprove({ orderID: "PP-1" });
-    expect(pp502.success).toBe(false);
-    expect(pp502.errorMessage).toContain("502");
-    expect(c4.querySelector("#paypal-errors")?.textContent).toContain("502");
+    const paypalErrors = (): string => c4.querySelector("#paypal-errors")?.textContent?.trim() ?? "";
+    const assign = vi.fn();
+    const endExternalSubmit = vi.fn();
+    vi.stubGlobal("MerchelloPayment", { beginExternalSubmit: () => true, endExternalSubmit, safeRedirect: assign });
 
+    // PayPal may have taken the money: the return page finds out, and the page stays locked until then
+    for (const answer of [vi.fn().mockResolvedValue(html502Response()), vi.fn().mockRejectedValue(new Error("Network offline"))]) {
+      assign.mockClear();
+      vi.stubGlobal("fetch", answer);
+      expect((await onApprove({ orderID: "PP-1" })).success).toBe(false);
+      expect(assign.mock.calls[0]?.[0]).toBe("/checkout/return?invoiceId=inv-pp&provider=paypal");
+      expect(paypalErrors()).toBe("");
+      expect(endExternalSubmit).not.toHaveBeenCalled();
+    }
+
+    assign.mockClear();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(problem400Response()));
     const pp400 = await onApprove({ orderID: "PP-2" });
     expect(pp400.success).toBe(false);
     expect(pp400.errorMessage).toBe("Bad Request");
-
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network offline")));
-    const ppNet = await onApprove({ orderID: "PP-3" });
-    expect(ppNet.success).toBe(false);
-    expect(ppNet.errorMessage).toBe("Network offline");
+    expect(paypalErrors()).toBe("Bad Request");
+    expect(assign).not.toHaveBeenCalled();
+    expect(endExternalSubmit).toHaveBeenCalledTimes(1);
     await paypalUnifiedAdapter.teardown?.();
   });
 

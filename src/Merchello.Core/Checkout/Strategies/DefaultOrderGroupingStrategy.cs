@@ -1,4 +1,3 @@
-using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -1330,15 +1329,8 @@ public class DefaultOrderGroupingStrategy(
             .ToDictionary(group => group.Key, group => group.First());
     }
 
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-        {
-            return 0m;
-        }
-
-        return DecimalConversionExtensions.TryConvertToDecimal(value, out var parsed) ? parsed : 0m;
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 
     private static void RecordConsumedStock(
         Dictionary<(Guid ProductId, Guid WarehouseId), int> consumedStock,

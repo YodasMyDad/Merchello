@@ -31,6 +31,12 @@ public class RecordPaymentDisputeParameters
     public Guid? InvoiceId { get; init; }
 
     /// <summary>
+    /// Why the gateway could not say which order this is about. When no payment is found, this is returned as an error
+    /// instead of a warning, so that the gateway sends the webhook again.
+    /// </summary>
+    public string? OrderLookupError { get; init; }
+
+    /// <summary>
     /// True when the dispute is resolved/closed; false when newly opened.
     /// </summary>
     public bool IsResolved { get; init; }

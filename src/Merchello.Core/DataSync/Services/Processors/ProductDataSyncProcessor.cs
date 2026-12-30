@@ -177,7 +177,6 @@ public class ProductDataSyncProcessor(
         ProductExportCells.MarkUnusedColumns(rows);
         var index = await LoadProductIndexAsync(ct);
         var groups = ProductRowGroup.Create(rows, index);
-        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
 
         var productTypes = (await productTypeService.GetProductTypes(ct))
             .Where(t => !string.IsNullOrWhiteSpace(t.Name))
@@ -199,7 +198,6 @@ public class ProductDataSyncProcessor(
             Context = context,
             Result = result,
             Settings = settings,
-            StoreCurrency = storeSettings.Merchello.StoreCurrencyCode,
             DefaultWarehouseId = warehouses.FirstOrDefault(w => w.Id == opts.DefaultWarehouseId)?.Id ?? warehouses.FirstOrDefault()?.Id,
             ProductTypes = productTypes,
             Collections = collections,
@@ -459,7 +457,11 @@ public class ProductDataSyncProcessor(
                 .DistinctBy(e => (e.PriceListId, e.ProductId))
                 .ToDictionary(e => (e.PriceListId, e.ProductId)),
             ImageUrl = image => mediaService.ResolveMediaPublicUrl(image, websiteUrl),
-            ToNetPrice = (price, taxRate) => DataSyncHelpers.ConvertPriceToNetIfNeeded(price, taxRate, options, currencyService, storeCurrency),
+            PriceConversion = taxRate => DataSyncHelpers.GetPriceConversion(
+                options.TaxPriceMode,
+                storeSettings.Merchello.PricesIncludeTax,
+                taxRate,
+                price => currencyService.Round(price, storeCurrency)),
             Round = (price, currency) => currencyService.Round(price, currency ?? storeCurrency),
             NormalizeOptionValue = options.NormalizeOptionValues ? csvEngine.NormalizeOptionValue : null,
             TruncatesText = options.EnabledAutoFixes?.Contains(DataSyncAutoFixCodes.TruncateMaxLength, StringComparer.OrdinalIgnoreCase) == true,
@@ -1288,7 +1290,7 @@ public class ProductDataSyncProcessor(
             return (0, 0);
         }
 
-        var effectiveTaxRate = opts.SourceTaxRatePercent ?? taxGroup.TaxPercentage;
+        var effectiveTaxRate = anyTaxable ? opts.SourceTaxRatePercent ?? taxGroup.TaxPercentage : 0m;
 
         // Media import (sorted by Image Position) + Body HTML CDN localization
         var rootImageEntries = rows
@@ -1336,8 +1338,8 @@ public class ProductDataSyncProcessor(
             AddIssue(run, handle, DigitalProductWithVariants(handle, primary.RowNumber));
         }
 
-        var initialPrice = DataSyncHelpers.ConvertPriceToNetIfNeeded(
-            firstVariantRow.GetDecimal("VariantPrice") ?? 0m, effectiveTaxRate, opts, currencyService, run.StoreCurrency);
+        var filePrice = firstVariantRow.GetDecimal("VariantPrice") ?? 0m;
+        var initialPrice = run.Settings.PriceConversion(effectiveTaxRate)?.Invoke(filePrice) ?? run.Settings.Round(filePrice, null);
         var parsedTags = tags == null ? null : DataSyncNameList.Parse(tags, []);
         var createRes = await productService.CreateProductRoot(new CreateProductRootDto
         {
@@ -1520,9 +1522,7 @@ public class ProductDataSyncProcessor(
                 new DataSyncRowChanges(row, new DataSyncImportPlan(), variant.Id),
                 ProductPrice.From(variant),
                 run.Settings.UtcNow,
-                opts.TaxPriceMode == DataSyncTaxPriceMode.GrossIncludingTax && effectiveTaxRate > 0m
-                    ? value => run.Settings.ToNetPrice(value, effectiveTaxRate)
-                    : null,
+                run.Settings.PriceConversion(effectiveTaxRate),
                 value => run.Settings.Round(value, null),
                 out var priceProblem);
             (price ?? ProductPrice.From(variant)).ApplyTo(updateDto);

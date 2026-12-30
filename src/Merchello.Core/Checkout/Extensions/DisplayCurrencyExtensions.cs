@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -59,21 +60,7 @@ public static class DisplayCurrencyExtensions
             return order.Basket.GetDisplayAmounts(order.Context, currencyService);
         }
 
-        // Detect tax-exempt baskets (either transient flag, protected flag, or taxable lines zeroed out to Tax == 0)
-        var protectedData = basket.GetProtectedExtendedData();
-        var parsedExempt = false;
-        var hasExplicitExempt = protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
-                                bool.TryParse(rawExempt, out parsedExempt);
-        var isTaxExemptBasket = hasExplicitExempt
-            ? parsedExempt
-            : basket.IsTaxExempt ||
-              (protectedData.TryGetValue(Constants.ExtendedDataKeys.CalculatedTaxExempt, out var rawCalcExempt) &&
-               bool.TryParse(rawCalcExempt, out var parsedCalcExempt) && parsedCalcExempt) ||
-              (basket.Tax == 0m &&
-               basket.AdjustedSubTotal > 0m &&
-               basket.LineItems.Any(li =>
-                   li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
-                   li.IsTaxable && li.TaxRate > 0m));
+        var isTaxExemptBasket = BasketTaxExemption.IsShownWithoutTax(basket);
 
         // Use basket's effective shipping tax rate when context rate is null (proportional mode),
         // follow what the lines' prices include, and never inflate prices with tax for exempt buyers.
@@ -83,7 +70,7 @@ public static class DisplayCurrencyExtensions
             : displayContext.DisplayPricesIncTax;
         var basketEffectiveShippingTaxRate = basket.EffectiveShippingTaxRate;
         if (!basketEffectiveShippingTaxRate.HasValue &&
-            protectedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
+            basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
             decimal.TryParse(rawEffectiveShippingTaxRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedEffectiveShippingTaxRate))
         {
             basketEffectiveShippingTaxRate = parsedEffectiveShippingTaxRate;

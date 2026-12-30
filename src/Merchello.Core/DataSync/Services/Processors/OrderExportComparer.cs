@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
 
 namespace Merchello.Core.DataSync.Services.Processors;
 
@@ -32,14 +34,14 @@ internal static class OrderExportComparer
     /// True when the rows are what an export would write now. Columns that were removed from the file and cells that were
     /// emptied do not count.
     /// </summary>
-    public static bool IsUnchanged(Invoice invoice, IReadOnlyList<DataSyncMappedRow> rows)
+    public static bool IsUnchanged(Invoice invoice, IReadOnlyList<DataSyncMappedRow> rows, MerchelloSettings settings, ICurrencyService currencyService)
     {
         if (!IsOwnExport(rows))
         {
             return false;
         }
 
-        var exported = OrderDataSyncProcessor.MapInvoiceExportRows(invoice).ToList();
+        var exported = OrderDataSyncProcessor.MapInvoiceExportRows(invoice, settings, currencyService).ToList();
         if (exported.Count != rows.Count)
         {
             return false;

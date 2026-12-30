@@ -212,13 +212,13 @@ public class ShopperPagesHttpTests(MerchelloHttpFixture site) : IAsyncLifetime
     {
         using var json = await GetAsync(client, url, Json);
         json.StatusCode.ShouldBe(expected);
-        json.Content.Headers.ContentType?.MediaType.ShouldBe(Json);
+        json.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(Json);
         (await json.Content.ReadAsStringAsync()).ShouldContain("\"error\"");
 
         using var html = await GetAsync(client, url, Browser);
         var page = await html.Content.ReadAsStringAsync();
         html.StatusCode.ShouldBe(expected);
-        html.Content.Headers.ContentType?.MediaType.ShouldBe("text/html", page);
+        html.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("text/html", page);
         html.Headers.GetValues("Referrer-Policy").ShouldBe(["no-referrer"]);
         html.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
         ReadText(page).ShouldContain(heading);

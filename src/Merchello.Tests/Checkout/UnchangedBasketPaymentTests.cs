@@ -118,7 +118,7 @@ public class UnchangedBasketPaymentTests(ServiceTestFixture fixture) : IClassFix
 
     private async Task AssertMayBePaidAsync(Basket basket, Invoice invoice, string name)
     {
-        (await fixture.GetService<IInvoiceService>().GetUnpaidInvoiceForBasketAsync(basket.Id))?.Id.ShouldBe(invoice.Id, name);
+        (await fixture.GetService<IInvoiceService>().GetUnpaidInvoiceForBasketAsync(basket.Id)).ShouldNotBeNull().Id.ShouldBe(invoice.Id, name);
         (await fixture.GetService<IInvoiceService>().GetUnpaidInvoiceForBasketAsync(basket.Id)).ShouldNotBeNull(name);
         basket.DateUpdated = invoice.DateCreated.AddMinutes(1); // the check only runs for a basket saved after its invoice
         CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket).ShouldBeNull(name);

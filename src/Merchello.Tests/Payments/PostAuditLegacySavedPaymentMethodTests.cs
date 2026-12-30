@@ -121,7 +121,7 @@ public class PostAuditLegacySavedPaymentMethodTests : IClassFixture<ServiceTestF
         {
             (await _service.GetCustomerPaymentMethodsAsync(seed.Customer.Id)).Select(m => m.Id)
                 .ShouldBe([seed.Legacy.Id], "a legacy (unstamped, StoreId NULL) card must be listed under a store override");
-            (await _service.GetDefaultPaymentMethodAsync(seed.Customer.Id))?.Id.ShouldBe(seed.Legacy.Id);
+            (await _service.GetDefaultPaymentMethodAsync(seed.Customer.Id)).ShouldNotBeNull().Id.ShouldBe(seed.Legacy.Id);
         }
 
         var charge = await _service.ChargeAsync(new ChargeSavedMethodParameters

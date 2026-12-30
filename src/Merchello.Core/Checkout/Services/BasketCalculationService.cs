@@ -147,6 +147,11 @@ public class BasketCalculationService(
         var runtimeSettings = await GetEffectiveRuntimeSettingsAsync(cancellationToken);
         var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
 
+        // Before the delivery quotes: a price tier can depend on it
+        var (isTaxExempt, taxExemptionNumber) = await CustomerTaxExemption.ResolveAsync(
+            basket, customerService, storeSettingsService, cancellationToken);
+        BasketTaxExemption.Remember(basket, isTaxExempt);
+
         // Thaw any expired frozen basket line prices (or all frozen prices if price freezing was disabled)
         if (priceFreezerService != null && basket.LineItems.Any(li => li.FrozenUnitPrice.HasValue))
         {
@@ -362,9 +367,6 @@ public class BasketCalculationService(
 
         var providerCountryCode = countryCode ?? basket.ShippingAddress.CountryCode;
         var taxShippingAddress = BuildTaxAddressForBasket(basket, providerCountryCode, stateCode);
-        var (isTaxExempt, taxExemptionNumber) = await CustomerTaxExemption.ResolveAsync(
-            basket, customerService, storeSettingsService, cancellationToken);
-        basket.IsTaxExempt = isTaxExempt;
         var roundingMode = effectiveSettings.OrderRoundingMode;
         // Resolve active Market first; discard deactivated/deleted bound markets and fall back to active country market / store defaults.
         Market? activeMarket = null;
@@ -1388,15 +1390,6 @@ public class BasketCalculationService(
         else
         {
             protectedData.Remove(Constants.ExtendedDataKeys.IsShippingPending);
-        }
-
-        if (basket.IsTaxExempt)
-        {
-            protectedData[Constants.ExtendedDataKeys.CalculatedTaxExempt] = "true";
-        }
-        else
-        {
-            protectedData.Remove(Constants.ExtendedDataKeys.CalculatedTaxExempt);
         }
 
         if (basket.EffectiveShippingTaxRate.HasValue)

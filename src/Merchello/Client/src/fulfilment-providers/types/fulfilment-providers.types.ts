@@ -282,7 +282,10 @@ export interface FulfilmentSyncLogPageDto {
 
 /** Simple provider option for dropdowns */
 export interface FulfilmentProviderOptionDto {
+  /** The configuration that is in effect in the current store. */
   configurationId: string;
+  /** The configuration to save on a warehouse or supplier, because all stores share those. */
+  sharedConfigurationId: string;
   displayName: string;
   providerKey: string;
   isEnabled: boolean;

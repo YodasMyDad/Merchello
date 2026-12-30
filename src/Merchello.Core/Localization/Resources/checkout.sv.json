@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Vi kunde inte skapa ett konto med de här uppgifterna. Om du redan har ett konto loggar du in ovan.",
   "checkout.accountCreatedEnterPayment": "Kontot har skapats. Ange dina betalningsuppgifter för att slutföra din beställning.",
   "checkout.paymentFormReloading": "Uppdaterar betalningsformuläret. Ange dina kortuppgifter när det har lästs in igen.",
+  "checkout.paymentMethodReplaced": "Betalningssättet du valde är inte längre tillgängligt. Kontrollera hur du vill betala.",
   "checkout.quantity": "Antal",
   "checkout.processingYourOrder": "Behandlar din beställning...",
   "checkout.saveAddressesError": "Kunde inte spara adresser.",

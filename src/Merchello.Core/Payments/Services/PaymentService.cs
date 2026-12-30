@@ -4536,6 +4536,12 @@ public partial class PaymentService(
                 return result;
             }
 
+            if (parameters.OrderLookupError is { } lookupError)
+            {
+                result.AddErrorMessage(lookupError);
+                return result;
+            }
+
             result.AddWarningMessage("No matching original payment found for webhook refund.");
             return result;
         }
@@ -4930,7 +4936,15 @@ public partial class PaymentService(
                         logger.LogWarning(
                             "Inbound dispute webhook from {Provider} could not match an existing payment (DisputeId={DisputeId}, OriginalTx={OriginalTx}, InvoiceId={InvoiceId}).",
                             parameters.ProviderAlias, parameters.DisputeId, parameters.OriginalTransactionId, parameters.InvoiceId);
-                        result.AddWarningMessage("No matching payment found for dispute webhook.");
+                        if (parameters.OrderLookupError is { } lookupError)
+                        {
+                            result.AddErrorMessage(lookupError);
+                        }
+                        else
+                        {
+                            result.AddWarningMessage("No matching payment found for dispute webhook.");
+                        }
+
                         return true;
                     }
 
@@ -5703,6 +5717,34 @@ public partial class PaymentService(
         var current = invoices.FirstOrDefault(i => PaymentGatewayReferences.IsKnown(i, reference)) ??
                       invoices.OrderByDescending(i => i.DateCreated).FirstOrDefault(i => PaymentAttempts.HasReference(i, reference));
         return current == null || current.Id == gatewayInvoiceId ? null : current.Id;
+    }
+
+    /// <inheritdoc />
+    public async Task<Payment?> FindPaymentByGatewayReferenceAsync(
+        string providerAlias,
+        string gatewayReference,
+        Guid? invoiceId = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var payment = await scope.ExecuteWithContextAsync(async db =>
+        {
+            // The text search only narrows the invoices down; the reference is compared below.
+            var invoices = invoiceId is { } id
+                ? db.Invoices.Where(i => i.Id == id)
+                : db.Invoices.FromSqlRaw(
+                    "SELECT * FROM merchelloInvoices WHERE ExtendedData LIKE {0}",
+                    $"%{PaymentGatewayReferences.ToStoredText(gatewayReference)}%");
+            var candidates = await invoices
+                .AsNoTracking()
+                .Include(i => i.Payments!.Where(p => p.PaymentType == PaymentType.Payment && p.PaymentProviderAlias == providerAlias))
+                .ToListAsync(cancellationToken);
+            return candidates
+                .Select(i => PaymentGatewayReferences.Find(i, i.Payments?.ToList() ?? [], gatewayReference))
+                .FirstOrDefault(p => p != null);
+        });
+        scope.Complete();
+        return payment;
     }
 
     private async Task MarkInvoicePendingPaymentAsync(

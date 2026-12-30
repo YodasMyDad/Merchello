@@ -184,7 +184,7 @@ public class EmailServiceTests
 
         delivery.Status.ShouldBe(OutboundDeliveryStatus.Pending);
         delivery.ExtendedData.ShouldContainKey("replyTo");
-        delivery.ExtendedData["replyTo"]?.ToString().ShouldBe("support@store.com");
+        delivery.ExtendedData["replyTo"].ShouldNotBeNull().ToString().ShouldBe("support@store.com");
     }
 
     [Fact]

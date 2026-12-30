@@ -15,6 +15,9 @@ internal sealed class FakeRemoteFiles : IRemoteFiles
     /// <summary>The connection drops during the next rename, before or after the server did it.</summary>
     public bool? DropAfterRename { get; set; }
 
+    /// <summary>The server stays connected, but never answers from this step on.</summary>
+    public string? HangsAt { get; set; }
+
     public bool RefusesRename { get; set; }
     public bool RefusesTemporaryNames { get; set; }
     public bool RefusesReading { get; set; }
@@ -31,8 +34,9 @@ internal sealed class FakeRemoteFiles : IRemoteFiles
     public Task<byte[]?> ReadAsync(string path, CancellationToken ct) =>
         Task.FromResult(RefusesReading ? null : Files[path]);
 
-    public Task WriteAsync(string path, byte[] content, CancellationToken ct)
+    public async Task WriteAsync(string path, byte[] content, CancellationToken ct)
     {
+        await HangAsync("write", ct);
         if (RefusesAllWrites || (RefusesTemporaryNames && path.EndsWith(".part")))
         {
             throw new RefusedException();
@@ -49,11 +53,11 @@ internal sealed class FakeRemoteFiles : IRemoteFiles
         }
 
         Files[path] = content;
-        return Task.CompletedTask;
     }
 
-    public Task RenameAsync(string path, string newPath, CancellationToken ct)
+    public async Task RenameAsync(string path, string newPath, CancellationToken ct)
     {
+        await HangAsync("rename", ct);
         BeforeRename?.Invoke();
         BeforeRename = null;
         if (RefusesRename || Files.ContainsKey(newPath))
@@ -69,7 +73,10 @@ internal sealed class FakeRemoteFiles : IRemoteFiles
             Files.Remove(path);
         }
 
-        return dropped.HasValue ? throw new IOException("The connection was lost") : Task.CompletedTask;
+        if (dropped.HasValue)
+        {
+            throw new IOException("The connection was lost");
+        }
     }
 
     public Task DeleteAsync(string path, CancellationToken ct)
@@ -79,4 +86,7 @@ internal sealed class FakeRemoteFiles : IRemoteFiles
     }
 
     public bool IsRefusal(Exception exception) => exception is RefusedException;
+
+    private Task HangAsync(string step, CancellationToken ct) =>
+        HangsAt == step ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
 }

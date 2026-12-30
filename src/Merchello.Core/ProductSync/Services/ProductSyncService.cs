@@ -1033,7 +1033,7 @@ public partial class ProductSyncService(
                 MarketPrices = new Dictionary<(Guid, Guid), Markets.Models.PriceListEntry>(),
                 ImageUrl = image => ResolveImageReference(image, imageUrlCache, storeWebsiteUrl),
                 IsImportedImage = IsImportedImage,
-                ToNetPrice = (price, _) => price,
+                PriceConversion = _ => null,
                 Round = (price, _) => price,
                 NormalizeOptionValue = null,
                 TruncatesText = false,

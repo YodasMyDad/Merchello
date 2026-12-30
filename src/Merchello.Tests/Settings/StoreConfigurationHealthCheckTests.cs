@@ -1,15 +1,22 @@
+using System.Net;
 using Merchello.Core;
 using Merchello.Core.Data;
 using Merchello.Core.HealthChecks;
 using Merchello.Core.HealthChecks.BuiltIn;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Providers.ShopPay;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Models;
+using Merchello.Tests.TestInfrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
@@ -140,6 +147,25 @@ public class StoreConfigurationHealthCheckTests : IDisposable
         item.Description.ShouldNotContain("EnableCheckout");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_ReportsMoreThanOneDefaultStore(bool isSecondDefault)
+    {
+        var factory = new MerchelloStoreFactory();
+        _db.MerchelloStores.AddRange(
+            factory.CreateStore("default", "Main shop", "GBP", "GB", isDefault: true),
+            factory.CreateStore("uk", "UK shop", "GBP", "GB", isDefault: isSecondDefault, sortOrder: 1));
+        await _db.SaveChangesAsync();
+        var check = CreateCheck(new MerchelloSettings(), configValues: null, environmentName: Environments.Development);
+
+        var page = await check.GetDetailPageAsync(1, 10);
+
+        var item = page.Items.SingleOrDefault(i => i.Id == "several-default-stores");
+        (item != null).ShouldBe(isSecondDefault);
+        item?.Description!.ShouldContain("Main shop, UK shop");
+    }
+
     [Fact]
     public async Task ExecuteAsync_WhenPaymentProviderRowHasNullIsTestMode_DoesNotThrow()
     {
@@ -169,10 +195,46 @@ public class StoreConfigurationHealthCheckTests : IDisposable
         result.AffectedCount.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", true)]
+    [InlineData(HttpStatusCode.Forbidden, "{}", true)]
+    [InlineData(HttpStatusCode.OK, """{"errors":[{"message":"Access denied","extensions":{"code":"ACCESS_DENIED"}}]}""", true)]
+    [InlineData(HttpStatusCode.OK, """{"data":{"orders":{"nodes":[]}}}""", false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", false)]
+    [InlineData(null, "", false)]
+    public async Task ShopPayAdminToken_IsOnlyReported_WhenShopifyRefusesIt(HttpStatusCode? status, string answer, bool isReported)
+    {
+        var http = new Mock<IHttpClientFactory>();
+        http.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(new MockHttpMessageHandler
+        {
+            ExceptionToThrow = status == null ? new HttpRequestException("no connection") : null,
+            ResponseStatusCode = status ?? default,
+            ResponseContent = answer
+        }));
+        var shopPay = new ShopPayPaymentProvider(NullLogger<ShopPayPaymentProvider>.Instance, httpClientFactory: http.Object);
+        await shopPay.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["shopDomain"] = "demo.myshopify.com",
+            ["shopId"] = "1",
+            ["clientId"] = "client",
+            ["storefrontAccessToken"] = "storefront",
+            ["adminAccessToken"] = "shpat_1"
+        }, isTestMode: false));
+        var providers = new Mock<IPaymentProviderManager>();
+        providers.Setup(m => m.GetEnabledProvidersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new RegisteredPaymentProvider(shopPay, new PaymentProviderSetting { ProviderAlias = "shoppay", DisplayName = "Shop Pay", IsEnabled = true })]);
+        var check = CreateCheck(new MerchelloSettings(), configValues: null, Environments.Production, providers.Object);
+
+        var details = await check.GetDetailPageAsync(1, 20, CancellationToken.None);
+
+        details.Items.Count(i => i.Description!.Contains("Shop Pay: Shopify refuses the Admin API access token")).ShouldBe(isReported ? 1 : 0);
+    }
+
     private StoreConfigurationHealthCheck CreateCheck(
         MerchelloSettings settings,
         Dictionary<string, string?>? configValues,
-        string environmentName)
+        string environmentName,
+        IPaymentProviderManager? paymentProviders = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(configValues ?? new Dictionary<string, string?>())
@@ -185,7 +247,8 @@ public class StoreConfigurationHealthCheckTests : IDisposable
             CreateScopeProvider(_db),
             Options.Create(settings),
             configuration,
-            envMock.Object);
+            envMock.Object,
+            paymentProviderManager: paymentProviders);
     }
 
     private static IEFCoreScopeProvider<MerchelloDbContext> CreateScopeProvider(MerchelloDbContext db)

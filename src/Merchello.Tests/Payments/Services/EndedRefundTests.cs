@@ -179,7 +179,7 @@ public class EndedRefundTests : IClassFixture<ServiceTestFixture>
         await ReportSuccessAsync(payment, gateway.ReferenceOf("a"), 100m);
 
         (await NotesAsync(payment)).ShouldContain(n => n.Contains("was made after all"));
-        (await Payments.PreviewRefundAsync(new PreviewRefundParameters { PaymentId = payment.Id })).ResultObject?.RefundableAmount.ShouldBe(0m);
+        (await Payments.PreviewRefundAsync(new PreviewRefundParameters { PaymentId = payment.Id })).ResultObject.ShouldNotBeNull().RefundableAmount.ShouldBe(0m);
         (await RefundAsync(payment, 10m, "c")).Success.ShouldBeFalse();
     }
 

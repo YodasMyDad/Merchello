@@ -818,11 +818,6 @@ public class MerchelloStoreSettingsService(
                     PreserveAutoDetectedStoreState(store, resolvedStore, now);
                     ApplyConfiguration(configuration, store);
                     store.StoreKey = normalizedStoreKey;
-                    if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        store.IsDefault = true;
-                    }
-
                     if (string.IsNullOrWhiteSpace(store.DisplayName))
                     {
                         store.DisplayName = string.IsNullOrWhiteSpace(store.StoreName) ? normalizedStoreKey : store.StoreName;
@@ -869,6 +864,19 @@ public class MerchelloStoreSettingsService(
         return saved;
     }
 
+    /// <summary>
+    /// Makes the store with the key "default" the default store when the shop has none. The key says nothing more than
+    /// that: the store keeps it when an administrator makes another store the default.
+    /// </summary>
+    private static async Task SetDefaultFlagAsync(MerchelloDbContext db, MerchelloStore store, bool isNew, CancellationToken ct)
+    {
+        if (string.Equals(store.StoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
+            (isNew || !store.IsDefault))
+        {
+            store.IsDefault = !await db.MerchelloStores.AnyAsync(x => x.IsDefault, ct);
+        }
+    }
+
     private async Task<MerchelloStore> ExecuteStoreWriteAsync(
         string normalizedStoreKey,
         Func<MerchelloDbContext, MerchelloStore, Task> mutateAsync,
@@ -891,13 +899,8 @@ public class MerchelloStoreSettingsService(
                     store.DateCreatedUtc = DateTime.UtcNow;
                     db.MerchelloStores.Add(store);
                 }
-                else if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
-                         !store.IsDefault &&
-                         !await db.MerchelloStores.AnyAsync(x => x.IsDefault, ct))
-                {
-                    store.IsDefault = true;
-                }
 
+                await SetDefaultFlagAsync(db, store, isNew, ct);
                 await mutateAsync(db, store);
                 await db.SaveChangesAsync(ct);
                 return store;
@@ -952,13 +955,8 @@ public class MerchelloStoreSettingsService(
                     store = CreateDefaultStore(normalizedStoreKey);
                     store.DateCreatedUtc = DateTime.UtcNow;
                 }
-                else if (string.Equals(normalizedStoreKey, DefaultStoreKey, StringComparison.OrdinalIgnoreCase) &&
-                         !store.IsDefault &&
-                         !await db.MerchelloStores.AnyAsync(x => x.IsDefault, ct))
-                {
-                    store.IsDefault = true;
-                }
 
+                await SetDefaultFlagAsync(db, store, isNew, ct);
                 var step = await mutateAsync(db, store);
                 if (!step.ShouldSave)
                 {

@@ -19,4 +19,11 @@ public class FulfilmentProviderConfiguration : ProviderConfiguration
     /// </summary>
     [NotMapped]
     internal string? GlobalSettingsWithoutSecretsJson { get; set; }
+
+    /// <summary>
+    /// The ID that warehouses and suppliers use for this provider, because all stores share them: the global configuration
+    /// when there is one. Set by the provider manager; not stored.
+    /// </summary>
+    [NotMapped]
+    internal Guid? SharedConfigurationId { get; set; }
 }

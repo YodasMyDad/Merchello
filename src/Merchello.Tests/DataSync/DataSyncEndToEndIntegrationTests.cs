@@ -200,25 +200,15 @@ public class DataSyncEndToEndIntegrationTests : IClassFixture<ServiceTestFixture
         }
     }
 
-    [Fact]
+    /// <summary>Uses real exports of a shop, which are not in the repository.</summary>
+    [LocalShopifyExportsFact]
     public async Task RealShopifyExports_WhenPresentLocally_ImportAndLinkAllFourFilesWith100PercentAccuracy()
     {
-        // Locate gitignored local real Shopify exports folder (skips cleanly in CI environments where files do not exist)
-        var exportDir = LocateJitsunamiExportDirectory();
-        if (exportDir == null)
-        {
-            return;
-        }
-
+        var exportDir = LocalShopifyExportsFactAttribute.Folder!;
         var productsPath = Path.Combine(exportDir, "products_export_1.csv");
         var inventoryPath = Path.Combine(exportDir, "inventory_export_1.csv");
         var customersPath = Path.Combine(exportDir, "customers_export.csv");
         var ordersPath = Path.Combine(exportDir, "orders_export_1.csv");
-
-        if (!File.Exists(productsPath) || !File.Exists(inventoryPath) || !File.Exists(customersPath) || !File.Exists(ordersPath))
-        {
-            return;
-        }
 
         _fixture.ResetDatabase();
         var dataBuilder = _fixture.CreateDataBuilder();
@@ -377,22 +367,5 @@ public class DataSyncEndToEndIntegrationTests : IClassFixture<ServiceTestFixture
         var run = await service.GetRunAsync(commitRes.ResultObject!.Id);
         run.ShouldNotBeNull();
         return run!;
-    }
-
-    private static string? LocateJitsunamiExportDirectory()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null)
-        {
-            var candidate = Path.Combine(dir.FullName, "src", "Merchello.Site", "App_Data", "ProductSync", "jitsunami");
-            if (Directory.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            dir = dir.Parent;
-        }
-
-        return null;
     }
 }

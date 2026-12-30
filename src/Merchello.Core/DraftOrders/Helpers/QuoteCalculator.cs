@@ -23,8 +23,10 @@ internal static class QuoteCalculator
     /// themselves stays, see <see cref="DraftLineFacts.SetTypedRate"/>. When a tax provider is active it is asked, so call
     /// this outside any EFCoreScope.
     /// </summary>
+    /// <param name="shippingPricesIncludeTax">Whether the delivery charge includes tax, or null for the setting of the store.</param>
     public static async Task CalculateNewAsync(
         DraftOrder draft,
+        bool? shippingPricesIncludeTax,
         MerchelloSettings settings,
         IBasketCalculationService baskets,
         LineItemFactory lineItems,
@@ -32,6 +34,7 @@ internal static class QuoteCalculator
     {
         QuoteBasis.Set(draft, null);
         var quote = QuoteTerms.From(draft, settings);
+        quote = quote with { ShippingPricesIncludeTax = shippingPricesIncludeTax ?? quote.ShippingPricesIncludeTax };
         var typedRates = draft.LineItems
             .Where(line => line.IsTaxable && DraftLineFacts.GetTypedRate(line).HasValue)
             .ToDictionary(line => line.Id, line => DraftLineFacts.GetTypedRate(line)!.Value);

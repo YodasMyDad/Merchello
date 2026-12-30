@@ -1,0 +1,40 @@
+name: Package Advisories
+
+# A new advisory about a package stops every build and release. This finds it before a release is urgent.
+on:
+  schedule:
+    # GitHub runs a schedule only from the default branch, so this one file checks every release branch.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Advisories (${{ matrix.branch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [v17/main, v18/main, v19/main]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.branch }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - name: Restore dependencies (advisories as errors, as in the release build)
+        run: dotnet restore src/Merchello.sln -warnaserror
+
+      - name: Audit NuGet packages for known vulnerabilities
+        shell: bash
+        run: bash scripts/ci/assert-no-high-vulnerabilities.sh src/Merchello.sln

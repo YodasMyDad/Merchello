@@ -193,12 +193,22 @@ public class FulfilmentSubmissionService(
             providerConfig,
             cancellationToken);
 
-        if (parameters.Source == FulfilmentSubmissionSource.PaymentCreated &&
-            !submitResult.Success &&
-            (!effectiveConfig.IsEnabled ||
-             submitResult.Messages.Any(m => m.Message?.Contains("is disabled", StringComparison.OrdinalIgnoreCase) == true)))
+        if (parameters.Source == FulfilmentSubmissionSource.PaymentCreated && !submitResult.Success)
         {
-            await AddDisabledProviderStaffNoteAsync(order, effectiveConfig);
+            var isDisabled = submitResult.Messages.Any(m => m.Message?.Contains("is disabled", StringComparison.OrdinalIgnoreCase) == true);
+            if (!isDisabled &&
+                submitResult.ResultObject == null &&
+                await RecordUnsentAsync(order.Id, failure: null, submitResult.Messages.FirstOrDefault()?.Message) is { } unsent)
+            {
+                // Stopped before the provider was asked, for example because this store has not set it up.
+                result.ResultObject = unsent;
+                return result;
+            }
+
+            if (isDisabled || !effectiveConfig.IsEnabled)
+            {
+                await AddDisabledProviderStaffNoteAsync(order, effectiveConfig);
+            }
         }
 
         await PublishSubmissionNotificationsAsync(submitResult, effectiveConfig, cancellationToken);
@@ -448,7 +458,8 @@ public class FulfilmentSubmissionService(
     /// <summary>
     /// Records that an order which is due was not sent. Returns null when it is not due, or may have been sent.
     /// </summary>
-    private async Task<Order?> RecordUnsentAsync(Guid orderId, Exception? failure)
+    /// <param name="reason">What staff can do about it. Null when something failed that they cannot change.</param>
+    private async Task<Order?> RecordUnsentAsync(Guid orderId, Exception? failure, string? reason = null)
     {
         FulfilmentProviderConfiguration providerConfig;
         (Order Order, OrderStatus Before) unsent;
@@ -458,7 +469,7 @@ public class FulfilmentSubmissionService(
             {
                 if (await GetProviderWhenDueAsync(orderId) is not { } dueAt ||
                     await UnsentOrder.RecordAsync(
-                        efCoreScopeProvider, orderId, dueAt.DisplayName ?? dueAt.ProviderKey, _settings.MaxRetryAttempts) is not { } recorded)
+                        efCoreScopeProvider, orderId, dueAt.DisplayName ?? dueAt.ProviderKey, _settings.MaxRetryAttempts, reason) is not { } recorded)
                 {
                     return null;
                 }

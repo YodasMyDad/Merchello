@@ -4,6 +4,8 @@ import { refreshPermissions } from "@permissions/services/permissions.store.js";
 import type { AccessibleStoresResponseDto, StoreSummaryDto } from "@stores/types/store.types.js";
 
 export const ACTIVE_STORE_STORAGE_KEY = "merchello.activeStoreId";
+/** The user who chose the stored store. Another user who signs in on the same tab starts without it. */
+export const ACTIVE_STORE_USER_STORAGE_KEY = "merchello.activeStoreUserId";
 export const MERCHELLO_STORE_CHANGED_EVENT = "merchello:store-changed";
 export const ALL_STORES_TOKEN = "all";
 
@@ -27,31 +29,39 @@ let requestGeneration = 0;
 let currentUserUnique: string | null = null;
 const listeners = new Set<ActiveStoreListener>();
 
-function readStoredStoreId(): string | undefined {
+function readStored(key: string): string | undefined {
   try {
     if (typeof window === "undefined" || !window.sessionStorage) {
       return undefined;
     }
-    const raw = window.sessionStorage.getItem(ACTIVE_STORE_STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(key);
     return raw && raw.trim() ? raw.trim() : undefined;
   } catch {
     return undefined;
   }
 }
 
-function writeStoredStoreId(storeId: string | undefined): void {
+function writeStored(key: string, value: string | undefined): void {
   try {
     if (typeof window === "undefined" || !window.sessionStorage) {
       return;
     }
-    if (storeId && storeId.trim()) {
-      window.sessionStorage.setItem(ACTIVE_STORE_STORAGE_KEY, storeId.trim());
+    if (value && value.trim()) {
+      window.sessionStorage.setItem(key, value.trim());
     } else {
-      window.sessionStorage.removeItem(ACTIVE_STORE_STORAGE_KEY);
+      window.sessionStorage.removeItem(key);
     }
   } catch {
     // Ignore restricted sessionStorage environments.
   }
+}
+
+function readStoredStoreId(): string | undefined {
+  return readStored(ACTIVE_STORE_STORAGE_KEY);
+}
+
+function writeStoredStoreId(storeId: string | undefined): void {
+  writeStored(ACTIVE_STORE_STORAGE_KEY, storeId);
 }
 
 function resolveEffectiveStoreId(
@@ -211,7 +221,10 @@ export async function setActiveStore(storeId: string | undefined): Promise<Activ
   }
 
   notifyListeners();
+  return refreshAndAnnounceStore();
+}
 
+async function refreshAndAnnounceStore(): Promise<ActiveStoreState> {
   // Refresh store-scoped settings and permissions BEFORE broadcasting the change event
   // so workspace listeners reading getStoreSettings() immediately observe the new store's
   // currency, mode, and refund caps rather than stale values from the previous store.
@@ -249,27 +262,49 @@ export function applyAccessibleStoresSnapshot(
   return buildState();
 }
 
+/**
+ * Says who is signed in. The answer about the user can arrive before or after the one about the stores, so the first ID
+ * after a page load is no sign of another user: only an ID that differs from the last known one is.
+ */
 export function setActiveStoreUserId(userId: string | null | undefined): void {
   const normalized = userId?.trim() || null;
   if (normalized === currentUserUnique) {
     return;
   }
 
-  const hadPreviousUser = currentUserUnique !== null;
+  const lastKnownUser = currentUserUnique ?? readStored(ACTIVE_STORE_USER_STORAGE_KEY) ?? null;
   currentUserUnique = normalized;
 
-  if (hadPreviousUser || cachedResponse !== null) {
-    requestGeneration++;
-    cachedResponse = null;
-    loadingPromise = null;
-    activeStoreId = undefined;
-    writeStoredStoreId(undefined);
-    if (normalized) {
-      void getAccessibleStores(true);
-    } else {
-      notifyListeners();
-    }
+  if (!normalized) {
+    // The choice stays stored: whoever signs in next gets it back or loses it
+    forgetLoadedStores();
+    notifyListeners();
+    return;
   }
+
+  writeStored(ACTIVE_STORE_USER_STORAGE_KEY, normalized);
+  if (lastKnownUser === null || lastKnownUser === normalized) {
+    void getAccessibleStores();
+    return;
+  }
+
+  const storeOfOtherUser = getActiveStoreId();
+  forgetLoadedStores();
+  writeStoredStoreId(undefined);
+  void getAccessibleStores(true).then((state) => {
+    // What was loaded so far, such as the currency, may be of the other user's store
+    if (currentUserUnique === normalized && state.activeStoreId !== storeOfOtherUser) {
+      return refreshAndAnnounceStore();
+    }
+    return state;
+  });
+}
+
+function forgetLoadedStores(): void {
+  requestGeneration++;
+  cachedResponse = null;
+  loadingPromise = null;
+  activeStoreId = undefined;
 }
 
 export function subscribeActiveStore(listener: ActiveStoreListener): () => void {
@@ -289,5 +324,6 @@ export function resetActiveStoreCache(): void {
   loadingPromise = null;
   currentUserUnique = null;
   writeStoredStoreId(undefined);
+  writeStored(ACTIVE_STORE_USER_STORAGE_KEY, undefined);
   listeners.clear();
 }

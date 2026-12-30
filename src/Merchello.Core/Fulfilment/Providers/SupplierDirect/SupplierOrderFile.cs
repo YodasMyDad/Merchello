@@ -31,7 +31,15 @@ internal static class SupplierOrderFile
         var path = folder + fileName;
         var ownPath = folder + AddOrderId(fileName, request.OrderId);
         var nameLock = NameLocks[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(server + path) % NameLocks.Length];
-        await nameLock.WaitAsync(ct);
+        try
+        {
+            await nameLock.WaitAsync(ct);
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw new FileNotDeliveredException(ex);
+        }
+
         try
         {
             // The second round is for a name that somebody else took in between.

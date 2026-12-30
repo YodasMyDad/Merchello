@@ -19,6 +19,11 @@ public class DraftOrderDetailDto : DraftOrderListItemDto
     /// <summary>Set when the tax provider gave no answer, so the tax is only an estimate. For staff, not for the customer.</summary>
     public DraftTaxEstimateDto? TaxEstimate { get; set; }
     public DateTime? ReserveInventoryUntilUtc { get; set; }
+
+    /// <summary>The currency of the catalogue prices and the reports of the store.</summary>
+    public string StoreCurrencyCode { get; set; } = string.Empty;
+
+    public string StoreCurrencySymbol { get; set; } = string.Empty;
     public string? PaymentLinkToken { get; set; }
     public string? PaymentLinkUrl { get; set; }
     public string? PaymentLinkLandingUrl { get; set; }

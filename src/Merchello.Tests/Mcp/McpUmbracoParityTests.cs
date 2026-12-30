@@ -900,6 +900,12 @@ public class McpUmbracoParityTests : IClassFixture<ServiceTestFixture>
         (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
             JsonDocument.Parse("""{"lineItems":[{"name":"Overflow","quantity":1000000,"unitPrice":999999999999}]}""").RootElement)).Success.ShouldBeFalse();
 
+        // The reviewer approves the prices as listed, so none is converted afterwards
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"currencyCode":"USD","lineItems":[{"name":"A","quantity":1,"unitPrice":10,"unitPriceCurrencyCode":"GBP"}]}""").RootElement)).Success.ShouldBeFalse();
+        (await proposalService.StageAsync(McpActionKind.CreateDraftOrder, stageCtx,
+            JsonDocument.Parse("""{"currencyCode":"USD","lineItems":[{"name":"A","quantity":1,"unitPrice":10,"unitPriceCurrencyCode":"usd"}]}""").RootElement)).Success.ShouldBeTrue();
+
         // DraftOrder rich preview changes
         var draftStaged = await proposalService.StageAsync(
             McpActionKind.CreateDraftOrder,

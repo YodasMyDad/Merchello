@@ -174,7 +174,7 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
 
             saved.RootName.ShouldBe(Adjusted);
             saved.Vendor.ShouldBe("HandlerVendor");
-            saved.ExtendedData["HandlerNote"].UnwrapJsonElement()?.ToString().ShouldBe("enriched");
+            saved.ExtendedData["HandlerNote"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("enriched");
             saved.Products.Single().Price.ShouldBe(42m);
             saved.ProductRootCollections.Select(c => c.CollectionId).ShouldContain(collection.Id);
             saved.ProductRootTags.Select(t => t.ProductTag.NormalizedName).ShouldContain("handlertag");
@@ -211,7 +211,7 @@ public class CancelableNotificationTests(SiteHandlersFixture fixture) : IClassFi
 
             saved.Status.ShouldBe(ProductStatus.Archived);
             saved.Vendor.ShouldBe("BulkHandlerVendor");
-            saved.ExtendedData["BulkKey"].UnwrapJsonElement()?.ToString().ShouldBe("yes");
+            saved.ExtendedData["BulkKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("yes");
             saved.ProductRootCollections.ShouldBeEmpty();
             saved.ProductRootTags.ShouldBeEmpty();
         }

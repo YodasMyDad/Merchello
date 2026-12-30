@@ -39,6 +39,12 @@
       "replaces": "Merchello.Site.Web",
       "fileRename": "Merchello.Site.Web"
     },
+    "rootNamespace": {
+      "type": "derived",
+      "valueSource": "projectNameResolved",
+      "valueTransform": "safe_namespace",
+      "replaces": "MerchelloStarterNamespace"
+    },
     "httpPort": {
       "type": "generated",
       "generator": "port",

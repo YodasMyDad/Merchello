@@ -23,7 +23,7 @@ internal static class AbandonedCartPrices
         var amounts = basket.GetDisplayAmounts(context, currencyService);
         var order = OrderCurrencyTotals.ForDisplay(basket, context, currencyService);
         var shownBasket = order?.Basket ?? basket;
-        var isTaxExempt = ShippingGroupMetricsHelper.IsTaxExemptBasket(basket);
+        var isTaxExempt = BasketTaxExemption.IsExempt(basket);
         var lineContext = (order?.Context ?? context) with
         {
             DisplayPricesIncTax = amounts.DisplayPricesIncTax,

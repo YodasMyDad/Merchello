@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Subscriptions.Models;
 
 namespace Merchello.Core.Payments.Models;
@@ -8,6 +9,7 @@ namespace Merchello.Core.Payments.Models;
 public class WebhookProcessingResult
 {
     private Guid? _invoiceId;
+    private IReadOnlyList<string>? _fallbackOriginalTransactionIds;
 
     /// <summary>
     /// Whether the webhook was processed successfully.
@@ -113,7 +115,17 @@ public class WebhookProcessingResult
     /// Optional ordered fallback original payment transaction identifiers when a payment may have been stored
     /// under an alternate provider ID (e.g., Stripe Charge ID <c>ch_*</c> or legacy subscription renewal invoice ID <c>in_*</c>).
     /// </summary>
-    public IReadOnlyList<string>? FallbackOriginalTransactionIds { get; init; }
+    public IReadOnlyList<string>? FallbackOriginalTransactionIds
+    {
+        get => _fallbackOriginalTransactionIds;
+        init => _fallbackOriginalTransactionIds = value;
+    }
+
+    /// <summary>
+    /// Why the gateway could not say which order a refund or dispute is about. If the payment is not found without that
+    /// answer, the webhook is answered with an error, so that the gateway sends it again.
+    /// </summary>
+    public string? OrderLookupError { get; init; }
 
     /// <summary>
     /// Optional list of individual canonical refunds when a single charge-level refund webhook
@@ -274,6 +286,21 @@ public class WebhookProcessingResult
     {
         var copy = (WebhookProcessingResult)MemberwiseClone();
         copy._invoiceId = invoiceId;
+        return copy;
+    }
+
+    /// <summary>
+    /// The same event, about a payment that was found by its gateway reference.
+    /// </summary>
+    internal WebhookProcessingResult ForPayment(Payment payment)
+    {
+        var copy = (WebhookProcessingResult)MemberwiseClone();
+        copy._invoiceId ??= payment.InvoiceId;
+        if (!string.IsNullOrWhiteSpace(payment.TransactionId))
+        {
+            copy._fallbackOriginalTransactionIds = [payment.TransactionId, .. _fallbackOriginalTransactionIds ?? []];
+        }
+
         return copy;
     }
 

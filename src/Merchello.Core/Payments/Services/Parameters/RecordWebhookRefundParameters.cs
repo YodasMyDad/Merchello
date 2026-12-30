@@ -31,6 +31,12 @@ public class RecordWebhookRefundParameters
     public Guid? InvoiceId { get; init; }
 
     /// <summary>
+    /// Why the gateway could not say which order this is about. When no payment is found, this is returned as an error
+    /// instead of a warning, so that the gateway sends the webhook again.
+    /// </summary>
+    public string? OrderLookupError { get; init; }
+
+    /// <summary>
     /// Refund amount reported by the provider (positive value).
     /// </summary>
     public decimal? Amount { get; init; }

@@ -38,16 +38,22 @@ public sealed class SftpClientWrapper : IFtpClient
             ? resolvedConnectAddress
             : _settings.Host;
 
+        var timeout = TimeSpan.FromSeconds(Math.Max(1, _settings.TimeoutSeconds));
         var connectionInfo = new ConnectionInfo(
             targetHost,
             _settings.Port,
             _settings.Username,
             new PasswordAuthenticationMethod(_settings.Username, _settings.Password))
         {
-            Timeout = TimeSpan.FromSeconds(Math.Max(1, _settings.TimeoutSeconds))
+            Timeout = timeout
         };
 
-        _client = new SftpClient(connectionInfo);
+        // Without these the client waits forever for a server that keeps the connection open but stops answering.
+        _client = new SftpClient(connectionInfo)
+        {
+            OperationTimeout = timeout,
+            KeepAliveInterval = timeout
+        };
 
         // Host key validation
         if (!string.IsNullOrWhiteSpace(_settings.HostFingerprint))

@@ -41,6 +41,10 @@ public abstract class PaymentProviderBase : IPaymentProvider
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public virtual Task<string?> FindSettingsProblemAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     // =====================================================
     // Payment Flow
     // =====================================================

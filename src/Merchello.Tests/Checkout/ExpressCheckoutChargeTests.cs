@@ -1,10 +1,18 @@
+using Merchello.Core;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Security;
 using Xunit;
 
 namespace Merchello.Tests.Checkout;
@@ -17,6 +25,7 @@ namespace Merchello.Tests.Checkout;
 public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
 {
     private const string Alias = "braintree";
+    private const string AccountEmail = "account@example.com";
 
     private readonly ServiceTestFixture _fixture;
     private readonly ExpressCheckoutTestDriver _express;
@@ -41,6 +50,28 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         });
 
     /// <summary>
+    /// Some wallets take the money in the browser. Staff can switch the provider off in the seconds before the order.
+    /// </summary>
+    [Fact]
+    public async Task PaidInTheBrowser_ProviderWasSwitchedOff_TheMoneyGoesBack()
+    {
+        var stripe = ExpressCheckoutTestDriver.CreateGateway("stripe");
+        stripe.Setup(p => p.VoidPaymentAsync("pi_paid", It.IsAny<CancellationToken>())).ReturnsAsync(PaymentVoidResult.Successful("pi_paid"));
+        _express.Use(stripe.Object);
+        _fixture.PaymentProviderManagerMock
+            .Setup(m => m.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RegisteredPaymentProvider?)null);
+        await Shopper.StartCheckoutAsync();
+        await Shopper.Sessions.SaveActiveExpressOrderAsync(Shopper.BasketId, "pi_paid", "stripe");
+
+        var answer = await _express.PayAsync("stripe", "pi_paid");
+
+        answer.Success.ShouldBeFalse();
+        answer.ErrorMessage!.ShouldContain("is not available");
+        stripe.Verify(p => p.VoidPaymentAsync("pi_paid", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
     /// The first answer got lost. The gateway only recognises the second request by its key, and by the same order number.
     /// </summary>
     [Fact]
@@ -49,7 +80,9 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         await Shopper.StartCheckoutAsync();
         Answers(_gateway, r => _requests.Count == 1 ? ExpressCheckoutResult.TransientFailure("timeout") : ExpressCheckoutResult.Completed("txn_1", r.Amount));
 
-        (await _express.PayAsync(Alias, "nonce_1")).ErrorCode.ShouldBe("PAYMENT_UNCONFIRMED");
+        var lost = await _express.PayAsync(Alias, "nonce_1");
+        lost.ErrorCode.ShouldBe("PAYMENT_UNCONFIRMED");
+        lost.Status.ShouldBe("unconfirmed"); // What the page looks at, to not call it a failed payment
         (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
 
         _requests[0].ProviderData!["idempotencyKey"].ShouldNotBeNullOrWhiteSpace();
@@ -185,6 +218,56 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
 
         (await _express.LoadOrderAsync()).Notes.ShouldContain(n => !n.VisibleToCustomer && n.Description!.Contains("charged only once"));
+    }
+
+    /// <summary>
+    /// A wallet often has another e-mail address than the account. The order of a signed-in shopper belongs to the account,
+    /// as with the checkout form.
+    /// </summary>
+    [Theory]
+    [InlineData(true, GuestCheckoutPolicy.AllowGuest, AccountEmail)]
+    [InlineData(true, GuestCheckoutPolicy.GuestOnly, CheckoutPaymentTestDriver.Email)]
+    [InlineData(false, GuestCheckoutPolicy.AllowGuest, CheckoutPaymentTestDriver.Email)]
+    public async Task TheOrderHasTheAddressOfTheAccount_UnlessTheShopperIsAGuest(bool isSignedIn, GuestCheckoutPolicy policy, string expected)
+    {
+        await Shopper.StartCheckoutAsync();
+        Answers(_gateway, r => ExpressCheckoutResult.Completed("txn_1", r.Amount));
+        var settings = new Mock<IMerchelloStoreSettingsService>();
+        settings.Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings { Checkout = new CheckoutSettings { GuestCheckoutPolicy = policy } });
+        _express.StoreSettingsOverride = settings.Object;
+        _express.Member = isSignedIn ? new MemberIdentityUser { Key = Guid.NewGuid(), Email = AccountEmail, UserName = AccountEmail } : null;
+
+        (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
+
+        var order = await _express.LoadOrderAsync();
+        order.BillingAddress.Email.ShouldBe(expected);
+        order.ShippingAddress.Email.ShouldBe(expected);
+        _requests.ShouldHaveSingleItem().CustomerData.Email.ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// The order was made, but the answer never reached the page. The page only knows which gateway it was.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnswerNeverArrived_TheReturnPageFindsTheOrder_OnlyInThatBrowser(bool isSameBrowser)
+    {
+        await Shopper.StartCheckoutAsync();
+        Answers(_gateway, r => ExpressCheckoutResult.Completed("txn_1", r.Amount));
+        (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
+        (await Shopper.HasBasketAsync()).ShouldBeFalse();
+        var order = await _express.LoadOrderAsync();
+
+        var request = _fixture.MockHttpContext.HttpContext!.Request;
+        request.Headers.Cookie = $"{Constants.Cookies.BasketId}={(isSameBrowser ? Shopper.BasketId : Guid.NewGuid())}";
+        request.QueryString = new QueryString($"?provider={Alias}");
+        var returned = await Shopper.Orchestration.HandleReturnAsync(new PaymentReturnQueryDto { Provider = Alias });
+
+        returned.Success.ShouldBe(isSameBrowser);
+        returned.InvoiceId.ShouldBe(isSameBrowser ? order.Id : null);
+        returned.PaymentId.HasValue.ShouldBe(isSameBrowser);
     }
 
     /// <summary>The gateway took the money, but neither saving the payment nor giving it back worked.</summary>

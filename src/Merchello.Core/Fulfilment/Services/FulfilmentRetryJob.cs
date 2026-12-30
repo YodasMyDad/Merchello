@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
@@ -394,10 +395,11 @@ public class FulfilmentRetryJob(
                     continue;
                 }
 
-                var registered = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, stoppingToken);
-                if (registered?.Configuration?.IsEnabled != true)
+                var registered = await providerManager.GetLinkedProviderAsync(providerConfig, stoppingToken);
+                if (registered is { Configuration: not null, IsEnabled: false })
                 {
-                    // Still disabled: keep the mark so a later re-enable submits it.
+                    // Still disabled: keep the mark so a later re-enable submits it. A provider that is gone is no reason to
+                    // wait: the submission records that on the order, so that staff see it.
                     continue;
                 }
 

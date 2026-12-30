@@ -2,6 +2,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Settings.Extensions;
@@ -46,22 +47,11 @@ public class FulfilmentAutoShipmentHandler(
             using var orderStoreScope = storeContext.BeginResolvedStoreScope(resolvedScopeTarget);
 
             // Get provider metadata to check CreatesShipmentOnSubmission.
-            // Prefer the effective store-override config ID persisted on the order, falling back to
-            // notification.ProviderConfiguration.Id and ProviderKey resolution when a store override shadows a Global config.
+            // Prefer the configuration on the order: it is the one that received it.
             var targetConfigId = order.FulfilmentProviderConfigurationId ?? providerConfig.Id;
-            var registeredProvider = await providerManager.GetConfiguredProviderAsync(targetConfigId, ct);
-            if (registeredProvider == null && targetConfigId != providerConfig.Id)
-            {
-                registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, ct);
-            }
-
-            if (registeredProvider == null && !string.IsNullOrWhiteSpace(providerConfig.ProviderKey))
-            {
-                registeredProvider = await providerManager.GetProviderAsync(
-                    providerConfig.ProviderKey,
-                    requireEnabled: false,
-                    ct);
-            }
+            var registeredProvider =
+                await providerManager.GetConfiguredProviderAsync(targetConfigId, ct) ??
+                await providerManager.GetLinkedProviderAsync(providerConfig, ct);
 
             if (registeredProvider == null)
             {

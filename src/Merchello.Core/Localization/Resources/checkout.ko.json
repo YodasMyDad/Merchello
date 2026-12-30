@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "입력하신 정보로 계정을 만들 수 없습니다. 이미 계정이 있으시면 위에서 로그인하세요.",
   "checkout.accountCreatedEnterPayment": "계정이 만들어졌습니다. 결제 정보를 입력하여 주문을 완료하세요.",
   "checkout.paymentFormReloading": "결제 양식을 업데이트하는 중입니다. 다시 불러온 후 카드 정보를 입력하세요.",
+  "checkout.paymentMethodReplaced": "선택하신 결제 수단을 더 이상 사용할 수 없습니다. 결제 방법을 확인해 주세요.",
   "checkout.quantity": "수량",
   "checkout.processingYourOrder": "주문 처리 중...",
   "checkout.saveAddressesError": "주소를 저장할 수 없습니다.",

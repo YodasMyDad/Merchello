@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.DraftOrders.Dtos;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.DraftOrders.Models;
@@ -33,4 +34,10 @@ public static class DraftOrderExtensions
         draft.Status is not (DraftOrderStatus.Completed or DraftOrderStatus.Cancelled) && QuoteTaxEstimate.Describe(draft) is { } message
             ? new DraftTaxEstimateDto { Message = message, Rates = QuoteTaxEstimate.DescribeRates(draft) }
             : null;
+
+    /// <summary>
+    /// Whether the price of a line includes tax, or null for a line saved before that was kept.
+    /// </summary>
+    public static bool? GetPricesIncludeTax(this DraftOrderLineItem line) =>
+        LineItemTaxBasisExtensions.ReadPricesIncludeTax(line.ExtendedData);
 }

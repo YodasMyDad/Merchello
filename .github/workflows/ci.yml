@@ -140,6 +140,10 @@ jobs:
         # The parts of scripts/ci/run-tests.sh.
         part: [1, 2, 3, 4, 5, 6, 7, 8]
 
+    env:
+      # Finds code that takes a UTC date from the database for local time. The SQL Server job stays on UTC.
+      TZ: Europe/London
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

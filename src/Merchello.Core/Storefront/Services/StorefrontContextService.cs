@@ -1289,18 +1289,11 @@ public class StorefrontContextService(
         var shippingTaxRate = shippingTaxConfiguration.Mode == Tax.Providers.Models.ShippingTaxMode.FixedRate
             ? shippingTaxConfiguration.Rate
             : null;
-        var displayPricesIncTax = _settings.DisplayPricesIncTax;
-        var catalogPricesIncludeTax = _settings.PricesIncludeTax;
-        var shippingPricesIncludeTax = _settings.ShippingPricesIncludeTax;
-        var crossBorderHomeTaxCountryCode = _settings.GetCrossBorderHomeTaxCountryCode();
-        if (_storeSettingsService != null)
-        {
-            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-            crossBorderHomeTaxCountryCode = runtime.Merchello.GetCrossBorderHomeTaxCountryCode();
-            displayPricesIncTax = runtime.Merchello.DisplayPricesIncTax;
-            catalogPricesIncludeTax = runtime.Merchello.PricesIncludeTax;
-            shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
-        }
+        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
+        var displayPricesIncTax = effectiveSettings.DisplayPricesIncTax;
+        var catalogPricesIncludeTax = effectiveSettings.PricesIncludeTax;
+        var shippingPricesIncludeTax = effectiveSettings.ShippingPricesIncludeTax;
+        var crossBorderHomeTaxCountryCode = effectiveSettings.GetCrossBorderHomeTaxCountryCode();
 
         if (marketService != null && !string.IsNullOrWhiteSpace(countryCode))
         {
@@ -1314,12 +1307,10 @@ public class StorefrontContextService(
 
         var resolvedHomeCountry = !string.IsNullOrWhiteSpace(crossBorderHomeTaxCountryCode)
             ? crossBorderHomeTaxCountryCode
-            : (_storeSettingsService != null
-                ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.HomeTaxCountryCode
-                : _settings.HomeTaxCountryCode);
+            : effectiveSettings.HomeTaxCountryCode;
         if (string.IsNullOrWhiteSpace(resolvedHomeCountry))
         {
-            resolvedHomeCountry = _settings.DefaultShippingCountry ?? Constants.FallbackCountryCode;
+            resolvedHomeCountry = effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode;
         }
 
         decimal? configuredHomeShippingTaxRate = null;

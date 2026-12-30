@@ -2422,7 +2422,7 @@ public class DataSyncService(
                 new[]
                 {
                     "Name", "Email", "Created at", "Financial Status", "Paid at", "Fulfillment Status", "Fulfilled at",
-                    "Currency", "Subtotal", "Shipping", "Taxes", "Total", "Discount Code", "Discount Amount",
+                    "Currency", "Subtotal", "Shipping", "Taxes", "Taxes included", "Total", "Discount Code", "Discount Amount",
                     "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company",
                     "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku", "Lineitem taxable",
                     "Billing Name", "Billing Address1", "Billing City", "Billing Province", "Billing Country", "Billing Zip",
@@ -2441,6 +2441,7 @@ public class DataSyncService(
                     ["Subtotal"] = "49.99",
                     ["Shipping"] = "5.00",
                     ["Taxes"] = "0.00",
+                    ["Taxes included"] = "false",
                     ["Total"] = "54.99",
                     ["Discount Code"] = "",
                     ["Discount Amount"] = "0.00",

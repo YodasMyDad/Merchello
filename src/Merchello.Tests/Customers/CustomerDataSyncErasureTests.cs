@@ -224,14 +224,9 @@ public class CustomerDataSyncErasureTests
         await db.SaveChangesAsync();
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task FileThatIsOpen_IsReported_AndDeletedLater()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return; // Other systems delete an open file.
-        }
-
         var customer = await CreateCustomerAsync();
         var file = await CreateFileAsync($"Email\n{Email}\n", $"{Email}.csv");
         await AddRunAsync(DataSyncRunStatus.Completed, file);

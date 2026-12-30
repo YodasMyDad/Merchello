@@ -94,5 +94,5 @@ internal sealed record StripeInvoiceWebhook
             new Dictionary<string, string> { ["Stripe-Signature"] = EventUtility.GenerateSignatureHeader(payload, "whsec_fake") });
     }
 
-    private static long ToSeconds(DateTime? time) => new DateTimeOffset(time ?? DateTime.UtcNow).ToUnixTimeSeconds();
+    private static long ToSeconds(DateTime? time) => new DateTimeOffset(DateTime.SpecifyKind(time ?? DateTime.UtcNow, DateTimeKind.Utc)).ToUnixTimeSeconds();
 }

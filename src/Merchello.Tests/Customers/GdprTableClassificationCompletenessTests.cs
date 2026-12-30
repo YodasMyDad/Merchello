@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
@@ -150,7 +149,7 @@ public class GdprTableClassificationCompletenessTests
         eraseRes.Success.ShouldBeTrue(eraseRes.Messages.FirstOrDefault()?.Message);
 
         await using var verifyDb = _fixture.CreateDbContext();
-        var leaks = await FindColumnsContainingAsync(verifyDb, marker);
+        var leaks = await DatabaseText.FindColumnsContainingAsync(verifyDb, marker);
         leaks.ShouldBeEmpty($"Erased customer data survived in: {string.Join(", ", leaks)}");
     }
 
@@ -479,7 +478,7 @@ public class GdprTableClassificationCompletenessTests
 
         await using (var seeded = _fixture.CreateDbContext())
         {
-            var seededColumns = await FindColumnsContainingAsync(seeded, marker);
+            var seededColumns = await DatabaseText.FindColumnsContainingAsync(seeded, marker);
             GdprDataManifest.ErasedColumns
                 .SelectMany(table => table.Value.Split(' ').Select(column => $"{table.Key}.{column}"))
                 .Except(seededColumns)
@@ -518,7 +517,7 @@ public class GdprTableClassificationCompletenessTests
 
         deleted.Success.ShouldBeTrue(string.Join("; ", deleted.Messages.Select(m => m.Message)));
         await using var verifyDb = _fixture.CreateDbContext();
-        (await FindColumnsContainingAsync(verifyDb, marker)).ShouldBeEmpty();
+        (await DatabaseText.FindColumnsContainingAsync(verifyDb, marker)).ShouldBeEmpty();
     }
 
     /// <summary>One row for every table in the manifest that the test above does not fill itself.</summary>
@@ -667,40 +666,5 @@ public class GdprTableClassificationCompletenessTests
         address.CountryCode = "GB";
         address.Phone = $"+44 {marker}";
         address.Email = email;
-    }
-
-    /// <summary>Scans every string column of every table in the relational model for <paramref name="marker"/>.</summary>
-    private static async Task<List<string>> FindColumnsContainingAsync(MerchelloDbContext db, string marker)
-    {
-        List<string> hits = [];
-        var connection = db.Database.GetDbConnection();
-        await db.Database.OpenConnectionAsync();
-        try
-        {
-            foreach (var table in db.Model.GetRelationalModel().Tables)
-            {
-                foreach (var column in table.Columns.Where(c => c.ProviderClrType == typeof(string)))
-                {
-                    await using var command = connection.CreateCommand();
-                    command.CommandText = $"SELECT COUNT(*) FROM \"{table.Name}\" WHERE \"{column.Name}\" LIKE @marker";
-                    var parameter = command.CreateParameter();
-                    parameter.ParameterName = "@marker";
-                    parameter.Value = $"%{marker}%";
-                    command.Parameters.Add(parameter);
-
-                    var count = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
-                    if (count > 0)
-                    {
-                        hits.Add($"{table.Name}.{column.Name}");
-                    }
-                }
-            }
-        }
-        finally
-        {
-            await db.Database.CloseConnectionAsync();
-        }
-
-        return hits;
     }
 }

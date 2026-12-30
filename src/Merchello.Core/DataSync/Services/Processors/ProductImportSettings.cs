@@ -31,7 +31,11 @@ internal sealed record ProductImportSettings
     /// Tells whether a stored picture (its URL) was downloaded from the URL in a cell.
     /// </summary>
     public Func<string?, string?, bool> IsImportedImage { get; init; } = DataSyncMediaService.IsImportedFrom;
-    public required Func<decimal, decimal, decimal> ToNetPrice { get; init; }
+
+    /// <summary>
+    /// Gives the conversion of the prices of a product with this tax rate, see <see cref="DataSyncHelpers.GetPriceConversion"/>.
+    /// </summary>
+    public required Func<decimal, Func<decimal, decimal>?> PriceConversion { get; init; }
     public required Func<decimal, string?, decimal> Round { get; init; }
     public required Func<string, string>? NormalizeOptionValue { get; init; }
     public required bool TruncatesText { get; init; }

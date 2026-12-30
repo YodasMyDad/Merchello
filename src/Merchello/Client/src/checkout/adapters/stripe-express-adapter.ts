@@ -27,7 +27,7 @@ import {
   isConfirmedStripePaymentIntentStatus,
   parseJsonResponse,
   requestExpressQuote,
-  resolveAdapterCheckoutPath,
+  resolvePaymentReturnPath,
   safeAdapterRedirect,
   toStripeMinorUnits,
 } from "./_shared.js";
@@ -522,9 +522,7 @@ const stripeExpressAdapter: IMerchelloExpressAdapter = {
             throw new Error("Stripe.js confirmPayment is unavailable.");
           }
           // The order waits for this payment, and the return page finishes it, however the wallet gets there
-          const returnPath = resolveAdapterCheckoutPath(
-            `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=stripe`,
-          );
+          const returnPath = resolvePaymentReturnPath(invoiceId, "stripe");
           const confirmResult = await stripeInstance.confirmPayment({
             elements: elementsInstance,
             clientSecret,

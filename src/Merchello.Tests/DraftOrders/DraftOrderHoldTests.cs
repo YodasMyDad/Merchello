@@ -131,6 +131,53 @@ public class DraftOrderHoldTests : IClassFixture<ServiceTestFixture>, IDisposabl
         (await drafts.EndInventoryHoldAsync(draft.Id) != null).ShouldBe(isHeld);
     }
 
+    /// <summary>Saving something else does not end the hold sooner. A new hold, or a number of minutes, starts now.</summary>
+    [Theory]
+    [InlineData("a note", null, 7 * 1440)]
+    [InlineData("a note", 60, 60)]
+    [InlineData("more pieces", null, 7 * 1440)]
+    [InlineData("the hold ended", null, 1440)]
+    [InlineData("no hold for a while", null, 1440)]
+    public async Task StaffSaveTheDraftOrder_TheHoldEndsWhenItWould(string change, int? minutes, int expectedMinutes)
+    {
+        CreateDraftOrderDto same = null!;
+        var draft = await _store.CreateQuoteAsync(false, false, "GBP", "shop rate", change: dto =>
+        {
+            (dto.ReserveInventory, dto.ReserveInventoryMinutes) = (true, 7 * 1440);
+            same = dto;
+        });
+        var end = (await GetDraftAsync()).ReserveInventoryUntilUtc;
+        var drafts = _fixture.GetService<IDraftOrderService>();
+        same.ReserveInventoryMinutes = minutes;
+        switch (change)
+        {
+            case "a note": same.Notes = "Call before delivery"; break;
+            case "more pieces": same.LineItems[0].Quantity = 5; break;
+            case "the hold ended": (await drafts.EndInventoryHoldAsync(draft.Id)).ShouldNotBeNull(); break;
+            case "no hold for a while":
+                same.ReserveInventory = false;
+                (await drafts.UpdateAsync(draft.Id, same)).Success.ShouldBeTrue();
+                same.ReserveInventory = true;
+                break;
+        }
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await drafts.UpdateAsync(draft.Id, same)).Success.ShouldBeTrue();
+
+        var after = await GetDraftAsync();
+        after.ReserveInventory.ShouldBeTrue();
+        if (expectedMinutes == 7 * 1440)
+        {
+            after.ReserveInventoryUntilUtc.ShouldBe(end);
+        }
+        else
+        {
+            after.ReserveInventoryUntilUtc!.Value.ShouldBe(DateTime.UtcNow.AddMinutes(expectedMinutes), TimeSpan.FromMinutes(5));
+        }
+
+        (await GetReservedAsync()).ShouldBe(change == "more pieces" ? 5 : 3);
+    }
+
     /// <summary>
     /// An order reserves nothing for a custom line, also when the API put a product in it. What the conversion reserved for
     /// one would stay reserved for good.

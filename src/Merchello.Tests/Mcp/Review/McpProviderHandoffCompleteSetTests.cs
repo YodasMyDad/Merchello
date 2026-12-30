@@ -123,7 +123,7 @@ public class McpProviderHandoffCompleteSetTests(MerchelloHttpFixture site) : IAs
         using var savedSettings = JsonDocument.Parse(saved);
         fields.Where(f => f.IsRequired && string.IsNullOrWhiteSpace(f.DefaultValue)).Select(f => f.Key)
             .ShouldBeSubsetOf(savedSettings.RootElement.EnumerateObject().Select(p => p.Name));
-        (own as PaymentProviderSetting)?.IsTestMode.ShouldBeTrue();
+        ((own as PaymentProviderSetting)?.IsTestMode).ShouldBe(category == "payment" ? true : null);
         protector.Unprotect(rows.Single(r => r.StoreId == null).SettingsJson!).ShouldBe(global);
 
         var stored = await _host.QueryAsync(db => db.McpActionProposals.AsNoTracking().Where(p => proposals.Contains(p.Id)).ToListAsync());

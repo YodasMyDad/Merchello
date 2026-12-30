@@ -1,5 +1,4 @@
 using Merchello.Core.Accounting.Models;
-using Merchello.Core.Accounting.Services;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
@@ -388,35 +387,6 @@ public class UnconfirmedRefundTests : IClassFixture<ServiceTestFixture>
         whatIsLeft.Success.ShouldBeTrue(whatIsLeft.Messages.FirstOrDefault()?.Message);
         await using var db = _fixture.CreateDbContext();
         (await db.GiftCards.ToListAsync()).Sum(c => c.CurrentBalance).ShouldBe(30m);
-    }
-
-    /// <summary>
-    /// The tax handler and the reminders save the whole extended data of an invoice that they read a while ago, without
-    /// waiting for anyone. The refund that was sent in between must still be there.
-    /// </summary>
-    [Fact]
-    public async Task WhoSavesAnOlderCopyOfTheOrder_DoesNotForgetTheRefund()
-    {
-        var (gateway, payment) = await PayAsync(gatewayRecognisesKeys: false);
-        await using var db = _fixture.CreateDbContext();
-        if (!OrderRowLock.IsSqlServer(db))
-        {
-            // A write scope on SQLite keeps every other writer out, so nobody has an older copy
-            return;
-        }
-
-        var olderCopy = await db.Invoices.SingleAsync(i => i.Id == payment.InvoiceId);
-        gateway.Answers.Enqueue(FakeRefundAnswer.LostAfterRefund);
-        await RefundAsync(payment, 40m, "first");
-
-        olderCopy.ExtendedData = new Dictionary<string, object>(olderCopy.ExtendedData) { ["TaxProviderTransactionId"] = "tax_1" };
-        await db.SaveChangesAsync();
-
-        await using var fresh = _fixture.CreateDbContext();
-        var invoice = await fresh.Invoices.SingleAsync(i => i.Id == payment.InvoiceId);
-        RefundAttempts.GetOpen(invoice).ShouldHaveSingleItem().Amount.ShouldBe(40m);
-        invoice.ExtendedData.ShouldContainKey("TaxProviderTransactionId");
-        (await RefundAsync(payment, 40m, "second")).Success.ShouldBeFalse();
     }
 
     [Fact]

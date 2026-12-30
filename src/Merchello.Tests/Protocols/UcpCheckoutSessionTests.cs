@@ -142,7 +142,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var response = await _adapter.GetSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
         var response = await _adapter.CancelSessionAsync(Guid.NewGuid().ToString(), CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]
@@ -279,7 +279,7 @@ public class UcpCheckoutSessionTests : IClassFixture<ServiceTestFixture>
             CreateTestAgentIdentity());
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]

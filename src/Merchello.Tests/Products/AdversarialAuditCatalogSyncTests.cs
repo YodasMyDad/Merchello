@@ -1373,7 +1373,7 @@ public class AdversarialAuditCatalogSyncTests : IClassFixture<ServiceTestFixture
             ship.Status.ShouldBe(ShipmentStatus.Delivered);
             ship.TrackingNumber.ShouldBe("TRK-SINGLE-1");
             ship.ActualDeliveryDate.ShouldBe(deliveredAt);
-            ship.ExtendedData["DataSync:ExternalFulfillmentId"].UnwrapJsonElement()?.ToString().ShouldBe("F-SINGLE-1");
+            ship.ExtendedData["DataSync:ExternalFulfillmentId"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("F-SINGLE-1");
         }
 
         // 3b. Two-pass multi-fulfillment matching: untracked existing shipment F-1 must NOT be hijacked by incoming F-2 listed first

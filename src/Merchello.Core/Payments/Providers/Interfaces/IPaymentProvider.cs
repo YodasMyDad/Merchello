@@ -52,6 +52,13 @@ namespace Merchello.Core.Payments.Providers.Interfaces;
 public interface IPaymentProvider
 {
     /// <summary>
+    /// Asks the gateway whether it still accepts the saved settings, for the health check. Only needed for a problem that
+    /// checkout does not show, such as a refused token for webhooks.
+    /// </summary>
+    /// <returns>What is wrong and what staff can do about it, or null. An exception counts as no answer.</returns>
+    Task<string?> FindSettingsProblemAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Provider metadata - alias is immutable and set on the class.
     /// Describes the gateway itself (Stripe, Braintree, etc.).
     /// </summary>

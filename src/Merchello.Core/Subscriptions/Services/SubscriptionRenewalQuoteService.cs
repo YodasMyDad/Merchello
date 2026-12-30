@@ -4,6 +4,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
@@ -96,7 +97,7 @@ public class SubscriptionRenewalQuoteService(
             pricingExchangeRate,
             basket.GetPricesIncludeTax(settings.PricesIncludeTax),
             InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, settings),
-            ShippingGroupMetricsHelper.IsTaxExemptBasket(basket),
+            BasketTaxExemption.IsExempt(basket),
             basket.EffectiveShippingTaxRate,
             address);
         var catalog = await LoadCatalogAsync(

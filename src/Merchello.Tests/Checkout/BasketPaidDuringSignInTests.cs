@@ -62,8 +62,7 @@ public class BasketPaidDuringSignInTests
             var basket = await checkout.GetBasket(new GetBasketParameters { CustomerId = customer.Id });
 
             attribution.Verify(x => x.ApplyToBasket(It.IsAny<Basket>()), Times.Once);
-            basket?.Id.ShouldBe(ownBasket.Id);
-            (basket != null).ShouldBe(hasOwnBasket);
+            (basket?.Id).ShouldBe(hasOwnBasket ? ownBasket.Id : null);
             (await QueryAsync(db => db.Baskets.Select(b => b.Id).ToListAsync())).ShouldBe(hasOwnBasket ? [ownBasket.Id] : []);
         }
         finally

@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Locality.Data;
 using Merchello.Core.Locality.Models;
@@ -522,7 +523,7 @@ internal static class QuoteTax
         {
             return WithShippingTax(context, quote, payable) with
             {
-                IsTaxExempt = basket.IsTaxExempt
+                IsTaxExempt = BasketTaxExemption.IsExempt(basket)
             };
         }
 
@@ -534,7 +535,7 @@ internal static class QuoteTax
             effectiveShippingPricesIncludeTax = parsedOverride;
         }
 
-        var isTaxExempt = basket.IsTaxExempt;
+        var isTaxExempt = BasketTaxExemption.IsExempt(basket);
         var replacesHomeTax = effectiveShippingPricesIncludeTax &&
                               !isTaxExempt &&
                               Tax.Services.CrossBorderTax.ReplacesHomeTax(context.CrossBorderHomeTaxCountryCode, context.TaxCountryCode);
@@ -563,8 +564,9 @@ internal static class QuoteTax
         var effectiveCrossBorderHomeRate = replacesHomeTax
             ? context.CrossBorderHomeShippingTaxRate ?? savedHomeRate ?? proportionalHomeRate
             : context.CrossBorderHomeShippingTaxRate;
+        // The total was calculated with the saved rate
         var effectiveHomeRate = effectiveShippingPricesIncludeTax
-            ? context.HomeShippingTaxRate ?? savedHomeRate ?? effectiveCrossBorderHomeRate ?? proportionalHomeRate
+            ? savedHomeRate ?? context.HomeShippingTaxRate ?? effectiveCrossBorderHomeRate ?? proportionalHomeRate
             : context.HomeShippingTaxRate;
 
         return context with

@@ -1070,6 +1070,8 @@ import type {
   DraftOrderPageDto,
   DraftOrderDetailDto,
   CreateDraftOrderDto,
+  ConvertDraftOrderPricesDto,
+  ConvertDraftOrderPricesResultDto,
   GenerateDraftPaymentLinkDto,
   DraftPaymentLinkResultDto,
   ConvertDraftOrderDto,
@@ -4588,6 +4590,9 @@ export const MerchelloApi = {
 
   updateDraftOrder: (id: string, request: CreateDraftOrderDto) =>
     apiPut<DraftOrderDetailDto>(`draft-orders/${encodeURIComponent(id)}`, request),
+
+  convertDraftOrderPrices: (id: string, request: ConvertDraftOrderPricesDto) =>
+    apiPost<ConvertDraftOrderPricesResultDto>(`draft-orders/${encodeURIComponent(id)}/convert-prices`, request),
 
   generateDraftOrderPaymentLink: (id: string, request: GenerateDraftPaymentLinkDto) =>
     apiPost<DraftPaymentLinkResultDto>(`draft-orders/${encodeURIComponent(id)}/payment-link`, request),

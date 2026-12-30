@@ -390,7 +390,6 @@ export interface UpdateDiscountDto extends CreateDiscountDto {
 export enum DiscountOrderBy {
   DateCreated = "DateCreated",
   Name = "Name",
-  Status = "Status",
   UsageCount = "UsageCount",
 }
 

@@ -21,6 +21,21 @@ public class ImportInvoiceCreationParameters
     public decimal AdjustedSubTotal { get; set; }
     public decimal Tax { get; set; }
     public decimal Total { get; set; }
+
+    /// <summary>
+    /// Whether the subtotal and the discount include tax.
+    /// </summary>
+    public bool PricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// Whether the delivery cost includes tax. When null, the setting of the store decides whenever that matters.
+    /// </summary>
+    public bool? ShippingPricesIncludeTax { get; init; }
+
+    /// <summary>
+    /// The tax rate of the delivery in percent, if it is known.
+    /// </summary>
+    public decimal? ShippingTaxRate { get; init; }
     public decimal? SubTotalInStoreCurrency { get; set; }
     public decimal? DiscountInStoreCurrency { get; set; }
     public decimal? TaxInStoreCurrency { get; set; }

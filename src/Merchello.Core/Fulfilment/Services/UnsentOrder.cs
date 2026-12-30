@@ -74,7 +74,8 @@ internal static class UnsentOrder
         IEFCoreScopeProvider<MerchelloDbContext> scopes,
         Guid orderId,
         string providerName,
-        int maxAttempts)
+        int maxAttempts,
+        string? reason = null)
     {
         using var scope = scopes.CreateScope();
         var recorded = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -95,7 +96,7 @@ internal static class UnsentOrder
             order.FulfilmentRetryCount++;
             order.DateUpdated = DateTime.UtcNow;
             var isLast = order.FulfilmentRetryCount >= maxAttempts;
-            order.FulfilmentErrorMessage = $"{Describe(providerName)}{WhatIsNext(isLast)}";
+            order.FulfilmentErrorMessage = $"{Describe(providerName, reason)}{WhatIsNext(isLast)}";
             if (isLast)
             {
                 await OrderHoldState.SetStatusAsync(db, order, OrderStatus.FulfilmentFailed);
@@ -295,8 +296,8 @@ internal static class UnsentOrder
         !string.IsNullOrEmpty(order.FulfilmentProviderReference) ||
         SubmissionAttempt.IsAnyRunning(order);
 
-    private static string Describe(string providerName) =>
-        $"This order was not sent to {providerName}. Something failed in Merchello before {providerName} was asked.";
+    private static string Describe(string providerName, string? reason = null) =>
+        $"This order was not sent to {providerName}. {reason ?? $"Something failed in Merchello before {providerName} was asked."}";
 
     private static string WhatIsNext(bool isLast) => isLast
         ? " Merchello has stopped trying. Send it with Retry Fulfilment."

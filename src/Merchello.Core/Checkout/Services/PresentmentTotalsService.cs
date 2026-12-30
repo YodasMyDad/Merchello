@@ -114,7 +114,7 @@ public class PresentmentTotalsService(
             var sameCurrencyShippingPricesIncludeTax =
                 InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, sameCurrencySettings);
             if (sameCurrencyShippingPricesIncludeTax &&
-                !basket.IsTaxExempt &&
+                !BasketTaxExemption.IsExempt(basket) &&
                 sameCurrencyNetShipping > 0m)
             {
                 decimal? shipRate = basket.EffectiveShippingTaxRate;
