@@ -13,7 +13,7 @@ public class InlineDataAttributeTests
     [InlineData(20.0, "20")]
     [InlineData(null, null)]
     public void DecimalParameter_GetsTheNumberAsWritten(decimal? value, string? written) =>
-        value?.ToString(System.Globalization.CultureInfo.InvariantCulture).ShouldBe(written);
+        (value?.ToString(System.Globalization.CultureInfo.InvariantCulture)).ShouldBe(written);
 
     [Theory]
     [InlineData(14.4)]
