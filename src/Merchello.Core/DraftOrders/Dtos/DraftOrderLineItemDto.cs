@@ -11,6 +11,12 @@ public class DraftOrderLineItemDto
     public string Name { get; set; } = string.Empty;
     public int Quantity { get; set; } = 1;
     public decimal UnitPrice { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="UnitPrice"/> includes tax, or null for a line saved before that was kept.
+    /// </summary>
+    public bool? PricesIncludeTax { get; set; }
+
     public decimal Cost { get; set; }
     public bool IsTaxable { get; set; } = true;
     public Guid? TaxGroupId { get; set; }

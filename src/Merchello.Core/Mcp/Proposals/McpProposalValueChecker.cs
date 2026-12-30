@@ -49,6 +49,7 @@ internal static partial class McpProposalValueChecker
         [
             new("", typeof(DraftOrder)),
             new("lineItems", typeof(DraftOrderLineItem)),
+            new("lineItems.unitPriceCurrencyCode", typeof(DraftOrder), nameof(DraftOrder.CurrencyCode)),
             .. AddressOf("billingAddress", typeof(DraftOrder)),
             .. AddressOf("shippingAddress", typeof(DraftOrder))
         ],

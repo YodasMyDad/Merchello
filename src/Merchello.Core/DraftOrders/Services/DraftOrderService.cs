@@ -16,6 +16,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DraftOrders.Dtos;
+using Merchello.Core.DraftOrders.Extensions;
 using Merchello.Core.DraftOrders.Factories;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.DraftOrders.Models;
@@ -138,11 +139,14 @@ public partial class DraftOrderService(
         draft.PurchaseOrder = dto.PurchaseOrder?.Trim();
         draft.Notes = dto.Notes?.Trim();
         draft.ReserveInventory = dto.ReserveInventory;
-        draft.ReserveInventoryUntilUtc = dto.ReserveInventory
-            ? DateTime.UtcNow.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200))
-            : null;
+        draft.ReserveInventoryUntilUtc = GetHoldEnd(dto, heldBefore: null);
 
-        var digitalProductIds = await PopulateAndCalculateLineItemsAsync(draft, dto.LineItems, [], ct);
+        var (digitalProductIds, priceProblem) = await PopulateAndCalculateLineItemsAsync(draft, dto, existing: null, ct);
+        if (priceProblem != null)
+        {
+            result.AddErrorMessage(priceProblem);
+            return result;
+        }
 
         var reservedDraftStock = false;
         if (draft.ReserveInventory)
@@ -232,7 +236,7 @@ public partial class DraftOrderService(
         Guid id,
         CreateDraftOrderDto dto,
         DraftOrder? read,
-        (DraftOrder? Draft, HashSet<Guid> DigitalProductIds) calculated,
+        (DraftOrder? Draft, HashSet<Guid> DigitalProductIds, string? Problem) calculated,
         CancellationToken ct) =>
         DraftOrderLocks.ExecuteLockedAsync(id, async () =>
         {
@@ -264,11 +268,17 @@ public partial class DraftOrderService(
             // Only when somebody saved it in between, it is worked out again here: typed tax rates belong to the saved lines
             var isAsRead = calculated.Draft != null &&
                            DraftTaxQuestion.IsSame(read!, existing);
-            var (computedWorking, digitalProductIds) = isAsRead
-                ? (calculated.Draft!, calculated.DigitalProductIds)
+            var (computedWorking, digitalProductIds, priceProblem) = isAsRead
+                ? (calculated.Draft!, calculated.DigitalProductIds, calculated.Problem)
                 : await CalculateChangeAsync(existing, dto, ct);
+            if (priceProblem != null)
+            {
+                result.AddErrorMessage(priceProblem);
+                return result;
+            }
 
             var hadExistingHold = await ReleaseInventoryHoldInternalAsync(existing, ct);
+            var holdEnd = GetHoldEnd(dto, hadExistingHold ? existing : null);
             var reservedNewHold = false;
             if (dto.ReserveInventory)
             {
@@ -338,9 +348,7 @@ public partial class DraftOrderService(
                         tracked.PurchaseOrder = dto.PurchaseOrder?.Trim();
                         tracked.Notes = dto.Notes?.Trim();
                         tracked.ReserveInventory = dto.ReserveInventory;
-                        tracked.ReserveInventoryUntilUtc = dto.ReserveInventory
-                            ? DateTime.UtcNow.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200))
-                            : null;
+                        tracked.ReserveInventoryUntilUtc = holdEnd;
                         tracked.DateUpdated = DateTime.UtcNow;
                         if (tracked.Status == DraftOrderStatus.LinkSent && QuoteTaxEstimate.IsTaxUnknown(computedWorking))
                         {
@@ -407,7 +415,8 @@ public partial class DraftOrderService(
     /// Works out a draft order as staff change it, without saving it. Call it outside any EFCoreScope, because it can ask
     /// the tax provider.
     /// </summary>
-    private async Task<(DraftOrder Draft, HashSet<Guid> DigitalProductIds)> CalculateChangeAsync(
+    /// <returns>The changed draft order, its digital products, and why it cannot be saved, or null.</returns>
+    private async Task<(DraftOrder Draft, HashSet<Guid> DigitalProductIds, string? Problem)> CalculateChangeAsync(
         DraftOrder existing,
         CreateDraftOrderDto dto,
         CancellationToken ct)
@@ -440,7 +449,26 @@ public partial class DraftOrderService(
         changed.DiscountDescription = dto.DiscountDescription?.Trim();
         changed.LineItems = [];
         changed.ExtendedData = new Dictionary<string, object>(existing.ExtendedData);
-        return (changed, await PopulateAndCalculateLineItemsAsync(changed, dto.LineItems, existing.LineItems, ct));
+        var (digitalProductIds, problem) = await PopulateAndCalculateLineItemsAsync(changed, dto, existing, ct);
+        return (changed, digitalProductIds, problem);
+    }
+
+    /// <summary>
+    /// When the hold on the stock ends: the minutes staff gave from now, or else when the present hold does.
+    /// </summary>
+    /// <param name="dto">What staff save.</param>
+    /// <param name="heldBefore">The draft order as it held its stock until now, or null when it did not.</param>
+    private static DateTime? GetHoldEnd(CreateDraftOrderDto dto, DraftOrder? heldBefore)
+    {
+        if (!dto.ReserveInventory)
+        {
+            return null;
+        }
+
+        var now = DateTime.UtcNow;
+        return dto.ReserveInventoryMinutes == null && heldBefore?.ReserveInventoryUntilUtc is { } end && end > now
+            ? end
+            : now.AddMinutes(Math.Clamp(dto.ReserveInventoryMinutes ?? 1440, 15, 43200));
     }
 
     /// <summary>
@@ -2405,16 +2433,19 @@ public partial class DraftOrderService(
         return y;
     }
 
-    private async Task<HashSet<Guid>> PopulateAndCalculateLineItemsAsync(
+    /// <returns>The digital products of the draft order, and why its prices cannot be used, or null.</returns>
+    private async Task<(HashSet<Guid> DigitalProductIds, string? Problem)> PopulateAndCalculateLineItemsAsync(
         DraftOrder draft,
-        List<CreateDraftOrderLineItemDto> incomingItems,
-        IReadOnlyCollection<DraftOrderLineItem> savedLines,
+        CreateDraftOrderDto dto,
+        DraftOrder? existing,
         CancellationToken ct)
     {
+        var incomingItems = dto.LineItems;
+        IReadOnlyCollection<DraftOrderLineItem> savedLines = existing?.LineItems ?? [];
         var runtime = storeSettingsService != null
             ? await storeSettingsService.GetRuntimeSettingsAsync(ct)
             : null;
-        var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
+        var storePricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
 
         // Hydrate product tax groups, costs, SKUs, and fulfilling warehouses in a single read scope for any catalog-backed line items.
         var catalogProductIds = incomingItems
@@ -2588,6 +2619,13 @@ public partial class DraftOrderService(
         {
             var dtoItem = incomingItems[i];
             var savedLine = dtoItem.Id is { } savedLineId && savedLinesById.Remove(savedLineId, out var found) ? found : null;
+            var (unitPrice, priceProblem) = ToDraftPrice(draft, dtoItem.UnitPrice, dtoItem.UnitPriceCurrencyCode, pricingRate);
+            if (priceProblem != null)
+            {
+                return ([], $"The price of '{dtoItem.Name}' cannot be used. {priceProblem}");
+            }
+
+            var pricesIncludeTax = dtoItem.PricesIncludeTax ?? savedLine?.GetPricesIncludeTax() ?? storePricesIncludeTax;
             (Guid ProductRootId, Guid? TaxGroupId, bool IsDigitalProduct, decimal CostOfGoods, string? Sku) productMeta = default;
             var hasProductMeta = dtoItem.ProductId.HasValue &&
                 productLookup.TryGetValue(dtoItem.ProductId.Value, out productMeta);
@@ -2614,7 +2652,7 @@ public partial class DraftOrderService(
                 draft.Id,
                 dtoItem.Name,
                 dtoItem.Quantity,
-                currencyService.Round(dtoItem.UnitPrice, draft.CurrencyCode),
+                unitPrice,
                 currencyService.Round(effectiveCost, draft.CurrencyCode),
                 dtoItem.IsTaxable,
                 effectiveTaxGroupId,
@@ -2648,8 +2686,65 @@ public partial class DraftOrderService(
             draft.LineItems.Add(entity);
         }
 
-        await CalculateAmountsAsync(draft, runtime?.Merchello ?? settings.Value, ct);
-        return digitalProductIds;
+        // Another delivery option has another charge, so what the saved one meant says nothing about it
+        var savedShippingPricesIncludeTax = existing != null && existing.SelectedShippingOptionId == draft.SelectedShippingOptionId
+            ? QuoteBasis.Get(existing)?.ShippingPricesIncludeTax
+            : null;
+        await CalculateAmountsAsync(draft, dto.ShippingPricesIncludeTax ?? savedShippingPricesIncludeTax, runtime?.Merchello ?? settings.Value, ct);
+        return (digitalProductIds, null);
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<ConvertDraftOrderPricesResultDto>> ConvertPricesAsync(
+        ConvertPricesForDraftOrderParameters parameters,
+        CancellationToken ct = default)
+    {
+        var result = new CrudResult<ConvertDraftOrderPricesResultDto>();
+        if (await GetByIdAsync(parameters.DraftOrderId, ct) is not { } draft)
+        {
+            result.AddErrorMessage("Draft order not found.");
+            return result;
+        }
+
+        var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(draft.StoreId, multiStoreService, ct);
+        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+        (draft.StoreCurrencyCode, _, _) = await ResolveStoreDefaultsAsync(ct);
+        var pricingRate = await GetRateToStoreCurrencyAsync(draft, ct);
+        var converted = parameters.Prices.Select(price => ToDraftPrice(draft, price, parameters.CurrencyCode, pricingRate)).ToList();
+        if (converted.Select(x => x.Problem).FirstOrDefault(problem => problem != null) is { } priceProblem)
+        {
+            result.AddErrorMessage(priceProblem);
+            return result;
+        }
+
+        result.ResultObject = new ConvertDraftOrderPricesResultDto
+        {
+            CurrencyCode = draft.CurrencyCode,
+            Prices = converted.Select(x => x.Price).ToList()
+        };
+        return result;
+    }
+
+    /// <summary>
+    /// A price in the currency of the draft order, or why it cannot be converted. A price that does not say its currency has
+    /// that of the draft order.
+    /// </summary>
+    private (decimal Price, string? Problem) ToDraftPrice(DraftOrder draft, decimal price, string? priceCurrencyCode, decimal? pricingRate)
+    {
+        var currencyCode = string.IsNullOrWhiteSpace(priceCurrencyCode) ? draft.CurrencyCode : priceCurrencyCode.Trim().ToUpperInvariant();
+        if (!IsOtherCurrency(currencyCode, draft.CurrencyCode))
+        {
+            return (currencyService.Round(price, draft.CurrencyCode), null);
+        }
+
+        if (IsOtherCurrency(currencyCode, draft.StoreCurrencyCode))
+        {
+            return (0m, $"It is in {currencyCode}, and this draft order takes prices in {draft.CurrencyCode} or {draft.StoreCurrencyCode}.");
+        }
+
+        return pricingRate is { } rate
+            ? (currencyService.Round(ToQuoteCurrency(price, rate), draft.CurrencyCode), null)
+            : (0m, $"There is no exchange rate for {draft.StoreCurrencyCode} to {draft.CurrencyCode} now. Try again later, or type the price in {draft.CurrencyCode}.");
     }
 
     /// <summary>

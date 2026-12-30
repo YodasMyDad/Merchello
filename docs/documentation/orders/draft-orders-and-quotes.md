@@ -42,7 +42,7 @@ flowchart LR
     Open --> Completed
 ```
 
-- **Timed inventory holds & link expiry:** Set `ReserveInventory = true` and `ReserveInventoryMinutes` on `CreateDraftOrderDto` (default `1440` min = 24 hours; clamped `15–43,200` min, persisted as `DraftOrder.ReserveInventoryUntilUtc`). Payment link `ExpiryMinutes` on `GenerateDraftPaymentLinkParameters` defaults to `1440` min and clamps to `5–43,200` min. `DraftOrderExpiryJob` polls every 15 minutes to mark expired drafts and atomically release holds via `IDraftOrderService.ReleaseInventoryHoldAsync()`.
+- **Timed inventory holds & link expiry:** Set `ReserveInventory = true` and `ReserveInventoryMinutes` on `CreateDraftOrderDto` (default `1440` min = 24 hours; clamped `15–43,200` min, persisted as `DraftOrder.ReserveInventoryUntilUtc`). Saving the draft again without minutes keeps the end of the hold; with minutes the hold is counted from that moment. Payment link `ExpiryMinutes` on `GenerateDraftPaymentLinkParameters` defaults to `1440` min and clamps to `5–43,200` min. `DraftOrderExpiryJob` polls every 15 minutes to mark expired drafts and atomically release holds via `IDraftOrderService.ReleaseInventoryHoldAsync()`.
 - **Hosted checkout link (`/checkout/draft/{token}`):** Rate-limited (`20 req/min/IP`). `GET /checkout/draft/{token}` (and multi-store prefixed `/{storePrefix}/checkout/draft/{token}`) serves a strictly **read-only** landing page—preventing email link scanners or prefetchers from mutating basket state or cookies—with an antiforgery-protected auto-submitting `POST /checkout/draft/{token}` form that pre-populates the shopper's locked basket in the draft's currency (failing closed with `503` if live FX conversion is unavailable when required) and redirects into checkout. Upon full payment, capture, or confirmed Purchase Order submission, `DraftOrderCheckoutCompletionHandler` (`1500`, listening on `PaymentCreatedNotification`, `PaymentCapturedNotification`, and `InvoiceSavedNotification`) marks the draft `Completed` and revokes its token.
 
 ## What a Payment Link Promises
@@ -115,6 +115,12 @@ When the quote becomes an order, the sale is reported to the provider, whether y
 3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable** (choose a **Tax Group** for a taxable custom item: without one no tax is added, and you get a warning), enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
 4. Click **Download Quote PDF** to send a formal branded quote (including store logo, VAT/tax registration number, and footer notes), **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert & Mark Paid** directly.
 
+### Prices in another currency, with or without tax
+
+- **Another currency:** the catalogue has its prices in your store currency. When you pick a product for a draft in another currency, its price is converted at the current exchange rate. The form shows the converted price, with the catalogue price below it. You can type another price. Without an exchange rate the product is not added, and the message says why.
+- **With or without tax:** each price in a draft keeps whether it includes tax, and so does the delivery charge. This also holds when you change that setting of your store later. A draft made with **Duplicate** from an order therefore costs the same as the order (without its discounts), also when its prices came from a price list with the other setting. The form marks a price that differs from your store with *Incl. tax* or *Excl. tax*. New items follow your store.
+- **Stock hold:** while a draft holds stock, the form shows until when. Leave the minutes empty to keep that.
+
 When you convert a quote, the order gets the **PO Number** you entered. When the buyer orders through the payment link, you find that number in a staff note on the order. The PO field of the order stays free for the number a buyer enters when they order on account.
 
 ## Developer Usage (`IDraftOrderService`)
@@ -156,11 +162,13 @@ var converted = await draftOrderService.ConvertToInvoiceAsync(
     cancellationToken);
 ```
 
+`UnitPrice` is in the currency of the draft order. If you take a price from the catalogue, set `UnitPriceCurrencyCode` to your store currency and Merchello converts it. Set `PricesIncludeTax` on a line, or `ShippingPricesIncludeTax` on the draft, when a price does not follow the setting of your store.
+
 ## REST API Endpoints
 
 | Surface | Endpoints |
 | --- | --- |
-| **Backoffice (`/umbraco/api/v1`)** | `GET /draft-orders`, `GET /draft-orders/{id}`, `POST /draft-orders`, `PUT /draft-orders/{id}`, `POST /draft-orders/{id}/payment-link`, `POST /draft-orders/{id}/convert`, `POST /draft-orders/{id}/cancel`, `DELETE /draft-orders/{id}`, `GET /draft-orders/{id}/quote-pdf` *(requires `OrdersExport`)* |
+| **Backoffice (`/umbraco/api/v1`)** | `GET /draft-orders`, `GET /draft-orders/{id}`, `POST /draft-orders`, `PUT /draft-orders/{id}`, `POST /draft-orders/{id}/convert-prices`, `POST /draft-orders/{id}/payment-link`, `POST /draft-orders/{id}/convert`, `POST /draft-orders/{id}/cancel`, `DELETE /draft-orders/{id}`, `GET /draft-orders/{id}/quote-pdf` *(requires `OrdersExport`)* |
 | **Public Checkout** | `GET /checkout/draft/{token}` (read-only landing page, plus `/{storePrefix}/checkout/draft/{token}`), `POST /checkout/draft/{token}` (antiforgery form submit → checkout redirect, plus `/{storePrefix}/checkout/draft/{token}`), `GET /api/merchello/checkout/draft/{token}`, `POST /api/merchello/checkout/draft/{token}/start` |
 
 - **`Umbraco.Automate`:** Triggers on `Draft Order Created` / `Draft Order Converted`, plus the **`Create Draft Order Payment Link`** action.

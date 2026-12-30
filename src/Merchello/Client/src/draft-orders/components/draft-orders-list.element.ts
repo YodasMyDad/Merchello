@@ -10,7 +10,7 @@ import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
-import { formatCurrency, formatNumber, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime, formatNumber, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
@@ -56,6 +56,10 @@ interface DraftAddressFormState {
 interface DraftLineItemFormRow extends CreateDraftOrderLineItemDto {
   quantityInput?: string;
   unitPriceInput?: string;
+  /** What the product costs in the catalogue, while unitPrice is converted from it. Gone once staff type a price. */
+  cataloguePrice?: { amount: number; currencyCode: string };
+  /** What the saved price means. Only shown: the server keeps it for the line. */
+  savedPricesIncludeTax?: boolean | null;
 }
 
 function createEmptyLineItemRow(taxGroupId: string | null = null): DraftLineItemFormRow {
@@ -156,6 +160,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _taxGroups: TaxGroupDto[] = [];
   @state() private _storeCurrencyCode = getCurrencyCode();
   @state() private _storeCurrencySymbol = getCurrencySymbol();
+  @state() private _storePricesIncludeTax: boolean | null = null;
   @state() private _shippingAmount = "0";
   @state() private _discountAmount = "0";
   @state() private _purchaseOrder = "";
@@ -472,6 +477,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       this._defaultCountryCode = (storeSettings.defaultShippingCountry ?? "").trim().toUpperCase();
       this._storeCurrencyCode = storeSettings.currencyCode || getCurrencyCode();
       this._storeCurrencySymbol = storeSettings.currencySymbol || getCurrencySymbol();
+      this._storePricesIncludeTax = storeSettings.pricesIncludeTax ?? null;
     } catch {
       // Keep current fallback defaults
     }
@@ -745,7 +751,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     this._notes = draft.notes ?? "";
     this._taxExempt = draft.taxExempt;
     this._reserveInventory = draft.reserveInventory;
-    this._reserveInventoryMinutes = "60";
+    // Empty keeps the end that the hold has now
+    this._reserveInventoryMinutes = draft.reserveInventory ? "" : "60";
     this._lineItems =
       draft.lineItems.length > 0
         ? draft.lineItems.map((li) => ({
@@ -760,6 +767,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             cost: li.cost,
             isTaxable: li.isTaxable,
             taxGroupId: li.taxGroupId ?? null,
+            savedPricesIncludeTax: li.pricesIncludeTax,
             quantityInput: String(li.quantity),
             unitPriceInput: String(li.unitPrice),
           }))
@@ -880,6 +888,21 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       // Use cached currency defaults
     }
 
+    // Catalogue prices are in the currency of the store that the draft order belongs to
+    const draft = this._editingDraftId ? this._editingDraftSnapshot : null;
+    currencyCode = draft?.storeCurrencyCode || currencyCode;
+    currencySymbol = draft?.storeCurrencySymbol || currencySymbol;
+    const isOtherCurrency = draft != null && draft.currencyCode.toUpperCase() !== currencyCode.toUpperCase();
+    const pricingNote = isOtherCurrency
+      ? localizeTerm(
+          this,
+          "merchelloDraftOrders_catalogueCurrencyNote",
+          "Catalogue prices are shown in %0% and are converted to %1% at the current exchange rate.",
+          currencyCode,
+          draft.currencyCode,
+        )
+      : undefined;
+
     const existingProductIds = this._lineItems
       .map((li) => li.productId)
       .filter((id): id is string => Boolean(id));
@@ -889,6 +912,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         config: {
           currencySymbol,
           currencyCode,
+          pricingNote,
           selectRoots: false,
           propertyEditorMode: true,
           showAddons: false,
@@ -902,6 +926,11 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       const selections = value?.selections ?? [];
       if (!this.isConnected || selections.length === 0) return;
 
+      const prices = isOtherCurrency
+        ? await this._convertCataloguePrices(draft.id, currencyCode, selections.map((selection) => selection.price))
+        : selections.map((selection) => selection.price);
+      if (!prices || !this.isConnected || (draft && this._editingDraftId !== draft.id)) return;
+
       // Remove untouched placeholder empty row when adding picked catalog products
       const currentItems =
         this._lineItems.length === 1 &&
@@ -912,7 +941,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           ? []
           : [...this._lineItems];
 
-      for (const selection of selections) {
+      for (const [index, selection] of selections.entries()) {
         const existingIndex = currentItems.findIndex(
           (li) => li.productId && li.productId.toLowerCase() === selection.productId.toLowerCase(),
         );
@@ -930,10 +959,11 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
             sku: selection.sku ?? "",
             name: selection.name,
             quantity: 1,
-            unitPrice: selection.price,
+            unitPrice: prices[index],
             isTaxable: true,
             quantityInput: "1",
-            unitPriceInput: String(selection.price),
+            unitPriceInput: String(prices[index]),
+            cataloguePrice: isOtherCurrency ? { amount: selection.price, currencyCode } : undefined,
           });
         }
       }
@@ -942,6 +972,24 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     } catch {
       // User cancelled picker
     }
+  }
+
+  /** Returns the prices in the currency of the draft order, or null after telling staff why there are none. */
+  private async _convertCataloguePrices(draftId: string, currencyCode: string, prices: number[]): Promise<number[] | null> {
+    const { data, error } = await MerchelloApi.convertDraftOrderPrices(draftId, { currencyCode, prices });
+    if (data?.prices.length === prices.length) {
+      return data.prices;
+    }
+
+    if (this.isConnected) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloDraftOrders_pricesNotConverted", "Products not added"),
+          message: error?.message ?? localizeTerm(this, "merchelloDraftOrders_unknownError", "Unknown error"),
+        },
+      });
+    }
+    return null;
   }
 
   private _updateLineItem(index: number, patch: Partial<DraftLineItemFormRow>): void {
@@ -965,7 +1013,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private _handleLinePriceInput(index: number, raw: string): void {
     const parsed = Number.parseFloat(raw);
-    const patch: Partial<DraftLineItemFormRow> = { unitPriceInput: raw };
+    const patch: Partial<DraftLineItemFormRow> = { unitPriceInput: raw, cataloguePrice: undefined };
     if (Number.isFinite(parsed) && parsed >= 0) {
       patch.unitPrice = parsed;
     }
@@ -973,6 +1021,8 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   private _handleLinePriceCommit(index: number, raw: string): void {
+    // Leaving the field without typing keeps the price of the catalogue
+    if (this._lineItems[index]?.cataloguePrice) return;
     const parsed = Number.parseFloat(raw);
     const normalized = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     this._updateLineItem(index, { unitPrice: normalized, unitPriceInput: String(normalized) });
@@ -984,6 +1034,53 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     if (!this._hasCatalogItems && this._reserveInventory) {
       this._reserveInventory = false;
     }
+  }
+
+  /** What staff need to know about a price that is not simply a price of this store. */
+  private _renderPriceHints(line: DraftLineItemFormRow): unknown {
+    const hasOtherTaxBasis =
+      line.savedPricesIncludeTax != null &&
+      this._storePricesIncludeTax != null &&
+      line.savedPricesIncludeTax !== this._storePricesIncludeTax;
+    return html`
+      ${line.cataloguePrice
+        ? html`
+            <div class="hint">
+              ${localizeTerm(
+                this,
+                "merchelloDraftOrders_cataloguePrice",
+                "Catalogue: %0%",
+                formatCurrency(line.cataloguePrice.amount, line.cataloguePrice.currencyCode),
+              )}
+            </div>
+          `
+        : nothing}
+      ${hasOtherTaxBasis
+        ? html`
+            <div class="hint">
+              ${line.savedPricesIncludeTax
+                ? localizeTerm(this, "merchelloDraftOrders_priceIncludesTax", "Incl. tax")
+                : localizeTerm(this, "merchelloDraftOrders_priceExcludesTax", "Excl. tax")}
+            </div>
+          `
+        : nothing}
+    `;
+  }
+
+  /** When the stock is released, while staff leave that as it is. */
+  private _renderHoldEnd(): unknown {
+    const end = this._editingDraftId ? this._editingDraftSnapshot?.reserveInventoryUntilUtc : null;
+    if (!end || this._reserveInventoryMinutes.trim()) return nothing;
+    return html`
+      <span class="hint">
+        ${localizeTerm(
+          this,
+          "merchelloDraftOrders_heldUntil",
+          "Held until %0%. Enter minutes only to change that.",
+          formatDateTime(end),
+        )}
+      </span>
+    `;
   }
 
   private get _hasCatalogItems(): boolean {
@@ -1077,13 +1174,14 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   private async _handleSaveDraft(): Promise<void> {
     if (this._isBusy) return;
     const normalizedItems: CreateDraftOrderLineItemDto[] = this._lineItems
-      .map(({ quantityInput, unitPriceInput, ...rest }) => {
+      .map(({ quantityInput, unitPriceInput, cataloguePrice, savedPricesIncludeTax: _shownOnly, ...rest }) => {
         const parsedQty = quantityInput !== undefined ? Number.parseInt(quantityInput, 10) : rest.quantity;
         const parsedPrice = unitPriceInput !== undefined ? Number.parseFloat(unitPriceInput) : rest.unitPrice;
         return {
           ...rest,
           quantity: Number.isFinite(parsedQty) && parsedQty >= 1 ? parsedQty : Math.max(1, rest.quantity || 1),
           unitPrice: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : Math.max(0, rest.unitPrice || 0),
+          ...(cataloguePrice ? { unitPrice: cataloguePrice.amount, unitPriceCurrencyCode: cataloguePrice.currencyCode } : {}),
         };
       })
       .filter((li) => li.name.trim() && li.quantity > 0);
@@ -2155,6 +2253,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                           @change=${(e: Event) => this._handleLinePriceCommit(idx, (e.target as HTMLInputElement).value)}
                           @blur=${(e: Event) => this._handleLinePriceCommit(idx, (e.target as HTMLInputElement).value)}
                         ></uui-input>
+                        ${this._renderPriceHints(li)}
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col nowrap-col">
                         <strong>${formatCurrency(lineTotal, previewCurrencyCode, previewCurrencySymbol)}</strong>
@@ -2244,6 +2343,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                   .value=${this._reserveInventoryMinutes}
                   @input=${(e: Event) => (this._reserveInventoryMinutes = (e.target as HTMLInputElement).value)}
                 ></uui-input>
+                ${this._renderHoldEnd()}
               `
             : nothing}
         </div>

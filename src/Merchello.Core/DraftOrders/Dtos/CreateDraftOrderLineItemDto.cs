@@ -24,6 +24,18 @@ public class CreateDraftOrderLineItemDto
     [Range(0, 10000000)]
     public decimal UnitPrice { get; set; }
 
+    /// <summary>
+    /// The currency of <see cref="UnitPrice"/>, or null when that is in the currency of the draft order. A price in the
+    /// currency of the store, such as one from the catalogue, is converted when the draft order is saved.
+    /// </summary>
+    public string? UnitPriceCurrencyCode { get; set; }
+
+    /// <summary>
+    /// Whether <see cref="UnitPrice"/> includes tax. Null leaves a saved line as it is, and gives a new line the setting of
+    /// the store.
+    /// </summary>
+    public bool? PricesIncludeTax { get; set; }
+
     public decimal Cost { get; set; }
     public bool IsTaxable { get; set; } = true;
     public Guid? TaxGroupId { get; set; }
