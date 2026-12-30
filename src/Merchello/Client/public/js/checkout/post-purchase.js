@@ -1065,23 +1065,24 @@
 
             const data = await safeReadJson(response);
             if (!response.ok) {
-                const errorMessage = extractErrorMessage(
-                    data,
-                    t('checkout.postPurchaseRequestFailed', 'Request failed.')
-                );
-                return { ok: false, error: errorMessage, data };
+                const fallback = response.status >= 500
+                    ? connectionLostMessage()
+                    : t('checkout.postPurchaseRequestFailed', 'Request failed.');
+                return { ok: false, error: extractErrorMessage(data, fallback), data };
             }
 
             return { ok: true, data };
         } catch {
-            // The browser's own text ("Failed to fetch") says nothing to a shopper. The server never charges the same item twice.
-            return {
-                ok: false,
-                error: t(
-                    'checkout.postPurchaseConnectionLost',
-                    "We couldn't reach the shop. Please check your connection and try again. You won't be charged twice.")
-            };
+            // The browser's own text ("Failed to fetch") says nothing to a shopper.
+            return { ok: false, error: connectionLostMessage() };
         }
+    }
+
+    // The server never charges the same item twice.
+    function connectionLostMessage() {
+        return t(
+            'checkout.postPurchaseConnectionLost',
+            "We couldn't reach the shop. Please check your connection and try again. You won't be charged twice.");
     }
 
     function extractErrorMessage(data, fallback) {
@@ -1121,11 +1122,13 @@
         return fallback;
     }
 
+    // The shop answers with JSON, or with a plain sentence when it refuses something (4xx). Anything else is the error
+    // page of a server in between, which is not for shoppers.
     async function safeReadJson(response) {
         const contentType = (response.headers.get('content-type') || '').toLowerCase();
         if (!contentType.includes('application/json') && !contentType.includes('+json')) {
-            const text = await response.text();
-            return text || null;
+            const isRefusal = response.status >= 400 && response.status < 500 && contentType.includes('text/plain');
+            return isRefusal ? (await response.text()) || null : null;
         }
 
         try {

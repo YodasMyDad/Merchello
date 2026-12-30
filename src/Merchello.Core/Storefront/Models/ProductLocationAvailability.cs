@@ -32,4 +32,8 @@ public record ProductLocationAvailability(
     bool AllowBackorder = false,
 
     /// <summary>Maximum quantity orderable (combining on-hand stock and backorder capacity); null indicates unlimited</summary>
-    int? MaxOrderableQuantity = null);
+    int? MaxOrderableQuantity = null)
+{
+    /// <summary>Stock up to this number counts as low (from the store settings); null when it is not known</summary>
+    public int? LowStockThreshold { get; init; }
+}

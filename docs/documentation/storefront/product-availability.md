@@ -22,7 +22,10 @@ public record ProductLocationAvailability(
     bool IsBackorder = false, bool IsPreOrder = false,
     DateTime? ExpectedReleaseDateUtc = null,
     bool AllowBackorder = false,
-    int? MaxOrderableQuantity = null);
+    int? MaxOrderableQuantity = null)
+{
+    public int? LowStockThreshold { get; init; } // from Store Settings
+}
 ```
 
 | Condition | `CanShipToLocation` | `HasStock` | `IsBackorder` | `StatusMessage` |
@@ -36,19 +39,17 @@ public record ProductLocationAvailability(
 
 ## Displaying Stock Badges in Razor
 
-`ShowStockLevels` (default **`false`**) is returned on `availability.ShowStockLevels`; `LowStockThreshold` (default **`5`**) is read via `IMerchelloStoreSettingsService.GetRuntimeSettingsAsync()`:
+`ShowStockLevels` (default **`false`**) is returned on `availability.ShowStockLevels`; the store's `LowStockThreshold` (default **`5`**) on `availability.LowStockThreshold`:
 
 ```razor
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
-@inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
 
 @{
-    var lowStockThreshold = (await StoreSettingsService.GetRuntimeSettingsAsync()).Merchello.LowStockThreshold;
     var availability = await StorefrontContext.GetProductAvailabilityAsync(Model.SelectedVariant, quantity: 1);
     var trackStock = Model.SelectedVariant.ProductWarehouses.Any(pw => pw.TrackStock);
     var inStock = availability.CanShipToLocation && availability.HasStock;
     var isLowStock = trackStock && !availability.IsBackorder && !availability.IsPreOrder
-        && availability.AvailableStock > 0 && availability.AvailableStock <= lowStockThreshold;
+        && availability.AvailableStock > 0 && availability.AvailableStock <= availability.LowStockThreshold;
 }
 
 @if (!availability.CanShipToLocation)

@@ -7,6 +7,7 @@ using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -172,7 +173,7 @@ public class UmbracoSearchProvider(
 
         if (!requiresCustomMetricOrdering)
         {
-            var skip = (page - 1) * pageSize;
+            var skip = PagingHelper.GetSkip(page, pageSize);
             // Always query with culture: null against the single invariant document per ProductRoot
             // so providers like Examine never match invariant + localized duplicates (2x hits/totals/facets).
             var umbracoResult = await ExecuteSearchWithFacetFallbackAsync(
@@ -1113,7 +1114,7 @@ public class UmbracoSearchProvider(
             totalCount = Math.Max(ordered.Count, totalCount - totalRemovedCount);
         }
 
-        var skip = (page - 1) * pageSize;
+        var skip = PagingHelper.GetSkip(page, pageSize);
         var pageIds = ordered.Skip(skip).Take(pageSize).ToList();
         return (pageIds, totalCount, initial.Facets);
     }

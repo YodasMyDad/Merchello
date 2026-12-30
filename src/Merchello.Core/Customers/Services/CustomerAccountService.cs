@@ -20,6 +20,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
@@ -177,7 +178,7 @@ public class CustomerAccountService(
                         .ThenInclude(o => o.LineItems)
                     .AsSplitQuery()
                     .OrderByDescending(i => i.DateCreated)
-                    .Skip((safePage - 1) * safePageSize)
+                    .Skip(PagingHelper.GetSkip(safePage, safePageSize))
                     .Take(safePageSize)
                     .ToListAsync(ct);
 

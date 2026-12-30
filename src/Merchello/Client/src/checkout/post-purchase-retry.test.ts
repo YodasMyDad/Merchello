@@ -18,6 +18,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
   let refusal: string | null;
   let isOffline = false;
   let preview: Record<string, unknown> | null;
+  let errorPage: Response | null;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -25,6 +26,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
     addBody = null;
     refusal = null;
     isOffline = false;
+    errorPage = null;
     vi.stubGlobal("MerchelloCheckout", { emit: vi.fn() });
     document.body.innerHTML = `
       <div data-post-purchase data-invoice-id="inv-123" data-confirmation-url="#confirmation">
@@ -61,6 +63,7 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
       }
       if (url.endsWith("/preview")) return preview ? json(preview) : new Response("{}", { status: 500, headers: { "content-type": "application/json" } });
       if (url.endsWith("/add")) addBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (url.endsWith("/add") && errorPage) return errorPage.clone();
       if (url.endsWith("/add") && refusal) {
         return new Response(JSON.stringify(refusal), { status: 400, headers: { "content-type": "application/json" } });
       }
@@ -121,6 +124,24 @@ describe("post-purchase.js item that is unavailable for a moment", () => {
 
     expect(posts).not.toContain("/add");
     expect(button().textContent).toContain("$11.40");
+  });
+
+  it.each([
+    [504, "text/html", "<html><head><title>504 Gateway Time-out</title></head></html>", "You won't be charged twice"],
+    [502, "text/plain", "upstream connect error", "You won't be charged twice"],
+    [500, "application/json", "not json at all", "You won't be charged twice"],
+    [500, "application/json", '{"errorMessage":"The payment provider is busy."}', "The payment provider is busy."],
+    [403, "text/html", "<html>Blocked by the firewall</html>", "Request failed."],
+    [400, "text/plain; charset=utf-8", "The total has changed.", "The total has changed."],
+  ])("never shows the error page of a server in between (%s %s)", async (status, contentType, body, expected) => {
+    preview = { isAvailable: true, formattedSubTotal: "$10.00", formattedTotal: "$11.40" };
+    errorPage = new Response(body, { status, headers: { "content-type": contentType } });
+    await openPage();
+    button().click();
+    await settle();
+
+    expect(document.body.textContent).toContain(expected);
+    expect(document.body.textContent).not.toMatch(/<html>|upstream|not json/);
   });
 
   it("keeps the focus on the button and announces the new total", async () => {
