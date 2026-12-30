@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "バンドル構成品 (%0%)",
     "bundleConfigurationUpdated": "バンドル設定を更新しました。",
     "bundleHeadline": "商品バンドルおよびキット設定",
+    "bundleHiddenParts": "このストアで取り扱っていない構成商品: %0%。保存してもバンドルに残ります。表示や変更をするには「すべてのストア」を選択してください。",
     "bundleModeExplode": "構成品を展開",
     "bundleModeExplodeFull": "構成品を展開（動的な最小在庫数と構成品のアトミックな引き落とし）",
     "bundleModePrePacked": "事前梱包",

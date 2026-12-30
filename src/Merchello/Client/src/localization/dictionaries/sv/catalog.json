@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Paketkomponenter (%0%)",
     "bundleConfigurationUpdated": "Paketkonfigurationen har uppdaterats.",
     "bundleHeadline": "Konfiguration av produktpaket och kit",
+    "bundleHiddenParts": "Delar som den här butiken inte har i sitt sortiment: %0%. De finns kvar i paketet när du sparar. Välj ”Alla butiker” för att se och ändra dem.",
     "bundleModeExplode": "Dela upp komponenter",
     "bundleModeExplodeFull": "Dela upp komponenter (dynamiskt minimilager och atomiskt komponentavdrag)",
     "bundleModePrePacked": "Förpackat",

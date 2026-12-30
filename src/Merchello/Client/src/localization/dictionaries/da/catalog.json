@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Pakkekomponenter (%0%)",
     "bundleConfigurationUpdated": "Pakkekonfigurationen blev opdateret.",
     "bundleHeadline": "Konfiguration af produktpakke og sæt",
+    "bundleHiddenParts": "Dele, som denne butik ikke fører: %0%. De bliver i pakken, når du gemmer. Vælg “Alle butikker” for at se og ændre dem.",
     "bundleModeExplode": "Udfold komponenter",
     "bundleModeExplodeFull": "Udfold komponenter (Dynamisk bundbeholdning og atomisk komponentfratrækning)",
     "bundleModePrePacked": "Forudpakket",

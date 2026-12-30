@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Cydrannau Bwndel (%0%)",
     "bundleConfigurationUpdated": "Diweddarwyd ffurfweddiad y bwndel.",
     "bundleHeadline": "Ffurfweddiad Bwndel a Chit Cynnyrch",
+    "bundleHiddenParts": "Rhannau nad yw’r siop hon yn eu rhestru: %0%. Maen nhw’n aros yn y bwndel pan fyddwch yn cadw. I’w gweld a’u newid, dewiswch “Pob Siop”.",
     "bundleModeExplode": "Chwalu Cydrannau",
     "bundleModeExplodeFull": "Chwalu Cydrannau (Stoc llawr deinamig a didynnu cydrannau atomig)",
     "bundleModePrePacked": "Wedi'i Bacio Ymlaen Llaw",

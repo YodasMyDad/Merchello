@@ -5919,7 +5919,7 @@ public partial class PaymentService(
             var shortages = new Dictionary<Guid, string>();
             foreach (var line in neededStock.GroupBy(item => item.LineItemId))
             {
-                // A bundle that was partly sent asks for its parts. It is recorded as one line, so it gets all or nothing.
+                // A bundle asks for its parts. It is recorded as one line, so it gets all or nothing.
                 List<InvoiceService.StockReleaseItem> reserved = [];
                 foreach (var item in line)
                 {

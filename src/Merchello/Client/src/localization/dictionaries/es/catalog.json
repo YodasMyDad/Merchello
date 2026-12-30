@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Componentes del lote (%0%)",
     "bundleConfigurationUpdated": "Configuración del lote actualizada.",
     "bundleHeadline": "Configuración de lote y kit de productos",
+    "bundleHiddenParts": "Componentes que esta tienda no ofrece: %0%. Se conservan en el lote al guardar. Para verlos y cambiarlos, seleccione «Todas las tiendas».",
     "bundleModeExplode": "Desglosar componentes",
     "bundleModeExplodeFull": "Desglosar componentes (stock mínimo dinámico y deducción atómica de componentes)",
     "bundleModePrePacked": "Preempaquetado",

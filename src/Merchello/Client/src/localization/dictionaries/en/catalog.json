@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Bundle Components (%0%)",
     "bundleConfigurationUpdated": "Bundle configuration updated.",
     "bundleHeadline": "Product Bundle & Kit Configuration",
+    "bundleHiddenParts": "Parts that this store does not list: %0%. They stay in the bundle when you save. To see and change them, select “All Stores”.",
     "bundleModeExplode": "Explode Components",
     "bundleModeExplodeFull": "Explode Components (Dynamic floor stock & atomic component deduction)",
     "bundleModePrePacked": "Pre-Packed",

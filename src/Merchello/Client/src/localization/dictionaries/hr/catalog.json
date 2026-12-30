@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Komponente kompleta (%0%)",
     "bundleConfigurationUpdated": "Konfiguracija kompleta ažurirana.",
     "bundleHeadline": "Konfiguracija paketa i kompleta proizvoda",
+    "bundleHiddenParts": "Dijelovi koje ova trgovina nema u ponudi: %0%. Ostaju u kompletu kada spremite. Da biste ih vidjeli i promijenili, odaberite „Sve trgovine“.",
     "bundleModeExplode": "Razdvoji komponente",
     "bundleModeExplodeFull": "Razdvoji komponente (dinamičke minimalne zalihe i atomsko umanjivanje komponenti)",
     "bundleModePrePacked": "Unaprijed zapakirano",

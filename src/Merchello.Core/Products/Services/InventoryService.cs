@@ -184,19 +184,22 @@ public class InventoryService(
     /// The notifications to publish, none when the stock is not tracked. Null when the product, or a part of the bundle,
     /// is no longer in the warehouse: then nothing was changed.
     /// </returns>
+    /// <param name="parts">What one unit consists of, when it was sold with other parts than the bundle has now.</param>
     internal static async Task<IReadOnlyList<StockAdjustedNotification>?> ReverseAllocationInScopeAsync(
         MerchelloDbContext db,
         InventoryMovementFactory movementFactory,
         Guid productId,
         Guid warehouseId,
         int quantity,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<(Guid ProductId, int PerUnit)>? parts = null)
     {
-        var components = await ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken);
-        var isBundle = components.Count > 0;
-        var needed = isBundle
-            ? components.ToDictionary(c => c.ComponentProductId, c => c.Quantity * quantity)
-            : new Dictionary<Guid, int> { [productId] = quantity };
+        parts ??= (await ResolveExplodedBundleComponentsInDbAsync(db, productId, cancellationToken))
+            .Select(component => (component.ComponentProductId, component.Quantity))
+            .DefaultIfEmpty((productId, 1))
+            .ToList();
+        var isBundle = parts.Any(part => part.ProductId != productId);
+        var needed = parts.ToDictionary(part => part.ProductId, part => part.PerUnit * quantity);
         var productIds = needed.Keys.ToList();
         var stock = await db.ProductWarehouses
             .Where(pw => pw.WarehouseId == warehouseId && productIds.Contains(pw.ProductId))

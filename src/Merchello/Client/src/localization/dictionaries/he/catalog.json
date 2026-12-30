@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "רכיבי חבילה (%0%)",
     "bundleConfigurationUpdated": "תצורת החבילה עודכנה.",
     "bundleHeadline": "הגדרת חבילת מוצרים וערכה",
+    "bundleHiddenParts": "חלקים שהחנות הזו אינה מציגה: %0%. הם נשארים בחבילה בעת השמירה. כדי לראות ולשנות אותם, בחרו \"כל החנויות\".",
     "bundleModeExplode": "פירוק רכיבים",
     "bundleModeExplodeFull": "פירוק רכיבים (מלאי רצפה דינמי והפחתה אטומית של רכיבים)",
     "bundleModePrePacked": "ארוז מראש",

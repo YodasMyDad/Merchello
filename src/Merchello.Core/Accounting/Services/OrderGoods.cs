@@ -1,11 +1,8 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Services;
-using Merchello.Core.Products.Models;
-using Merchello.Core.Products.Services;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shipping.Models;
-using Microsoft.EntityFrameworkCore;
 
 namespace Merchello.Core.Accounting.Services;
 
@@ -76,12 +73,13 @@ internal sealed class OrderGoods
     public static bool HoldsStock(LineItem line) => HasGoods(line) && line.LineItemType != LineItemType.Custom;
 
     /// <summary>
-    /// Whether goods left without a parcel, were given up, were never reserved, or are parts of a bundle whose other parts
-    /// are still there. The goods of any other order are simply reserved until a parcel takes them. Needs the line items
-    /// and shipments.
+    /// Whether goods left without a parcel, were given up, were never reserved, or are parts of a bundle, which can have
+    /// other parts by now. The goods of any other order are simply reserved until a parcel takes them. Needs the line
+    /// items and shipments.
     /// </summary>
     public static bool HasStockRecords(Order order) =>
         UnreservedStock.Has(order) ||
+        OrderBundles.Has(order.ExtendedData) ||
         (order.LineItems ?? []).Any(line => HasGoods(line) && !HoldsStock(line)) ||
         order.ExtendedData.ContainsKey(FulfilmentService.StatusAllocatedQuantitiesExtendedDataKey) ||
         order.ExtendedData.ContainsKey(FulfilmentService.ReleasedQuantitiesExtendedDataKey) ||
@@ -101,14 +99,14 @@ internal sealed class OrderGoods
         IReadOnlyCollection<Order> orders,
         CancellationToken ct)
     {
-        var known = orders.ToDictionary(order => order.Id, FulfilmentService.ReadBundleContents);
+        var known = orders.ToDictionary(order => order.Id, order => OrderBundles.Read(order.ExtendedData));
         var productIds = orders
             .SelectMany(order => GetLines(order)
                 .Select(line => line.ProductId!.Value)
                 .Where(id => !known[order.Id].ContainsKey(id)))
             .Distinct()
             .ToList();
-        var bundles = await LoadBundlesAsync(db, productIds, ct);
+        var bundles = await OrderBundles.LoadCurrentAsync(db, productIds, ct);
         return orders.ToDictionary(
             order => order.Id,
             order => new OrderGoods(
@@ -151,34 +149,14 @@ internal sealed class OrderGoods
     public Dictionary<string, int> GetNotTaken() => OrderParcels.GetNotTaken(_order, _lines, _bundles);
 
     /// <summary>
-    /// What to give back when the order is cancelled: whole units of a product or bundle, or parts of a bundle when only
-    /// some of its parts have left.
+    /// What to give back when the order is cancelled. It names the parts of a bundle and never the bundle, which may have
+    /// other parts in the catalogue by now than this order reserved.
     /// </summary>
-    /// <param name="onlyParts">
-    /// Never name a bundle, but its parts. The bundle in the catalogue may have other parts by now than this order reserved.
-    /// </param>
-    public IEnumerable<(Guid LineId, Guid ProductId, int Quantity)> GetReservations(bool onlyParts = false)
-    {
-        foreach (var line in _lines)
-        {
-            var goods = GetGoods(line);
-            var units = goods.Min(good => good.Reserved / good.PerUnit);
-            if (!onlyParts && goods.All(good => good.Reserved == units * good.PerUnit))
-            {
-                if (units > 0)
-                {
-                    yield return (line.Id, line.ProductId!.Value, units);
-                }
-
-                continue;
-            }
-
-            foreach (var good in goods.Where(good => good.Reserved > 0))
-            {
-                yield return (line.Id, good.ProductId, good.Reserved);
-            }
-        }
-    }
+    public IEnumerable<(Guid LineId, Guid ProductId, int Quantity)> GetReservations() =>
+        from line in _lines
+        from good in GetGoods(line)
+        where good.Reserved > 0
+        select (line.Id, good.ProductId, good.Reserved);
 
     /// <summary>
     /// How many units of each line have a reservation, counting a unit of which only some parts are reserved.
@@ -242,31 +220,8 @@ internal sealed class OrderGoods
         (order.LineItems ?? []).Where(line => HasGoods(line) && line.Quantity > 0).ToList();
 
     // A custom line can still be sent, and then it takes items that nobody has reserved.
-    private static bool HasGoods(LineItem line) =>
+    internal static bool HasGoods(LineItem line) =>
         line.ProductId.HasValue &&
         line.LineItemType != LineItemType.GiftCard &&
         line.ExtendedData.GetValueOrDefault(Constants.ExtendedDataKeys.IsDigital)?.UnwrapJsonElement() is not (true or "true" or "True");
-
-    private static async Task<Dictionary<Guid, List<BundlePart>>> LoadBundlesAsync(
-        MerchelloDbContext db,
-        List<Guid> productIds,
-        CancellationToken ct)
-    {
-        Dictionary<Guid, List<BundlePart>> bundles = [];
-        foreach (var batch in productIds.Chunk(500))
-        {
-            var bundleIds = await db.Products
-                .Where(p => batch.Contains(p.Id) && p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                .Select(p => p.Id)
-                .ToListAsync(ct);
-            foreach (var bundleId in bundleIds)
-            {
-                bundles[bundleId] = (await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, bundleId, ct))
-                    .Select(part => new BundlePart(part.ComponentProductId, string.Empty, part.Quantity))
-                    .ToList();
-            }
-        }
-
-        return bundles;
-    }
 }

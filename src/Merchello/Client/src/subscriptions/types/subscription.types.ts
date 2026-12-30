@@ -410,4 +410,6 @@ export interface ProductBundleConfigDto {
   computedComponentCogs: number;
   computedAvailableStock?: number | null;
   components: ProductBundleComponentDto[];
+  /** Parts that the selected store does not list. Saving keeps them. */
+  hiddenComponentCount?: number;
 }

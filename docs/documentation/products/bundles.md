@@ -37,6 +37,14 @@ flowchart LR
 | **`PrePacked`** | `0` | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
 | **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips & 3PL payloads. |
 
+### Changing a Bundle That Is on Open Orders
+
+An order remembers what was in an **Explode Components** bundle when it was placed. If you change the bundle later, open orders keep the parts they were sold with: these are reserved, sent to a fulfilment provider, taken from stock when the order ships, and given back when it is cancelled or returned. New orders get the new parts. The same applies to a [draft order](../orders/draft-orders-and-quotes.md) that holds stock, and to each subscription renewal once it is made.
+
+- If staff raise the quantity of a bundle on an order, the extra units have the same parts as the rest of the order. To send the new parts instead, remove the line and add the bundle again.
+- Orders placed before version 2.17.0, 3.17.0 or 4.17.0 have no such record. They follow the bundle as it is now until they are sent to a fulfilment provider, so finish or check them before you change a bundle.
+- Do not switch a product between its own stock (**Pre-Packed**, or no bundle) and **Explode Components** while it is on open orders. Those orders reserved the stock of the product itself, which is no longer used after the change.
+
 ### Digital Parts
 
 A component can be a [digital product](digital-products.md). In both modes the buyer gets its files the way they would if they bought it alone: download links and the delivery email when the order is paid, with the expiry and download limit of that digital product.
@@ -56,6 +64,10 @@ Inside an **Explode Components** bundle, a digital product needs no stock and no
 2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components**.
 3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are excluded automatically), then set **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
 4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**. The cost is explained below.
+
+### Bundles in More Than One Store
+
+All stores share a bundle. If a store [sells only assigned products](../global-commerce/multi-store-storefront.md), staff who select that store see only the parts it lists. The page says how many other parts there are, and they stay in the bundle when it is saved. Select **All Stores** to see and change every part.
 
 ### Bundle Cost
 

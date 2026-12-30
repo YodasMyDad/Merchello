@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Componentes do pacote (%0%)",
     "bundleConfigurationUpdated": "Configuração do pacote atualizada.",
     "bundleHeadline": "Configuração de pacote e kit de produto",
+    "bundleHiddenParts": "Componentes que esta loja não apresenta: %0%. Mantêm-se no pacote quando guarda. Para os ver e alterar, selecione “Todas as Lojas”.",
     "bundleModeExplode": "Expandir componentes",
     "bundleModeExplodeFull": "Expandir componentes (stock mínimo dinâmico e dedução atómica de componentes)",
     "bundleModePrePacked": "Pré-embalado",

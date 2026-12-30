@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Thành phần gói sản phẩm (%0%)",
     "bundleConfigurationUpdated": "Đã cập nhật cấu hình gói sản phẩm.",
     "bundleHeadline": "Cấu hình Gói & Bộ sản phẩm",
+    "bundleHiddenParts": "Các thành phần mà cửa hàng này không bán: %0%. Chúng vẫn nằm trong gói khi bạn lưu. Để xem và thay đổi, hãy chọn “Tất cả cửa hàng”.",
     "bundleModeExplode": "Tách thành phần",
     "bundleModeExplodeFull": "Tách thành phần (Tồn kho động theo thành phần & trừ tồn kho thành phần đồng bộ)",
     "bundleModePrePacked": "Đóng gói sẵn",

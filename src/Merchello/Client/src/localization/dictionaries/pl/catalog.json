@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Składniki zestawu (%0%)",
     "bundleConfigurationUpdated": "Zaktualizowano konfigurację zestawu.",
     "bundleHeadline": "Konfiguracja zestawu i pakietu produktów",
+    "bundleHiddenParts": "Elementy, których ten sklep nie oferuje: %0%. Po zapisaniu pozostaną w zestawie. Aby je zobaczyć i zmienić, wybierz „Wszystkie sklepy”.",
     "bundleModeExplode": "Rozbij na składniki",
     "bundleModeExplodeFull": "Rozbij na składniki (dynamiczny stan minimalny i atomowe odejmowanie składników)",
     "bundleModePrePacked": "Gotowy zestaw",

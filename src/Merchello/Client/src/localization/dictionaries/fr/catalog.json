@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Composants du lot (%0%)",
     "bundleConfigurationUpdated": "Configuration du lot mise à jour.",
     "bundleHeadline": "Configuration des lots et kits de produits",
+    "bundleHiddenParts": "Composants que cette boutique ne propose pas : %0%. Ils restent dans le lot lors de l’enregistrement. Pour les voir et les modifier, sélectionnez « Toutes les boutiques ».",
     "bundleModeExplode": "Décomposer les composants",
     "bundleModeExplodeFull": "Décomposer les composants (stock minimal dynamique et déduction atomique des composants)",
     "bundleModePrePacked": "Pré-emballé",

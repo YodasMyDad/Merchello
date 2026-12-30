@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Součásti sady (%0%)",
     "bundleConfigurationUpdated": "Konfigurace sady byla aktualizována.",
     "bundleHeadline": "Konfigurace produktové sady a balíčku",
+    "bundleHiddenParts": "Součásti, které tento obchod nenabízí: %0%. Při uložení v sadě zůstanou. Chcete-li je zobrazit a změnit, vyberte „Všechny obchody“.",
     "bundleModeExplode": "Rozložit na součásti",
     "bundleModeExplodeFull": "Rozložit na součásti (dynamický minimální sklad a atomický odpočet součástí)",
     "bundleModePrePacked": "Předbalená",

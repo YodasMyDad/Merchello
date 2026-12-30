@@ -93,6 +93,7 @@ dotnet test src/Merchello.Tests/Merchello.Tests.csproj --no-build
     - Use `ICacheService` with `Constants.CacheKeys`/`CacheTags` and `StoreCacheKeyHelper` (`MerchelloCacheRefresher.ResolvePrefixForTag` aligned). `MerchelloProviderCacheInvalidationHandler` refreshes `SearchProviderManager` ONLY on `ClearAll`, `"providers"`, or `"search-providers"` (never on `CacheTags.Search`). Preserve `Invoice.Source` (`Constants.InvoiceSources`).
 12. **Domain Quick Rules:**
     - `ProductOption.IsVariant` defaults `true` (`false` = add-ons); `ProductRoot` owns `TaxGroupId`, options, default packages, `AllowExternalCarrierShipping`, digital `ExtendedData` constants; `Product` owns SKU, price, stock, package overrides, `HsCode`. Tracked `ReorderPoint == null` falls back to DB `LowStockThreshold` (`5`).
+    - Existing orders and draft holds take the parts of a bundle from their own record (`OrderBundles`), never from `ProductBundleComponents`. Only `ProductPageUrl` decides `ProductRoot.RootUrl`.
     - Shipping entry point: `IShippingService.GetShippingOptionsForBasket()`. Flat-rate priority: `State -> Country -> * -> FixedCost` + weight/price/quantity tiers. Keys: `so:{guid}` / `dyn:{provider}:{serviceCode}`. `AllowExternalCarrierShipping = false` blocks dynamic carriers. Fulfilment (3PL) never mixes with shipping quoting.
     - External `ExtensionManager` plugin assemblies not loaded at startup must be passed to `AddMerchello([assembly])` (or registered by a companion `IComposer` via `AssemblyManager.AddAssembly(assembly)`).
 

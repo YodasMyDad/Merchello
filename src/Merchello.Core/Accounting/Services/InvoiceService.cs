@@ -2509,6 +2509,8 @@ public class InvoiceService(
                                         o.StoreId ??= preparedInvoice.StoreId;
                                     }
 
+                                    await OrderBundles.RememberAsync(db, preparedOrders, cancellationToken);
+
                                     // Save invoice, orders, superseded cancellations, and discount usage atomically.
                                     db.Invoices.Add(preparedInvoice);
                                     await db.SaveChangesAsync(cancellationToken);
@@ -3072,27 +3074,10 @@ public class InvoiceService(
                 .Select(li => (ProductId: li.ProductId!.Value, WarehouseId: li.WarehouseId!.Value, li.Quantity))
                 .ToList();
 
-            if (draftPhysicalHolds.Count > 0)
+            var bundles = await ReadBundlesAsync(activeDraftHold.ExtendedData, draftPhysicalHolds.Select(x => x.ProductId), cancellationToken);
+            foreach (var (productId, warehouseId, quantity) in draftPhysicalHolds)
             {
-                var distinctDraftProductIds = draftPhysicalHolds.Select(x => x.ProductId).Distinct().ToList();
-                var explodedBundlesByProduct = await ResolveExplodedBundleLeafQuantitiesAsync(distinctDraftProductIds, cancellationToken);
-
-                foreach (var (productId, warehouseId, quantity) in draftPhysicalHolds)
-                {
-                    if (explodedBundlesByProduct.TryGetValue(productId, out var leafMap) && leafMap.Count > 0)
-                    {
-                        foreach (var (leafProductId, qtyPerBundle) in leafMap)
-                        {
-                            var leafKey = (leafProductId, warehouseId);
-                            releasable[leafKey] = releasable.GetValueOrDefault(leafKey) + (quantity * qtyPerBundle);
-                        }
-                    }
-                    else
-                    {
-                        var key = (productId, warehouseId);
-                        releasable[key] = releasable.GetValueOrDefault(key) + quantity;
-                    }
-                }
+                AddReleasable(bundles, productId, warehouseId, quantity);
             }
         }
 
@@ -3127,106 +3112,48 @@ public class InvoiceService(
                 continue;
             }
 
-            var rawPhysicalReservations = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
             foreach (var order in activeOrders)
             {
-                foreach (var (lineItem, unallocatedQuantity) in GetUnallocatedPhysicalLineItems(order))
+                var unallocated = GetUnallocatedPhysicalLineItems(order);
+                var bundles = await ReadBundlesAsync(order.ExtendedData, unallocated.Select(x => x.LineItem.ProductId!.Value), cancellationToken);
+                foreach (var (lineItem, unallocatedQuantity) in unallocated)
                 {
-                    rawPhysicalReservations.Add((lineItem.ProductId!.Value, order.WarehouseId, unallocatedQuantity));
-                }
-            }
-
-            if (rawPhysicalReservations.Count > 0)
-            {
-                var distinctProductIds = rawPhysicalReservations.Select(x => x.ProductId).Distinct().ToList();
-                var explodedBundlesByProduct = await ResolveExplodedBundleLeafQuantitiesAsync(distinctProductIds, cancellationToken);
-
-                foreach (var (productId, warehouseId, unallocatedQuantity) in rawPhysicalReservations)
-                {
-                    if (explodedBundlesByProduct.TryGetValue(productId, out var leafMap) && leafMap.Count > 0)
-                    {
-                        foreach (var (leafProductId, qtyPerBundle) in leafMap)
-                        {
-                            var leafKey = (leafProductId, warehouseId);
-                            releasable[leafKey] = releasable.GetValueOrDefault(leafKey) + (unallocatedQuantity * qtyPerBundle);
-                        }
-                    }
-                    else
-                    {
-                        var key = (productId, warehouseId);
-                        releasable[key] = releasable.GetValueOrDefault(key) + unallocatedQuantity;
-                    }
+                    AddReleasable(bundles, lineItem.ProductId!.Value, order.WarehouseId, unallocatedQuantity);
                 }
             }
         }
 
         return releasable;
+
+        void AddReleasable(Dictionary<Guid, List<BundlePart>> bundles, Guid productId, Guid warehouseId, int quantity)
+        {
+            foreach (var (partId, perUnit) in OrderBundles.GetParts(bundles, productId))
+            {
+                releasable[(partId, warehouseId)] = releasable.GetValueOrDefault((partId, warehouseId)) + (quantity * perUnit);
+            }
+        }
     }
 
-    private async Task<Dictionary<Guid, Dictionary<Guid, int>>> ResolveExplodedBundleLeafQuantitiesAsync(
-        IReadOnlyCollection<Guid> productIds,
+    /// <summary>
+    /// What the bundles of an order or draft order consist of: what it remembers, and for the others what is in them now.
+    /// </summary>
+    private async Task<Dictionary<Guid, List<BundlePart>>> ReadBundlesAsync(
+        IReadOnlyDictionary<string, object> data,
+        IEnumerable<Guid> productIds,
         CancellationToken ct)
     {
-        var result = new Dictionary<Guid, Dictionary<Guid, int>>();
-        if (productIds.Count == 0)
+        var bundles = OrderBundles.Read(data);
+        var unknown = productIds.Where(id => !bundles.ContainsKey(id)).ToHashSet();
+        if (unknown.Count > 0)
         {
-            return result;
+            var current = await ReadAsync(db => OrderBundles.LoadCurrentAsync(db, unknown, ct), "Reading what is in bundles", ct);
+            foreach (var (id, parts) in current)
+            {
+                bundles[id] = parts;
+            }
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        await scope.ExecuteWithContextAsync<bool>(async db =>
-        {
-            var bundleRootIds = await db.Products
-                .AsNoTracking()
-                .Where(p => productIds.Contains(p.Id) &&
-                            p.IsBundle &&
-                            p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                .Select(p => p.Id)
-                .ToListAsync(ct);
-
-            foreach (var rootId in bundleRootIds)
-            {
-                var leafTotals = new Dictionary<Guid, int>();
-                var queue = new Queue<(Guid ProductId, int Multiplier, HashSet<Guid> Path)>();
-                queue.Enqueue((rootId, 1, [rootId]));
-                var visited = 0;
-
-                while (queue.Count > 0 && visited < 256)
-                {
-                    visited++;
-                    var (currentId, mult, path) = queue.Dequeue();
-                    var children = await db.ProductBundleComponents
-                        .AsNoTracking()
-                        .Include(c => c.ComponentProduct)
-                        .Where(c => c.BundleProductId == currentId && !c.IsOptional)
-                        .ToListAsync(ct);
-
-                    foreach (var child in children)
-                    {
-                        var nextQty = Math.Max(1, child.Quantity) * mult;
-                        if (child.ComponentProduct is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents } &&
-                            !path.Contains(child.ComponentProductId))
-                        {
-                            var nextPath = new HashSet<Guid>(path) { child.ComponentProductId };
-                            queue.Enqueue((child.ComponentProductId, nextQty, nextPath));
-                        }
-                        else
-                        {
-                            leafTotals[child.ComponentProductId] = leafTotals.GetValueOrDefault(child.ComponentProductId) + nextQty;
-                        }
-                    }
-                }
-
-                if (leafTotals.Count > 0)
-                {
-                    result[rootId] = leafTotals;
-                }
-            }
-
-            return true;
-        });
-        scope.Complete();
-        return result;
+        return bundles;
     }
 
     private Task<string> GenerateNextInvoiceNumberAsync(
@@ -5578,7 +5505,7 @@ public class InvoiceService(
         Order order,
         CancellationToken cancellationToken) =>
         (await OrderGoods.LoadAsync(db, order, cancellationToken))
-            .GetReservations(onlyParts: true)
+            .GetReservations()
             .Select(item => new StockReleaseItem(item.ProductId, order.WarehouseId, item.Quantity, order.Id, item.LineId))
             .ToList();
 

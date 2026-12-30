@@ -1136,7 +1136,8 @@ public partial class DraftOrderService(
                 {
                     if (holdPinned && item.WarehouseId.HasValue)
                     {
-                        unusedHold.Add(new StockHold(item.ProductId!.Value, targetWarehouseId, item.Quantity));
+                        unusedHold.AddRange(OrderBundles.GetParts(OrderBundles.Read(draft.ExtendedData), item.ProductId!.Value)
+                            .Select(part => new StockHold(part.ProductId, targetWarehouseId, item.Quantity * part.PerUnit)));
                     }
 
                     continue;
@@ -1559,6 +1560,12 @@ public partial class DraftOrderService(
                             invoice.Orders = orders;
                             QuoteTax.SetReportedAmounts(invoice, quoted, orders.SelectMany(o => o.LineItems ?? []), amounts.Shipping);
                             InvoiceHomeTaxRates.Save(invoice, calculation.HomeTaxRates, calculation.HomeTaxRates != null);
+                            foreach (var order in orders.Where(_ => holdPinned))
+                            {
+                                OrderBundles.Add(order, OrderBundles.Read(trackedDraft.ExtendedData));
+                            }
+
+                            await OrderBundles.RememberAsync(db, orders, ct);
                             db.Invoices.Add(invoice);
 
                             trackedDraft.Status = DraftOrderStatus.Completed;
@@ -2857,6 +2864,13 @@ public partial class DraftOrderService(
             return (false, $"Unable to hold inventory for '{unresolvedLine.Name}': no fulfilling warehouse is assigned.");
         }
 
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            var productIds = physicalCatalogLines.Select(li => li.ProductId!.Value).ToHashSet();
+            OrderBundles.Save(draft.ExtendedData, await scope.ExecuteWithContextAsync(db => OrderBundles.LoadCurrentAsync(db, productIds, ct)));
+            scope.Complete();
+        }
+
         var reserved = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
         foreach (var item in physicalCatalogLines)
         {
@@ -2925,6 +2939,7 @@ public partial class DraftOrderService(
                                 d.Status != DraftOrderStatus.Cancelled)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(d => d.ReserveInventory, true)
+                        .SetProperty(d => d.ExtendedData, draft.ExtendedData) // What its bundles hold was looked up again
                         .SetProperty(d => d.ReserveInventoryUntilUtc, draft.ReserveInventoryUntilUtc), CancellationToken.None));
             scope.Complete();
             return restored > 0;
@@ -3022,12 +3037,16 @@ public partial class DraftOrderService(
     {
         // A digital product was never held, and giving it back would free stock that belongs to another order
         var digitalProductIds = await GetDigitalProductIdsAsync(draft, ct);
+        var bundles = OrderBundles.Read(draft.ExtendedData);
         foreach (var item in draft.LineItems.Where(li =>
                      li.ProductId.HasValue && li.WarehouseId.HasValue && li.Quantity > 0 && !digitalProductIds.Contains(li.ProductId.Value)))
         {
             try
             {
-                await inventoryService.ReleaseReservationAsync(item.ProductId!.Value, item.WarehouseId!.Value, item.Quantity, ct);
+                foreach (var (productId, perUnit) in OrderBundles.GetParts(bundles, item.ProductId!.Value))
+                {
+                    await inventoryService.ReleaseReservationAsync(productId, item.WarehouseId!.Value, item.Quantity * perUnit, ct);
+                }
             }
             catch (Exception ex)
             {

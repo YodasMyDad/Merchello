@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "مكونات الباقة (%0%)",
     "bundleConfigurationUpdated": "تم تحديث إعدادات الباقة.",
     "bundleHeadline": "إعداد باقة ومجموعة المنتج",
+    "bundleHiddenParts": "الأجزاء التي لا يعرضها هذا المتجر: %0%. وتبقى في الباقة عند الحفظ. لعرضها وتغييرها، حدّد «جميع المتاجر».",
     "bundleModeExplode": "تفكيك المكونات",
     "bundleModeExplodeFull": "تفكيك المكونات (الحد الأدنى الديناميكي للمخزون والخصم الذري للمكونات)",
     "bundleModePrePacked": "معبأة مسبقاً",

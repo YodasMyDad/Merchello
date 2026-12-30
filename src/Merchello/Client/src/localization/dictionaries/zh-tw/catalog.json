@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "組合商品內容 (%0%)",
     "bundleConfigurationUpdated": "已更新組合商品設定。",
     "bundleHeadline": "組合商品與套組設定",
+    "bundleHiddenParts": "此商店未列出的組件：%0%。儲存時它們會保留在組合中。若要檢視和變更，請選擇「所有商店」。",
     "bundleModeExplode": "展開元件",
     "bundleModeExplodeFull": "展開元件（動態計算最低庫存並原子化扣減元件庫存）",
     "bundleModePrePacked": "預先包裝",

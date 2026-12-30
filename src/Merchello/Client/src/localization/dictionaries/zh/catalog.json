@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "捆绑组件 (%0%)",
     "bundleConfigurationUpdated": "捆绑配置已更新。",
     "bundleHeadline": "商品捆绑与套装配置",
+    "bundleHiddenParts": "此商店未列出的组件：%0%。保存时它们会保留在捆绑包中。要查看和更改它们，请选择“所有商店”。",
     "bundleModeExplode": "拆分组件",
     "bundleModeExplodeFull": "拆分组件（动态最低库存与原子组件扣减）",
     "bundleModePrePacked": "预包装",

@@ -13,6 +13,12 @@ public class UpdateProductRootDto
     /// </summary>
     internal Func<ProductRoot, string?>? CheckBeforeSave { get; set; }
 
+    /// <summary>
+    /// For imports: a <see cref="RootUrl"/> that this product cannot have does not stop the save. The product keeps its
+    /// URL, and the result has a warning.
+    /// </summary>
+    internal bool KeepUrlWhenRefused { get; set; }
+
     public string? RootName { get; set; }
     public List<Guid>? RootImages { get; set; }
 

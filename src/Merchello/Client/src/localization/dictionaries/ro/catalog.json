@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Componente pachet (%0%)",
     "bundleConfigurationUpdated": "Configurația pachetului a fost actualizată.",
     "bundleHeadline": "Configurare pachete și seturi de produse",
+    "bundleHiddenParts": "Componente pe care acest magazin nu le oferă: %0%. Rămân în pachet când salvați. Pentru a le vedea și modifica, selectați „Toate magazinele”.",
     "bundleModeExplode": "Descompune componentele",
     "bundleModeExplodeFull": "Descompune componentele (stoc minim dinamic și deducere atomică a componentelor)",
     "bundleModePrePacked": "Preambalat",

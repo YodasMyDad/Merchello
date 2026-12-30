@@ -10,4 +10,9 @@ public class ProductBundleConfigDto
     public decimal ComputedComponentCogs { get; set; }
     public int? ComputedAvailableStock { get; set; }
     public List<ProductBundleComponentDto> Components { get; set; } = [];
+
+    /// <summary>
+    /// How many more parts the bundle has that the selected store does not list. Saving the bundle in this store keeps them.
+    /// </summary>
+    public int HiddenComponentCount { get; set; }
 }

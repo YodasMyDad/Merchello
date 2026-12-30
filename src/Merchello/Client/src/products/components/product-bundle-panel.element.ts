@@ -36,6 +36,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   @state() private _selectedVariantId = "";
 
   @state() private _config: ProductBundleConfigDto | null = null;
+  @state() private _loadError: string | null = null;
   @state() private _isLoading = false;
   @state() private _isSaving = false;
   @state() private _isBundle = false;
@@ -84,12 +85,26 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
   private async _loadBundleConfig(): Promise<void> {
     const activeId = this._activeProductId;
     if (!activeId) return;
+    // What is on screen belongs to the previous product or load, and must never be saved for this one
+    this._config = null;
+    this._loadError = null;
+    this._isBundle = false;
+    this._fulfilmentMode = 0;
+    this._components = [];
     this._isLoading = true;
-    const { data } = await MerchelloApi.getProductBundleConfig(activeId);
+    const { data, error } = await MerchelloApi.getProductBundleConfig(activeId);
     if (!this.isConnected || this._activeProductId !== activeId) return;
     this._isLoading = false;
-    if (!data) return;
+    if (error || !data) {
+      this._loadError =
+        error?.message || localizeTerm(this, "merchelloCommon_failedToLoad", "Failed to load data");
+      return;
+    }
 
+    this._showConfig(data);
+  }
+
+  private _showConfig(data: ProductBundleConfigDto): void {
     this._config = data;
     this._isBundle = data.isBundle;
     const modeRaw = data.fulfilmentMode;
@@ -164,7 +179,7 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
 
   private async _save(): Promise<void> {
     const activeId = this._activeProductId;
-    if (!activeId || !this.canWrite || this._isSaving) return;
+    if (!activeId || !this.canWrite || this._isSaving || !this._config) return;
     this._isSaving = true;
     const { data, error } = await MerchelloApi.saveProductBundleConfig(activeId, {
       isBundle: this._isBundle,
@@ -190,16 +205,9 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
       return;
     }
 
-    if (data) {
-      this._config = data;
-      this._components = (data.components ?? []).map((c) => ({
-        componentProductId: c.componentProductId,
-        componentName: c.componentName,
-        componentSku: c.componentSku,
-        quantity: c.quantity,
-        isOptional: c.isOptional,
-        priceAdjustment: c.priceAdjustment ?? null,
-      }));
+    // Staff may have opened another variant while this one was saved
+    if (data && this._activeProductId === activeId) {
+      this._showConfig(data);
     }
     this.#notificationContext?.peek("positive", {
       data: {
@@ -256,6 +264,19 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
           : nothing}
         ${this._isLoading
           ? html`<uui-loader></uui-loader>`
+          : this._loadError
+          ? html`
+              <div class="load-error" role="alert">
+                <p>${this._loadError}</p>
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${() => void this._loadBundleConfig()}
+                >
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                </uui-button>
+              </div>
+            `
           : html`
               <div class="stack">
                 <uui-toggle
@@ -439,6 +460,16 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
                               'No component products added yet. Click "Select Component Products" above to pick variants from your catalogue.',
                             )}
                           </p>`}
+                      ${this._config?.hiddenComponentCount
+                        ? html`<p class="hint">
+                            ${localizeTerm(
+                              this,
+                              "merchelloProducts_bundleHiddenParts",
+                              "Parts that this store does not list: %0%. They stay in the bundle when you save. To see and change them, select “All Stores”.",
+                              this._config.hiddenComponentCount,
+                            )}
+                          </p>`
+                        : nothing}
                     `
                   : nothing}
 
@@ -477,6 +508,8 @@ export class MerchelloProductBundlePanelElement extends UmbElementMixin(LitEleme
       .mode-field { flex: 1; min-width: 280px; max-width: 520px; }
       .metrics { display: flex; gap: var(--uui-size-space-4); font-size: var(--uui-type-small-size); }
       .components-header { display: flex; align-items: center; justify-content: space-between; gap: var(--uui-size-space-3); }
+      .load-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--uui-size-space-3); }
+      .load-error p { color: var(--uui-color-danger); margin: 0; }
       .hint { color: var(--uui-color-text-alt); font-size: var(--uui-type-small-size); margin: 0; }
     `,
   ];

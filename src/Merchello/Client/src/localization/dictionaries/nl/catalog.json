@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Bundelcomponenten (%0%)",
     "bundleConfigurationUpdated": "Bundelconfiguratie bijgewerkt.",
     "bundleHeadline": "Configuratie van productbundel en set",
+    "bundleHiddenParts": "Onderdelen die deze winkel niet voert: %0%. Ze blijven in de bundel wanneer je opslaat. Selecteer ‘Alle winkels’ om ze te zien en te wijzigen.",
     "bundleModeExplode": "Componenten uitsplitsen",
     "bundleModeExplodeFull": "Componenten uitsplitsen (Dynamische minimale voorraad en atomaire voorraadaftrek)",
     "bundleModePrePacked": "Voorverpakt",

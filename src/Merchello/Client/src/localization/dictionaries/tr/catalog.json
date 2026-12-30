@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Paket Bileşenleri (%0%)",
     "bundleConfigurationUpdated": "Paket yapılandırması güncellendi.",
     "bundleHeadline": "Ürün Paketi ve Set Yapılandırması",
+    "bundleHiddenParts": "Bu mağazanın listelemediği parçalar: %0%. Kaydettiğinizde pakette kalırlar. Görmek ve değiştirmek için “Tüm Mağazalar” seçeneğini seçin.",
     "bundleModeExplode": "Bileşenlere Ayır",
     "bundleModeExplodeFull": "Bileşenlere Ayır (Dinamik taban stok ve atomik bileşen düşümü)",
     "bundleModePrePacked": "Önceden Paketlenmiş",

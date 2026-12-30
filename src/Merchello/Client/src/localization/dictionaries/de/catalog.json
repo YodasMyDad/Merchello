@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "Bundle-Komponenten (%0%)",
     "bundleConfigurationUpdated": "Bundle-Konfiguration aktualisiert.",
     "bundleHeadline": "Produkt-Bundle- & Set-Konfiguration",
+    "bundleHiddenParts": "Teile, die dieser Store nicht führt: %0%. Sie bleiben beim Speichern im Bundle. Um sie zu sehen und zu ändern, wählen Sie „Alle Stores“.",
     "bundleModeExplode": "Komponenten auflösen",
     "bundleModeExplodeFull": "Komponenten auflösen (Dynamischer Mindestbestand & atomarer Komponentenabzug)",
     "bundleModePrePacked": "Vorkonfektioniert",

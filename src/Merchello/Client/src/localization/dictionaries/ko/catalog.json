@@ -75,6 +75,7 @@
     "bundleComponentsHeading": "번들 구성 요소 (%0%)",
     "bundleConfigurationUpdated": "번들 구성이 업데이트되었습니다.",
     "bundleHeadline": "상품 번들 및 키트 구성",
+    "bundleHiddenParts": "이 스토어에서 취급하지 않는 구성 상품: %0%. 저장해도 번들에 그대로 남습니다. 보고 변경하려면 ‘모든 스토어’를 선택하세요.",
     "bundleModeExplode": "구성 요소 분해",
     "bundleModeExplodeFull": "구성 요소 분해 (동적 최소 가용 재고 및 구성 요소 일괄 차감)",
     "bundleModePrePacked": "사전 포장",
