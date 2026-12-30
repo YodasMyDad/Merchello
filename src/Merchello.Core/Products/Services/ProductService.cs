@@ -19,6 +19,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Products.Extensions;
@@ -1776,8 +1777,8 @@ public partial class ProductService(
 
             // Paging
             var currentPage = Math.Max(1, parameters.CurrentPage);
-            var pageIndex = currentPage - 1;
             var pageSize = Math.Max(1, parameters.AmountPerPage);
+            var skip = PagingHelper.GetSkip(currentPage, pageSize);
 
             List<Guid> orderedIds;
             int totalCount;
@@ -1788,7 +1789,7 @@ public partial class ProductService(
             if (idsByShownPrice != null)
             {
                 totalCount = idsByShownPrice.Count;
-                orderedIds = idsByShownPrice.Skip(pageIndex * pageSize).Take(pageSize).ToList();
+                orderedIds = idsByShownPrice.Skip(skip).Take(pageSize).ToList();
             }
             // Handle Popularity ordering specially - requires aggregating sales data
             else if (parameters.OrderBy == ProductOrderBy.Popularity)
@@ -1806,8 +1807,6 @@ public partial class ProductService(
 
                 // Total matching products (including zero-sale products ranked after sold products)
                 totalCount = await resultQuery.Select(x => x.Id).CountAsync(cancellationToken: cancellationToken);
-
-                var skip = pageIndex * pageSize;
 
                 // Fallback to standard ordering when there is zero sales data
                 if (totalSoldCount == 0)
@@ -1890,7 +1889,7 @@ public partial class ProductService(
                     orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy, isSqlite, pricingNowUtc);
                 }
                 orderedIds = await orderedQuery
-                    .Skip(pageIndex * pageSize)
+                    .Skip(skip)
                     .Take(pageSize)
                     .Select(x => x.Id)
                     .ToListAsync(cancellationToken: cancellationToken);
@@ -2043,8 +2042,8 @@ public partial class ProductService(
 
             // Paging
             var currentPage = Math.Max(1, parameters.CurrentPage);
-            var pageIndex = currentPage - 1;
             var pageSize = Math.Max(1, parameters.AmountPerPage);
+            var skip = PagingHelper.GetSkip(currentPage, pageSize);
 
             // Get total count
             var totalCount = await resultQuery.CountAsync(cancellationToken);
@@ -2076,8 +2075,6 @@ public partial class ProductService(
                     .Select(g => new { ProductRootId = g.Key, TotalSold = g.Sum(x => x.Quantity) });
 
                 var totalSoldRoots = await soldByRootQuery.CountAsync(cancellationToken);
-                var skip = pageIndex * pageSize;
-
                 List<Guid> pageRootIds = [];
                 if (skip < totalSoldRoots)
                 {
@@ -2183,7 +2180,7 @@ public partial class ProductService(
                 // Note: MinPrice/MaxPrice use placeholder - we calculate them in a separate query
                 // to avoid Umbraco SQLite wrapper issues with ef_min/ef_max/EF_DECIMAL
                 items = await orderedQuery
-                    .Skip(pageIndex * pageSize)
+                    .Skip(skip)
                     .Take(pageSize)
                     .Select(p => new ProductListItemDto
                     {

@@ -77,7 +77,7 @@ describe("days in dialogs", () => {
       modal._actualDeliveryDate = "2026-12-31";
       await modal._handleSave();
       const sent = (apiMocks.updateShipment.mock.calls[0] as [string, { actualDeliveryDate: string }])[1].actualDeliveryDate;
-      expect(sent).toMatch(/Z$/);
+      expect(sent).toMatch(/^2026-12-31T.*Z$/); // The customer sees the day in UTC
 
       shipment.actualDeliveryDate = sent;
       expect(open()._actualDeliveryDate).toBe("2026-12-31");

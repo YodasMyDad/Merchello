@@ -21,17 +21,52 @@ public sealed class NoDirectHttpClientWithoutSafeHandlerAnalyzer : DiagnosticAna
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
         context.RegisterOperationAction(AnalyzeObjectCreation, OperationKind.ObjectCreation);
+        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation);
     }
 
-    private static void AnalyzeObjectCreation(OperationAnalysisContext context)
+    private static bool IsExempt(Compilation compilation)
+        => AnalyzerUtilities.IsTestAssembly(compilation) ||
+           string.Equals(compilation.AssemblyName, "Merchello.Testing", StringComparison.Ordinal);
+
+    // Flag the default client of the factory. It has the standard handler, which no registration hardens.
+    private static void AnalyzeInvocation(OperationAnalysisContext context)
     {
-        if (AnalyzerUtilities.IsTestAssembly(context.Compilation))
+        if (context.Operation is not IInvocationOperation { TargetMethod.Name: "CreateClient" } invocation ||
+            invocation.TargetMethod.ContainingType?.ToDisplayString() is not
+                ("System.Net.Http.IHttpClientFactory" or "System.Net.Http.HttpClientFactoryExtensions") ||
+            invocation.Arguments.Any(a => a.Parameter?.Name == "name" && !IsDefaultName(a.Value)) ||
+            IsExempt(context.Compilation))
         {
             return;
         }
 
-        var assemblyName = context.Compilation.AssemblyName ?? string.Empty;
-        if (assemblyName.Equals("Merchello.Testing", StringComparison.Ordinal))
+        Report(context, invocation.Syntax);
+    }
+
+    private static bool IsDefaultName(IOperation name)
+        => AnalyzerUtilities.UnwrapConversions(name) switch
+        {
+            { ConstantValue: { HasValue: true, Value: var value } } => string.IsNullOrEmpty(value as string),
+            IFieldReferenceOperation { Field: { Name: "DefaultName" or "Empty" } field }
+                => field.ContainingType.ToDisplayString() is "Microsoft.Extensions.Options.Options" or "string",
+            _ => false
+        };
+
+    private static void Report(OperationAnalysisContext context, SyntaxNode syntax)
+    {
+        var locationName = context.ContainingSymbol is IMethodSymbol method
+            ? $"{method.ContainingType?.Name}.{method.Name}"
+            : context.ContainingSymbol?.Name ?? "Unknown";
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            DiagnosticDescriptors.NoDirectHttpClientWithoutSafeHandler,
+            syntax.GetLocation(),
+            locationName));
+    }
+
+    private static void AnalyzeObjectCreation(OperationAnalysisContext context)
+    {
+        if (IsExempt(context.Compilation))
         {
             return;
         }
@@ -47,19 +82,10 @@ public sealed class NoDirectHttpClientWithoutSafeHandlerAnalyzer : DiagnosticAna
         // SocketsHttpHandler missing PooledConnectionLifetime, UseProxy = false, or AllowAutoRedirect = false.
         var isUnsafe = creation.Arguments.Length == 0 ||
                        IsUnsafeHandler(creation.Arguments[0].Value, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
-        if (!isUnsafe)
+        if (isUnsafe)
         {
-            return;
+            Report(context, creation.Syntax);
         }
-
-        var locationName = context.ContainingSymbol is IMethodSymbol method
-            ? $"{method.ContainingType?.Name}.{method.Name}"
-            : context.ContainingSymbol?.Name ?? "Unknown";
-
-        context.ReportDiagnostic(Diagnostic.Create(
-            DiagnosticDescriptors.NoDirectHttpClientWithoutSafeHandler,
-            creation.Syntax.GetLocation(),
-            locationName));
     }
 
     private static bool IsUnsafeHandler(IOperation arg, HashSet<ILocalSymbol> visitedLocals)

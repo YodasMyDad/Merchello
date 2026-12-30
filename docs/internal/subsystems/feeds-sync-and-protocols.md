@@ -3,7 +3,7 @@
 Code-verified internal reference for multi-channel product feeds, universal `DataSync`, legacy `ProductSync`, and UCP commerce protocols.
 See [architecture.md](../architecture.md), [services-and-apis.md](../services-and-apis.md) (routes), and [events-jobs-caching.md](../events-jobs-caching.md) (jobs/caching).
 
-**Middleware Pipeline (`AddMerchello()`):** `MerchelloStartupFilter` mounts `MerchelloStoreContextMiddleware` → `UseOrderAttribution()` (before `?pv2=` / `?discount=` 302 redirects strip query params) → `UseGoogleAutoDiscount()` → `UseDiscountLinks()` → `UseAgentAuthentication()`; `UmbracoPipelineFilter("Merchello")` mounts `PostRouting: UseRateLimiter()` and `Endpoints: MapMerchelloHubs()`.
+**Middleware Pipeline (`AddMerchello()`, `MerchelloBuilderExtensions.Host.cs`):** one `UmbracoPipelineFilter("Merchello")` mounts everything. `PreRouting`: `UseForwardedHeaders()` (only with `Merchello:ReverseProxy:Enabled`) → `MerchelloMigrationReadinessMiddleware` → `CommerceApiKeyMiddleware`. `PostPipeline`: `UseRateLimiter()` → `MerchelloStoreContextMiddleware` → `UseOrderAttribution()` (before `?pv2=` / `?discount=` 302 redirects strip query params) → `UseGoogleAutoDiscount()` → `ShippingCountryLinkMiddleware` → `UseDiscountLinks()` → `UseAgentAuthentication()`. `Endpoints`: `MapMerchelloHubs()`. `MerchelloStartupFilter` is not registered any more; it only remains because it is public.
 
 ## 1. Multi-Channel Product Feeds & Value Resolvers
 

@@ -351,11 +351,11 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor NoDirectHttpClientWithoutSafeHandler = new(
         id: DiagnosticIds.NoDirectHttpClientWithoutSafeHandler,
         title: "Do not instantiate bare HttpClient in Merchello services, providers, or adapters",
-        messageFormat: "Direct 'new HttpClient()' in '{0}' bypasses IHttpClientFactory pooling and UrlSecurityValidator SSRF protections. Inject IHttpClientFactory or pass UrlSecurityValidator.CreateSafeSocketsHttpHandler().",
+        messageFormat: "The HttpClient in '{0}' bypasses IHttpClientFactory pooling or UrlSecurityValidator SSRF protections. Inject IHttpClientFactory and ask it for a client by the name under which its hardened handler is registered, or pass UrlSecurityValidator.CreateSafeSocketsHttpHandler().",
         category: CategoryArchitecture,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "Instantiating parameterless HttpClient leaks sockets and bypasses SSRF / DNS-rebinding protections for outbound merchant URL requests.");
+        description: "Instantiating parameterless HttpClient leaks sockets and bypasses SSRF / DNS-rebinding protections for outbound merchant URL requests. The default client of IHttpClientFactory (CreateClient without a name) has the standard handler, which follows redirects and uses the proxy of the machine.");
 
     public static readonly DiagnosticDescriptor NoIsMultiStoreActiveSecurityGate = new(
         id: DiagnosticIds.NoIsMultiStoreActiveSecurityGate,

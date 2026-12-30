@@ -30,7 +30,7 @@ public class MerchelloProductAvailabilityViewComponent(
         string? culture = null,
         int? lowStockThreshold = null)
     {
-        var resolvedThreshold = lowStockThreshold;
+        var resolvedThreshold = lowStockThreshold is > 0 ? lowStockThreshold : null;
         if (!resolvedThreshold.HasValue)
         {
             var settingsSvc = storeSettingsService ?? HttpContext?.RequestServices?.GetService<IMerchelloStoreSettingsService>();
@@ -53,7 +53,7 @@ public class MerchelloProductAvailabilityViewComponent(
         };
 
         ViewData["Culture"] = ResolveCulture(culture);
-        ViewData["LowStockThreshold"] = resolvedThreshold is > 0 ? resolvedThreshold.Value : 5;
+        ViewData["LowStockThreshold"] = resolvedThreshold ?? 5;
 
         return View(ResolveWidgetViewPath("ProductAvailability", viewName), model);
     }

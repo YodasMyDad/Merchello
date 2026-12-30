@@ -301,6 +301,16 @@ describe("closing the edit order window with Escape", () => {
     expect(modal.shadowRoot!.querySelector(".removed-item-name")!.textContent).toBe("Hoodie — Black l1");
   });
 
+  it("stays open while it saves, so staff see the answer", async () => {
+    const { modal, pressEscape } = await openInDialog();
+    await removeFirstLine(modal);
+    (modal as unknown as { _isSaving: boolean })._isSaving = true;
+
+    expect(pressEscape()).toBe(false);
+    expect(mocks.askToDiscard).not.toHaveBeenCalled();
+    expect(mocks.reject).not.toHaveBeenCalled();
+  });
+
   it("closes after staff discard the changes", async () => {
     const { modal, pressEscape } = await openInDialog();
     await removeFirstLine(modal);

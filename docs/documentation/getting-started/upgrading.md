@@ -50,13 +50,161 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 | **Non-Admin editors, managers, or API users** | Dedicated `SectionAccessMerchello` policy (was `SectionAccessContent`) | Grant **Merchello** section under **Users → User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
 | **Custom `~/Views/Checkout/*` or payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
 | **Digital products, SFTP, WorldPay/Braintree, multi-node** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
-| **Upgrading within `2.x`, `3.x`, or `4.x`** | Your code keeps compiling and migrations run by themselves, but this release changes how payments, refunds, stock, tax and imports behave | Follow [Upgrading to 2.15.0, 3.15.0 or 4.15.0](#this-release). |
+| **Upgrading within `2.x`, `3.x`, or `4.x`** | Your code keeps compiling and migrations run by themselves, but some things behave differently, and a few need a check | Follow [Upgrading to 2.17.0, 3.17.0 or 4.17.0](#this-release). |
 | **Upgrading Umbraco 17 (`2.x`) → Umbraco 18 (`3.x`)** | Umbraco 18 binary-breaking APIs (`IEFCoreScope<T>`, native OpenAPI, `ContentFinderByUrl`) | Update NuGet packages to `3.x` and custom C#/TS code ([Umbraco 17 → 18](#upgrading-from-umbraco-17-v2x-to-umbraco-18-v3x)). |
 | **Upgrading to Umbraco 19 (`4.x` / `.NET 11`)** | Direct upgrades from `v1.x`, `2.x`, or `3.x` (one-way DB upgrade), `.NET 11` runtime, cookie-based backoffice auth, split property editors, `uSync/v19/` | Follow [Upgrading to Umbraco 19 (`v4.x`)](#upgrading-to-umbraco-19-v4x) below. |
 
 ---
 
-## Upgrading to 2.15.0, 3.15.0 or 4.15.0 { #this-release }
+## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
+
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling.
+
+Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
+
+### Before You Upgrade { #before-2170 }
+
+1. **Back up three things: the database, the site files and the [Data Protection keys](./go-live-checklist.md).** On SQLite, stop the site first and then copy the database file. Keep this backup: you may need it for the [check of earlier erasures](#check-customer-data).
+2. **Finish imports that are waiting.** An import that somebody prepared but did not start keeps its settings, but check its preview again after the upgrade.
+3. **Finish or note open orders with a bundle** before you change that bundle. Orders from before the upgrade still follow the catalogue. New orders remember their own parts.
+
+### After You Upgrade { #after-2170 }
+
+**Everybody**
+
+1. **Reload every Backoffice page that was open** before you save anything.
+2. **Check your cart email opt-outs** ([below](#check-cart-opt-outs)). 2.16.0 deleted some of them.
+3. **Check earlier customer exports and erasures** ([below](#check-customer-data)).
+4. **Open Health Checks.** It now reports two default stores and a refused Shopify access token.
+5. **Look at the email list in the Backoffice** (**Emails**). Without a mail server, emails now wait for up to seven days and say why. Earlier versions called them *sent*, although they never left.
+6. **Look for paid orders without a shipment.** An order that an older version never sent to your fulfilment provider is not sent by the upgrade.
+7. **Clear your CDN or proxy cache** for `/api/merchello/storefront/reviews/photos/` when customers can add photos to reviews. Merchello now removes hidden camera data, such as where a photo was taken, but a cache can still hold the old files.
+
+**Only if you use it**
+
+| You use | Do this |
+| --- | --- |
+| Imports of products | [Check the prices](#check-imported-prices) of imports made with the option *GROSS*. |
+| Imports of orders, with prices that include tax | [Find those orders](#check-imported-orders). They are not changed automatically. |
+| Several stores | [Check which store is the default](#check-the-default-store), and look at the open orders of archived stores. |
+| A fulfilment provider (3PL) with several stores | Check the provider of each warehouse and supplier. A paid order whose store has no account at that provider now shows as not sent, with the reason. A store that ships by hand from a shared warehouse needs a warehouse of its own without a provider. |
+| Staff without **View Customers** | They no longer see customer data in the email and webhook logs, the waiting list, gift cards, reviews and the audit trail. Give their group **View Customers** if they need it. API keys work the same way. |
+| Webhooks with your own headers | Look at each header once. One that was saved again or renamed in an earlier version may have lost its value, and the receiver got `********`. Enter it again. |
+| Automations | *Invoke Merchello Action* on an invoice or a product now needs **Edit Orders & Payments** or **Edit Catalog** instead of **Edit Store Settings**: check the user of the automation. Orders that an automation cancelled can still have an open invoice. Cancel these by hand, or the customer keeps getting reminders. |
+| Umbraco Automate | Its run history can hold customer data and is not cleaned by an erasure. Shorten how long it is kept ([GDPR](../customers/gdpr-and-privacy.md)). |
+| Payment links | Links that were left open on cancelled or refunded orders are now shown on the order. Close them there. |
+| Braintree with 3D Secure required | A card that cannot be looked up at Braintree is refused. Test one payment. |
+| Shop Pay | Refunds and disputes made in Shopify are only booked when Shopify accepts your **Admin API Access Token**. Health Checks says when it does not. |
+| FedEx outside the euro and US dollar | Rates can appear that were missing until now, for example in the UK and Switzerland. Check your markup. |
+| PayPal | Refunds and disputes with an accent or apostrophe in the event were refused. Send them again from the webhook log at PayPal. |
+| Draft orders in another currency than the store, or made with **Duplicate** | Check the amounts before you send them. |
+| Digital products | A paid order with a download and a typed-in item is no longer completed by itself. Send the item and complete the order. |
+| Product addresses with capitals or a slash at the start or end | They gave a 404. Save the product again. When two products have the same address, change one. |
+| Tax groups | If you once deleted a tax group that delivery used, check the tax on delivery. Such a group can no longer be deleted. |
+| AI assistants (MCP) | Changing a market also needs **Edit Catalog**, and reading gift cards also needs **View Discounts & Upsells**. Bundle proposals that were waiting must be made again. |
+| Product feeds with margin labels | In a shop with tax-inclusive prices, the labels change. They now compare the cost with the price without tax. |
+| Reviews that you imported with their photos | New imports take hidden camera data out of the photos. Photos that you imported earlier keep it: replace the files in the media library if that matters. |
+| Your own addresses for Google's category lists (`TaxonomyUrls`) | An address that redirects, or needs more than 15 seconds, no longer works, and the list in the product editor stays empty. Enter the final address. |
+
+#### Cart emails: opt-outs that were deleted { #check-cart-opt-outs }
+
+2.16.0, 3.16.0 and 4.16.0 removed finished carts after 90 days, together with the opt-out of a shopper who had clicked **Unsubscribe** in a cart email. **These opt-outs cannot be restored.** From now on they are kept.
+
+A customer with a record in your shop keeps *Accepts marketing: no*. A guest without one can get cart emails again. Choose one:
+
+- Switch on **Require Marketing Consent** in the abandoned cart settings. Then only shoppers who agreed get cart emails.
+- Or restore the database backup from before 2.16.0 somewhere else and look up who unsubscribed (`SELECT DISTINCT Email FROM merchelloAbandonedCheckouts WHERE IsUnsubscribed = 1`). For each address, open the customer, or create one. Switch **Accepts marketing** on and save, then switch it off and save. Only a choice that was saved counts.
+
+If you never ran 2.16.0, 3.16.0 or 4.16.0, nothing was deleted.
+
+#### Customer exports and erasures { #check-customer-data }
+
+An order can have the email address of another customer, for example when somebody paid with their partner's wallet. Until now, a data export of the first customer then also contained data of the second one, and an erasure also changed or deleted data of the second one: carts, gift cards, drafts, reviews and emails.
+
+This matters only if you exported or erased customers. This query lists the orders with the address of another customer:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.CustomerId, i.BillingEmail, i.ShippingEmail, c.Email AS OtherCustomer
+FROM merchelloInvoices i
+JOIN merchelloCustomers c
+  ON c.Id <> i.CustomerId
+ AND (LOWER(c.Email) = LOWER(i.BillingEmail) OR LOWER(c.Email) = LOWER(i.ShippingEmail))
+ORDER BY i.DateCreated;
+```
+
+- **Exports:** did you export a customer whose ID is in the list? Then the file may contain data of the customer in the last column. Ask for the file to be deleted, make a new export, and decide whether you must report it.
+- **Erasures:** an erasure removes the address from the order, so the query no longer finds it. Run it on a backup from before the erasure. What was removed from the other customer can only come from that backup.
+
+#### Prices from a product import { #check-imported-prices }
+
+The option *GROSS (Including Tax — convert to NET)* always took the tax off. In a store whose own prices include tax, those products are now **too cheap by the tax**: 100.00 with 20% tax became 83.33. Compare a few prices with your file. To correct them, import the file again. The options now say what is in the file:
+
+- **Store prices as they are in the file** is the default, and does what *NET* did. Imports and presets from before the upgrade keep doing this.
+- **Prices in the file include tax** no longer changes the prices in such a store.
+- **Prices in the file exclude tax** adds the tax in such a store.
+
+In a customer import, the choice for rows without an email address did the opposite of what it said. Look for customers with a made-up address if you changed it.
+
+#### Imported orders with tax-inclusive prices { #check-imported-orders }
+
+These orders were stored as if the tax came on top. Reports show too much for them, a return suggests too much money, and an edit raises the total. New imports are correct. **Older ones are not changed automatically**, because reports you already filed may be based on them. This query lists them:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
+FROM merchelloInvoices i
+JOIN merchelloOrders o ON o.InvoiceId = i.Id
+WHERE i.PricesIncludeTax = 0 AND ABS(i.Tax) > 0 AND i.Source LIKE '%"import"%'
+GROUP BY i.Id, i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
+HAVING ABS(i.SubTotal - i.Discount + SUM(o.ShippingCost) - i.Total) < 0.02
+ORDER BY i.DateCreated;
+```
+
+- **You no longer need to work with them:** leave them. Remember that sales in reports for that time are too high by the tax.
+- **You want them right:** revert the import under **Run History** (runs are kept for 90 days) and import the file again. Orders that were paid, shipped or returned since are kept, so treat those one by one.
+- **Before a refund or an edit of such an order,** check the amount against what the customer paid.
+
+#### The default store { #check-the-default-store }
+
+Only for shops with several stores. Each time the settings of the first store were saved, it became a default store again, next to the one you had chosen.
+
+1. Open **Stores**. When two stores are marked as default, press **Make this the only default store** on the right one.
+2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store. The first store is the one with the key `default`. Records of the right store that were saved without a store, such as reviews and imported orders, go there too, so look at those first.
+3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default.
+4. Look at the paid orders of each store that were never sent to your fulfilment provider.
+5. Look at archived stores. Their webhooks were refused until now. From this version on they finish their open orders and subscriptions, so an old order can move on after the upgrade.
+
+If your default store has a key other than `default`, its guests lose an open cart once.
+
+### What Changes for You and Your Customers { #changes-2170 }
+
+- **Gift cards are no longer counted as sales when they are bought,** because the sale is what the card pays for later. Reports for past periods change too. They show the cards on their own as *Gift cards sold* and *Gift cards redeemed*. Compare with what you filed.
+- **Dates and times** in the Backoffice and on the account page are in the time zone of the person who looks.
+- **When a wallet gives no clear answer,** the shopper is no longer told that the payment failed. The return page finds the paid order.
+- **An order is refused with a message** when the shopper picks another country in the shop after the delivery address was saved. They confirm the address and go on.
+- **Tax-exempt buyers** see and pay delivery without tax everywhere, also in quotes, renewals and emails.
+- **Signed-in shoppers who pay with a wallet** get the order under the address of their account, not of the wallet.
+- **An edit of an order uses the tax rate of the day of the sale.** TaxJar can only give today's rate. Stripe Tax does the same for a sale of more than 30 days ago.
+- **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
+- **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
+- **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
+
+### What Developers Must Change { #developers-2170 }
+
+- **Dates now end in `Z`** in API answers, webhooks and exports, because they are UTC. Remove code that adds a `Z` itself or reads the value as local time.
+- **Build your own code again** against the new packages. The source compiles, but some constructors have new optional parameters.
+- **JavaScript payment adapters:** `teardown()` must also stop a form that is still loading ([Custom Payment Providers](../extending/creating-payment-providers.md)). Checkout error events have a new `error_type` ([Checkout](../checkout/checkout-razor.md)).
+- **Your own return page or headless shop:** when the answer has `isUnknownVisitor: true`, thank the buyer without showing the order ([Checkout API](../api/checkout-api.md)).
+- **Custom properties of an order** cannot use the names of Merchello's own records, such as `PaymentLink:` or `DataSync:`. The API answers `400`.
+- **Import API, prices of products:** `taxPriceMode: 0` now means that the prices in the file exclude tax. In a store with tax-inclusive prices the tax is added: 100.00 becomes 120.00 with 20% tax. Send `2` to store the prices as they are, as `0` did before. In other stores nothing changes.
+- **Import API, sessions:** send `sessionFingerprint` with a commit to be warned with `409` when the session changed. Saving a session without `columnMappings` keeps the mapping.
+- **Webhook API:** send `********` back under the same name to keep the value of a header. Under a new name it is refused. A header that you leave out of `headers` is removed; without `headers`, all of them stay. When you change the target URL, send every value again: saved values never go to another address.
+- **UCP:** a request can have 50 lines and 256 KB. `Identity Linking` is gone, because it never worked.
+- **Packages that keep customer data elsewhere** can add themselves to the erasure checklist with `IExternalCustomerDataStore` ([GDPR](../customers/gdpr-and-privacy.md)).
+- **The product availability widget** uses the low stock threshold of the store. A `low-stock-threshold` on your page still wins.
+
+---
+
+## Upgrading to 2.15.0, 3.15.0 or 4.15.0 { #upgrading-to-2150 }
 
 For shops on 2.14.2, 3.14.2, 4.14.1 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects many faults in payments, refunds, tax, stock, subscriptions and imports, so some things work differently. Go through the two checklists, then read the parts you use.
 

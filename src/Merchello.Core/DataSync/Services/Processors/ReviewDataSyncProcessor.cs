@@ -639,6 +639,7 @@ public class ReviewDataSyncProcessor(
                                 AltText = $"{authorName} review photo",
                                 RowNumber = row.RowNumber,
                                 ContinueOnFailure = options.ContinueOnImageFailure,
+                                RemoveHiddenData = true,
                                 SessionCache = imageSessionCache,
                                 Issues = result.Issues
                             }, ct);

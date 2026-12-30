@@ -40,6 +40,8 @@ import { getSuggestedCaptureAmount, isWholeCapture } from "@orders/utils/capture
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) invoiceId: string = "";
   @property({ type: Number }) refreshTrigger: number = 0;
+  /** Those of the page, which stays open when staff leave the tab with this panel. */
+  @property({ attribute: false }) dialogs = new MerchelloFollowedModalController(this);
 
   @state() private _payments: PaymentDto[] = [];
   @state() private _status: PaymentStatusDto | null = null;
@@ -54,7 +56,6 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   @state() private _canWriteOrders: boolean = false;
   @state() private _canRefund: boolean = false;
 
-  #dialog = new MerchelloFollowedModalController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -71,13 +72,15 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this.#modalManager = context;
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
-      this.#notificationContext = context;
+      // Kept when this panel is removed: the answer to a request can come later
+      this.#notificationContext = context ?? this.#notificationContext;
     });
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this.dialogs.join(this);
     this._syncPermissions();
     this.#unsubscribePermissions = subscribePermissions(() => {
       this._syncPermissions();
@@ -96,6 +99,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    this.dialogs.leave(this);
     this.#loadedInvoiceId = undefined;
     this.#unsubscribePermissions?.();
     this.#unsubscribePermissions = undefined;
@@ -127,7 +131,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadPayments(): Promise<void> {
-    if (!this.invoiceId) return;
+    if (!this.invoiceId || !this.#isConnected) return;
 
     const requestId = ++this.#loadRequestId;
     this._isLoading = true;
@@ -174,7 +178,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     const status = this._status;
     if (!status) return;
 
-    const followed = await this.#dialog.open<ManualPaymentModalValue, ManualPaymentResponse>((onRequest) =>
+    const followed = await this.dialogs.open<ManualPaymentModalValue, ManualPaymentResponse>((onRequest) =>
       this.#modalManager
         ?.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
           data: {
@@ -190,7 +194,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         })
         .onSubmit(),
     );
-    if (!this.#isConnected || !followed?.response) return;
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
 
     await this._loadPayments();
     if (followed.response.error) {
@@ -225,12 +229,12 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     payment: PaymentDto,
     isReversingLostChargeback: boolean,
   ): Promise<void> {
-    const followed = await this.#dialog.open<ResolveDisputeModalValue, ResolveDisputeResponse>((onRequest) =>
+    const followed = await this.dialogs.open<ResolveDisputeModalValue, ResolveDisputeResponse>((onRequest) =>
       this.#modalManager
         ?.open(this, MERCHELLO_RESOLVE_DISPUTE_MODAL, { data: { payment, isReversingLostChargeback, onRequest } })
         .onSubmit(),
     );
-    if (!this.#isConnected || !followed?.response) return;
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
 
     const { error, outcome } = followed.response;
     await this._loadPayments();
@@ -273,7 +277,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
           : Math.min(creditDue, payment.refundableAmount))
       : undefined;
 
-    const followed = await this.#dialog.open<RefundModalValue, RefundResponse>((onRequest) =>
+    const followed = await this.dialogs.open<RefundModalValue, RefundResponse>((onRequest) =>
       this.#modalManager
         ?.open(this, MERCHELLO_REFUND_MODAL, {
           data: {
@@ -286,7 +290,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         })
         .onSubmit(),
     );
-    if (!this.#isConnected || !followed?.response) return;
+    if (!this.dialogs.isPageOpen || !followed?.response) return;
 
     // Every answer can have changed the payment: also a refund without a clear answer, and what staff said about one
     const { error, isRefunded } = followed.response;
@@ -401,7 +405,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
         isManualCapture,
         idempotencyKey,
       });
-      if (!this.#isConnected) return;
+      if (!this.dialogs.isPageOpen) return;
 
       if (error) {
         this.#notificationContext?.peek("danger", {
@@ -421,7 +425,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       this._processingPaymentId = null;
     }
 
-    if (!captured || !this.#isConnected) return;
+    if (!captured) return;
     await this._loadPayments();
     if (captured.captureStatus === PaymentCaptureStatus.Authorized) {
       this.#notificationContext?.peek("warning", {
@@ -479,9 +483,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     if (!this.#isConnected || this._processingPaymentId !== null) return;
 
     const failure = await this._sendVoid(payment, !payment.canCaptureViaProvider);
-    if (failure === null || !this.#isConnected) return;
+    if (failure === null) return;
     if (failure && (!payment.canCaptureViaProvider || !(await this._retryVoidManually(payment, failure)))) return;
-    if (!this.#isConnected) return;
     await this._loadPayments();
     this.#notificationContext?.peek("positive", {
       data: {
@@ -501,12 +504,12 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   }
 
 
-  /** Returns null when this element was closed meanwhile, "" on success, or why it failed. */
+  /** Returns null when the page was closed meanwhile, "" on success, or why it failed. */
   private async _sendVoid(payment: PaymentDto, isManualVoid: boolean): Promise<string | null> {
     this._processingPaymentId = payment.id;
     try {
       const { error } = await MerchelloApi.voidPayment(payment.id, { reason: "Voided from backoffice", isManualVoid });
-      if (!this.#isConnected) return null;
+      if (!this.dialogs.isPageOpen) return null;
       if (!error) return "";
       this.#notificationContext?.peek("danger", {
         data: { headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"), message: error.message },
@@ -519,6 +522,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
 
   /** Staff who have released the money at the payment provider can still close the authorisation here. */
   private async _retryVoidManually(payment: PaymentDto, failure: string): Promise<boolean> {
+    if (!this.#isConnected) return false;
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: localizeTerm(this, "merchelloOrders_voidFailed", "Void Failed"),
@@ -550,7 +554,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
     const isAuthorized = !isDebit && payment.isPaymentSuccessful && payment.captureStatus === PaymentCaptureStatus.Authorized;
     const isVoided = !isDebit && payment.captureStatus === PaymentCaptureStatus.Voided;
     const isFailed = !payment.isPaymentSuccessful && !isVoided;
-    const isBusy = this._processingPaymentId === payment.id || this.#dialog.isOpen;
+    const isProcessing = this._processingPaymentId === payment.id;
+    const isBusy = isProcessing || this.dialogs.isOpen;
     const isCapturingInline = this._capturingPaymentId === payment.id;
     const storeCurrencyCode = this._status?.storeCurrencyCode;
     const storeCurrencySymbol = this._status?.storeCurrencySymbol;
@@ -771,7 +776,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="secondary"
                     label=${refundLabel}
-                    ?disabled=${this.#dialog.isOpen}
+                    ?disabled=${this.dialogs.isOpen}
                     @click=${() => this._openRefundModal(payment)}
                   >
                     ${refundLabel}
@@ -812,7 +817,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, false)}
                         >
-                          ${isBusy
+                          ${isProcessing
                             ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
                             : localizeTerm(this, "merchelloOrders_captureViaProvider", "Capture via Provider")}
                         </uui-button>
@@ -837,7 +842,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                           ?disabled=${isBusy}
                           @click=${() => this._confirmCapture(payment, true)}
                         >
-                          ${isBusy
+                          ${isProcessing
                             ? localizeTerm(this, "merchelloOrders_capturing", "Capturing...")
                             : localizeTerm(this, "merchelloOrders_markCaptured", "Mark Captured")}
                         </uui-button>
@@ -948,7 +953,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   look="primary"
                   color="positive"
                   label=${recordPaymentLabel}
-                  ?disabled=${this.#dialog.isOpen}
+                  ?disabled=${this.dialogs.isOpen}
                   @click=${this._openManualPaymentModal}
                 >
                     <uui-icon name="icon-add"></uui-icon>
@@ -1019,7 +1024,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                             color="warning"
                             compact
                             label=${issueRefundLabel}
-                            ?disabled=${this.#dialog.isOpen}
+                            ?disabled=${this.dialogs.isOpen}
                             @click=${() => this._openRefundModal(refundablePayment)}
                           >
                             ${issueRefundLabel}

@@ -32,6 +32,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Locking;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
@@ -2795,7 +2796,7 @@ public class ReturnService(
             };
 
             var items = await query
-                .Skip((page - 1) * pageSize)
+                .Skip(PagingHelper.GetSkip(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
 

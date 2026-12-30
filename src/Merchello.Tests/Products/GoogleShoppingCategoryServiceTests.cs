@@ -4,11 +4,14 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.DependencyInjection;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.DependencyInjection;
 using Xunit;
 
 namespace Merchello.Tests.Products;
@@ -110,6 +113,33 @@ public class GoogleShoppingCategoryServiceTests
             It.IsAny<TimeSpan?>(),
             It.IsAny<IEnumerable<string>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task TheListOfCategories_IsAskedForWithAClientThatGivesUpQuicklyAndGoesNowhereElse()
+    {
+        _httpMessageHandler.ResponseContent = "Apparel & Accessories";
+        await CreateService("US", []).GetCategoriesAsync(new GetGoogleShoppingCategoriesParameters());
+        _httpClientFactoryMock.Verify(x => x.CreateClient(GoogleShoppingCategoryService.HttpClientName), Times.Once);
+
+        var services = new ServiceCollection();
+        var builder = new Mock<IUmbracoBuilder>();
+        builder.SetupGet(b => b.Services).Returns(services);
+        builder.Object.AddMerchelloHttpClients();
+        await using var provider = services.BuildServiceProvider();
+
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(GoogleShoppingCategoryService.HttpClientName);
+        client.Timeout.ShouldBe(TimeSpan.FromSeconds(15));
+
+        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(GoogleShoppingCategoryService.HttpClientName);
+        while (handler is DelegatingHandler { InnerHandler: { } inner })
+        {
+            handler = inner;
+        }
+
+        var connection = handler.ShouldBeOfType<SocketsHttpHandler>();
+        connection.AllowAutoRedirect.ShouldBeFalse();
+        connection.UseProxy.ShouldBeFalse();
     }
 
     private GoogleShoppingCategoryService CreateService(string defaultShippingCountry, Dictionary<string, string> taxonomyUrls)
