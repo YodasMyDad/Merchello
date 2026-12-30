@@ -140,6 +140,16 @@ internal sealed class PaymentLinkTestDriver
         await db.SaveChangesAsync();
     }
 
+    /// <summary>The gateway took money that could not be matched, and staff recorded it on the order.</summary>
+    internal async Task<(Invoice Invoice, Payment Payment)> RecordUnmatchedMoneyAsync()
+    {
+        var invoice = await CreateInvoiceAsync();
+        await PayAsync(invoice, new PaymentResult { Success = false, IsTransientFailure = true, NeedsSettlement = true, TransactionId = "odd", ErrorMessage = "Taken, not matched" });
+        await LetTimePassAsync(invoice, TimeSpan.FromHours(2));
+        (await Links.GetPaymentLinkForInvoiceAsync(invoice.Id)).ShouldNotBeNull().PaymentHold.ShouldNotBeNull().Reason.ShouldBe(PaymentLinkHoldReason.NeedsCheck);
+        return (invoice, Ok(await Payments.RecordManualPaymentAsync(new RecordManualPaymentParameters { InvoiceId = invoice.Id, Amount = 100m, PaymentMethod = "Gateway" })));
+    }
+
     internal async Task<Invoice> ReadAsync(Invoice invoice)
     {
         await using var db = _fixture.CreateDbContext();

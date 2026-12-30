@@ -297,6 +297,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, PaymentLinkLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, PaymentLinkLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, PaymentLinkLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, PaymentLinkLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, PaymentLinkLifecycleHandler>();
         builder.AddNotificationAsyncHandler<InvoicePaidByEditNotification, PaymentLinkLifecycleHandler>();
 
         // =====================================================

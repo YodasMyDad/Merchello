@@ -52,7 +52,7 @@ public class SubscriptionSetUpService(
     IPaymentService? paymentService = null,
     IShippingCostResolver? shippingCostResolver = null) : ISubscriptionSetUpService
 {
-    private const string HeldVaultedMethodKey = "HeldSubscriptionPaymentMethod";
+    internal const string HeldVaultedMethodKey = "HeldSubscriptionPaymentMethod";
     private const string NoProviderMessage =
         "The order was not paid with a payment method that can be charged again, so its subscription cannot be set up.";
     private const string CheckProviderMessage =

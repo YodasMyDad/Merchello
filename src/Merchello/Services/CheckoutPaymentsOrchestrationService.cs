@@ -387,6 +387,13 @@ public class CheckoutPaymentsOrchestrationService(
             transactionId,
             query.Provider);
 
+        // Whoever got the link from staff pays on their own device, which the checkout has never seen
+        var isPaidByLink = string.Equals(query.Source, PaymentLinks.ReturnSource, StringComparison.OrdinalIgnoreCase);
+        if (isPaidByLink && !await IsOwnOrderAsync(query.InvoiceId, cancellationToken))
+        {
+            return new PaymentReturnResultDto { Success = true, Message = PaidByLinkMessage, IsUnknownVisitor = true };
+        }
+
         // If we have a transaction ID (including Stripe payment_intent return query param), check if payment was already recorded (via webhook)
         if (!string.IsNullOrEmpty(transactionId))
         {
@@ -424,11 +431,7 @@ public class CheckoutPaymentsOrchestrationService(
                         return CreateUnidentifiedTrueLayerReturn();
                     }
 
-                    return new PaymentReturnResultDto
-                    {
-                        Success = false,
-                        Message = "Unable to verify payment ownership."
-                    };
+                    return CreateUnknownVisitorReturn();
                 }
 
                 return await CompleteRecordedPaymentReturnAsync(paymentInvoice, existingPayment, isInvoiceLocked: false);
@@ -461,11 +464,7 @@ public class CheckoutPaymentsOrchestrationService(
                     var lockedInvoice = await invoiceService.GetInvoiceAsync(existingAfterLock.InvoiceId, cancellationToken);
                     if (lockedInvoice == null || !await guardService.ValidateReturnOwnershipAsync(lockedInvoice, cancellationToken))
                     {
-                        return new PaymentReturnResultDto
-                        {
-                            Success = false,
-                            Message = "Unable to verify payment ownership."
-                        };
+                        return CreateUnknownVisitorReturn();
                     }
 
                     var postReturnCt = CancellationToken.None;
@@ -499,12 +498,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var setupInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
                 if (setupInvoice == null || !await guardService.ValidateReturnOwnershipAsync(setupInvoice, cancellationToken))
                 {
-                    return new PaymentReturnResultDto
-                    {
-                        Success = false,
-                        Message = "Unable to verify payment ownership.",
-                        InvoiceId = query.InvoiceId
-                    };
+                    return CreateUnknownVisitorReturn(query.InvoiceId);
                 }
 
                 var setupPayableErr = guardService.ValidateInvoicePayable(setupInvoice);
@@ -694,12 +688,7 @@ public class CheckoutPaymentsOrchestrationService(
                 var paypalInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
                 if (paypalInvoice == null || !await guardService.ValidateReturnOwnershipAsync(paypalInvoice, cancellationToken))
                 {
-                    return new PaymentReturnResultDto
-                    {
-                        Success = false,
-                        Message = "Unable to verify payment ownership.",
-                        InvoiceId = query.InvoiceId
-                    };
+                    return CreateUnknownVisitorReturn(query.InvoiceId);
                 }
 
                 // Idempotent replay: if a $0 PayPal vault payment was already recorded for this invoice, return confirmation cleanly
@@ -895,11 +884,7 @@ public class CheckoutPaymentsOrchestrationService(
                     "HandleReturn (AmazonPay): ownership check failed for invoice {InvoiceId}",
                     invoice.Id);
 
-                return new PaymentReturnResultDto
-                {
-                    Success = false,
-                    Message = "Unable to verify payment ownership."
-                };
+                return CreateUnknownVisitorReturn();
             }
 
             // If payment already recorded, return success without re-processing
@@ -1189,11 +1174,7 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     if (!await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
                     {
-                        return new PaymentReturnResultDto
-                        {
-                            Success = false,
-                            Message = "Unable to verify payment ownership."
-                        };
+                        return CreateUnknownVisitorReturn();
                     }
 
                     var postGenericCt = CancellationToken.None;
@@ -1219,13 +1200,9 @@ public class CheckoutPaymentsOrchestrationService(
 
                 if (!await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken))
                 {
-                    return new PaymentReturnResultDto
-                    {
-                        Success = false,
-                        Message = invoice.IsCancelled
-                            ? "This order has been cancelled."
-                            : "Unable to verify payment ownership."
-                    };
+                    var refusal = CreateUnknownVisitorReturn();
+                    refusal.Message = invoice.IsCancelled ? "This order has been cancelled." : refusal.Message;
+                    return refusal;
                 }
 
                 if (invoice.IsCancelled)
@@ -1237,7 +1214,7 @@ public class CheckoutPaymentsOrchestrationService(
                 }
 
                 // Payment not yet recorded - it may be processed asynchronously via webhook (e.g., SEPA/ACH/bank transfer).
-                return await ResolveUnansweredReturnAsync(invoice, providerAlias);
+                return await ResolveUnansweredReturnAsync(invoice, providerAlias, isPaidByLink);
             }
 
             return new PaymentReturnResultDto
@@ -1257,6 +1234,11 @@ public class CheckoutPaymentsOrchestrationService(
             }
             : new PaymentReturnResultDto { Success = true, Message = PaymentProcessingMessage };
     }
+
+    private async Task<bool> IsOwnOrderAsync(Guid? invoiceId, CancellationToken cancellationToken) =>
+        invoiceId is { } id &&
+        await invoiceService.GetInvoiceAsync(id, cancellationToken) is { } invoice &&
+        await guardService.ValidateReturnOwnershipAsync(invoice, cancellationToken);
 
     /// <summary>
     /// A wallet payment whose answer got lost: the page never heard of its order, but the browser still has the cookie of
@@ -5321,11 +5303,7 @@ public class CheckoutPaymentsOrchestrationService(
                     "HandleReturn ({Provider}): ownership check failed for invoice {InvoiceId}.",
                     providerAlias,
                     invoice.Id);
-                return new PaymentReturnResultDto
-                {
-                    Success = false,
-                    Message = "Unable to verify payment ownership."
-                };
+                return CreateUnknownVisitorReturn();
             }
 
             // Re-check inside lock in case a webhook recorded the payment before or during browser return
@@ -5901,8 +5879,19 @@ public class CheckoutPaymentsOrchestrationService(
 
     private const string PaymentProcessingMessage = "Payment is being processed. Please wait for confirmation.";
 
+    private const string PaidByLinkMessage = "Thank you. Your payment is being confirmed. You don't need to pay again.";
+
     /// <summary>How long ago an order can have been made for a page that still waits for the answer to its payment.</summary>
     private static readonly TimeSpan LostAnswerWindow = TimeSpan.FromHours(1);
+
+    /// <summary>This browser may not see the order. Whether the payment went through is another matter.</summary>
+    private static PaymentReturnResultDto CreateUnknownVisitorReturn(Guid? invoiceId = null) => new()
+    {
+        Success = false,
+        Message = "Unable to verify payment ownership.",
+        InvoiceId = invoiceId,
+        IsUnknownVisitor = true
+    };
 
     private static PaymentReturnResultDto CreatePaymentProcessingReturn(Guid invoiceId) => new()
     {
@@ -5955,14 +5944,15 @@ public class CheckoutPaymentsOrchestrationService(
 
     /// <summary>
     /// Answers a shopper who came back from a gateway that cannot say what happened. The payment counts as in flight,
-    /// so the invoice is kept and no second payment is invited, unless the gateway already reported that it failed.
+    /// so the invoice is kept and no second payment is invited, unless the gateway already reported that it failed. Such a
+    /// report is about a payment in the checkout, so it does not count for a payment link.
     /// </summary>
-    private async Task<PaymentReturnResultDto> ResolveUnansweredReturnAsync(Invoice invoice, string? providerAlias)
+    private async Task<PaymentReturnResultDto> ResolveUnansweredReturnAsync(Invoice invoice, string? providerAlias, bool isPaidByLink = false)
     {
         var isInFlight = true;
         try
         {
-            if (invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
+            if (!isPaidByLink && invoiceService is ICheckoutInvoiceService checkoutInvoiceService)
             {
                 isInFlight = await checkoutInvoiceService.ResolveReturnedPaymentAsync(invoice.Id, providerAlias, CancellationToken.None);
             }
