@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Merchello.Controllers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -430,8 +431,10 @@ public class SharedWarehouseFulfilmentTests : IClassFixture<ServiceTestFixture>,
         });
     }
 
+    /// <summary>The job goes on after an error, so without this a failure only shows in what the order looks like.</summary>
     private Task RunWaitingOrdersAsync() => UseSubmissionsAsync(async (manager, fulfilment, submissions) =>
     {
+        var warnings = new ConcurrentQueue<string>();
         await using var services = new ServiceCollection()
             .AddSingleton(_fixture.GetService<Umbraco.Cms.Persistence.EFCore.Scoping.IEFCoreScopeProvider<MerchelloDbContext>>())
             .AddSingleton<IFulfilmentService>(fulfilment)
@@ -446,8 +449,9 @@ public class SharedWarehouseFulfilmentTests : IClassFixture<ServiceTestFixture>,
             Mock.Of<ISeedDataInstallationState>(),
             Options.Create(new FulfilmentSettings()),
             Mock.Of<IRuntimeState>(),
-            NullLogger<FulfilmentRetryJob>.Instance);
+            new RecordingWarningLogger<FulfilmentRetryJob>(warnings));
         await job.ProcessWaitingForEnabledProviderOrdersAsync(CancellationToken.None);
+        warnings.ShouldBeEmpty();
         return true;
     });
 

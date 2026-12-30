@@ -328,6 +328,7 @@
     "storeUpdated": "商店已更新",
     "archiveStoreHeadline": "归档商店",
     "archiveStoreConfirmContent": "确定要归档“%0%”（%1%）吗？在重新激活之前，客户将不再被路由到此商店。",
+    "archiveStoreOpenBusiness": "未完成订单：%0%。有效订阅：%1%。归档后它们会继续进行，包括付款、续订、配送和电子邮件。只有发票提醒会停止。",
     "archive": "归档",
     "failedToArchive": "归档商店失败",
     "storeArchived": "商店已归档",

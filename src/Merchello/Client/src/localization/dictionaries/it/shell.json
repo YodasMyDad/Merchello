@@ -328,6 +328,7 @@
     "storeUpdated": "Negozio aggiornato",
     "archiveStoreHeadline": "Archivia negozio",
     "archiveStoreConfirmContent": "Archiviare \"%0%\" (%1%)? I clienti non verranno più indirizzati a questo negozio finché non verrà riattivato.",
+    "archiveStoreOpenBusiness": "Ordini aperti: %0%. Abbonamenti attivi: %1%. Proseguono dopo l'archiviazione, con pagamenti, rinnovi, consegne ed e-mail. Si fermano solo i promemoria delle fatture.",
     "archive": "Archivia",
     "failedToArchive": "Impossibile archiviare il negozio",
     "storeArchived": "Negozio archiviato",

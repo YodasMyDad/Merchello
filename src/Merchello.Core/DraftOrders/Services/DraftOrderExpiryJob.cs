@@ -88,7 +88,7 @@ public class DraftOrderExpiryJob(
 
     private async Task RunCycleAsync(CancellationToken ct)
     {
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(DraftOrderExpiryJob),

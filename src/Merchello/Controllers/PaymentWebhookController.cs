@@ -57,6 +57,7 @@ public class PaymentWebhookController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> HandleStoreScopedWebhook(
         string providerAlias,
         string storeKey,
@@ -68,10 +69,11 @@ public class PaymentWebhookController(
             return NotFound($"Store '{storeKey}' not found.");
         }
 
+        // An archived store still gets events: refunds, disputes and renewals of what it sold.
         var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
-        if (store == null || !store.IsActive)
+        if (store == null)
         {
-            logger.LogWarning("Payment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerAlias);
+            logger.LogWarning("Payment webhook received for unknown store key '{StoreKey}' (provider: {Provider})", storeKey, providerAlias);
             return NotFound($"Store '{storeKey}' not found.");
         }
 
@@ -91,6 +93,7 @@ public class PaymentWebhookController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public Task<IActionResult> HandleWebhook(
         string providerAlias,
         CancellationToken cancellationToken = default) => ReceiveAsync(providerAlias, isSharedUrl: true, cancellationToken);
@@ -280,12 +283,15 @@ public class PaymentWebhookController(
                 providerAlias,
                 $"Concurrent duplicate blocked: {webhookEventId}",
                 remoteIp);
-            if (await webhookSecurityService.HasBeenProcessedAsync(providerAlias, webhookEventId, cancellationToken))
+            if (!await webhookSecurityService.HasBeenProcessedAsync(providerAlias, webhookEventId, cancellationToken))
             {
-                await AcknowledgePaymentAsync(registeredProvider.Provider, result);
+                // The first delivery can still fail. The gateway must try again, or the event would be lost.
+                Response.Headers.RetryAfter = "60";
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Still being processed.");
             }
 
-            return Ok(new { message = "Already processing" });
+            await AcknowledgePaymentAsync(registeredProvider.Provider, result);
+            return Ok(new { message = "Already processed" });
         }
 
         (string? Error, bool CrossStoreRejected) handlingOutcome;

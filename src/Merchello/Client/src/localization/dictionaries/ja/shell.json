@@ -328,6 +328,7 @@
     "storeUpdated": "ストアを更新しました",
     "archiveStoreHeadline": "ストアをアーカイブ",
     "archiveStoreConfirmContent": "「%0%」（%1%）をアーカイブしますか？再度有効化されるまで、顧客はこのストアにルーティングされなくなります。",
+    "archiveStoreOpenBusiness": "未完了の注文: %0%。有効なサブスクリプション: %1%。アーカイブ後も、支払い、更新、配送、メールを含めて継続します。停止するのは請求書のリマインダーだけです。",
     "archive": "アーカイブ",
     "failedToArchive": "ストアのアーカイブに失敗しました",
     "storeArchived": "ストアをアーカイブしました",

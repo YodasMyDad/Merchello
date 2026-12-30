@@ -328,6 +328,7 @@
     "storeUpdated": "Boutique mise à jour",
     "archiveStoreHeadline": "Archiver la boutique",
     "archiveStoreConfirmContent": "Archiver « %0% » (%1%) ? Les clients ne seront plus redirigés vers cette boutique tant qu'elle ne sera pas réactivée.",
+    "archiveStoreOpenBusiness": "Commandes en cours : %0%. Abonnements actifs : %1%. Ils se poursuivent après l'archivage, avec les paiements, renouvellements, livraisons et e-mails. Seuls les rappels de facture s'arrêtent.",
     "archive": "Archiver",
     "failedToArchive": "Échec de l'archivage de la boutique",
     "storeArchived": "Boutique archivée",

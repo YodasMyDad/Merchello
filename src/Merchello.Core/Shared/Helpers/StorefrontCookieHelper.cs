@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Microsoft.AspNetCore.Http;
@@ -20,16 +21,24 @@ public static class StorefrontCookieHelper
     /// </summary>
     public static string ResolveCookieName(string baseCookieName, IStoreContext? storeContext)
     {
-        if (storeContext == null ||
-            storeContext.CurrentStoreId == Guid.Empty ||
-            string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) ||
-            string.Equals(storeContext.CurrentStoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase))
-        {
-            return baseCookieName;
-        }
-
-        return $"{baseCookieName}_{storeContext.CurrentStoreKey.Trim().ToLowerInvariant()}";
+        return HasOwnCookies(storeContext)
+            ? $"{baseCookieName}_{storeContext.CurrentStoreKey.Trim().ToLowerInvariant()}"
+            : baseCookieName;
     }
+
+    /// <summary>
+    /// The purpose that encrypts a cookie of the current store, so that another store cannot read it. By the store key, like
+    /// the name of the cookie: making another store the default must not make the cookies of both unreadable.
+    /// </summary>
+    internal static string ResolveProtectorPurpose(string basePurpose, IStoreContext? storeContext) =>
+        HasOwnCookies(storeContext) ? $"{basePurpose}:{storeContext.CurrentStoreId:N}" : basePurpose;
+
+    private static bool HasOwnCookies([NotNullWhen(true)] IStoreContext? storeContext) =>
+        storeContext != null &&
+        storeContext.CurrentStoreId != Guid.Empty &&
+        !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey) &&
+        !string.Equals(storeContext.CurrentStoreKey, Constants.MultiStore.DefaultStoreKey, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Builds cookie options for writing a cookie.
     /// </summary>

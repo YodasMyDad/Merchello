@@ -328,6 +328,7 @@
     "storeUpdated": "Siop wedi'i diweddaru",
     "archiveStoreHeadline": "Archifo Siop",
     "archiveStoreConfirmContent": "Archifo \"%0%\" (%1%)? Ni chaiff cwsmeriaid eu cyfeirio at y siop hon mwyach nes ei bod yn cael ei hailactifadu.",
+    "archiveStoreOpenBusiness": "Archebion agored: %0%. Tanysgrifiadau gweithredol: %1%. Maent yn parhau ar ôl archifo, gyda thaliadau, adnewyddiadau, danfoniadau ac e-byst. Dim ond nodiadau atgoffa anfonebau sy'n stopio.",
     "archive": "Archifo",
     "failedToArchive": "Methwyd ag archifo'r siop",
     "storeArchived": "Siop wedi'i harchifo",

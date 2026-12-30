@@ -125,7 +125,7 @@ An order can carry an email address that is not the customer's own, for example 
 - The address and the other details **on the order itself** are removed, because the order belongs to the customer you erase.
 - The result has a warning with the order number.
 
-It also works the other way round. When a record of somebody else carries the address of the customer you erase, such as a gift card they received, only their address and name go. The rest of the record stays.
+It also works the other way round. When a record of somebody else carries the address of the customer you erase, such as a gift card they received, only their address and the name next to it go. The rest of the record stays. An abandoned checkout of somebody else loses only the address, because its name is the one of the shopper.
 
 Up to 2.16.0, 3.16.0 and 4.16.0, such an address was treated as the customer's own. See the [upgrade guide](../getting-started/upgrading.md).
 

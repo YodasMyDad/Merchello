@@ -32,6 +32,7 @@ import { ALL_STORES_TOKEN, refreshAccessibleStores, setActiveStore } from "@stor
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { formatNumber } from "@shared/utils/formatting.js";
 import { navigateToProviders, navigateToStoreSettings } from "@shared/utils/navigation.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -537,16 +538,41 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   private async _handleArchiveStore(store: StoreSummaryDto): Promise<void> {
     if (store.isDefault) return;
     if (this.#modalManager) {
+      this._isBusy = true;
+      const { data: business, error: businessError } = await MerchelloApi.getStoreOpenBusiness(store.id);
+      if (!this.isConnected) return;
+      this._isBusy = false;
+      if (businessError || !business) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloStores_failedToArchive", "Failed to archive store"),
+            message: businessError?.message ?? "",
+          },
+        });
+        return;
+      }
+
+      const question = localizeTerm(
+        this,
+        "merchelloStores_archiveStoreConfirmContent",
+        'Archive "%0%" (%1%)? Customers will no longer be routed to this store until it is reactivated.',
+        store.displayName,
+        store.storeKey,
+      );
+      const openBusiness =
+        business.openOrderCount + business.activeSubscriptionCount > 0
+          ? localizeTerm(
+              this,
+              "merchelloStores_archiveStoreOpenBusiness",
+              "Open orders: %0%. Active subscriptions: %1%. They continue after archiving, with payments, renewals, deliveries and emails. Only invoice reminders stop.",
+              formatNumber(business.openOrderCount),
+              formatNumber(business.activeSubscriptionCount),
+            )
+          : "";
       const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
           headline: localizeTerm(this, "merchelloStores_archiveStoreHeadline", "Archive Store"),
-          content: localizeTerm(
-            this,
-            "merchelloStores_archiveStoreConfirmContent",
-            'Archive "%0%" (%1%)? Customers will no longer be routed to this store until it is reactivated.',
-            store.displayName,
-            store.storeKey,
-          ),
+          content: [question, openBusiness].filter(Boolean).join(" "),
           confirmLabel: localizeTerm(this, "merchelloStores_archive", "Archive"),
           color: "danger",
         },

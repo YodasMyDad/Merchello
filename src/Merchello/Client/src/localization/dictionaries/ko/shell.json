@@ -328,6 +328,7 @@
     "storeUpdated": "스토어가 업데이트되었습니다",
     "archiveStoreHeadline": "스토어 보관",
     "archiveStoreConfirmContent": "\"%0%\" (%1%) 스토어를 보관하시겠습니까? 다시 활성화할 때까지 고객이 이 스토어로 라우팅되지 않습니다.",
+    "archiveStoreOpenBusiness": "미완료 주문: %0%. 활성 구독: %1%. 보관한 후에도 결제, 갱신, 배송, 이메일이 계속됩니다. 청구서 알림만 중지됩니다.",
     "archive": "보관",
     "failedToArchive": "스토어 보관에 실패했습니다",
     "storeArchived": "스토어가 보관되었습니다",

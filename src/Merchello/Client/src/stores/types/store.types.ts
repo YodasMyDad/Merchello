@@ -45,6 +45,12 @@ export interface StoreProviderOverrideSummaryDto {
   storeWebhookPath: string | null;
 }
 
+/** What a store still has to finish. Shown before it is archived. */
+export interface StoreOpenBusinessDto {
+  openOrderCount: number;
+  activeSubscriptionCount: number;
+}
+
 export interface StoreAssignedProductSummaryDto {
   productRootId: string;
   name: string;

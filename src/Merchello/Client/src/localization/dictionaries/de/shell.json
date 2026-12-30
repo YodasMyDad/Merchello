@@ -328,6 +328,7 @@
     "storeUpdated": "Store aktualisiert",
     "archiveStoreHeadline": "Store archivieren",
     "archiveStoreConfirmContent": "„%0%“ (%1%) archivieren? Kunden werden bis zur Reaktivierung nicht mehr zu diesem Store weitergeleitet.",
+    "archiveStoreOpenBusiness": "Offene Bestellungen: %0%. Aktive Abonnements: %1%. Sie laufen nach dem Archivieren weiter, mit Zahlungen, Verlängerungen, Lieferungen und E-Mails. Nur Rechnungserinnerungen werden nicht mehr gesendet.",
     "archive": "Archivieren",
     "failedToArchive": "Store konnte nicht archiviert werden",
     "storeArchived": "Store archiviert",

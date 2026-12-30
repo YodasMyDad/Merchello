@@ -265,37 +265,6 @@ public class FulfilmentSyncService(
             {
                 await readScope.ExecuteWithContextAsync<bool>(async db =>
                 {
-                    // When syncing a secondary-store override, shared/inherited warehouses still reference the Global
-                    // FulfilmentProviderConfiguration.Id for the same ProviderKey. Include both IDs and intersect
-                    // with the store's warehouse allow-list when scoped to a store.
-                    var matchingConfigIds = new List<Guid> { providerConfigId };
-                    if (config?.StoreId.HasValue == true && !string.IsNullOrWhiteSpace(config.ProviderKey))
-                    {
-                        var globalConfigIds = await db.ProviderConfigurations
-                            .OfType<FulfilmentProviderConfiguration>()
-                            .AsNoTracking()
-                            .Where(c => c.StoreId == null && c.ProviderKey == config.ProviderKey)
-                            .Select(c => c.Id)
-                            .ToListAsync(cancellationToken);
-
-                        foreach (var globalId in globalConfigIds)
-                        {
-                            if (!matchingConfigIds.Contains(globalId))
-                            {
-                                matchingConfigIds.Add(globalId);
-                            }
-                        }
-                    }
-
-                    var linkedWarehouseQuery = db.Warehouses
-                        .AsNoTracking()
-                        .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
-                                     matchingConfigIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
-                                    (w.FulfilmentProviderConfigurationId == null &&
-                                     w.Supplier != null &&
-                                     w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
-                                     matchingConfigIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)));
-
                     Guid? scopedStoreId = config?.StoreId;
                     if (!scopedStoreId.HasValue &&
                         storeContext != null &&
@@ -305,6 +274,7 @@ public class FulfilmentSyncService(
                         scopedStoreId = storeContext.CurrentStoreId;
                     }
 
+                    List<Guid>? allowedIds = null;
                     if (scopedStoreId.HasValue)
                     {
                         var restrictWarehouses = await db.MerchelloStores
@@ -315,18 +285,15 @@ public class FulfilmentSyncService(
 
                         if (restrictWarehouses)
                         {
-                            var allowedIds = await db.MerchelloStoreWarehouses
+                            allowedIds = await db.MerchelloStoreWarehouses
                                 .AsNoTracking()
                                 .Where(sw => sw.StoreId == scopedStoreId.Value)
                                 .Select(sw => sw.WarehouseId)
                                 .ToListAsync(cancellationToken);
-                            linkedWarehouseQuery = linkedWarehouseQuery.Where(w => allowedIds.Contains(w.Id));
                         }
                     }
 
-                    var linkedWarehouseIds = await linkedWarehouseQuery
-                        .Select(w => w.Id)
-                        .ToListAsync(cancellationToken);
+                    var linkedWarehouseIds = await FindLinkedWarehousesAsync(db, providerConfigId, config, allowedIds, cancellationToken);
 
                     if (linkedWarehouseIds.Count == 0)
                     {
@@ -665,51 +632,15 @@ public class FulfilmentSyncService(
                 }
             }
 
-            // Resolve warehouses linked to this provider (including Global config for the same ProviderKey on store overrides)
-            var matchingConfigIds = new List<Guid> { providerConfigId };
-            if (effectiveConfig?.StoreId.HasValue == true && !string.IsNullOrWhiteSpace(effectiveConfig.ProviderKey))
+            var targetWarehouseIds = (await FindLinkedWarehousesAsync(db, providerConfigId, effectiveConfig, allowedWarehouseIds, cancellationToken)).ToHashSet();
+            if (targetWarehouseIds.Count == 0)
             {
-                var globalConfigIds = await db.ProviderConfigurations
-                    .OfType<FulfilmentProviderConfiguration>()
-                    .AsNoTracking()
-                    .Where(c => c.StoreId == null && c.ProviderKey == effectiveConfig.ProviderKey)
-                    .Select(c => c.Id)
-                    .ToListAsync(cancellationToken);
-
-                foreach (var globalId in globalConfigIds)
-                {
-                    if (!matchingConfigIds.Contains(globalId))
-                    {
-                        matchingConfigIds.Add(globalId);
-                    }
-                }
-            }
-
-            var linkedWarehouseIds = await db.Warehouses
-                .AsNoTracking()
-                .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
-                             matchingConfigIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
-                            (w.FulfilmentProviderConfigurationId == null &&
-                             w.Supplier != null &&
-                             w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
-                             matchingConfigIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)))
-                .Select(w => w.Id)
-                .ToListAsync(cancellationToken);
-
-            HashSet<Guid>? targetWarehouseIds = null;
-            if (linkedWarehouseIds.Count > 0)
-            {
-                targetWarehouseIds = allowedWarehouseIds != null
-                    ? linkedWarehouseIds.Where(id => allowedWarehouseIds.Contains(id)).ToHashSet()
-                    : linkedWarehouseIds.ToHashSet();
-
-                if (targetWarehouseIds.Count == 0)
+                if (allowedWarehouseIds != null &&
+                    (await FindLinkedWarehousesAsync(db, providerConfigId, effectiveConfig, allowedIds: null, cancellationToken)).Count > 0)
                 {
                     return new List<Product>();
                 }
-            }
-            else if (allowedWarehouseIds != null)
-            {
+
                 targetWarehouseIds = allowedWarehouseIds;
             }
 
@@ -737,6 +668,55 @@ public class FulfilmentSyncService(
         });
         scope.Complete();
         return products;
+    }
+
+    /// <summary>
+    /// The warehouses, or those of suppliers, that are linked to this account or to the global one. A link means the provider,
+    /// not one account, and older versions saved the account of the store that was selected then. So without a warehouse
+    /// of its own, the account answers for those that are linked to the account of another store. See FulfilmentProviderLink.
+    /// </summary>
+    private static async Task<List<Guid>> FindLinkedWarehousesAsync(
+        MerchelloDbContext db,
+        Guid providerConfigId,
+        FulfilmentProviderConfiguration? config,
+        IReadOnlyCollection<Guid>? allowedIds,
+        CancellationToken cancellationToken)
+    {
+        var accounts = string.IsNullOrWhiteSpace(config?.ProviderKey)
+            ? []
+            : await db.ProviderConfigurations
+                .OfType<FulfilmentProviderConfiguration>()
+                .AsNoTracking()
+                .Where(c => c.ProviderKey == config.ProviderKey)
+                .Select(c => new { c.Id, IsGlobal = c.StoreId == null })
+                .ToListAsync(cancellationToken);
+
+        List<Guid> ownIds = [providerConfigId, .. accounts.Where(a => a.IsGlobal && a.Id != providerConfigId).Select(a => a.Id)];
+        var linked = await FindAsync(ownIds);
+        return linked.Count > 0 ? linked : await FindAsync([.. accounts.Select(a => a.Id).Except(ownIds)]);
+
+        async Task<List<Guid>> FindAsync(List<Guid> configurationIds)
+        {
+            if (configurationIds.Count == 0)
+            {
+                return [];
+            }
+
+            var warehouses = db.Warehouses
+                .AsNoTracking()
+                .Where(w => (w.FulfilmentProviderConfigurationId.HasValue &&
+                             configurationIds.Contains(w.FulfilmentProviderConfigurationId.Value)) ||
+                            (w.FulfilmentProviderConfigurationId == null &&
+                             w.Supplier != null &&
+                             w.Supplier.DefaultFulfilmentProviderConfigurationId.HasValue &&
+                             configurationIds.Contains(w.Supplier.DefaultFulfilmentProviderConfigurationId.Value)));
+            if (allowedIds != null)
+            {
+                warehouses = warehouses.Where(w => allowedIds.Contains(w.Id));
+            }
+
+            return await warehouses.Select(w => w.Id).ToListAsync(cancellationToken);
+        }
     }
 
     /// <summary>

@@ -250,17 +250,8 @@ public class GoogleAutoDiscountMiddleware(
     private static Guid? ResolveActiveStoreId(IStoreContext? storeContext) =>
         storeContext?.CurrentStoreId is { } id && id != Guid.Empty ? id : null;
 
-    private static string ResolveProtectorPurpose(IStoreContext? storeContext)
-    {
-        if (storeContext == null ||
-            storeContext.IsDefaultStore ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return ProtectorPurpose;
-        }
-
-        return $"{ProtectorPurpose}:{storeContext.CurrentStoreId:N}";
-    }
+    private static string ResolveProtectorPurpose(IStoreContext? storeContext) =>
+        StorefrontCookieHelper.ResolveProtectorPurpose(ProtectorPurpose, storeContext);
 
     private static string BuildUrlWithoutPv2(HttpRequest request)
     {

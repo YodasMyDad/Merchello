@@ -16,7 +16,7 @@ Webhooks connect Merchello to payment gateways, 3PL fulfilment warehouses, and d
 ### Payment Webhooks
 
 - **Global / default store:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}` (anonymous, e.g., `/umbraco/merchello/webhooks/payments/stripe`)
-- **Multi-store scoped:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` (resolves active `storeKey` and enters `IStoreContext` scope before loading store-specific provider credentials and verifying the signature; returns `404` if store key is unknown or inactive)
+- **Multi-store scoped:** `POST /umbraco/merchello/webhooks/payments/{providerAlias}/{storeKey}` (resolves `storeKey` and enters `IStoreContext` scope before loading store-specific provider credentials and verifying the signature; returns `404` if the store key is unknown). An archived store still takes events, so refunds, disputes and subscription renewals of what it sold are recorded
 
 Configure the appropriate URL in your [payment provider's](../payments/payment-providers.md) dashboard. [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) handles:
 
@@ -27,7 +27,7 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 - **Events for every store with the global account:** The global URL takes events for all stores that use the global settings, and handles each in the store that owns the order or subscription. A store with its own payment account has its own URL.
 - **Empty bodies:** Kustom's checkout callback names the order in the URL only. An empty body is refused only when the URL has no query string either.
 - **Store isolation & `$0` setup guard:** All other cross-store webhook events whose invoice/transaction belongs to a different store clear their in-flight marker (without marking as permanently processed, so the owning store's endpoint can still handle fan-out webhooks) and return `200 OK` (`Webhook ignored (different store)`). `$0` setup/vault webhooks (such as Stripe `setup_intent.succeeded`) fail closed and are ignored unless the target invoice already has `BalanceDue <= 0`.
-- **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (`EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`.
+- **Idempotency:** Deduplicated in-flight and permanently via `Payment.WebhookEventId` (`EventId` or `{EventType}:{TransactionId}`) and `GetPaymentByTransactionIdAsync()`; duplicates return `200 OK`. A repeat that arrives while the first delivery is still being processed gets **`503 Service Unavailable`** with `Retry-After`, because the first one can still fail.
 - **Retry-safe error responses:** Unexpected transient exceptions or failed payment recording clear any in-flight marker and return **`500 Internal Server Error`** so the gateway retries automatically.
 - **Event handling (`WebhookEventType`, 15 values):**
   - `PaymentCompleted` (`0`): records payment (honoring `Authorized` vs `Captured`, transitioning authorizations to captured, backfilling async settlement/risk data) and publishes deferred invoice/order notifications.
@@ -40,7 +40,7 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
 ### Fulfilment Webhooks
 
 - **Global / default store:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}` (anonymous)
-- **Multi-store scoped:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}` (resolves active `storeKey` into `IStoreContext` before credential lookup and signature verification; `404` if unknown/inactive)
+- **Multi-store scoped:** `POST /umbraco/merchello/webhooks/fulfilment/{providerKey}/{storeKey}` (resolves `storeKey` into `IStoreContext` before credential lookup and signature verification; `404` if unknown). An archived store still takes events about its orders
 
 [`FulfilmentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/FulfilmentWebhookController.cs) receives 3PL order status, shipment tracking, and inventory callbacks (see [Fulfilment Overview](../fulfilment/fulfilment-overview.md)):
 

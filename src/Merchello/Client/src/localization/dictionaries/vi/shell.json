@@ -328,6 +328,7 @@
     "storeUpdated": "Đã cập nhật cửa hàng",
     "archiveStoreHeadline": "Lưu trữ cửa hàng",
     "archiveStoreConfirmContent": "Lưu trữ \"%0%\" (%1%)? Khách hàng sẽ không còn được điều hướng đến cửa hàng này cho đến khi được kích hoạt lại.",
+    "archiveStoreOpenBusiness": "Đơn hàng chưa hoàn tất: %0%. Gói đăng ký đang hoạt động: %1%. Chúng vẫn tiếp tục sau khi lưu trữ, gồm thanh toán, gia hạn, giao hàng và email. Chỉ lời nhắc hóa đơn dừng lại.",
     "archive": "Lưu trữ",
     "failedToArchive": "Lưu trữ cửa hàng thất bại",
     "storeArchived": "Đã lưu trữ cửa hàng",

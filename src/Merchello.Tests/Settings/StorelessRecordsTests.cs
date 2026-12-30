@@ -6,6 +6,8 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Protocols.Models;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Extensions;
@@ -227,6 +229,58 @@ public class StorelessRecordsTests : IClassFixture<ServiceTestFixture>
         drafts.Single(d => d.Id == old.Id).DraftNumber.ShouldBe("DRF-0001-2");
     }
 
+    /// <summary>
+    /// A first store that was not the default for a while counted its orders from the start again. Nobody can rename an order.
+    /// </summary>
+    [Fact]
+    public async Task TwoOrdersWithTheSameNumber_BothStay_AndTheOlderOneGetsANumberOfItsOwn()
+    {
+        var old = await AddInvoiceAsync(null, "INV-0001");
+        var untouched = await AddInvoiceAsync(null, "INV-0002");
+        var recent = await AddInvoiceAsync(_first.Id, "INV-0001");
+        await AddInvoiceAsync(_first.Id, "INV-0001-1");
+        await AddInvoiceAsync(_uk.Id, "INV-0002");
+
+        (await MakeDefaultAsync(_first)).ShouldBeEmpty();
+        (await MakeDefaultAsync(_uk)).ShouldBeEmpty();
+
+        var orders = await _fixture.DbContext.Invoices.AsNoTracking().Where(i => i.StoreId == _first.Id).ToDictionaryAsync(i => i.Id);
+        orders.Count.ShouldBe(4);
+        orders[old.Id].InvoiceNumber.ShouldBe("INV-0001-2");
+        orders[old.Id].Notes.ShouldContain(n => !n.VisibleToCustomer && n.Description!.Contains("was INV-0001."));
+        orders[recent.Id].InvoiceNumber.ShouldBe("INV-0001");
+        orders[recent.Id].Notes.ShouldNotContain(n => n.Description!.Contains("INV-0001"));
+        orders[untouched.Id].InvoiceNumber.ShouldBe("INV-0002");
+    }
+
+    /// <summary>Every store gets the usual reasons at the first start, and one that is in use cannot be deleted.</summary>
+    [Fact]
+    public async Task ReturnReasonsWithTheSameName_BecomeOne()
+    {
+        var factory = new ReturnFactory();
+        var old = factory.CreateDefaultReturnReasons();
+        old.Add(new ReturnReason { Name = "Wrong engraving" });
+        var recent = factory.CreateDefaultReturnReasons(_first.Id);
+        var invoice = await AddInvoiceAsync(null);
+        var item = new Return
+        {
+            InvoiceId = invoice.Id,
+            CustomerId = invoice.CustomerId,
+            RmaNumber = "RMA-1",
+            LineItems = [new ReturnLineItem { ReturnReasonId = old[0].Id }, new ReturnLineItem { ReturnReasonId = old[^1].Id }]
+        };
+        _fixture.DbContext.AddRange([.. old, .. recent, item]);
+        await _fixture.DbContext.SaveChangesAsync();
+
+        (await MakeDefaultAsync(_uk)).ShouldBeEmpty();
+
+        var reasons = await _fixture.DbContext.ReturnReasons.AsNoTracking().ToListAsync();
+        reasons.ShouldAllBe(r => r.StoreId == _first.Id);
+        reasons.Select(r => r.Id).ShouldBe([.. recent.Select(r => r.Id), old[^1].Id], ignoreOrder: true);
+        (await _fixture.DbContext.Set<ReturnLineItem>().AsNoTracking().Select(l => l.ReturnReasonId).ToListAsync())
+            .ShouldBe([recent[0].Id, old[^1].Id], ignoreOrder: true);
+    }
+
     [Fact]
     public async Task TwoReviewsOfOneCustomerForAProduct_BothStay()
     {
@@ -289,12 +343,13 @@ public class StorelessRecordsTests : IClassFixture<ServiceTestFixture>
         return await _fixture.DbContext.Invoices.AsNoTracking().ApplyStoreScope(context, i => i.StoreId).Select(i => i.Id).ToListAsync();
     }
 
-    private async Task<Invoice> AddInvoiceAsync(Guid? storeId)
+    private async Task<Invoice> AddInvoiceAsync(Guid? storeId, string? number = null)
     {
         var data = _fixture.CreateDataBuilder();
         var warehouse = data.CreateWarehouse("Main", "GB");
         var invoice = data.CreateInvoice(total: 20m);
         invoice.StoreId = storeId;
+        invoice.InvoiceNumber = number ?? invoice.InvoiceNumber;
         data.CreateOrder(invoice, warehouse, data.CreateShippingOption("Free", warehouse, fixedCost: 0m)).StoreId = null;
         await data.SaveChangesAsync();
         return invoice;

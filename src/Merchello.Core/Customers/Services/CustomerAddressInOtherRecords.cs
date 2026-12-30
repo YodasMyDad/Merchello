@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Merchello.Core.Customers.Services;
 
 /// <summary>
-/// Takes the address of a customer who is erased or deleted out of records that belong to another customer, for example
-/// the recipient of a gift card. The records stay with their owner. The caller saves.
+/// Takes the address of a customer who is erased or deleted, and the name next to it, out of records that belong to another
+/// customer, for example the recipient of a gift card. The records stay with their owner. The caller saves.
 /// </summary>
 internal static class CustomerAddressInOtherRecords
 {
@@ -35,7 +35,7 @@ internal static class CustomerAddressInOtherRecords
                      .Where(a => a.CustomerId != null && a.CustomerId != customerId && a.Email != null && ownEmails.Contains(a.Email.ToLower()))
                      .ToListAsync(ct)).Where(a => IsOwn(a.Email)))
         {
-            checkout.Email = null;
+            checkout.Email = null; // The name is the one of the shopper, who is the other customer
             checkout.ExtendedData = CustomerPrivacyService.ScrubPiiExtendedData(checkout.ExtendedData, ownEmails, string.Empty);
         }
 
@@ -44,6 +44,7 @@ internal static class CustomerAddressInOtherRecords
                      .ToListAsync(ct)).Where(g => IsOwn(g.RecipientEmail)))
         {
             card.RecipientEmail = null;
+            card.RecipientName = null;
             card.DateUpdated = nowUtc;
         }
 
@@ -73,6 +74,7 @@ internal static class CustomerAddressInOtherRecords
                      .ToListAsync(ct)).Where(r => IsOwn(r.AuthorEmail)))
         {
             review.AuthorEmail = null;
+            review.AuthorName = "Anonymous";
             review.DateUpdatedUtc = nowUtc;
         }
 
@@ -81,6 +83,7 @@ internal static class CustomerAddressInOtherRecords
                      .ToListAsync(ct)).Where(i => IsOwn(i.CustomerEmail)))
         {
             invitation.CustomerEmail = replacementEmail;
+            invitation.CustomerName = "Anonymous";
             if (invitation.Status is ReviewInvitationStatus.Scheduled)
             {
                 invitation.Status = ReviewInvitationStatus.Cancelled;
