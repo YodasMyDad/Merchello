@@ -1307,6 +1307,8 @@ Most shops are done after the first list. If you come from a version before 2.15
 | Tax groups | If you once deleted a tax group that delivery used, check the tax on delivery. Such a group can no longer be deleted. |
 | AI assistants (MCP) | Changing a market also needs **Edit Catalog**, and reading gift cards also needs **View Discounts & Upsells**. Bundle proposals that were waiting must be made again. |
 | Product feeds with margin labels | In a shop with tax-inclusive prices, the labels change. They now compare the cost with the price without tax. |
+| Reviews that you imported with their photos | New imports take hidden camera data out of the photos. Photos that you imported earlier keep it: replace the files in the media library if that matters. |
+| Your own addresses for Google's category lists (`TaxonomyUrls`) | An address that redirects, or needs more than 15 seconds, no longer works, and the list in the product editor stays empty. Enter the final address. |
 
 #### Cart emails: opt-outs that were deleted { #check-cart-opt-outs }
 
@@ -1315,7 +1317,7 @@ Most shops are done after the first list. If you come from a version before 2.15
 A customer with a record in your shop keeps *Accepts marketing: no*. A guest without one can get cart emails again. Choose one:
 
 - Switch on **Require Marketing Consent** in the abandoned cart settings. Then only shoppers who agreed get cart emails.
-- Or restore the database backup from before 2.16.0 somewhere else and look up who unsubscribed.
+- Or restore the database backup from before 2.16.0 somewhere else and look up who unsubscribed (`SELECT DISTINCT Email FROM merchelloAbandonedCheckouts WHERE IsUnsubscribed = 1`). For each address, open the customer, or create one. Switch **Accepts marketing** on and save, then switch it off and save. Only a choice that was saved counts.
 
 If you never ran 2.16.0, 3.16.0 or 4.16.0, nothing was deleted.
 
@@ -1355,7 +1357,7 @@ These orders were stored as if the tax came on top. Reports show too much for th
 SELECT i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
 FROM merchelloInvoices i
 JOIN merchelloOrders o ON o.InvoiceId = i.Id
-WHERE i.PricesIncludeTax = 0 AND i.Tax > 0 AND i.Source LIKE '%"import"%'
+WHERE i.PricesIncludeTax = 0 AND ABS(i.Tax) > 0 AND i.Source LIKE '%"import"%'
 GROUP BY i.Id, i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
 HAVING ABS(i.SubTotal - i.Discount + SUM(o.ShippingCost) - i.Total) < 0.02
 ORDER BY i.DateCreated;
@@ -1370,7 +1372,7 @@ ORDER BY i.DateCreated;
 Only for shops with several stores. Each time the settings of the first store were saved, it became a default store again, next to the one you had chosen.
 
 1. Open **Stores**. When two stores are marked as default, press **Make this the only default store** on the right one.
-2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store.
+2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store. The first store is the one with the key `default`. Records of the right store that were saved without a store, such as reviews and imported orders, go there too, so look at those first.
 3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default.
 4. Look at the paid orders of each store that were never sent to your fulfilment provider.
 5. Look at archived stores. Their webhooks were refused until now. From this version on they finish their open orders and subscriptions, so an old order can move on after the upgrade.
@@ -1385,7 +1387,7 @@ If your default store has a key other than `default`, its guests lose an open ca
 - **An order is refused with a message** when the shopper picks another country in the shop after the delivery address was saved. They confirm the address and go on.
 - **Tax-exempt buyers** see and pay delivery without tax everywhere, also in quotes, renewals and emails.
 - **Signed-in shoppers who pay with a wallet** get the order under the address of their account, not of the wallet.
-- **An edit of an order uses the tax rate of the day of the sale.** TaxJar can only give today's rate.
+- **An edit of an order uses the tax rate of the day of the sale.** TaxJar can only give today's rate. Stripe Tax does the same for a sale of more than 30 days ago.
 - **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
 - **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
 - **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
@@ -1394,11 +1396,12 @@ If your default store has a key other than `default`, its guests lose an open ca
 
 - **Dates now end in `Z`** in API answers, webhooks and exports, because they are UTC. Remove code that adds a `Z` itself or reads the value as local time.
 - **Build your own code again** against the new packages. The source compiles, but some constructors have new optional parameters.
-- **JavaScript payment adapters:** `teardown()` must also stop a form that is still loading ([Custom Payment Providers](../extending/creating-payment-providers.md)). Checkout error events have a new `errorType`.
+- **JavaScript payment adapters:** `teardown()` must also stop a form that is still loading ([Custom Payment Providers](../extending/creating-payment-providers.md)). Checkout error events have a new `error_type` ([Checkout](../checkout/checkout-razor.md)).
 - **Your own return page or headless shop:** when the answer has `isUnknownVisitor: true`, thank the buyer without showing the order ([Checkout API](../api/checkout-api.md)).
 - **Custom properties of an order** cannot use the names of Merchello's own records, such as `PaymentLink:` or `DataSync:`. The API answers `400`.
-- **Import API:** send `sessionFingerprint` with a commit to be warned with `409` when the session changed. Saving a session without `columnMappings` keeps the mapping.
-- **Webhook API:** a header value of `********` is refused. Leave the value out to keep the stored one.
+- **Import API, prices of products:** `taxPriceMode: 0` now means that the prices in the file exclude tax. In a store with tax-inclusive prices the tax is added: 100.00 becomes 120.00 with 20% tax. Send `2` to store the prices as they are, as `0` did before. In other stores nothing changes.
+- **Import API, sessions:** send `sessionFingerprint` with a commit to be warned with `409` when the session changed. Saving a session without `columnMappings` keeps the mapping.
+- **Webhook API:** send `********` back under the same name to keep the value of a header. Under a new name it is refused. A header that you leave out of `headers` is removed; without `headers`, all of them stay. When you change the target URL, send every value again: saved values never go to another address.
 - **UCP:** a request can have 50 lines and 256 KB. `Identity Linking` is gone, because it never worked.
 - **Packages that keep customer data elsewhere** can add themselves to the erasure checklist with `IExternalCustomerDataStore` ([GDPR](../customers/gdpr-and-privacy.md)).
 - **The product availability widget** uses the low stock threshold of the store. A `low-stock-threshold` on your page still wins.
@@ -2236,7 +2239,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 | `product-id` | *(required)* | Variant `Product.Id` GUID |
 | `quantity` | `1` | Requested quantity to verify stock against |
 | `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
-| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings |
+| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings, where `0` means that stock is never called low |
 
 **Methods:** `refresh()`.  
 **CSS Parts:** `badge`, `dot`, `text`.
@@ -4283,7 +4286,7 @@ Merchello ships **3 self-hosted Web Components** (part of `widgets.js`, auto-det
 ### Photo Uploads & Orphan Cleanup
 
 - **Upload validation (`POST /api/merchello/storefront/reviews/photos`):** Enforces `StorefrontCsrfValidator`, magic-byte verification for `.jpg`/`.jpeg`, `.png`, and `.webp` (ignoring spoofed MIME headers), and the store's `MaxPhotoSizeMb` limit (`5 MB` default, `20 MB` server hard cap; multipart body limit `22,020,096` bytes). When guest reviews are disabled or verified-only is enabled, requires either an authenticated member or a valid `invitationToken` (query string, `X-Merchello-Review-Invitation-Token` header, or form field).
-- **No hidden data in published photos:** Many phones store in a photo where and when it was taken. Merchello removes that data on upload, with the camera details, comments and preview images. The picture, its colour profile and its rotation stay as they are, and the picture is not compressed again. A photo stored by an earlier version is cleaned the next time it is shown. A file without a picture in it is refused.
+- **No hidden data in published photos:** Many phones store in a photo where and when it was taken. Merchello removes that data on upload, with the camera details, comments and preview images. The picture, its colour profile and its rotation stay as they are, and the picture is not compressed again. A photo stored by an earlier version is cleaned each time it is shown; the file in `App_Data` stays as it was. Photos that an import stores in the media library are cleaned as well, except GIF and AVIF files. Photos that an earlier version imported, or that stay at their address on another site, are not changed. A file without a picture in it is refused.
 - **Safe storage & serving:** Files write outside `wwwroot` under `App_Data/Merchello/ReviewPhotos` with opaque 32-hex tokens and stream through `GET /api/merchello/storefront/reviews/photos/{token}` with `X-Content-Type-Options: nosniff`.
 - **Orphan cleanup (`ReviewPhotoCleanupJob`):** Runs every **6 hours** (`11m` startup delay, `500`-row keyset scans) on scheduling nodes to delete unreferenced photo uploads older than **24 hours**.
 

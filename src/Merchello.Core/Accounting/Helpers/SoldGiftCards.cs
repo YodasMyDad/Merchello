@@ -48,29 +48,41 @@ internal sealed class SoldGiftCards
                 join order in db.Orders on line.OrderId equals order.Id
                 join invoice in invoices on order.InvoiceId equals invoice.Id
                 where line.LineItemType == LineItemType.GiftCard && line.Quantity > 0
-                select new { order.InvoiceId, invoice.SubTotal, invoice.Discount, invoice.CurrencyCode, line.Id, line.Sku, line.Amount, line.Quantity })
+                select new { order.InvoiceId, invoice.SubTotal, invoice.Discount, invoice.CurrencyCode, invoice.PricesIncludeTax, line.Id, line.Amount, line.Quantity })
             .ToListAsync(ct);
 
         var result = new SoldGiftCards();
         foreach (var chunk in lines.Where(l => l.Amount > 0m).GroupBy(l => l.InvoiceId).Chunk(SqlInClauseChunkSize))
         {
             var discountedIds = chunk.Where(i => i.First().Discount > 0m).Select(i => i.Key).ToList();
-            var discounts = (discountedIds.Count == 0
+            var linesOfDiscounted = (discountedIds.Count == 0
                     ? []
                     : await (
                             from line in db.LineItems.AsNoTracking()
                             join order in db.Orders on line.OrderId equals order.Id
-                            where line.LineItemType == LineItemType.Discount && discountedIds.Contains(order.InvoiceId)
+                            where discountedIds.Contains(order.InvoiceId)
                             select new { order.InvoiceId, Line = line })
                         .ToListAsync(ct))
-                .ToLookup(d => d.InvoiceId, d => d.Line);
+                .ToLookup(l => l.InvoiceId, l => l.Line);
             foreach (var invoice in chunk)
             {
                 var (subTotal, discount) = (invoice.First().SubTotal, invoice.First().Discount);
-                var goodsDiscounts = discounts[invoice.Key].Where(d => !d.IsShippingDiscount() && !d.IsPaymentFeeDiscount()).ToList();
-                var otherDiscount = discounts[invoice.Key].Except(goodsDiscounts).Sum(GetAmount);
-                var ofOneLine = goodsDiscounts.Where(d => d.GetParentLineItemId().HasValue || !string.IsNullOrEmpty(d.DependantLineItemSku)).ToList();
-                var discountOfLines = ofOneLine.Sum(GetAmount);
+                var goods = linesOfDiscounted[invoice.Key]
+                    .Where(l => LineItemTaxBasisExtensions.IsPricedLine(l) || l.LineItemType == LineItemType.GiftCard)
+                    .ToList();
+                var discounts = linesOfDiscounted[invoice.Key].Where(l => l.LineItemType == LineItemType.Discount).ToList();
+                var goodsDiscounts = discounts.Where(d => !d.IsShippingDiscount() && !d.IsPaymentFeeDiscount()).ToList();
+                var otherDiscount = discounts.Except(goodsDiscounts).Sum(GetAmount);
+
+                // A discount of one line is in the terms of that line, which may be without tax when the invoice is with tax.
+                var ofOneLine = goodsDiscounts
+                    .Where(d => d.GetParentLineItemId().HasValue || !string.IsNullOrEmpty(d.DependantLineItemSku))
+                    .Select(d => (Discount: d, Line: LineItemTaxCalculationExtensions.FindLinkedItem(d, goods)))
+                    .Select(d => (LineId: d.Line?.Id, Amount: Currencies.Round(
+                        d.Discount.ToContainerDiscountAmount(GetAmount(d.Discount), d.Line, invoice.First().PricesIncludeTax),
+                        invoice.First().CurrencyCode)))
+                    .ToList();
+                var discountOfLines = ofOneLine.Sum(d => d.Amount);
 
                 // What is left is a discount on the whole order. The cards take their share of it.
                 var share = subTotal > discountOfLines
@@ -80,9 +92,7 @@ internal sealed class SoldGiftCards
                     .Select(l =>
                     {
                         var price = l.Amount * l.Quantity;
-                        var ownDiscount = ofOneLine
-                            .Where(d => d.GetParentLineItemId() is { } parentId ? parentId == l.Id : !string.IsNullOrEmpty(l.Sku) && d.DependantLineItemSku == l.Sku)
-                            .Sum(GetAmount);
+                        var ownDiscount = ofOneLine.Where(d => d.LineId == l.Id).Sum(d => d.Amount);
                         return new Line(price, Currencies.Round(Math.Max(0m, price - ownDiscount) * (1m - share), l.CurrencyCode), l.Quantity, l.CurrencyCode);
                     })
                     .ToList();

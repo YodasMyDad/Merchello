@@ -77,10 +77,14 @@ public sealed class ReviewPhotoMetadataTests : IDisposable
         await File.WriteAllBytesAsync(GetPath(token), original);
         File.SetLastWriteTimeUtc(GetPath(token), storedAt);
 
+        // Many shoppers open the product page at the same moment.
+        var shown = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() => _service.ReadPhotoAsync(token))));
+
+        shown.ShouldAllBe(photo => photo != null && !NamesTheCamera(photo.Value.Content));
         await ShouldBeCleanAsync(original, token, isTurned: true);
 
-        // Also in the store, and the clean-up of photos without a review still knows how old it is.
-        NamesTheCamera(await File.ReadAllBytesAsync(GetPath(token))).ShouldBeFalse();
+        // The stored file is only read: a photo cannot get lost by being shown.
+        (await File.ReadAllBytesAsync(GetPath(token))).ShouldBe(original);
         File.GetLastWriteTimeUtc(GetPath(token)).ShouldBe(storedAt);
         Directory.GetFiles(Path.GetDirectoryName(GetPath(token))!).Length.ShouldBe(1);
     }
@@ -98,6 +102,36 @@ public sealed class ReviewPhotoMetadataTests : IDisposable
         var token = await UploadAsync(original, fileName);
 
         await ShouldBeCleanAsync(picture, token, isTurned: false);
+    }
+
+    [Fact]
+    public async Task TheSmallCopyInTheHeaderOfAJpegIsRemoved()
+    {
+        // Seven dots, each with a red, a green and a blue part.
+        byte[] smallCopy = [0xFF, 0xE0, 0, 37, .. "JFIF\0"u8, 1, 2, 0, 0, 1, 0, 1, 7, 1, .. Encoding.ASCII.GetBytes(Camera)];
+        var picture = await CreatePhotoAsync("photo.jpg", orientation: 6);
+
+        var token = await UploadAsync([.. picture[..2], .. smallCopy, .. picture[2..]], "photo.jpg");
+
+        await ShouldBeCleanAsync(picture, token, isTurned: true);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x00, 0x41 })]
+    [InlineData(new byte[] { 0xFF, 0x00 })]
+    [InlineData(new byte[] { 0xFF, 0x01 })]
+    [InlineData(new byte[] { 0xFF, 0xD3 })]
+    [InlineData(new byte[] { 0xFF, 0xD8 })]
+    [InlineData(new byte[] { 0xFF, 0xFF, 0xFF })]
+    public async Task WhatStandsBetweenTheSegmentsOfAJpegIsLeftOut(byte[] between)
+    {
+        // Browsers show such a photo, so it must not disappear, and nothing may slip through behind it.
+        byte[] header = [0xFF, 0xE0, 0, 16, .. "JFIF\0"u8, 1, 2, 0, 0, 1, 0, 1, 0, 0];
+        var picture = await CreatePhotoAsync("photo.jpg", orientation: 6);
+
+        var token = await UploadAsync([.. picture[..2], .. header, .. between, .. picture[2..]], "photo.jpg");
+
+        await ShouldBeCleanAsync(picture, token, isTurned: true);
     }
 
     [Theory]

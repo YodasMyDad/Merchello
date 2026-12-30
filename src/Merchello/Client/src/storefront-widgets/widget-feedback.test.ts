@@ -73,6 +73,7 @@ describe("the stock from which the availability badge says that a product is low
   it.each([
     ["is the one of the store settings", {}, { lowStockThreshold: 10 }, "low"],
     ["is five for a server that does not send it", {}, {}, "available"],
+    ["is never reached when the store settings say 0", {}, { lowStockThreshold: 0, availableStock: 1 }, "available"],
     ["can be set on the page", { "low-stock-threshold": "3" }, { lowStockThreshold: 10 }, "available"],
     ["can be set higher on the page", { "low-stock-threshold": "9" }, { lowStockThreshold: 2 }, "low"],
     ["ignores a value that makes no sense", { "low-stock-threshold": "0" }, { lowStockThreshold: 10 }, "low"],

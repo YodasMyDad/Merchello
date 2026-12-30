@@ -135,51 +135,9 @@ public partial class ReviewPhotoService(
             return null;
         }
 
+        // A photo that an earlier version stored still has its hidden data, so it is taken out here as well.
         var stored = await File.ReadAllBytesAsync(filePath, cancellationToken);
-        if (PhotoMetadata.Remove(stored, ext) is not { } photo)
-        {
-            return null;
-        }
-
-        if (!stored.AsSpan().SequenceEqual(photo))
-        {
-            await ReplaceStoredPhotoAsync(filePath, photo);
-        }
-
-        return (photo, contentType, token);
-    }
-
-    /// <summary>
-    /// Takes the hidden data out of a photo that an earlier version stored as it came. The photo keeps its date, by which
-    /// photos without a review are cleaned up. One that was deleted in the meantime does not come back.
-    /// </summary>
-    private async Task ReplaceStoredPhotoAsync(string filePath, byte[] photo)
-    {
-        var temporaryPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await File.WriteAllBytesAsync(temporaryPath, photo, CancellationToken.None);
-            File.SetLastWriteTimeUtc(temporaryPath, File.GetLastWriteTimeUtc(filePath));
-            File.Replace(temporaryPath, filePath, destinationBackupFileName: null);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // It is shown without the hidden data in any case, and tried again the next time.
-            logger.LogDebug(ex, "The hidden data of review photo '{Token}' could not be removed from the stored file.", Path.GetFileName(filePath));
-            TryDeleteFile(temporaryPath);
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // The clean-up of photos without a review removes it later.
-        }
+        return PhotoMetadata.Remove(stored, ext) is { } photo ? (photo, contentType, token) : null;
     }
 
     public bool IsValidToken(string? token) =>

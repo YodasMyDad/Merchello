@@ -249,7 +249,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 | `product-id` | *(required)* | Variant `Product.Id` GUID |
 | `quantity` | `1` | Requested quantity to verify stock against |
 | `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
-| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings |
+| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings, where `0` means that stock is never called low |
 
 **Methods:** `refresh()`.  
 **CSS Parts:** `badge`, `dot`, `text`.

@@ -43,17 +43,29 @@ internal static class PhotoMetadata
         var position = 2;
         var hasPicture = false;
         var orientation = 0;
-        while (position + 4 <= photo.Length && photo[position] == 0xFF)
+        while (position + 4 <= photo.Length)
         {
+            // Browsers skip what stands between two segments, and markers without content.
             var marker = photo[position + 1];
-            if (marker == 0xFF)
+            if (photo[position] != 0xFF || marker == 0xFF)
             {
                 position++;
                 continue;
             }
 
+            if (marker == 0xD9 || (marker == 0xD8 && hasPicture))
+            {
+                break;
+            }
+
+            if (marker is 0x00 or 0x01 or (>= 0xD0 and <= 0xD8))
+            {
+                position += 2;
+                continue;
+            }
+
             var length = 2 + BinaryPrimitives.ReadUInt16BigEndian(photo[(position + 2)..]);
-            if (marker == 0xD9 || length < 4 || length > photo.Length - position)
+            if (length < 4 || length > photo.Length - position)
             {
                 break;
             }
@@ -82,6 +94,11 @@ internal static class PhotoMetadata
                     clean.Write([0xFF, 0xE1, 0x00, 0x22, .. "Exif\0\0"u8, .. CreateExif(orientation)]);
                 }
             }
+            else if (marker == 0xE0 && length >= 16 && segment[4..].StartsWith("JFIF\0"u8))
+            {
+                // Without the small copy of the picture that can stand at its end.
+                clean.Write([0xFF, 0xE0, 0x00, 0x10, .. segment[4..16], 0, 0]);
+            }
             else if (IsPartOfJpeg(marker, segment[4..]))
             {
                 clean.Write(segment);
@@ -94,8 +111,7 @@ internal static class PhotoMetadata
 
     private static bool IsPartOfJpeg(byte marker, ReadOnlySpan<byte> content) => marker switch
     {
-        < 0xE0 => true,
-        0xE0 => content.StartsWith("JFIF\0"u8),
+        >= 0xC0 and < 0xE0 => true,
         0xE2 => content.StartsWith("ICC_PROFILE\0"u8),
         0xEE => content.StartsWith("Adobe"u8),
         _ => false

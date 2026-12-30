@@ -892,6 +892,61 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     el.remove();
   });
 
+  it.each([
+    [{ error: new Error("Card expired") }, "danger", "Card expired"],
+    [{ data: makeReturnDetail({ status: ReturnStatus.Completed }) }, "positive", "RMA"],
+  ])("follows a refund whose window was closed before the gateway answered", async (answer, color, message) => {
+    workspaceState.returnData = makeReturnDetail({ canRefund: true, refundablePayments: cardAndVoucher });
+    apiMocks.previewReturnRefund.mockResolvedValue({ data: makePreview(["Visa", 70], ["Gift card", 30]) });
+    const page = new MerchelloReturnDetailElement();
+    document.body.appendChild(page);
+    await page.updateComplete;
+
+    const modal = new MerchelloProcessReturnRefundModalElement();
+    let pressEscape = (): void => {};
+    let isRefundWindowOpened = false;
+    modalOpenMock.mockImplementation((_host: unknown, _token: unknown, args: { data: never }) => {
+      if (isRefundWindowOpened) return { onSubmit: () => Promise.resolve() }; // Asks to confirm the refund
+      isRefundWindowOpened = true;
+      modal.data = args.data;
+      document.body.appendChild(modal);
+      return {
+        onSubmit: () =>
+          new Promise((_, reject) => {
+            pressEscape = () => {
+              modal.remove();
+              reject(undefined);
+            };
+          }),
+      };
+    });
+    const settleButton = Array.from(page.shadowRoot!.querySelectorAll("uui-button"))
+      .find((b) => /settle/i.test(b.textContent ?? ""))!;
+    settleButton.click();
+    await flush();
+    let finish: (result: unknown) => void = () => {};
+    apiMocks.processReturnRefund.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    modal.shadowRoot!.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(apiMocks.processReturnRefund).toHaveBeenCalledTimes(1);
+
+    pressEscape();
+    await flush();
+    await page.updateComplete;
+    expect(workspaceReloadMock).not.toHaveBeenCalled();
+    expect(settleButton.hasAttribute("disabled")).toBe(true);
+
+    finish(answer);
+    await flush();
+    await page.updateComplete;
+    expect(workspaceReloadMock).toHaveBeenCalledTimes(1);
+    expect(settleButton.hasAttribute("disabled")).toBe(false);
+    expect(notificationPeekMock).toHaveBeenCalledTimes(1);
+    expect(notificationPeekMock.mock.calls[0][0]).toBe(color);
+    expect(notificationPeekMock.mock.calls[0][1].data.message).toContain(message);
+    page.remove();
+  });
+
   it("shows an error of the preview once, also after staff try to refund", async () => {
     const message = "This return was refunded to more than one payment.";
     const { modal, submit } = await openManualPartModal();

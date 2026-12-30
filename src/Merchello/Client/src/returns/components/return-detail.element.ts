@@ -27,6 +27,11 @@ import { MERCHELLO_APPROVE_RETURN_MODAL } from "@returns/modals/approve-return-m
 import { MERCHELLO_REJECT_RETURN_MODAL } from "@returns/modals/reject-return-modal.token.js";
 import { MERCHELLO_RECEIVE_RETURN_MODAL } from "@returns/modals/receive-return-modal.token.js";
 import { MERCHELLO_PROCESS_RETURN_REFUND_MODAL } from "@returns/modals/process-return-refund-modal.token.js";
+import type {
+  ProcessReturnRefundModalValue,
+  ProcessReturnRefundResponse,
+} from "@returns/modals/process-return-refund-modal.token.js";
+import { MerchelloFollowedModalController } from "@orders/utils/followed-modal.controller.js";
 import { MERCHELLO_RESTOCK_RETURN_MODAL } from "@returns/modals/restock-return-modal.token.js";
 import "@returns/components/return-line-items.element.js";
 import "@returns/components/return-refunds.element.js";
@@ -54,6 +59,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #refundDialog = new MerchelloFollowedModalController(this);
   #isConnected = false;
 
   constructor() {
@@ -290,29 +296,36 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openProcessRefundModal(): Promise<void> {
-    if (!this._returnData || !this.#modalManager) return;
-    const modal = this.#modalManager.open(this, MERCHELLO_PROCESS_RETURN_REFUND_MODAL, {
-      data: { returnData: this._returnData },
-    });
-    try {
-      const val = await modal.onSubmit();
-      if (val?.processed && val.returnData?.status === ReturnStatus.Completed) {
-        this.#notificationContext?.peek("positive", {
-          data: {
-            headline: localizeTerm(this, "merchelloReturns_settledHeadline", "Return Settled"),
-            message: localizeTerm(
-              this,
-              "merchelloReturns_settledMessage",
-              "Return %0% has been settled and completed.",
-              this._returnData.rmaNumber,
-            ),
-          },
-        });
-      }
-      this._emitWarnings(val?.returnData?.warnings, localizeTerm(this, "merchelloStatus_warning", "Warning"));
-    } catch {
-      // Closed without an answer, for example with Escape
+    const returnData = this._returnData;
+    if (!returnData || !this.#modalManager) return;
+    const followed = await this.#refundDialog.open<ProcessReturnRefundModalValue, ProcessReturnRefundResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_PROCESS_RETURN_REFUND_MODAL, { data: { returnData, onRequest } })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !followed) return;
+
+    const { value, response, isAnswerUnseen } = followed;
+    const latest = response?.returnData ?? value?.returnData;
+    const isProcessed = Boolean(response?.returnData ?? value?.processed);
+    if (isProcessed && latest?.status === ReturnStatus.Completed) {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloReturns_settledHeadline", "Return Settled"),
+          message: localizeTerm(
+            this,
+            "merchelloReturns_settledMessage",
+            "Return %0% has been settled and completed.",
+            returnData.rmaNumber,
+          ),
+        },
+      });
+    } else if (response?.errorMessage && isAnswerUnseen) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: response.errorMessage },
+      });
     }
+    this._emitWarnings(latest?.warnings, localizeTerm(this, "merchelloStatus_warning", "Warning"));
     // However the window closed, part of the refund may have been made in it
     await this.#workspaceContext?.reload();
   }
@@ -614,6 +627,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                     look="primary"
                     color="positive"
                     label=${localizeTerm(this, "merchelloReturns_settleRefundButton", "Settle / Refund")}
+                    ?disabled=${this.#refundDialog.isOpen}
                     @click=${() => void this._openProcessRefundModal()}
                   >
                     ${localizeTerm(this, "merchelloReturns_settleRefundButton", "Settle / Refund")}

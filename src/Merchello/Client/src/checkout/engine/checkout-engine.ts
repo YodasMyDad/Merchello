@@ -1235,12 +1235,23 @@ export class CheckoutEngine extends EventTarget {
    * write with a basket concurrency conflict. A failed write never blocks the ones behind it.
    * While a payment runs, writes wait until it has ended, because most of them make the server cancel the invoice
    * that is being paid.
+   * Not async on purpose: the extra steps of an async function would start the next write before the caller has put
+   * this answer on the page, so a payment would be asked for with the old total.
    */
-  private async _enqueueBasketWrite<T>(write: () => Promise<T>): Promise<T> {
-    while (this._isPaying()) {
-      await new Promise<void>((resolve) => this._heldBasketWrites.push(resolve));
+  private _enqueueBasketWrite<T>(write: () => Promise<T>): Promise<T> {
+    if (!this._isPaying()) {
+      return this._enqueuePaymentWrite(write);
     }
-    return this._enqueuePaymentWrite(write);
+    return new Promise<T>((resolve, reject) => {
+      const start = (): void => {
+        if (this._isPaying()) {
+          this._heldBasketWrites.push(start);
+          return;
+        }
+        void this._enqueuePaymentWrite(() => write().then(resolve, reject)); // Answered before the next write starts, as above
+      };
+      this._heldBasketWrites.push(start);
+    });
   }
 
   /** For the writes that belong to the payment itself. Everything else uses _enqueueBasketWrite. */

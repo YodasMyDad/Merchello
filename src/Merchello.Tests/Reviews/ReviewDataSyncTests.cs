@@ -8,6 +8,7 @@ using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Reviews.Models;
+using Merchello.Tests.DataSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -114,6 +115,10 @@ public class ReviewDataSyncTests : IClassFixture<ServiceTestFixture>
             r1.MerchantReply.ShouldBe("Thank you Marcus!");
             r1.PhotosJson.ShouldNotBeNullOrWhiteSpace();
             r1.PhotosJson.ShouldNotContain("cdn.judge.me"); // Localized into media storage
+
+            // A customer took the photo, so it must not say where
+            _fixture.GetService<IDataSyncMediaService>().ShouldBeOfType<StubDataSyncMediaService>()
+                .Requests.Last(r => r.ImageUrl == "https://cdn.judge.me/review1.jpg").RemoveHiddenData.ShouldBeTrue();
 
             // Spam & archived rows MUST be quarantined (never auto-published!)
             imported.Single(r => r.ExternalReviewId == "jm-rev-2").Status.ShouldBe(ReviewStatus.Spam);

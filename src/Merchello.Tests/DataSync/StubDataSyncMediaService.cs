@@ -14,6 +14,7 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
     // The real service finds a picture that it downloaded before by its name
     private readonly Dictionary<string, Guid> _imported = [];
 
+    public List<DataSyncImportImageParameters> Requests { get; } = [];
     public int ImportedImageCount { get; private set; }
     public int LocalizedBodyImageCount { get; private set; }
 
@@ -31,6 +32,7 @@ public partial class StubDataSyncMediaService : IDataSyncMediaService
 
     public Task<Guid?> ImportImageAsync(DataSyncImportImageParameters parameters, CancellationToken cancellationToken = default)
     {
+        Requests.Add(parameters);
         if (!Uri.TryCreate(parameters.ImageUrl, UriKind.Absolute, out _))
         {
             return Task.FromResult<Guid?>(null);

@@ -5,6 +5,9 @@ using Merchello.Core.Data;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Returns.Models;
+using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Returns.Services.Parameters;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
@@ -112,6 +115,43 @@ public class VeryLargePageNumberTests : IClassFixture<ServiceTestFixture>
 
         var result = await _fixture.GetService<IReviewService>().GetProductReviewsAsync(
             new StorefrontReviewQueryParameters { ProductRootId = product.Id, Page = LastPossiblePage, PageSize = PageSize });
+
+        result.Items.ShouldBeEmpty();
+        result.TotalItems.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(ProductOrderBy.DateCreated, LastPossiblePage, PageSize)]
+    [InlineData(ProductOrderBy.PriceAsc, LastPossiblePage, PageSize)]
+    [InlineData(ProductOrderBy.Popularity, LastPossiblePage, PageSize)]
+    [InlineData(ProductOrderBy.DateCreated, 2, int.MaxValue)] // How some sites ask for all products at once
+    public async Task ProductsForASiteBuilder(ProductOrderBy orderBy, int page, int pageSize)
+    {
+        await SeedAsync();
+        var products = _fixture.GetService<IProductService>();
+        var parameters = new ProductQueryParameters { CurrentPage = page, AmountPerPage = pageSize, OrderBy = orderBy };
+
+        var result = await products.QueryProducts(parameters);
+        var summary = await products.QueryProductsSummary(parameters);
+
+        result.Items.ShouldBeEmpty();
+        result.TotalItems.ShouldBe(3);
+        summary.Items.ShouldBeEmpty();
+        summary.TotalItems.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task ReturnsOfACustomer()
+    {
+        var data = _fixture.CreateDataBuilder();
+        Customer customer = data.CreateCustomer("ada@example.com");
+        Invoice invoice = data.CreateInvoice("ada@example.com", 10m, customer);
+        _fixture.DbContext.Returns.Add(new Return { RmaNumber = "RMA-1", InvoiceId = invoice.Id, CustomerId = customer.Id });
+        await data.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var result = await _fixture.GetService<IReturnService>().QueryReturnsAsync(
+            new ReturnQueryParameters { CustomerId = customer.Id, Page = LastPossiblePage, PageSize = PageSize });
 
         result.Items.ShouldBeEmpty();
         result.TotalItems.ShouldBe(1);

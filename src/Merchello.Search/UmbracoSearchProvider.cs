@@ -173,7 +173,7 @@ public class UmbracoSearchProvider(
 
         if (!requiresCustomMetricOrdering)
         {
-            var skip = PagingHelper.GetSkip(page, pageSize);
+            var skip = PagingHelper.GetSearchSkip(page, pageSize);
             // Always query with culture: null against the single invariant document per ProductRoot
             // so providers like Examine never match invariant + localized duplicates (2x hits/totals/facets).
             var umbracoResult = await ExecuteSearchWithFacetFallbackAsync(

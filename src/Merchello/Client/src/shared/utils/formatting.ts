@@ -277,11 +277,23 @@ export function formatLocalDateInput(date: Date): string {
 }
 
 /**
- * The moment to send for the day on which staff say a payment arrived: none for today, which the server takes as now, and
- * noon in UTC for an earlier day, because that is the same day in nearly every time zone.
+ * The moment to send for a day on which something happened. It is on that day both here, where staff see it, and in UTC,
+ * which pages and e-mails for customers and the reports use.
+ * @param day - Value of an <input type="date">
+ */
+export function toMomentOfDay(day: string): string {
+  const noon = new Date(`${day}T12:00:00`);
+
+  // Where the clock is twelve hours or more ahead of UTC, noon is still the day before in UTC, or midnight, which the server
+  // takes as a day without a time.
+  return (noon.getTimezoneOffset() <= -720 ? new Date(`${day}T15:00:00`) : noon).toISOString();
+}
+
+/**
+ * The moment to send for the day on which staff say a payment arrived: none for today, which the server takes as now.
  * @param day - Value of an <input type="date">
  */
 export function toReceivedMoment(day: string): string | null {
-  return day && day !== formatLocalDateInput(new Date()) ? `${day}T12:00:00Z` : null;
+  return day && day !== formatLocalDateInput(new Date()) ? toMomentOfDay(day) : null;
 }
 
