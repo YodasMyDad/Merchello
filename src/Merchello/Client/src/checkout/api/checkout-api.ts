@@ -164,6 +164,8 @@ export interface PaymentReturnResponse extends ApiFailureInfo {
   invoiceId?: string | null;
   redirectUrl?: string | null;
   hasPostPurchaseOffers?: boolean;
+  /** This browser could not be matched with the order. It says nothing about the payment. */
+  isUnknownVisitor?: boolean;
   message?: string | null;
 }
 

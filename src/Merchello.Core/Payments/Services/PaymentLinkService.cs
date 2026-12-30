@@ -141,7 +141,7 @@ public class PaymentLinkService(
             var webhookUrl = StoreUrlHelper.TryBuildOriginRootUrl(websiteUrl, webhookPath);
             var returnUrl = StoreUrlHelper.TryBuildStorefrontUrl(
                 websiteUrl,
-                $"/checkout/return?invoiceId={invoiceId}&provider={Uri.EscapeDataString(providerAlias)}");
+                $"/checkout/return?invoiceId={invoiceId}&provider={Uri.EscapeDataString(providerAlias)}&source={PaymentLinks.ReturnSource}");
 
             var linkAmount = paymentDetails.BalanceDue;
             var request = new PaymentLinkRequest
@@ -335,7 +335,7 @@ public class PaymentLinkService(
         var canBePaidAgain = !isPaid && !isRefunded && !isChargedBack && !invoice.IsCancelled &&
                              PaymentAttempts.WithoutReturnedUnmatched(invoice, payments).Count < payments.Count;
 
-        var stillLive = PaymentLinks.GetStillLive(invoice)
+        var stillLive = GetLinksToClose(invoice, paymentDetails)
             .Select(link => new LivePaymentLink
             {
                 LinkId = link.LinkId,
@@ -504,7 +504,8 @@ public class PaymentLinkService(
                 return;
             }
 
-            if (PaymentLinks.GetStillLive(invoice).FirstOrDefault(l => l.LinkId == parameters.LinkId) is not { } link)
+            var payments = (await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken)).ToList();
+            if (GetLinksToClose(invoice, GetStatus(invoice, payments)).FirstOrDefault(l => l.LinkId == parameters.LinkId) is not { } link)
             {
                 crudResult.AddErrorMessage("This payment link is no longer in the list. Reload the order and look again.");
                 return;
@@ -554,6 +555,15 @@ public class PaymentLinkService(
             })
             .ToList();
     }
+
+    /// <summary>
+    /// The links that staff have to deal with: the ones that could not be closed, and every link of an order that takes no
+    /// payment any more.
+    /// </summary>
+    private static List<PaymentLinkReference> GetLinksToClose(Invoice invoice, PaymentStatusDetails status) =>
+        invoice.IsCancelled || status.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack
+            ? PaymentLinks.GetOpen(invoice)
+            : PaymentLinks.GetStillLive(invoice);
 
     private PaymentStatusDetails GetStatus(Invoice invoice, IEnumerable<Payment> payments) =>
         paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters

@@ -12,6 +12,11 @@ namespace Merchello.Core.Payments.Services;
 /// </summary>
 internal static class PaymentLinks
 {
+    /// <summary>
+    /// Tells the return page that the visitor comes from a payment link, so their browser may never have seen the checkout.
+    /// </summary>
+    internal const string ReturnSource = "link";
+
     internal const string UrlKey = "PaymentLink:Url";
     internal const string ProviderIdKey = "PaymentLink:ProviderId";
     internal const string ProviderAliasKey = "PaymentLink:ProviderAlias";

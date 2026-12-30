@@ -13,15 +13,16 @@ Generate shareable hosted pay URLs from **Merchello → Sales → Orders → [Or
 1. Pick an enabled provider with `SupportsPaymentLinks = true`; creates a link for remaining `BalanceDue` (rejected if `Paid`, `Refunded`, `ChargedBack`, `Authorized` with full coverage, cancelled, or `BalanceDue <= 0`).
 2. A new link replaces the old one. If the provider does not close the old link, no new link is made, because the customer could then pay twice.
 3. Metadata stores on `Invoice.ExtendedData`: `PaymentLink:Url`, `PaymentLink:ProviderId`, `PaymentLink:ProviderAlias`, `PaymentLink:ProviderDisplayName`, `PaymentLink:CreatedAt`, `PaymentLink:CreatedBy`, `PaymentLink:Amount`, `PaymentLink:Currency`, and `PaymentLink:StillLive` (links the provider did not close).
-4. When paid on the provider's hosted page, the webhook reconciles the payment, marks the invoice **Paid**, and `PaymentLinkLifecycleHandler` automatically deactivates the link at the provider.
+4. When paid on the provider's hosted page, the webhook reconciles the payment and marks the invoice **Paid**.
+5. `PaymentLinkLifecycleHandler` closes the link at the provider when the invoice takes no payment any more: it is paid, cancelled, refunded in full or charged back. After a part refund the link stays, because the customer still has to pay.
 
 !!! warning "Webhooks are required for reconciliation"
-    Customers pay on the provider's hosted page without returning to your storefront. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
+    Customers pay on the provider's hosted page. Mollie, Quickpay and Revolut then send them to `/checkout/return` of your storefront, which thanks them and shows nothing about the order, because their browser may never have seen your checkout. The webhook records the payment. Ensure `https://your-site.com/umbraco/merchello/webhooks/payments/{providerAlias}` is live over HTTPS with a valid signing secret, or paid links stay **Unpaid** until reconciled manually. Test safely in **Merchello → Configuration → Providers → Payments → [Provider] → Test → Payment Links / Webhooks**.
 
 ### When a link cannot be made or closed
 
 - **An earlier payment is not clear.** The customer may already have paid, for example when the connection to the provider was lost. Merchello makes no link for 15 minutes. After that, check the payment provider. If the payment is not there, choose **Allow Another Payment**. If it still arrives later, the order shows that too much was paid, and you refund one payment.
-- **The provider does not close a link.** The panel keeps showing it, because the customer can still pay with it. Close it at the provider, then choose **I Closed This Link**.
+- **The provider does not close a link.** The panel keeps showing it, because the customer can still pay with it. Close it at the provider, then choose **I Closed This Link**. A link that an earlier version left open on a cancelled or refunded order is shown there too.
 
 Both actions need **Edit Orders** (`Merchello.Orders.Write`). They ask for confirmation and add your name to the timeline.
 

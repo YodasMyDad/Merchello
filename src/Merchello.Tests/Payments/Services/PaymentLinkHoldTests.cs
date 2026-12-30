@@ -124,7 +124,7 @@ public class PaymentLinkHoldTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task AfterStaffGaveUnmatchedMoneyBack_ALinkCanBeMade()
     {
-        var (invoice, payment) = await RecordUnmatchedMoneyAsync();
+        var (invoice, payment) = await _driver.RecordUnmatchedMoneyAsync();
         Ok(await _driver.Payments.RecordManualRefundAsync(new RecordManualRefundParameters { PaymentId = payment.Id, Amount = 100m, Reason = "Given back at the gateway" }));
 
         (await _driver.Links.GetPaymentLinkForInvoiceAsync(invoice.Id)).ShouldNotBeNull().CanBePaidAgain.ShouldBeTrue();
@@ -141,7 +141,7 @@ public class PaymentLinkHoldTests : IClassFixture<ServiceTestFixture>
     [Fact]
     public async Task APartOfTheUnmatchedMoneyIsBack_OnlyThatPartIsOwedAgain()
     {
-        var (invoice, payment) = await RecordUnmatchedMoneyAsync();
+        var (invoice, payment) = await _driver.RecordUnmatchedMoneyAsync();
 
         (await _driver.CreateLinkAsync(invoice)).Success.ShouldBeFalse();
         Ok(await _driver.Payments.RecordManualRefundAsync(new RecordManualRefundParameters { PaymentId = payment.Id, Amount = 60m, Reason = "A part" }));
@@ -158,15 +158,6 @@ public class PaymentLinkHoldTests : IClassFixture<ServiceTestFixture>
 
         (await _driver.CreateLinkAsync(invoice)).Success.ShouldBeFalse();
         (await _driver.Links.GetPaymentLinkForInvoiceAsync(invoice.Id)).ShouldNotBeNull().CanBePaidAgain.ShouldBeFalse();
-    }
-
-    private async Task<(Core.Accounting.Models.Invoice Invoice, Core.Accounting.Models.Payment Payment)> RecordUnmatchedMoneyAsync()
-    {
-        var invoice = await _driver.CreateInvoiceAsync();
-        await _driver.PayAsync(invoice, new PaymentResult { Success = false, IsTransientFailure = true, NeedsSettlement = true, TransactionId = "odd", ErrorMessage = "Taken, not matched" });
-        await _driver.LetTimePassAsync(invoice, TimeSpan.FromHours(2));
-        (await ReadHoldAsync(invoice)).Reason.ShouldBe(PaymentLinkHoldReason.NeedsCheck);
-        return (invoice, Ok(await _driver.Payments.RecordManualPaymentAsync(new RecordManualPaymentParameters { InvoiceId = invoice.Id, Amount = 100m, PaymentMethod = "Gateway" })));
     }
 
     private async Task<PaymentLinkHold> ReadHoldAsync(Core.Accounting.Models.Invoice invoice) =>
