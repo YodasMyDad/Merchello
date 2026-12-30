@@ -100,6 +100,7 @@ The `continue_url` (`/ucp/checkout/{token}`) opens the basket, addresses, delive
 - **The visitor's own basket comes back** when the agent's order is paid. For a guest it is remembered in the cookie `MerchOwnBasketId`. Outside the checkout the visitor keeps their own currency and country the whole time.
 - **No reminders from the shop.** The checkout of an agent is not tracked as an abandoned checkout, so its buyer gets no recovery emails.
 - **Only one of them pays.** Once the buyer has started to pay, `complete` no longer charges and `cancel` answers `409`. When it is certain after 15 minutes that no payment was begun, for example because the server restarted, both can pay again. After an order was made for the buyer, only the buyer can finish this checkout, or the agent makes a new one. While the agent's payment is in progress or its outcome is unknown, the link shows that it is no longer active.
+- **The agent can read what the buyer types there.** Until the order is placed, `GET` answers with the address and email address that are on the checkout page at that moment. What the buyer typed is not in the answer for a completed checkout.
 - **The agent hears of the order.** When the buyer has paid, `GET` answers `completed` with the `order`, and the agent gets the `order.created` webhook. The order has the source `ucp`.
 
 A link that is expired, canceled or already used shows a page in the layout and language of the shop. A shop with its own checkout (`EnableCheckout: false`) gets the link `/checkout/{sessionId}` instead.

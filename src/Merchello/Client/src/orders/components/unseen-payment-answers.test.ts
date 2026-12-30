@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OrderDetailDto, OrderListItemDto, PaymentDto } from "@orders/types/order.types.js";
+import { PaymentCaptureStatus, type OrderDetailDto, type OrderListItemDto, type PaymentDto } from "@orders/types/order.types.js";
 
 const api = vi.hoisted(() => ({
   getInvoicePayments: vi.fn(),
@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   processRefund: vi.fn(),
   resolveUnconfirmedRefund: vi.fn(),
   resolvePaymentDispute: vi.fn(),
+  capturePayment: vi.fn(),
   cancelInvoice: vi.fn(),
   batchMarkAsPaid: vi.fn(),
   getCountries: vi.fn().mockResolvedValue({ data: [] }),
@@ -65,6 +66,12 @@ vi.mock("@permissions/services/permissions.store.js", () => ({
   hasAnyPermission: () => true,
   hasAllPermissions: () => true,
 }));
+// Parts of the order page that have nothing to do with payments
+vi.mock("@shared/presence/editing-presence.element.js", () => ({}));
+vi.mock("@shared/components/actions-dropdown.element.js", () => ({}));
+vi.mock("@orders/components/subscription-set-up-panel.element.js", () => ({}));
+vi.mock("@orders/components/payment-link-panel.element.js", () => ({}));
+vi.mock("@orders/components/waiting-gift-cards-panel.element.js", () => ({}));
 
 vi.stubGlobal(
   "ResizeObserver",
@@ -74,6 +81,7 @@ vi.stubGlobal(
     disconnect(): void {}
   },
 );
+HTMLElement.prototype.hidePopover = () => {};
 HTMLElement.prototype.attachInternals = function () {
   return {
     setFormValue: () => {},
@@ -316,6 +324,20 @@ describe("the payment panel, when a dialog is closed before the server answered"
     expect(onRefunded).toHaveBeenCalledTimes(1);
   });
 
+  it("does not say that it captures a payment while another dialog is open", async () => {
+    const panel = await showPanel();
+    const authorized = { ...payment, isPaymentSuccessful: true, captureStatus: PaymentCaptureStatus.Authorized, authorizedAmount: 100, canCaptureViaProvider: true };
+    api.getInvoicePayments.mockResolvedValue({ data: [authorized] });
+    await panel.reload();
+    inside(panel)._startCapture(authorized);
+    await openManualPayment(panel);
+    await panel.updateComplete;
+
+    const capture = panel.shadowRoot!.querySelector('uui-button[label="Confirm provider capture"]')!;
+    expect(capture.hasAttribute("disabled")).toBe(true);
+    expect(capture.textContent!.trim()).toBe("Capture via Provider");
+  });
+
   it("shows how a dispute ended", async () => {
     const panel = await showPanel();
     const answer = pendingAnswer(api.resolvePaymentDispute);
@@ -387,6 +409,110 @@ describe("the order page, when a dialog is closed before the server answered", (
     expect(contexts.notifications.peek.mock.calls[0][0]).toBe(color);
     expect(contexts.notifications.peek.mock.calls[0][1].data.message).toBe(message);
     expect(reload).toHaveBeenCalledWith("invoice-1");
+  });
+});
+
+describe("the payments tab of the order page, when staff leave it before the server answered", () => {
+  const order = {
+    ...status,
+    id: "invoice-1",
+    invoiceNumber: "INV-1",
+    orders: [],
+    notes: [],
+    shipments: [],
+    tags: [],
+    canRecordPayment: true,
+  } as unknown as OrderDetailDto;
+  const reload = vi.fn().mockResolvedValue(undefined);
+
+  async function show(page: MerchelloOrderDetailElement, tab: string): Promise<void> {
+    Object.assign(page, { _activePath: `tab/${tab}` });
+    await settle();
+    await page.updateComplete;
+    await settle();
+  }
+
+  async function showPayments(): Promise<{ page: MerchelloOrderDetailElement; panel: MerchelloPaymentPanelElement }> {
+    const page = new MerchelloOrderDetailElement();
+    Object.assign(page, { _onRouterChange: () => {} }); // The tests choose the tab
+    document.body.append(page);
+    Object.assign(page, { _order: order, _isLoading: false, _reloadOrderAndPanels: reload });
+    await show(page, "payments");
+    return { page, panel: page.shadowRoot!.querySelector("merchello-payment-panel")! };
+  }
+
+  async function saveAndEscape(panel: MerchelloPaymentPanelElement): Promise<void> {
+    useDialog(() => new MerchelloManualPaymentModalElement());
+    void inside(panel)._openManualPaymentModal();
+    await settle();
+    void inside(opened[0].dialog)._handleSave();
+    opened[0].pressEscape();
+    await settle();
+  }
+
+  it("records no second payment on another tab, and shows the answer there", async () => {
+    const { page, panel } = await showPayments();
+    const answer = pendingAnswer(api.recordManualPayment);
+    await saveAndEscape(panel);
+    await show(page, "details");
+    expect(panel.isConnected).toBe(false);
+
+    void inside(page)._openQuickManualPaymentModal();
+    void inside(page)._openCancelInvoiceModal();
+    await settle();
+    expect(opened).toHaveLength(1);
+
+    api.getInvoicePayments.mockClear();
+    answer({ data: payment });
+    await settle();
+    expect(notices()).toEqual([["positive", "Payment Recorded"]]);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(api.getInvoicePayments).not.toHaveBeenCalled();
+
+    void inside(page)._openQuickManualPaymentModal();
+    await settle();
+    expect(opened).toHaveLength(2);
+  });
+
+  it("offers no second payment when they come back", async () => {
+    const { page, panel } = await showPayments();
+    const answer = pendingAnswer(api.recordManualPayment);
+    await saveAndEscape(panel);
+    await show(page, "details");
+    await show(page, "payments");
+    const next = page.shadowRoot!.querySelector("merchello-payment-panel")!;
+    const button = next.shadowRoot!.querySelector('uui-button[label="Record Payment"]')!;
+    expect(next).not.toBe(panel);
+    expect(button.hasAttribute("disabled")).toBe(true);
+
+    answer({ error: new Error("No answer") });
+    await settle();
+    await next.updateComplete;
+    expect(contexts.notifications.peek.mock.calls.map(([, args]) => args.data.message)).toEqual(["No answer"]);
+    expect(button.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("says that a capture failed", async () => {
+    const authorized = { ...payment, amount: 0, authorizedAmount: 100, captureStatus: 0 } as unknown as PaymentDto;
+    const { page, panel } = await showPayments();
+    const answer = pendingAnswer(api.capturePayment);
+    inside(panel)._startCapture(authorized);
+    void inside(panel)._confirmCapture(authorized, false);
+    await show(page, "details");
+    answer({ error: new Error("Card expired") });
+    await settle();
+    expect(notices()).toEqual([["danger", "Capture Failed"]]);
+  });
+
+  it("says nothing when the whole order was closed", async () => {
+    const { page, panel } = await showPayments();
+    const answer = pendingAnswer(api.recordManualPayment);
+    await saveAndEscape(panel);
+    page.remove();
+    answer({ data: payment });
+    await settle();
+    expect(notices()).toEqual([]);
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

@@ -2694,6 +2694,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 <merchello-payment-panel
                   invoiceId=${order.id}
                   .refreshTrigger=${this._refreshTrigger}
+                  .dialogs=${this.#paymentDialog}
                   @payment-recorded=${this._handlePaymentChange}
                   @refund-processed=${this._handlePaymentChange}
                 ></merchello-payment-panel>

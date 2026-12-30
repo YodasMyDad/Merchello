@@ -95,7 +95,8 @@ internal static class UcpCompletedCheckout
     }
 
     /// <summary>
-    /// The state of a session that the buyer completed on the checkout page. What the buyer typed there is not in it.
+    /// The state of a session that the buyer completed on the checkout page. It has no address and no email address. The state
+    /// of a session that is still open has them, also those that the buyer typed on the checkout page.
     /// </summary>
     public static CheckoutSessionState MapState(ProtocolSession session, Invoice invoice, string fallbackCurrency, ICurrencyService? currencyService)
     {

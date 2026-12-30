@@ -61,6 +61,9 @@ flowchart LR
 4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Orders → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
 5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
+!!! warning "Cancel first, then remove a payment package"
+    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be cancelled, paused or resumed, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. When the package is already gone, install it again for this. A customer with an active subscription cannot be erased either.
+
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 
 - **One-Time vs Subscribe & Save:** Attach one or more `SellingPlanGroup`s to any product. When `AllowOneTimePurchase` is enabled, shoppers can toggle between One-Time Purchase and Subscribe & Save frequencies on the product page; setting `AllowOneTimePurchase = false` enforces subscription-only purchase. Identical SKUs added under One-Time and different selling plans stay as separate basket line items so mixed frequencies never collide.

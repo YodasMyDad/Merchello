@@ -34,6 +34,7 @@ public class RunMerchMigration :
     private readonly IUpgradeStateStore? _upgradeStateStore;
     private readonly IMerchelloStartupState? _startupState;
     private readonly IEFCoreScopeProvider<MerchelloDbContext>? _scopeProvider;
+
     /// <summary>
     /// Only a safety net: each provider has its own limit for its migrations, which is longer for some of them. This one has
     /// to be longer than all of those.
@@ -41,6 +42,9 @@ public class RunMerchMigration :
     internal static readonly TimeSpan DefaultStepTimeout = TimeSpan.FromMinutes(65);
 
     private readonly TimeSpan _migrationTimeout;
+
+    /// <summary>After how long this step gives up.</summary>
+    internal TimeSpan TimeLimit => _migrationTimeout;
 
     public RunMerchMigration(
         IEnumerable<IMerchelloMigrationProvider> migrationProviders,
@@ -57,7 +61,7 @@ public class RunMerchMigration :
             logger,
             upgradeStateStore,
             startupState,
-            StartupStepGuard.DefaultMigrationTimeout,
+            DefaultStepTimeout,
             scopeProvider)
     {
     }

@@ -1009,6 +1009,12 @@ public class SubscriptionService(
 
             gatewayMutated = true;
         }
+        else if (!IsManualProvider(existing.PaymentProviderAlias))
+        {
+            // It may be only the package that is gone. The provider would go on charging the customer.
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support cancelling subscriptions.");
+            return result;
+        }
 
         // Once the external gateway has been mutated, never let request-abort cancellation leave DB out of sync.
         var persistCt = gatewayMutated ? CancellationToken.None : ct;
@@ -1092,6 +1098,12 @@ public class SubscriptionService(
             }
 
             gatewayMutated = true;
+        }
+        else if (!IsManualProvider(existing.PaymentProviderAlias))
+        {
+            // It may be only the package that is gone. The provider would go on charging the customer.
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support pausing subscriptions.");
+            return result;
         }
 
         var persistCt = gatewayMutated ? CancellationToken.None : ct;
@@ -1178,6 +1190,12 @@ public class SubscriptionService(
             }
 
             gatewayMutated = true;
+        }
+        else if (!IsManualProvider(existing.PaymentProviderAlias))
+        {
+            // It may be only the package that is gone. The provider would go on charging the customer.
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support resuming subscriptions.");
+            return result;
         }
 
         var persistCt = gatewayMutated ? CancellationToken.None : ct;

@@ -1080,7 +1080,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private async _handleCancel(): Promise<void> {
-    if (this.#isAskingToDiscard) return;
+    // While it saves there is nothing to discard, and staff still have to see the answer
+    if (this.#isAskingToDiscard || this._isSaving) return;
     if (this._hasChanges() && this.#modalManager) {
       this.#isAskingToDiscard = true;
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {

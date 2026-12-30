@@ -1,5 +1,6 @@
 using System.Globalization;
 using Merchello.Core;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Reporting.Dtos;
@@ -255,6 +256,36 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
     }
 
     /// <summary>
+    /// An order of a store whose prices include tax has a scarf at its price without tax: 100 + 20 tax, with a discount of 50
+    /// + 10 tax on the scarf only.
+    /// </summary>
+    [Fact]
+    public async Task DiscountOfALineWithoutTaxInAnOrderWithTax_CountsOnlyForThatLine()
+    {
+        await CreateOrderAsync(
+            January,
+            goods: 100m,
+            cards: [50m],
+            "manual 110 1",
+            invoice =>
+            {
+                invoice.PricesIncludeTax = true;
+                invoice.SubTotal = 170m;
+                invoice.Discount = 60m;
+                invoice.AdjustedSubTotal = invoice.Total = 110m;
+                invoice.Tax = 10m;
+            },
+            discountOf: "Scarf",
+            lineDiscount: 50m,
+            goodsIncludeTax: false);
+
+        await CheckReportsAsync(January, January.AddDays(30), new Expected(50m, 10m, GiftCards: 50m), "January");
+        var sales = await _fixture.GetService<IReportingService>().GetSalesBreakdownAsync(January, January.AddDays(30));
+        Check("gross sales and discounts", (sales.GrossSales, sales.Discounts), (100m, 50m));
+        _wrong.ShouldBeEmpty();
+    }
+
+    /// <summary>
     /// Two cards of 33.33 with 10 percent off cost 59.99. One of them costs 30.
     /// </summary>
     [Theory]
@@ -314,7 +345,9 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
         string events,
         Action<Invoice>? change = null,
         decimal? goodsPrice = null,
-        string? discountOf = null)
+        string? discountOf = null,
+        decimal? lineDiscount = null,
+        bool? goodsIncludeTax = null)
     {
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: (goods * 1.2m) + cards.Sum());
@@ -326,6 +359,11 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
         var order = builder.CreateOrder(invoice, builder.CreateWarehouse(), status: OrderStatus.Completed);
         order.ShippingCost = 0m;
         var product = goods == 0m ? null : builder.CreateLineItem(order, name: "Scarf", quantity: 1, amount: goodsPrice ?? goods, taxRate: 20m);
+        if (goodsIncludeTax is { } includesTax)
+        {
+            product.ShouldNotBeNull().SetPricesIncludeTax(includesTax);
+        }
+
         foreach (var card in cards.GroupBy(price => price))
         {
             var line = builder.CreateLineItem(order, name: "Gift card", quantity: card.Count(), amount: card.Key, taxRate: 0m);
@@ -336,7 +374,7 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
         if (discountOf != null)
         {
             var target = order.LineItems.ShouldNotBeNull().First(li => li.Name == discountOf);
-            var discount = builder.CreateLineItem(order, name: "Discount", quantity: 1, amount: -invoice.Discount, taxRate: 0m);
+            var discount = builder.CreateLineItem(order, name: "Discount", quantity: 1, amount: -(lineDiscount ?? invoice.Discount), taxRate: 0m);
             discount.LineItemType = LineItemType.Discount;
             discount.DependantLineItemSku = target.Sku.ShouldNotBeNull();
         }

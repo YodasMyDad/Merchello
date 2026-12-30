@@ -12,6 +12,12 @@ public class DataSyncImportImageParameters
     public string? AltText { get; init; }
     public required int ParentMediaId { get; init; }
     public bool ContinueOnFailure { get; init; } = true;
+
+    /// <summary>
+    /// Whether to take the hidden data out of a JPEG, PNG or WebP picture, such as where it was taken. For photos of customers.
+    /// </summary>
+    public bool RemoveHiddenData { get; init; }
+
     public required List<DataSyncIssue> Issues { get; init; }
     public required Dictionary<string, Guid?> SessionCache { get; init; }
 }

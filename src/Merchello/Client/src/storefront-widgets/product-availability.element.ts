@@ -183,7 +183,8 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     }
 
     const isAvailable = avail.canShipToLocation && avail.hasStock;
-    const threshold = [this.lowStockThreshold, avail.lowStockThreshold].find((value) => Number(value) > 0) ?? 5;
+    // A store that sets 0 in Store Settings never says that stock is low
+    const threshold = Number(this.lowStockThreshold) > 0 ? Number(this.lowStockThreshold) : (avail.lowStockThreshold ?? 5);
     const isLow = isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= threshold;
     const statusClass = !isAvailable ? "unavailable" : isLow ? "low" : "available";
 

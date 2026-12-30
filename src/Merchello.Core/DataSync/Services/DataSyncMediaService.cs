@@ -8,6 +8,7 @@ using Merchello.Core.DataSync.Factories;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DataSync.Services.Parameters;
+using Merchello.Core.Reviews.Helpers;
 using Merchello.Core.Shared.Security;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.IO;
@@ -132,6 +133,11 @@ public partial class DataSyncMediaService(
             if (!TryDetectImageExtension(bytes, out var extension))
             {
                 throw new InvalidOperationException("Downloaded bytes are not a supported image format (JPEG, PNG, GIF, WebP, AVIF).");
+            }
+
+            if (parameters.RemoveHiddenData && extension is ".jpg" or ".png" or ".webp")
+            {
+                bytes = PhotoMetadata.Remove(bytes, extension) ?? throw new InvalidOperationException("The downloaded file has no picture in it.");
             }
 
             var fileName = $"{dedupeMediaName}{extension}";

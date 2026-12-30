@@ -30,6 +30,7 @@ import "@returns/components/return-refunds.element.js";
 import type {
   ProcessReturnRefundModalData,
   ProcessReturnRefundModalValue,
+  ProcessReturnRefundResponse,
 } from "@returns/modals/process-return-refund-modal.token.js";
 
 function roundCurrency(amount: number, currencyCode?: string): number {
@@ -484,22 +485,27 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
     this._isSaving = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.processReturnRefund(ret.id, {
+    const refund = MerchelloApi.processReturnRefund(ret.id, {
       ...request,
       ...(manualAmountPaid === null ? {} : { manualAmountPaid }),
       reason: this._reason.trim() || null,
       staffNotes: this._staffNotes.trim() || null,
-    });
+    }).then(
+      ({ data, error }): ProcessReturnRefundResponse =>
+        error || !data ? { errorMessage: error?.message || this._getFailedMessage() } : { returnData: data },
+    );
+    this.data?.onRequest?.(refund);
+    const { returnData, errorMessage } = await refund;
 
     if (!this.isConnected) return;
 
-    if (error || !data) {
-      await this._showFailure(error?.message);
+    if (!returnData) {
+      await this._showFailure(errorMessage);
       return;
     }
 
     this._isSaving = false;
-    this.value = { processed: true, returnData: data };
+    this.value = { processed: true, returnData };
     this.modalContext?.submit();
   }
 

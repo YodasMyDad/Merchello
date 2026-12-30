@@ -467,7 +467,7 @@ public class AuditBatchB16SitemapReviewsDiscountsAndStorefrontTests : IClassFixt
             runtime.Reviews.RequireVerifiedToReview = false;
             runtime.Reviews.AutoApproveUnverified = false;
 
-            byte[] validPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
+            var validPng = SmallestPng.Create();
             var rateLimiterMock = new Mock<IRateLimiter>();
             rateLimiterMock
                 .Setup(r => r.TryAcquire(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>()))

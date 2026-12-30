@@ -3,6 +3,7 @@ using Merchello.Core.DataSync.Adapters;
 using Merchello.Core.DataSync.Services;
 using Merchello.Core.ExchangeRates.Providers;
 using Merchello.Core.Payments.Providers;
+using Merchello.Core.Products.Services;
 using Merchello.Core.ProductSync.Services;
 using Merchello.Core.Reviews.Providers.BuiltIn;
 using Merchello.Core.Shared.Security;
@@ -196,6 +197,13 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient(FrankfurterExchangeRateProvider.HttpClientName, client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
+        }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler(
+            DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
+
+        // The address comes from appsettings and may be a copy on the shop's own network.
+        builder.Services.AddHttpClient(GoogleShoppingCategoryService.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
         }).ConfigurePrimaryHttpMessageHandler(() => UrlSecurityValidator.CreateMetadataSafeSocketsHttpHandler(
             DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli));
 

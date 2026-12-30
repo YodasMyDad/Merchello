@@ -795,7 +795,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `DataSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | DataSync remote image download limits. |
 | `DataSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/DataSync"` / `"Products"` | DataSync artifact directory and Umbraco Media root folder. |
 | `DataSync:ShopifyApiVersion` | `"2025-10"` | Target Shopify Admin API version for `ShopifyAdminApiSourceAdapter`. |
-| `GoogleShoppingCategories:CacheHours` / `TaxonomyUrls` | `24` / `{}` | Taxonomy cache TTL and ISO country → `.txt` URL map (`GoogleShoppingCategorySettings`). |
+| `GoogleShoppingCategories:CacheHours` / `TaxonomyUrls` | `24` / `{}` | Taxonomy cache TTL and ISO country → `.txt` URL map (`GoogleShoppingCategorySettings`). An address must answer within 15 seconds and without a redirect. |
 
 ## Protocols (UCP) & Built-In MCP Server
 
@@ -1013,7 +1013,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 2. **Cart, Custom Uploads, Reviews & Waitlist:** `POST /api/merchello/storefront/basket/add` (pass variant `Product.Id`, not `ProductRoot.Id`; attach `customProperties` for text/date/file personalization after uploading via `POST /api/merchello/storefront/custom-uploads`) and `GET /api/merchello/storefront/basket?includeAvailability=true`. On product pages, integrate `/api/merchello/storefront/reviews/*` (product summaries, paginated reviews, photo uploads, submissions, helpful votes) and `/api/merchello/storefront/back-in-stock/*` (waitlist status/subscribe/unsubscribe).
 3. **Checkout state:** `GET /api/merchello/checkout/state` → `POST /initialize` (recalculates on country/region/postal change) → optional `POST /fulfillment-mode` (shipping vs Click & Collect local pickup) → `POST /addresses` (pass `password` to register inline; required for digital products) → `POST /shipping` (`selections: { [groupId]: selectionKey }`, skipped when `requiresShipping === false`) → optional `POST /notes` (order notes, delivery instructions, gift options) → optional `POST /promo-code/apply` (unified discount/gift-card entry), `POST /discount/apply`, `POST /gift-cards/apply`, or `POST /gift-cards/apply-store-credit` (1-click customer store credit).
 4. **Payment (branch on `integrationType`):**
-   - **Redirect (`0`):** `POST /api/merchello/checkout/pay` with your SPA's `returnUrl`/`cancelUrl` → redirect to `session.redirectUrl` → on `/checkout/return`, forward query string to `GET /api/merchello/checkout/return{search}` (poll ~3s if awaiting webhook).
+   - **Redirect (`0`):** `POST /api/merchello/checkout/pay` with your SPA's `returnUrl`/`cancelUrl` → redirect to `session.redirectUrl` → on `/checkout/return`, forward query string to `GET /api/merchello/checkout/return{search}` (poll ~3s if awaiting webhook; with `isUnknownVisitor: true`, thank the customer without polling or offering to pay again).
    - **HostedFields (`10`):** `POST /pay` → mount provider SDK (or Merchello's `session.adapterUrl`; for split-origin set `window.MerchelloPayment = { apiBaseUrl: API_BASE, ... }`) → just before the SDK confirms the payment, call `POST /payment-session/check` and start again from `POST /pay` if `isCurrent` is `false` → submit token + `idempotencyKey` to `POST /process-payment`.
    - **Refused because an earlier payment is still being confirmed:** `GET /payment-session/hold`. When `canPayAnotherWay` is `true`, warn the shopper that both payments could go through, then `POST /payment-session/hold/release` and start again from `POST /pay`.
    - **No clear answer (`status: "unconfirmed"`, `5xx`, timeout):** say that the shopper may have been charged, and don't retry by yourself. If the shopper pays again for the same order, send the same `idempotencyKey`. Use a new one when the answer has `isPaymentAttemptOver: true`, or when the order changed.
@@ -1188,7 +1188,7 @@ SOURCE: docs/documentation/getting-started/go-live-checklist.md
 
 ## 5. Email, Feeds, Recovery & Reminders
 
-- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records. Open **Merchello → Configuration → Emails**: a banner tells you when Umbraco has no mail server. Then send a test email.
 - [ ] **Send test emails** from **Merchello → Emails** across active topics (order confirmation, shipping, refunds, digital downloads, return updates, review requests, back-in-stock alerts) to an external inbox.
 - [ ] **Verify Product Feeds (if enabled):** Confirm live feed URLs, currency/tax settings, and `Merchello:ProductFeeds:AutoRefreshEnabled` across active channels (**Google Shopping**, **OpenAI**, **Meta**, **TikTok**, and **Pinterest**; see [Product Feeds](../product-feeds/product-feeds-overview.md)).
 - [ ] **Confirm background schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (`24h` default).
@@ -1254,13 +1254,161 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 | **Non-Admin editors, managers, or API users** | Dedicated `SectionAccessMerchello` policy (was `SectionAccessContent`) | Grant **Merchello** section under **Users → User Groups** ([§1](#1-backoffice-signalr-authorization-policy)). |
 | **Custom `~/Views/Checkout/*` or payment adapters** | Checkout rewritten from Alpine.js to self-hosted Light-DOM Lit | Update overridden views/RGB CSS vars and `window.MerchelloPaymentAdapters` ([§2](#2-checkout-frontend-rewrite-alpinejs-removed-light-dom-lit)). |
 | **Digital products, SFTP, WorldPay/Braintree, multi-node** | Fail-closed security defaults & Data Protection encryption | Set `DownloadTokenSecret` (≥32 chars), SFTP `HostFingerprint`, WorldPay `webhookSecret`, persistent Data Protection keys ([§3](#3-fail-closed-security-operational-hardening)). |
-| **Upgrading within `2.x`, `3.x`, or `4.x`** | Your code keeps compiling and migrations run by themselves, but this release changes how payments, refunds, stock, tax and imports behave | Follow [Upgrading to 2.15.0, 3.15.0 or 4.15.0](#this-release). |
+| **Upgrading within `2.x`, `3.x`, or `4.x`** | Your code keeps compiling and migrations run by themselves, but some things behave differently, and a few need a check | Follow [Upgrading to 2.17.0, 3.17.0 or 4.17.0](#this-release). |
 | **Upgrading Umbraco 17 (`2.x`) → Umbraco 18 (`3.x`)** | Umbraco 18 binary-breaking APIs (`IEFCoreScope<T>`, native OpenAPI, `ContentFinderByUrl`) | Update NuGet packages to `3.x` and custom C#/TS code ([Umbraco 17 → 18](#upgrading-from-umbraco-17-v2x-to-umbraco-18-v3x)). |
 | **Upgrading to Umbraco 19 (`4.x` / `.NET 11`)** | Direct upgrades from `v1.x`, `2.x`, or `3.x` (one-way DB upgrade), `.NET 11` runtime, cookie-based backoffice auth, split property editors, `uSync/v19/` | Follow [Upgrading to Umbraco 19 (`v4.x`)](#upgrading-to-umbraco-19-v4x) below. |
 
 ---
 
-## Upgrading to 2.15.0, 3.15.0 or 4.15.0 { #this-release }
+## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
+
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling.
+
+Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
+
+### Before You Upgrade { #before-2170 }
+
+1. **Back up three things: the database, the site files and the [Data Protection keys](./go-live-checklist.md).** On SQLite, stop the site first and then copy the database file. Keep this backup: you may need it for the [check of earlier erasures](#check-customer-data).
+2. **Finish imports that are waiting.** An import that somebody prepared but did not start keeps its settings, but check its preview again after the upgrade.
+3. **Finish or note open orders with a bundle** before you change that bundle. Orders from before the upgrade still follow the catalogue. New orders remember their own parts.
+
+### After You Upgrade { #after-2170 }
+
+**Everybody**
+
+1. **Reload every Backoffice page that was open** before you save anything.
+2. **Check your cart email opt-outs** ([below](#check-cart-opt-outs)). 2.16.0 deleted some of them.
+3. **Check earlier customer exports and erasures** ([below](#check-customer-data)).
+4. **Open Health Checks.** It now reports two default stores and a refused Shopify access token.
+5. **Look at the email list in the Backoffice** (**Emails**). Without a mail server, emails now wait for up to seven days and say why. Earlier versions called them *sent*, although they never left.
+6. **Look for paid orders without a shipment.** An order that an older version never sent to your fulfilment provider is not sent by the upgrade.
+7. **Clear your CDN or proxy cache** for `/api/merchello/storefront/reviews/photos/` when customers can add photos to reviews. Merchello now removes hidden camera data, such as where a photo was taken, but a cache can still hold the old files.
+
+**Only if you use it**
+
+| You use | Do this |
+| --- | --- |
+| Imports of products | [Check the prices](#check-imported-prices) of imports made with the option *GROSS*. |
+| Imports of orders, with prices that include tax | [Find those orders](#check-imported-orders). They are not changed automatically. |
+| Several stores | [Check which store is the default](#check-the-default-store), and look at the open orders of archived stores. |
+| A fulfilment provider (3PL) with several stores | Check the provider of each warehouse and supplier. A paid order whose store has no account at that provider now shows as not sent, with the reason. A store that ships by hand from a shared warehouse needs a warehouse of its own without a provider. |
+| Staff without **View Customers** | They no longer see customer data in the email and webhook logs, the waiting list, gift cards, reviews and the audit trail. Give their group **View Customers** if they need it. API keys work the same way. |
+| Webhooks with your own headers | Look at each header once. One that was saved again or renamed in an earlier version may have lost its value, and the receiver got `********`. Enter it again. |
+| Automations | *Invoke Merchello Action* on an invoice or a product now needs **Edit Orders & Payments** or **Edit Catalog** instead of **Edit Store Settings**: check the user of the automation. Orders that an automation cancelled can still have an open invoice. Cancel these by hand, or the customer keeps getting reminders. |
+| Umbraco Automate | Its run history can hold customer data and is not cleaned by an erasure. Shorten how long it is kept ([GDPR](../customers/gdpr-and-privacy.md)). |
+| Payment links | Links that were left open on cancelled or refunded orders are now shown on the order. Close them there. |
+| Braintree with 3D Secure required | A card that cannot be looked up at Braintree is refused. Test one payment. |
+| Shop Pay | Refunds and disputes made in Shopify are only booked when Shopify accepts your **Admin API Access Token**. Health Checks says when it does not. |
+| FedEx outside the euro and US dollar | Rates can appear that were missing until now, for example in the UK and Switzerland. Check your markup. |
+| PayPal | Refunds and disputes with an accent or apostrophe in the event were refused. Send them again from the webhook log at PayPal. |
+| Draft orders in another currency than the store, or made with **Duplicate** | Check the amounts before you send them. |
+| Digital products | A paid order with a download and a typed-in item is no longer completed by itself. Send the item and complete the order. |
+| Product addresses with capitals or a slash at the start or end | They gave a 404. Save the product again. When two products have the same address, change one. |
+| Tax groups | If you once deleted a tax group that delivery used, check the tax on delivery. Such a group can no longer be deleted. |
+| AI assistants (MCP) | Changing a market also needs **Edit Catalog**, and reading gift cards also needs **View Discounts & Upsells**. Bundle proposals that were waiting must be made again. |
+| Product feeds with margin labels | In a shop with tax-inclusive prices, the labels change. They now compare the cost with the price without tax. |
+| Reviews that you imported with their photos | New imports take hidden camera data out of the photos. Photos that you imported earlier keep it: replace the files in the media library if that matters. |
+| Your own addresses for Google's category lists (`TaxonomyUrls`) | An address that redirects, or needs more than 15 seconds, no longer works, and the list in the product editor stays empty. Enter the final address. |
+
+#### Cart emails: opt-outs that were deleted { #check-cart-opt-outs }
+
+2.16.0, 3.16.0 and 4.16.0 removed finished carts after 90 days, together with the opt-out of a shopper who had clicked **Unsubscribe** in a cart email. **These opt-outs cannot be restored.** From now on they are kept.
+
+A customer with a record in your shop keeps *Accepts marketing: no*. A guest without one can get cart emails again. Choose one:
+
+- Switch on **Require Marketing Consent** in the abandoned cart settings. Then only shoppers who agreed get cart emails.
+- Or restore the database backup from before 2.16.0 somewhere else and look up who unsubscribed (`SELECT DISTINCT Email FROM merchelloAbandonedCheckouts WHERE IsUnsubscribed = 1`). For each address, open the customer, or create one. Switch **Accepts marketing** on and save, then switch it off and save. Only a choice that was saved counts.
+
+If you never ran 2.16.0, 3.16.0 or 4.16.0, nothing was deleted.
+
+#### Customer exports and erasures { #check-customer-data }
+
+An order can have the email address of another customer, for example when somebody paid with their partner's wallet. Until now, a data export of the first customer then also contained data of the second one, and an erasure also changed or deleted data of the second one: carts, gift cards, drafts, reviews and emails.
+
+This matters only if you exported or erased customers. This query lists the orders with the address of another customer:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.CustomerId, i.BillingEmail, i.ShippingEmail, c.Email AS OtherCustomer
+FROM merchelloInvoices i
+JOIN merchelloCustomers c
+  ON c.Id <> i.CustomerId
+ AND (LOWER(c.Email) = LOWER(i.BillingEmail) OR LOWER(c.Email) = LOWER(i.ShippingEmail))
+ORDER BY i.DateCreated;
+```
+
+- **Exports:** did you export a customer whose ID is in the list? Then the file may contain data of the customer in the last column. Ask for the file to be deleted, make a new export, and decide whether you must report it.
+- **Erasures:** an erasure removes the address from the order, so the query no longer finds it. Run it on a backup from before the erasure. What was removed from the other customer can only come from that backup.
+
+#### Prices from a product import { #check-imported-prices }
+
+The option *GROSS (Including Tax — convert to NET)* always took the tax off. In a store whose own prices include tax, those products are now **too cheap by the tax**: 100.00 with 20% tax became 83.33. Compare a few prices with your file. To correct them, import the file again. The options now say what is in the file:
+
+- **Store prices as they are in the file** is the default, and does what *NET* did. Imports and presets from before the upgrade keep doing this.
+- **Prices in the file include tax** no longer changes the prices in such a store.
+- **Prices in the file exclude tax** adds the tax in such a store.
+
+In a customer import, the choice for rows without an email address did the opposite of what it said. Look for customers with a made-up address if you changed it.
+
+#### Imported orders with tax-inclusive prices { #check-imported-orders }
+
+These orders were stored as if the tax came on top. Reports show too much for them, a return suggests too much money, and an edit raises the total. New imports are correct. **Older ones are not changed automatically**, because reports you already filed may be based on them. This query lists them:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
+FROM merchelloInvoices i
+JOIN merchelloOrders o ON o.InvoiceId = i.Id
+WHERE i.PricesIncludeTax = 0 AND ABS(i.Tax) > 0 AND i.Source LIKE '%"import"%'
+GROUP BY i.Id, i.InvoiceNumber, i.DateCreated, i.SubTotal, i.Discount, i.Tax, i.Total
+HAVING ABS(i.SubTotal - i.Discount + SUM(o.ShippingCost) - i.Total) < 0.02
+ORDER BY i.DateCreated;
+```
+
+- **You no longer need to work with them:** leave them. Remember that sales in reports for that time are too high by the tax.
+- **You want them right:** revert the import under **Run History** (runs are kept for 90 days) and import the file again. Orders that were paid, shipped or returned since are kept, so treat those one by one.
+- **Before a refund or an edit of such an order,** check the amount against what the customer paid.
+
+#### The default store { #check-the-default-store }
+
+Only for shops with several stores. Each time the settings of the first store were saved, it became a default store again, next to the one you had chosen.
+
+1. Open **Stores**. When two stores are marked as default, press **Make this the only default store** on the right one.
+2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store. The first store is the one with the key `default`. Records of the right store that were saved without a store, such as reviews and imported orders, go there too, so look at those first.
+3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default.
+4. Look at the paid orders of each store that were never sent to your fulfilment provider.
+5. Look at archived stores. Their webhooks were refused until now. From this version on they finish their open orders and subscriptions, so an old order can move on after the upgrade.
+
+If your default store has a key other than `default`, its guests lose an open cart once.
+
+### What Changes for You and Your Customers { #changes-2170 }
+
+- **Gift cards are no longer counted as sales when they are bought,** because the sale is what the card pays for later. Reports for past periods change too. They show the cards on their own as *Gift cards sold* and *Gift cards redeemed*. Compare with what you filed.
+- **Dates and times** in the Backoffice and on the account page are in the time zone of the person who looks.
+- **When a wallet gives no clear answer,** the shopper is no longer told that the payment failed. The return page finds the paid order.
+- **An order is refused with a message** when the shopper picks another country in the shop after the delivery address was saved. They confirm the address and go on.
+- **Tax-exempt buyers** see and pay delivery without tax everywhere, also in quotes, renewals and emails.
+- **Signed-in shoppers who pay with a wallet** get the order under the address of their account, not of the wallet.
+- **An edit of an order uses the tax rate of the day of the sale.** TaxJar can only give today's rate. Stripe Tax does the same for a sale of more than 30 days ago.
+- **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
+- **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
+- **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
+
+### What Developers Must Change { #developers-2170 }
+
+- **Dates now end in `Z`** in API answers, webhooks and exports, because they are UTC. Remove code that adds a `Z` itself or reads the value as local time.
+- **Build your own code again** against the new packages. The source compiles, but some constructors have new optional parameters.
+- **JavaScript payment adapters:** `teardown()` must also stop a form that is still loading ([Custom Payment Providers](../extending/creating-payment-providers.md)). Checkout error events have a new `error_type` ([Checkout](../checkout/checkout-razor.md)).
+- **Your own return page or headless shop:** when the answer has `isUnknownVisitor: true`, thank the buyer without showing the order ([Checkout API](../api/checkout-api.md)).
+- **Custom properties of an order** cannot use the names of Merchello's own records, such as `PaymentLink:` or `DataSync:`. The API answers `400`.
+- **Import API, prices of products:** `taxPriceMode: 0` now means that the prices in the file exclude tax. In a store with tax-inclusive prices the tax is added: 100.00 becomes 120.00 with 20% tax. Send `2` to store the prices as they are, as `0` did before. In other stores nothing changes.
+- **Import API, sessions:** send `sessionFingerprint` with a commit to be warned with `409` when the session changed. Saving a session without `columnMappings` keeps the mapping.
+- **Webhook API:** send `********` back under the same name to keep the value of a header. Under a new name it is refused. A header that you leave out of `headers` is removed; without `headers`, all of them stay. When you change the target URL, send every value again: saved values never go to another address.
+- **UCP:** a request can have 50 lines and 256 KB. `Identity Linking` is gone, because it never worked.
+- **Packages that keep customer data elsewhere** can add themselves to the erasure checklist with `IExternalCustomerDataStore` ([GDPR](../customers/gdpr-and-privacy.md)).
+- **The product availability widget** uses the low stock threshold of the store. A `low-stock-threshold` on your page still wins.
+
+---
+
+## Upgrading to 2.15.0, 3.15.0 or 4.15.0 { #upgrading-to-2150 }
 
 For shops on 2.14.2, 3.14.2, 4.14.1 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects many faults in payments, refunds, tax, stock, subscriptions and imports, so some things work differently. Go through the two checklists, then read the parts you use.
 
@@ -2082,8 +2230,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 ```html
 <merchello-product-availability
   product-id="00000000-0000-0000-0000-000000000000"
-  quantity="1"
-  low-stock-threshold="5">
+  quantity="1">
 </merchello-product-availability>
 ```
 
@@ -2092,7 +2239,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 | `product-id` | *(required)* | Variant `Product.Id` GUID |
 | `quantity` | `1` | Requested quantity to verify stock against |
 | `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
-| `low-stock-threshold` | `5` | Fallback low-stock threshold used when Store Settings does not return a `lowStockThreshold` value |
+| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings, where `0` means that stock is never called low |
 
 **Methods:** `refresh()`.  
 **CSS Parts:** `badge`, `dot`, `text`.
@@ -2646,7 +2793,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | **Returns & Reviews** | **Returns & RMA** | Configures `MerchelloStoreReturnsSettings` (`EnableCustomerSelfServiceReturns: true`, `ReturnWindowDays: 30`, `RequireShippedForSelfService: true`, `DefaultRestockingFeePercentage: 0`, `AllowRefundResolution: true`, `AllowStoreCreditResolution: true`, `AllowExchangeResolution: true`, `AutoRestockResellableByDefault: true`, `ReturnAddressOverride: null`) **and** instant-save **Return Reasons** management (legacy `?tab=return-reasons` deep-links resolve directly to this tab). See [Returns & Exchanges (RMA)](../orders/returns-and-rma.md). |
 | **Returns & Reviews** | **Product Reviews** | Enable/disable product reviews (`Enabled: true`), auto-approval (`AutoApproveVerified: true`, `AutoApproveUnverified: false`), guest/verified submission rules (`AllowGuestReviews: true`, `RequireVerifiedToReview: false`), **Default Review Sort Order** (`DefaultSort`: `MostRecent` default, `HighestRated`, `LowestRated`, `MostHelpful` — applied by `<merchello-product-reviews>` whenever no `sort` attribute is set), customer photo uploads (`AllowPhotoUploads: true`, `MaxPhotosPerReview: 4`, `MaxPhotoSizeMb: 5`), and post-purchase review invitations (`EnableReviewInvitations: false`, `InvitationTrigger: ShipmentCreated`, `InvitationDelayDays: 7`, `SendReminderEmail: true`, `ReminderDelayDays: 7`, `RequireMarketingConsent: false`). See [Product Reviews & Ratings](../products/product-reviews.md). |
 | **Email Branding** | *(Single View)* | Sender defaults (`DefaultFromAddress`, `DefaultFromName` as `"Display Name" <address>` falling back to Store Email then Umbraco SMTP `From`, and `DefaultReplyToAddress`), branding (`HeaderLogoMediaKey` falling back to Store Logo, `HeaderBackgroundColor`, `LogoMaxWidth: 150` px in `40–400` px range, `DefaultFooterText`, up to 10 `SocialLinks`), MJML theme colors/font (`PrimaryColor`, `TextColor`, `SecondaryTextColor`, `BackgroundColor`, `ContentBackgroundColor`, `FontFamily`), and live Umbraco SMTP readiness status. See [Email System](../email/email-overview.md). |
-| **Integrations** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
+| **Integrations** | **Universal Commerce (UCP)** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
 | **Integrations** | **AI & MCP** | Built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false`), `AllowWriteProposals` (`false`), optional `PublicBaseUrl`, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), **Test MCP Connection**, **Connected AI Apps**, **Scoped API Keys**, and **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md). |
 
 !!! note "Configuration hygiene diagnostics"
@@ -2738,7 +2885,7 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 | **Catalog** | `Merchello.Catalog.Write` | Edit Catalog | Create and edit products, variants, collections, types, filters, feeds, and product CSV imports |
 | **Catalog** | `Merchello.Catalog.Delete` | Delete Catalog Items | Permanently delete products, collections, types, filters, and feeds |
 | **Orders & Fulfilment** | `Merchello.Orders.Read` | View Orders | View orders, invoices, payments, shipments, outstanding balances, and abandoned checkouts |
-| **Orders & Fulfilment** | `Merchello.Orders.Write` | Edit Orders & Payments | Create manual orders, edit invoices, record/capture/void payments, manage payment links, resend recovery emails |
+| **Orders & Fulfilment** | `Merchello.Orders.Write` | Edit Orders & Payments | Create manual orders, edit invoices, record/capture/void payments, manage payment links, resend recovery emails. Choosing products also needs `Merchello.Catalog.Read` |
 | **Orders & Fulfilment** | `Merchello.Orders.Fulfil` | Fulfil Orders & Shipments | Create, update, release (`ExplicitRelease`), and delete shipments and 3PL fulfilment submissions |
 | **Orders & Fulfilment** | `Merchello.Orders.Delete` | Cancel & Delete Orders | Cancel invoices and delete draft or test orders |
 | **Refunds** | `Merchello.Payments.Refund` | Process Refunds | Preview and issue provider or manual refunds (subject to any configured `MerchelloRefundCap`) |
@@ -2746,12 +2893,12 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 | **Discounts & Merchandising** | `Merchello.Discounts.Write` | Manage Discounts & Upsells | Create, edit, activate, and delete discounts and upsell rules |
 | **Discounts & Merchandising** | `Merchello.GiftCards.Manage` | Manage Gift Cards | Issue, bulk generate, activate, suspend, cancel, reload, and adjust gift cards. Needs `Merchello.Discounts.Read` to open the page |
 | **Discounts & Merchandising** | `Merchello.GiftCards.ViewCodes` | Reveal Gift Card Codes | Show the full code of a gift card. Each time is recorded in the [audit trail](audit-trail.md) |
-| **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries |
+| **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries, and [customer data on other pages](#customer-data-on-other-pages) |
 | **Customers & Privacy** | `Merchello.Customers.Write` | Manage Customers & Merge | Create, edit, segment, merge customers, and send account activation invites |
 | **Customers & Privacy** | `Merchello.Customers.Export` | Export Customer PII & DSAR | Download GDPR DSAR packages, customer PDF statements, customer CSV exports, order CSV exports (`OrdersExport`), and audit trail exports (`AuditExport`) |
 | **Customers & Privacy** | `Merchello.Customers.Erase` | Delete & Anonymize Customers | Permanently delete zero-history customers, execute GDPR Right-to-Erasure PII anonymization, and revoke/delete vaulted saved payment methods (`DELETE /customers/{id}/payment-methods/{paymentMethodId}`) |
 | **Reports & Analytics** | `Merchello.Reports.Read` | View Analytics & Reports | View sales analytics, revenue dashboards, and reporting breakdowns |
-| **Settings & Providers** | `Merchello.Settings.Read` | View Store & Provider Settings | View store configuration, warehouses, shipping, tax, providers, emails, webhooks, audit trail, notifications, and health checks |
+| **Settings & Providers** | `Merchello.Settings.Read` | View Store & Provider Settings | View store configuration, warehouses, shipping, tax, providers, emails, webhooks, audit trail, notifications, and health checks. [Customer data](#customer-data-on-other-pages) in the logs also needs `Merchello.Customers.Read` |
 | **Settings & Providers** | `Merchello.Settings.Write` | Edit Store Settings | Edit store settings, warehouses, suppliers, shipping options, tax groups, emails, webhooks, and seed data |
 | **Settings & Providers** | `Merchello.Providers.Manage` | Manage Providers & Credentials | Configure payment, shipping, tax, fulfilment, exchange rate, address lookup, and search providers, manage credentials, and invoke all provider `*/test/*` endpoints, webhook simulation, and `ucp-test/*` flow-tester routes |
 | **Reviews** | `Merchello.Reviews.Read` | View Reviews | View customer product reviews, ratings, and review moderation queues |
@@ -2760,6 +2907,21 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 !!! info "Composite cross-domain export policies (`OrdersExport` & `AuditExport`)"
     - **`OrdersExport` (`POST /umbraco/api/v1/orders/export`):** Requires **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export` because order exports include customer billing names and addresses.
     - **`AuditExport` (`POST /umbraco/api/v1/audit/export`):** Requires **both** `Merchello.Settings.Read` **AND** `Merchello.Customers.Export` because compliance audit trail exports can contain customer emails and actor IP addresses.
+
+### Customer data on other pages
+
+Some pages open with another permission but hold customer data. Without `Merchello.Customers.Read` that part is hidden, for staff and for API keys, and a search does not look at it:
+
+| Page | Permission to open it | Hidden without `Merchello.Customers.Read` |
+| --- | --- | --- |
+| E-mail deliveries | `Merchello.Settings.Read` | Recipients, reply address, subject and body |
+| Webhook deliveries | `Merchello.Settings.Read` | The request and response bodies |
+| Audit trail | `Merchello.Settings.Read` | E-mail addresses |
+| Back-in-stock waiting list | `Merchello.Catalog.Read` | E-mail addresses |
+| Gift cards | `Merchello.Discounts.Read` | Name, e-mail address and message of the recipient |
+| Reviews | `Merchello.Reviews.Read` | E-mail address of the author |
+
+Hidden values show as `[redacted]` or `[redacted-email]`. Pages about orders show their customer with `Merchello.Orders.Read`.
 
 !!! info "Config Sync imports"
     A Config Sync import needs `Merchello.Settings.Write`. When it changes markets, it needs `Merchello.Catalog.Write` as well. See [Config Sync permissions](../extending/config-sync-and-devops.md#permissions), also for uSync and Umbraco Deploy.
@@ -3560,6 +3722,14 @@ flowchart LR
 | **`PrePacked`** | `0` | Kits already boxed on the shelf under their own barcode | Tracks stock directly on the bundle SKU's own `ProductWarehouse` rows. |
 | **`ExplodeComponents`** | `1` | Kits picked on demand from individual component bins | Computes available quantity live from component stock across warehouses, atomically reserves/allocates/releases components via `IInventoryService`, and explodes pick lines onto Packing Slips & 3PL payloads. |
 
+### Changing a Bundle That Is on Open Orders
+
+An order remembers what was in an **Explode Components** bundle when it was placed. If you change the bundle later, open orders keep the parts they were sold with: these are reserved, sent to a fulfilment provider, taken from stock when the order ships, and given back when it is cancelled or returned. New orders get the new parts. The same applies to a [draft order](../orders/draft-orders-and-quotes.md) that holds stock, and to each subscription renewal once it is made.
+
+- If staff raise the quantity of a bundle on an order, the extra units have the same parts as the rest of the order. To send the new parts instead, remove the line and add the bundle again.
+- Orders placed before version 2.17.0, 3.17.0 or 4.17.0 have no such record. They follow the bundle as it is now until they are sent to a fulfilment provider, so finish or check them before you change a bundle.
+- Do not switch a product between its own stock (**Pre-Packed**, or no bundle) and **Explode Components** while it is on open orders. Those orders reserved the stock of the product itself, which is no longer used after the change.
+
 ### Digital Parts
 
 A component can be a [digital product](digital-products.md). In both modes the buyer gets its files the way they would if they bought it alone: download links and the delivery email when the order is paid, with the expiry and download limit of that digital product.
@@ -3579,6 +3749,10 @@ Inside an **Explode Components** bundle, a digital product needs no stock and no
 2. Enable **This product is a Bundle / Kit** and choose **Pre-Packed** or **Explode Components**.
 3. Click **Select Component Products** to choose component variants from Merchello's built-in Product Picker modal (self and already-added variants are excluded automatically), then set **Qty**, optional **Optional** toggle, and optional **Price Adjustment** per row.
 4. Review the live **Component COGS** rollup and click **Save Bundle Configuration**. The cost is explained below.
+
+### Bundles in More Than One Store
+
+All stores share a bundle. If a store [sells only assigned products](../global-commerce/multi-store-storefront.md), staff who select that store see only the parts it lists. The page says how many other parts there are, and they stay in the bundle when it is saved. Select **All Stores** to see and change every part.
 
 ### Bundle Cost
 
@@ -3671,6 +3845,9 @@ flowchart LR
 3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello → Configuration → Emails** (**Create Starter Emails**).
 4. Optionally create reusable **Subscribe & Save Selling Plan Groups** under **Merchello → Sales → Orders → Subscriptions → Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe & Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe & Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
 5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
+
+!!! warning "Cancel first, then remove a payment package"
+    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be cancelled, paused or resumed, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. When the package is already gone, install it again for this. A customer with an active subscription cannot be erased either.
 
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 
@@ -3852,7 +4029,7 @@ flowchart LR
 
 ## Tax, Currency & Security Rules
 
-- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods.
+- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods. The reports work the same way: a sold card is no sale, and is shown on its own as [Gift cards sold](../reporting/reporting-overview.md#kpi-summary-sales-breakdown).
 - **Issued when the order is paid:** Purchased gift cards are issued as soon as the invoice is fully paid. See [When a bought card is issued](#when-a-bought-card-is-issued) for orders on hold, refunds and disputes.
 - **Currency enforcement:** Gift cards are issued in a specific ISO 4217 currency (`CurrencyCode`) and can only be redeemed against orders in the matching currency.
 - **PIN hashing & brute-force protection:** Optional PINs are stored hashed (never plaintext). Both `/checkout/gift-cards/apply` and `/check-balance` share a per-IP rate limit (`10 req/min/IP`) plus `GiftCardPinFailureTracker`, locking out a card after **5 failed PIN attempts within 15 minutes**.
@@ -3908,6 +4085,7 @@ A customer can use a bought card only while you have the money for it: what was 
 - When exactly the price of a usable card was refunded, a note reminds you that the card still works.
 - An invoice that was refunded in full and is paid again gets no new card by itself. A note asks you to issue one.
 - A card that staff suspended, or that another open dispute suspended too, stays suspended when a dispute is won.
+- When the site stops just after the refund, or a card cannot be saved at that moment, Merchello looks at the cards again after about 15 minutes. If it fails three more times, a note asks you to check them.
 
 ## Who Can See a Full Code
 
@@ -3918,6 +4096,7 @@ Whoever knows a code can spend the card, so Merchello shows `****-1234` in lists
 - **The number on a physical card** is hidden in the same way when it is the code, also when it is printed in groups or without `GC-`.
 - **Search** finds a card by its whole code or by the last four characters, not by any other part. The last four do not work for codes that are too short to show them.
 - **To change a card** you need the **Manage Gift Cards** permission. See [Permissions & RBAC](../store-configuration/permissions-and-rbac.md).
+- **Who a card is for** (name, e-mail address and message) is shown to staff with the **View Customers** permission.
 
 ## Merchant Setup (Backoffice First)
 
@@ -4107,6 +4286,7 @@ Merchello ships **3 self-hosted Web Components** (part of `widgets.js`, auto-det
 ### Photo Uploads & Orphan Cleanup
 
 - **Upload validation (`POST /api/merchello/storefront/reviews/photos`):** Enforces `StorefrontCsrfValidator`, magic-byte verification for `.jpg`/`.jpeg`, `.png`, and `.webp` (ignoring spoofed MIME headers), and the store's `MaxPhotoSizeMb` limit (`5 MB` default, `20 MB` server hard cap; multipart body limit `22,020,096` bytes). When guest reviews are disabled or verified-only is enabled, requires either an authenticated member or a valid `invitationToken` (query string, `X-Merchello-Review-Invitation-Token` header, or form field).
+- **No hidden data in published photos:** Many phones store in a photo where and when it was taken. Merchello removes that data on upload, with the camera details, comments and preview images. The picture, its colour profile and its rotation stay as they are, and the picture is not compressed again. A photo stored by an earlier version is cleaned each time it is shown; the file in `App_Data` stays as it was. Photos that an import stores in the media library are cleaned as well, except GIF and AVIF files. Photos that an earlier version imported, or that stay at their address on another site, are not changed. A file without a picture in it is refused.
 - **Safe storage & serving:** Files write outside `wwwroot` under `App_Data/Merchello/ReviewPhotos` with opaque 32-hex tokens and stream through `GET /api/merchello/storefront/reviews/photos/{token}` with `X-Content-Type-Options: nosniff`.
 - **Orphan cleanup (`ReviewPhotoCleanupJob`):** Runs every **6 hours** (`11m` startup delay, `500`-row keyset scans) on scheduling nodes to delete unreferenced photo uploads older than **24 hours**.
 
@@ -4866,7 +5046,9 @@ Need to ingest WooCommerce, Magento, BigCommerce, or a custom ERP feed? See **[C
 3. **Map & validate:** DataSync auto-detects source format and entity type, proposes column mappings, and lets you save reusable **`DataSyncMappingPreset`** profiles (`Save Mapping Preset`) for recurring supplier feeds.
 4. **Inspect & repair inline:** Browse the paginated dry-run grid (`All`, `Errors`, `Warnings`), edit individual cells directly in the browser, or apply 1-click **Auto-Fixes** before committing a single row to the database.
 5. **Commit with real-time progress:** Committing queues an asynchronous `DataSyncRun` (`Queued` → `Running` → `Completed` / `CompletedWithErrors` / `Failed` / `Cancelled` / `Reverted`) with live progress streamed over SignalR (`MerchelloDataSyncHub`).
-6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to undo a committed import. This removes the records that the import created and restores stock figures. It does **not** restore existing products, customers, reviews or rates that the import changed.
+6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to undo a committed import. This removes the records that the import created and restores stock figures. It does **not** restore existing products, customers, reviews or rates that the import changed. What has been used since then stays, and the result says how many records and why:
+    - products that are on an order or a draft order, have a review, or have customers who wait for stock. Set them to **Draft** or **Archived** to stop selling them.
+    - customers with orders, an account or other history, and customers who were merged with one that the import did not create.
 
 The preview (step 4) runs the same code as the import. Under **Check before you import** it says which rates will not be used and what else needs your attention. Read it before you commit.
 
@@ -4875,6 +5057,7 @@ The preview (step 4) runs the same code as the import. Under **Check before you 
 - **If you do not tick the box**, the import runs and leaves all of this as it is. The result says how many were left.
 - **If you tick it**, the result and **Run History** say how many values were cleared, in which columns, and what was removed. **Revert cannot restore them.**
 - **Your confirmation is only for the list you saw.** If something in that list changed in the meantime, for example because someone edited the product, the import does not start and step 4 shows the new list.
+- **Only what you checked is imported.** If a colleague or an AI assistant changes the columns, options or cells while you have the import open, it does not start. The page then shows the import as it is now, so that you can check it again.
 - **You confirm each import separately.** Imports that are started by the API or were staged before an upgrade clear and remove nothing unless they send the confirmation.
 
 ### What an Import Changes
@@ -4922,7 +5105,16 @@ An import compares each cell with what an export would write today. A cell that 
 - A sale with a start or end date also has `Sale Price`, `Sale Start (UTC)` and `Sale End (UTC)`. Edit these to change or move the sale. Blank all three in the full mode, and confirm in step 4, to end it.
 - A blank compare-at price ends the current sale in the full mode after you confirm it. `0` ends it without a confirmation. A compare-at price that is not higher than the price means no sale.
 - **When the columns disagree:** in a row with a `Sale Price` and a compare-at price, `Variant Price` is the price of the running sale, so change both. If they are different, `Variant Price` is used, with a warning. Without a compare-at price, `Variant Price` is the regular price when it is different from `Sale Price`.
-- **Tax:** `Variant Tax Code` is the name of a tax group. `Variant Taxable` = `false` on all variants makes the product tax free. `true` next to a tax group of 0 % changes nothing, with a warning: change the tax code.
+- **Prices with or without tax:** choose under **Product Prices in CSV** what the file has. Merchello converts the prices to what your store uses (see [Gross pricing](../tax/tax-overview.md)):
+
+    | Import option | Store with prices that include tax | Store with prices that exclude tax |
+    | --- | --- | --- |
+    | Store prices as they are in the file (default) | Stored as they are | Stored as they are |
+    | Prices in the file include tax | Stored as they are | The tax is taken off |
+    | Prices in the file exclude tax | The tax is added | Stored as they are |
+
+    The conversion uses the rate you enter, or else the default rate of the product's tax group. A product that is not taxable keeps the price in the file. Step 4 shows some prices of the file next to the prices in the store. The import of an export needs no conversion, so leave the default there.
+- **Tax group:** `Variant Tax Code` is the name of a tax group. `Variant Taxable` = `false` on all variants makes the product tax free. `true` next to a tax group of 0 % changes nothing, with a warning: change the tax code.
 - A sale price that is not lower than the regular price is not saved, and the row gets a warning with both prices.
 - A market price that is not lower than that market's compare-at price is saved, and the compare-at price is kept. The row gets a warning, because shoppers then see no reduction. Enter `0` to remove the compare-at price.
 
@@ -4974,6 +5166,16 @@ An import compares each cell with what an export would write today. A cell that 
 - **An amount that cannot be read** in `Merchello:AmountPaid` is an error on that order. It is never read as "nothing paid".
 - **An old file can move an order forward again.** If you set a shipped order back to an earlier status in the backoffice and then import a file from before that, the order becomes shipped again. Export again first.
 - **Several shipments:** a parcel is matched by its ID, its tracking number, its items, and then its tracking URL, which several parcels can share. When it is not clear which shipment a row changes, the order is skipped with an error.
+
+### Orders: Tax
+
+An imported order keeps the amounts and the tax of the file, and also whether its prices include tax. The order page, documents, reports and refunds then show what the customer paid.
+
+- **How Merchello knows:** the column `Taxes included` decides (`true` or `false`). Exports have it, and the Shopify API gives it too. Without it, Merchello works it out for each order: when subtotal, delivery and duties already add up to the total, the tax is part of the prices.
+- **Your choice under "Order prices in the file"** applies to every order in the file and goes before the column. Use it only when step 4 counts orders in the wrong group.
+- **Delivery** can differ from the products. Exports say so in `Shipping taxes included`.
+- **The tax rate** is worked out from the amounts, because files do not have it. A rate of one of your tax groups that fits is used first. Lines with `Lineitem taxable` = `false` have no tax.
+- **Orders that are already in the store** keep the tax they were imported with. Importing the file again does not change it.
 
 ### Staged Migration Cutovers & Order Re-Sync
 
@@ -5039,6 +5241,12 @@ Controller: [`DataSyncApiController`](https://github.com/YodasMyDad/Merchello/bl
 ```
 
 `clearBlankValues` without the fingerprint is refused with `400`. When the list has changed since the preview, the commit is also refused, and the session has a new preview to show.
+
+**Importing only what was checked.** Every session has a `fingerprint`, which changes when someone changes the kind of data, the source, the column mapping, the options or a cell. Send it as `sessionFingerprint` in the body of the commit. When the session has changed since then, the answer is `409` and nothing is imported: read the session again and show it. Without it, the session is imported as it is now.
+
+**Changing a session.** `PUT /data-sync/sessions/{sessionId}` changes only what you send. Without `columnMappings` the present mapping stays, unless you change `entityType` or `sourceAdapterAlias`: then the columns are mapped again.
+
+**Options for tax.** `taxPriceMode` (products) and `orderTaxMode` (orders) take the same values. `2` is the default: product prices are stored as they are, and the tax of each order is worked out. `1` says that the prices in the file include tax, and `0` that they exclude it. In `samplePricePreviews`, `storedNetPrice` is the price that the store will have; it includes tax when `storePricesIncludeTax` is `true`.
 
 ### Real-Time Progress via SignalR (`MerchelloDataSyncHub`)
 
@@ -5193,7 +5401,14 @@ Follow these steps to add a second (or third) storefront—for example, keeping 
 Click **Manage** on a store to open its four configuration tabs. On **General & Access**:
 
 - Update **Display Name**, **Store Mode**, **Active** status, and **Sort Order** (controls order in the sidebar switcher).
-- Administrators can promote a store to **Default Store** if needed.
+- Administrators can promote a store to **Default Store**. It then serves every address that belongs to no other store.
+  - **Orders, carts and customer records stay with their store.** Records from before the shop had several stores belong to the first store (key `default`) and stay there. If that store has a record twice, for example two order statuses with the same alias, the promotion is refused with their names: rename or delete one of the two. Orders and return reasons cannot be renamed or deleted, so they do not stop it: the older of two orders with the same number gets a suffix (`INV-0001-1`) and a staff note with its old number, and two return reasons with the same name become one.
+  - **Provider settings change.** The default store always uses the **global** provider settings (payments, shipping, tax, fulfilment), not settings of its own. If the store has its own payment account, enter that account in the global settings, and give the other stores their own settings, before you promote it.
+  - There is one default store. If an older version left two, **Merchello → Health Checks** reports it, and the store has a button **Make this the only default store**.
+- Administrators can **archive** a store that is not the default store. Customers can then no longer reach it, and it can be reactivated later.
+  - **What it already sold goes on:** payments, refunds and subscription renewals from the gateway, fulfilment updates, order emails and webhooks, the release of held orders, and the cancellation of unpaid orders so that their stock is free again. The dialog shows how many open orders and active subscriptions there are.
+  - **What stops:** product feeds, discount and upsell schedules, abandoned cart and back-in-stock emails, review invitations, gift card reminders and invoice reminders.
+  - Cancel the subscriptions first if the store should not renew them any more.
 - Under **Per-Store Staff Access**, check which **Umbraco User Groups** (`AllowedUserGroupKeys`) may access this store:
   - **All unchecked (default):** Every staff member with `Merchello.Section` access can work in this store.
   - **One or more groups checked:** Only members of those User Groups (plus Umbraco Administrators) see this store in the switcher or can query its Backoffice APIs. Non-admin users attempting to pass another store's `X-Merchello-Store` header receive **`403 Forbidden`**.
@@ -5245,6 +5460,7 @@ Open **Merchello → Configuration → Providers** (**Payments**, **Shipping**, 
 - **"This store does not use the global settings":** An older version saved this store's row without settings. The store keeps running on the provider's defaults, as before, although the global settings differ. You see this for built-in providers that need no credentials (for example Manual Tax) and for every provider from another package, because Merchello cannot tell whether such a provider really needs a field it calls required. Turn on **Use the global settings** and save to follow the global ones, or fill in every required field and save to keep the store's own settings. The notice then goes away. The [Store Configuration health check](../health-checks/health-checks.md) lists these stores too, and Merchello logs one warning about them when the site starts.
 - **"The saved settings cannot be read":** The settings are damaged, or were encrypted with a key this server does not have. Merchello never replaces them with the global ones. A provider that needs credentials does not run in that store until you enter its settings again or choose the global settings.
 - **Changing a 3PL account:** While a store has open orders at its current 3PL account, Merchello refuses to switch it between the global account and its own, or to delete its own. Ship, complete or cancel those orders first. You can still replace an expired token in the store's own settings.
+- **Fulfilment on a shared warehouse:** The fulfilment provider that you choose on a warehouse or supplier counts for every store, whichever store is selected while you save. Each order then goes through the account of its own store: the store's own one, or else the global one. A store that has neither cannot send, and its paid orders show staff why. When you remove a store's own settings, warehouses and suppliers keep the provider. If no other store has it, Merchello asks you to choose another provider on them first.
     - **A busy store:** Switch the provider off in that store first, so that no new orders are sent. While it is off, Merchello also gets no status updates from it, so ship, complete or cancel the open orders in Merchello yourself. After the change, switch the provider on again. Orders that were paid in the meantime are not sent by themselves: put each one on hold and release it, and Merchello sends it to the new account.
     - **Orders the 3PL refused:** An order that failed because the 3PL refused it (for example because the account is closed) does not block the change. Retry it afterwards and it goes to the new account. An order whose sending timed out may have arrived, so it does block. An order that failed before you upgraded to this version only counts as refused after a single attempt with a refused sign-in.
     - **Deleted invoices:** Their orders do not block the change, unless the 3PL reported a parcel that has neither left nor been cancelled there. The message then names the order at the 3PL. Cancel or finish it in the 3PL's own system, and keep the provider switched on until the next status update.
@@ -5320,6 +5536,9 @@ flowchart TD
     Def --> Found
     Found --> Scoped["IStoreContext Active\n• Isolated Store Settings & Providers\n• Scoped Cookies ({cookie}_{storeKey})\n• Scoped Cache Keys (merchello:s:{id}:...)\n• Stashed PathPrefix & UmbracoRootKey"]
 ```
+
+!!! note "When the database does not answer"
+    A shop with several stores answers `503 Service Unavailable` (with `Retry-After`) while it cannot look up the store of a request. It never shows another store instead. A shop with one store, and Umbraco's own pages, stay available.
 
 !!! note "Why Path-Prefix Store Bindings Beat a Catch-All `/` Root"
     If your primary Umbraco site sits at `/` (no path prefix) and you configure a second store with path prefix `/eu` (with or without its own Umbraco root), visiting `/eu/canvas-tote-bag` or `/eu/checkout` automatically matches the `eu` store instead of falling back to the `/` root's default store.
@@ -5480,9 +5699,9 @@ Inspect `GET /api/merchello/storefront/context` (with `X-Merchello-Store` or `?s
 
 ### 4. Store-Isolated Cookies (Automatic)
 
-Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs of the same browser, `StorefrontCookieHelper.ResolveCookieName` automatically isolates non-default store cookies by appending `_{storeKey}` (lowercase), while keeping exact legacy names on single-store installs and the default store:
+Because shoppers may open your US store (`/`) and UK store (`/uk`) in two tabs of the same browser, `StorefrontCookieHelper.ResolveCookieName` automatically gives every store its own cookies by appending `_{storeKey}` (lowercase). Only the first store, with the key `default`, keeps the plain names. The names depend on the store key alone, so carts survive when another store becomes the default store:
 
-| Purpose | Single-Store / Default Store (`default`) | Non-Default Store (e.g. `uk`) |
+| Purpose | First Store (key `default`) | Every Other Store (e.g. `uk`) |
 | --- | --- | --- |
 | Guest Basket ID (`HttpOnly`) | `MerchBasketId` | `MerchBasketId_uk` |
 | Baskets Set Aside by a Recovery Link (`HttpOnly`) | `Merchello.SetAsideBaskets` | `Merchello.SetAsideBaskets_uk` |
@@ -6584,7 +6803,7 @@ flowchart LR
     Open --> Completed
 ```
 
-- **Timed inventory holds & link expiry:** Set `ReserveInventory = true` and `ReserveInventoryMinutes` on `CreateDraftOrderDto` (default `1440` min = 24 hours; clamped `15–43,200` min, persisted as `DraftOrder.ReserveInventoryUntilUtc`). Payment link `ExpiryMinutes` on `GenerateDraftPaymentLinkParameters` defaults to `1440` min and clamps to `5–43,200` min. `DraftOrderExpiryJob` polls every 15 minutes to mark expired drafts and atomically release holds via `IDraftOrderService.ReleaseInventoryHoldAsync()`.
+- **Timed inventory holds & link expiry:** Set `ReserveInventory = true` and `ReserveInventoryMinutes` on `CreateDraftOrderDto` (default `1440` min = 24 hours; clamped `15–43,200` min, persisted as `DraftOrder.ReserveInventoryUntilUtc`). Saving the draft again without minutes keeps the end of the hold; with minutes the hold is counted from that moment. Payment link `ExpiryMinutes` on `GenerateDraftPaymentLinkParameters` defaults to `1440` min and clamps to `5–43,200` min. `DraftOrderExpiryJob` polls every 15 minutes to mark expired drafts and atomically release holds via `IDraftOrderService.ReleaseInventoryHoldAsync()`.
 - **Hosted checkout link (`/checkout/draft/{token}`):** Rate-limited (`20 req/min/IP`). `GET /checkout/draft/{token}` (and multi-store prefixed `/{storePrefix}/checkout/draft/{token}`) serves a strictly **read-only** landing page—preventing email link scanners or prefetchers from mutating basket state or cookies—with an antiforgery-protected auto-submitting `POST /checkout/draft/{token}` form that pre-populates the shopper's locked basket in the draft's currency (failing closed with `503` if live FX conversion is unavailable when required) and redirects into checkout. Upon full payment, capture, or confirmed Purchase Order submission, `DraftOrderCheckoutCompletionHandler` (`1500`, listening on `PaymentCreatedNotification`, `PaymentCapturedNotification`, and `InvoiceSavedNotification`) marks the draft `Completed` and revokes its token.
 
 ## What a Payment Link Promises
@@ -6657,6 +6876,12 @@ When the quote becomes an order, the sale is reported to the provider, whether y
 3. Click **Pick Products** to add catalog products (automatically hydrating `TaxGroupId`, SKU, and cost of goods for taxable items) or **+ Add Custom Item** for bespoke lines, toggle per-line **Taxable** (choose a **Tax Group** for a taxable custom item: without one no tax is added, and you get a warning), enter a **PO Number**, toggle **Tax Exempt**, and optionally enable **Reserve Inventory**.
 4. Click **Download Quote PDF** to send a formal branded quote (including store logo, VAT/tax registration number, and footer notes), **Generate Payment Link** (with custom expiry hours) to email a self-service checkout URL, or **Convert to Unpaid Invoice** / **Convert & Mark Paid** directly.
 
+### Prices in another currency, with or without tax
+
+- **Another currency:** the catalogue has its prices in your store currency. When you pick a product for a draft in another currency, its price is converted at the current exchange rate. The form shows the converted price, with the catalogue price below it. You can type another price. Without an exchange rate the product is not added, and the message says why.
+- **With or without tax:** each price in a draft keeps whether it includes tax, and so does the delivery charge. This also holds when you change that setting of your store later. A draft made with **Duplicate** from an order therefore costs the same as the order (without its discounts), also when its prices came from a price list with the other setting. The form marks a price that differs from your store with *Incl. tax* or *Excl. tax*. New items follow your store.
+- **Stock hold:** while a draft holds stock, the form shows until when. Leave the minutes empty to keep that.
+
 When you convert a quote, the order gets the **PO Number** you entered. When the buyer orders through the payment link, you find that number in a staff note on the order. The PO field of the order stays free for the number a buyer enters when they order on account.
 
 ## Developer Usage (`IDraftOrderService`)
@@ -6698,11 +6923,13 @@ var converted = await draftOrderService.ConvertToInvoiceAsync(
     cancellationToken);
 ```
 
+`UnitPrice` is in the currency of the draft order. If you take a price from the catalogue, set `UnitPriceCurrencyCode` to your store currency and Merchello converts it. Set `PricesIncludeTax` on a line, or `ShippingPricesIncludeTax` on the draft, when a price does not follow the setting of your store.
+
 ## REST API Endpoints
 
 | Surface | Endpoints |
 | --- | --- |
-| **Backoffice (`/umbraco/api/v1`)** | `GET /draft-orders`, `GET /draft-orders/{id}`, `POST /draft-orders`, `PUT /draft-orders/{id}`, `POST /draft-orders/{id}/payment-link`, `POST /draft-orders/{id}/convert`, `POST /draft-orders/{id}/cancel`, `DELETE /draft-orders/{id}`, `GET /draft-orders/{id}/quote-pdf` *(requires `OrdersExport`)* |
+| **Backoffice (`/umbraco/api/v1`)** | `GET /draft-orders`, `GET /draft-orders/{id}`, `POST /draft-orders`, `PUT /draft-orders/{id}`, `POST /draft-orders/{id}/convert-prices`, `POST /draft-orders/{id}/payment-link`, `POST /draft-orders/{id}/convert`, `POST /draft-orders/{id}/cancel`, `DELETE /draft-orders/{id}`, `GET /draft-orders/{id}/quote-pdf` *(requires `OrdersExport`)* |
 | **Public Checkout** | `GET /checkout/draft/{token}` (read-only landing page, plus `/{storePrefix}/checkout/draft/{token}`), `POST /checkout/draft/{token}` (antiforgery form submit → checkout redirect, plus `/{storePrefix}/checkout/draft/{token}`), `GET /api/merchello/checkout/draft/{token}`, `POST /api/merchello/checkout/draft/{token}/start` |
 
 - **`Umbraco.Automate`:** Triggers on `Draft Order Created` / `Draft Order Converted`, plus the **`Create Draft Order Payment Link`** action.
@@ -7080,7 +7307,7 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 Configure per enabled Google feed via `AutoDiscountConfigJson` (Merchant Center ID + auto-discount settings). The feed emits `g:cost_of_goods_sold` and `g:auto_pricing_min_price` whenever `0.05 <= COGS / Price <= 0.95`.
 
-`MerchelloStartupFilter` automatically registers `GoogleAutoDiscountMiddleware` (`app.UseGoogleAutoDiscount()`):
+`AddMerchello()` registers `GoogleAutoDiscountMiddleware` by itself:
 
 1. Shopper clicks Google listing (`?pv2=<jwt>`). Middleware enforces a per-IP rate limit of **30 requests/min per IP** (`google-auto-discount-pv2:{ip}`; excess requests skip token validation and continue the pipeline cleanly so normal browsing is never blocked) and reads enabled feed merchant IDs via `IProductFeedService.GetAutoDiscountMerchantIdsAsync()` (no separate merchant ID config needed).
 2. `IGoogleAutoDiscountService.ValidateAndParseAsync(pv2Token, expectedMerchantId)` verifies 3-part JWT structure, `m == expectedMerchantId`, future `exp`, and **ES256** signature (supports JWK `keys[0]` / `kid` matching with 5-minute cooldown key-rotation refresh and PEM; P1363 64-byte and DER signatures). Google's public keys are fetched from `Merchello:ProductFeeds:GoogleAutoDiscountPublicKeyUrl` (default `https://www.gstatic.com/shopping/merchant/auto_discount/signing_key.json`) via named `HttpClient` `"GoogleAutoDiscount"` and cached **24 hours** under key `merchello:google-auto-discount:public-keys` (tag `merchello:google-auto-discount`). Parsed claims: `p` (`DiscountedPrice`, required), `dp` (`DiscountPercentage`), `dc` (`DiscountCode`), `c` (`CurrencyCode`), `o` (`OfferId`). The `o` claim is the item ID of the feed. The service looks up the variant for it, by variant ID or by SKU (`ProductIdSource = "sku"`), within the products of the active store, so `OfferId` is always the variant ID. A SKU that more than one variant in the store has gets no discount, because the price could be for the other variant; a warning is logged.
@@ -7348,7 +7575,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 ### Braintree
 **Alias:** `braintree` · **Subscriptions:** `ISubscriptionPaymentProvider` · **Vaulting:** `RequiresProviderCustomerId = true` · **SDK:** `Braintree 5.42.0` + `braintree-web 3.148.0`
 
-- **Config:** `merchantId`*, `publicKey`*, `privateKey`*, `merchantAccountId` (opt), `merchantAccountIdsByCurrency` (opt; required for multi-currency, e.g. `USD:store_usd,GBP:store_gbp` or JSON map), `googleMerchantId` (opt; Google Pay & Wallet Console Merchant ID for production Google Pay), `captureMode` (opt: `automatic` default or `manual`), `requireThreeDSecure` (opt; enforces server-side 3DS2 on card nonces).
+- **Config:** `merchantId`*, `publicKey`*, `privateKey`*, `merchantAccountId` (opt), `merchantAccountIdsByCurrency` (opt; required for multi-currency, e.g. `USD:store_usd,GBP:store_gbp` or JSON map), `googleMerchantId` (opt; Google Pay & Wallet Console Merchant ID for production Google Pay), `captureMode` (opt: `automatic` default or `manual`), `requireThreeDSecure` (opt; a card entered at checkout is only charged after 3D Secure, whatever payment method the browser names. Later charges to a saved card and subscription renewals are not checked again).
 - **Methods:** `cards` (`HostedFields` + 3DS 2.0); **Express `Widget`:** `paypal`, `applepay` (Apple developer setup), `googlepay`, `venmo` (`US` mobile); **EU `Widget`:** `ideal` (`NL`), `bancontact` (`BE`), `eps` (`AT`), `p24` (`PL`), always settled immediately. Only `cards` is offered for subscription baskets.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/braintree` (`bt_signature`/`bt_payload` form-encoded) — `TransactionSettled`, `TransactionSettlementDeclined`, `DisputeOpened`/`Accepted`/`AutoAccepted`/`Expired`/`Lost`/`Won`, `LocalPaymentCompleted`/`Reversed`/`Expired`, `RefundFailed`, and `Subscription*` events.
 - **Saved cards:** charging one needs a Braintree account that supports API request keys, because a repeated request could otherwise charge the card twice. If yours does not, Merchello refuses the charge. Ask Braintree to enable them.
@@ -7383,6 +7610,7 @@ Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailabl
 - **Methods:** `shoppay` (`Widget`, non-express). Shopify authorizes the payment after checkout submits it, so the order is confirmed by the `orders/paid` webhook. Shopify has no webhook for a payment that fails: the Shop Pay window tells the customer, and the invoice stays unpaid.
 - **Admin API Access Token (`adminAccessToken`):** optional for checkout, but required for Backoffice refunds and refund/dispute webhook enrichment. Synchronous charges and `orders/paid` webhooks reconcile automatically via the per-session `sourceIdentifier` (and Shopify order ID when `adminAccessToken` is set); for older custom adapters that omit `sourceIdentifier` without an `adminAccessToken`, a webhook arriving first leaves a staff note so you can verify in Shopify.
 - **Webhooks:** `/umbraco/merchello/webhooks/payments/shoppay` — `orders/paid`, `orders/cancelled`, `refunds/create`, `disputes/create`, `disputes/update`.
+- **Refunds and disputes made in Shopify:** these only name the Shopify order. Merchello finds the payment by the order of its `orders/paid` webhook, or else asks Shopify. If Shopify does not answer, Merchello asks for the webhook again. If Shopify no longer accepts your `adminAccessToken`, a refund or dispute of an order that Merchello does not know is not recorded, only logged, and **Merchello → Health Checks** shows an error: enter a new token, and check in Shopify whether refunds or disputes were missed.
 
 ## European & Regional Gateways
 
@@ -7860,7 +8088,7 @@ Set `Customer.TaxExempt = true` and optional certificate/VAT ID in `Customer.Tax
 
 ## Admin API, Service & Notifications
 
-Admin API (`/umbraco/api/v1`): `GET /tax-groups`, `GET /tax-groups/{id}`, `POST /tax-groups` (`{ name, taxPercentage }`), `PUT /tax-groups/{id}`, `DELETE /tax-groups/{id}` (fails if referenced by any `ProductRoot`), `GET/POST /tax-groups/{taxGroupId}/rates` (`{ countryCode, regionCode, taxPercentage }`), `PUT/DELETE /tax-groups/rates/{rateId}`.
+Admin API (`/umbraco/api/v1`): `GET /tax-groups`, `GET /tax-groups/{id}`, `POST /tax-groups` (`{ name, taxPercentage }`), `PUT /tax-groups/{id}`, `DELETE /tax-groups/{id}` (fails while products, the tax on delivery of any store, or a payment fee use the group; the message says which), `GET/POST /tax-groups/{taxGroupId}/rates` (`{ countryCode, regionCode, taxPercentage }`), `PUT/DELETE /tax-groups/rates/{rateId}`.
 
 `TaxGroup` mutations publish cancelable before / after notifications (`TaxGroupCreating`/`Created`, `TaxGroupSaving`/`Saved`, `TaxGroupDeleting`/`Deleted`); `TaxGroupRate` mutations invalidate cache without separate notifications. Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTaxGroup()`, `CreateTaxGroup()`, `UpdateTaxGroup()`, `DeleteTaxGroup()`, `GetRatesForTaxGroup()`, `CreateTaxGroupRate()`, `UpdateTaxGroupRate()`, `DeleteTaxGroupRate()`.
 
@@ -7935,7 +8163,7 @@ Every MCP call is authorized through the **live intersection** of the credential
 2. **Backoffice-only execution & archived-store protection:** `POST /umbraco/api/v1/mcp/proposals/{id}/execute` requires an authenticated Umbraco Backoffice session (MCP OAuth tokens and API keys return `401`) and rejects execution against archived/inactive stores with **`409 store_archived`**.
 3. **Complete before/after preview:** The review screen lists every value that the proposal changes, with the old and the new value in full. Fields that your assistant did not mention stay as they are, and clearing a field is shown as a change. Invisible characters, look-alike letters, added email addresses and very long values are marked. A long value is collapsed until you open it, and the number of all changes stays visible at the top. Changes that follow by themselves, such as another default variant, are listed too. Text from your assistant inside a message or warning is a short quote on one line. Proposals that change nothing, that name a record that does not exist, or that have a value the store cannot save exactly as shown (too long, too many decimals, a discount code on an automatic discount) are refused before they reach you, with the name of the field.
 4. **Typed human confirmation:** High-impact proposals require typing a non-autofocused phrase (`APPLY SETUP`, `APPLY TAX`, `APPLY SHIPPING`, `UPDATE SETTINGS`, `SAVE PROVIDER`, `UPDATE N VARIANTS`, `CREATE ORDER`, `CREATE DRAFT ORDER`, `ISSUE GIFT CARD`, `RELEASE FULFILMENT`).
-5. **Nothing is overwritten unseen:** On approval Merchello compares the list with the live data. If a shown old value is no longer true, nothing is applied and `409 proposal_stale` names the fields. A stock amount to add is added to the stock at the moment of approval, so sales in the meantime are kept. If a proposal stops halfway, the message and the audit trail say what was saved and what was not, and a new proposal that would create the same records shows a warning. When an order is released to a supplier and the answer does not arrive or cannot be saved, the message says that the outcome is unknown and what to check, and a second proposal for that order is refused, so nothing is ordered twice.
+5. **Nothing is overwritten unseen:** On approval Merchello compares the list with the live data. If a shown old value is no longer true, nothing is applied and `409 proposal_stale` names the fields. An import that you have open does not start when the assistant changed its columns, options or cells in the meantime: the page shows the import as it is now, so that you can check it again. A stock amount to add is added to the stock at the moment of approval, so sales in the meantime are kept. If a proposal stops halfway, the message and the audit trail say what was saved and what was not, and a new proposal that would create the same records shows a warning. When an order is released to a supplier and the answer does not arrive or cannot be saved, the message says that the outcome is unknown and what to check, and a second proposal for that order is refused, so nothing is ordered twice.
 6. **Atomic single-use execution (CAS):** `Pending → Executing` uses an atomic SQL `ExecuteUpdateAsync` compare-and-swap to prevent double-apply/replay.
 7. **Short proposal TTL:** Auto-expires after `Merchello:Mcp:ProposalTtlMinutes` (default `15` min).
 8. **Per-store serialized velocity & blast-radius caps:** Per-store caps (`MaxExecutionsPerHour` default `20`, `MaxAffectedRecordsPerDay` default `500`) are serialized via per-store locks (`StoreExecutionLocks`) around the cap check and atomic `Pending → Executing` claim so concurrent requests cannot race past limits; explicit variant GUID lists (max 100 per bulk update or price list proposal, no wildcards) and 500-row / 5 MB DataSync staging limits further cap blast radius.
@@ -7947,15 +8175,17 @@ Every MCP call is authorized through the **live intersection** of the credential
 | Scope | Type | Required Permission | Capabilities |
 | --- | --- | --- | --- |
 | `mcp:read` | Read | `Merchello.Section` | Handshake, capability/mode discovery (`list_tool_collections`), authorized proposal status tracking (`list_proposals`, `get_proposal`) |
-| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` | Setup status, settings, multi-store discovery, markets, tax, shipping, warehouses, suppliers, custom order statuses, document templates, emails, webhooks, health checks, Config Sync export/diff; stage initial/patch setup & markets |
+| `setup:read` / `setup:stage` | Read / Stage | `Settings.Read` / `Settings.Write` *(+ `Catalog.Write` for markets, because a market changes prices)* | Setup status, settings, multi-store discovery, markets, tax, shipping, warehouses, suppliers, custom order statuses, document templates, emails, webhooks, health checks, Config Sync export/diff; stage initial/patch setup & markets |
 | `providers:read` / `providers:stage` | Read / Stage | `Settings.Read` or `Providers.Manage` / `Providers.Manage` | Inspect payment, shipping, tax, fulfilment, exchange-rate, address-lookup, and search providers (masked secrets), checkout preview; stage zero-secret handoffs & safe test-mode payment/webhook diagnostics |
 | `catalog:read` / `catalog:stage` | Read / Stage | `Catalog.Read` / `Catalog.Write` | Products, bundles, stock alerts, types, collections, filters, feeds, languages & translations, price lists, DataSync runs; stage imports, patch/auto-fix uncommitted sessions, stage catalog/taxonomy/translation/bundle/price-list edits |
 | `discounts:read` / `discounts:stage` | Read / Stage | `Discounts.Read` / `Discounts.Write` | List or stage discounts and upsell rules |
-| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` / `Orders.Write` *(+ `Orders.Fulfil` for release, + `GiftCards.Manage` for gift cards)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards *(customer names, and searching by them, also need `customers:read` with `Customers.Read`; without it the tool or the order resource says so in `withheld`)*; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
+| `orders:read` / `orders:stage` | Read / Stage | `Orders.Read` *(+ `Discounts.Read` for gift cards)* / `Orders.Write` *(+ `Orders.Fulfil` for release, + `GiftCards.Manage` for gift cards)* | PII-minimized orders, abandoned checkouts, draft orders, subscriptions, and masked gift cards *(customer names, and searching by them, also need `customers:read` with `Customers.Read`; without it the tool or the order resource says so in `withheld`)*; stage manual orders, draft orders/quotes, gift card issuance, notes, paid Supplier Direct releases |
 | `customers:read` | Read | `Customers.Read` | PII-minimized customers and segments (no bulk exports) *(the number of orders also needs `orders:read` with `Orders.Read`)* |
 | `analytics:read` | Read | `Reports.Read` | Dashboard KPIs, sales analytics, and subscription MRR metrics |
 
 `Customers.Read` covers customer records. Notes that staff wrote on orders, draft orders, and returns are shown as they are, also when they contain a name. A number that needs a permission you do not have is empty, and `withheld` says which permission it needs.
+
+The total that staff see for a manual order is calculated in the same way as the order itself, with the store's tax settings, the customer's tax exemption and the rounding of the currency. The prices that the assistant sends are on the store's terms: with tax when the store's prices include tax, otherwise without. When the store uses a tax service such as Avalara, the shown tax comes from the store's own rates, and the reviewer is told that the service calculates the final tax when the order is created.
 
 ## Catalog: 91 Tools, 9 Resources, 5 Resource Templates & 11 Guided Prompts
 
@@ -8423,9 +8653,22 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 
 `merchello.invokeMerchelloAction` permits only `ActionBehavior.ServerSide` actions (rejecting Sidebar UI and Download actions) and checks the target action's `ActionMetadata.RequiredPermission` (or category default) against the Workspace Service Account before execution.
 
-### 4. GDPR Zero-PII & Zero-Secret Run History
+### 4. Personal Data in Run History
 
-Because Automate persists trigger and action payloads in Run History:
+Umbraco Automate stores what each trigger and action returned, and you can see it in Run History. **Some of it is personal data**, such as the email address, name or phone number of the buyer:
+
+- **Triggers** about orders, invoices, payments, returns, shipments, checkouts, customers, draft orders, gift cards, digital products and fulfilment.
+- **Actions** *Get Customer*, *Get Invoice* and *Issue Gift Card*.
+
+Merchello cannot remove a customer from these runs. Exports and erasures [say so](../customers/gdpr-and-privacy.md#what-you-have-to-do-yourself), and Automate deletes the runs when they are old. By default it keeps a run for 90 days, and at most 1,000 runs per automation. A shorter time is better for privacy:
+
+```json
+{
+  "Umbraco": { "Automate": { "RunCleanup": { "Enabled": true, "RetentionDays": 30, "MaxRunsPerAutomation": 1000 } } }
+}
+```
+
+What is never stored there:
 
 - **`Customer Erased (GDPR)` (`merchello.customerErased`):** Emits **strictly zero PII** (`customerId`, `anonymizedAtUtc`, `anonymizedBy`, `linkedMemberDeleted`, `invoicesPreservedAndScrubbed` only).
 - **Anonymized Customer Suppression:** `MerchelloAutomateNotificationBridgeHandler` skips `CustomerSavedNotification` when `customer.IsAnonymized == true` so erasure never fires `Customer Updated`.
@@ -9794,7 +10037,7 @@ flowchart LR
 | --- | --- | --- |
 | **`merchelloAnalyticsWidget`** | Bottom grid of **Merchello → Sales → Analytics** | `label`, `description`, `columnSpan` (`1` or `2`); mounts custom `element`/`js`/`elementName` web components with live `storeId` & `timeframe` properties |
 | **`merchelloOrderLineAction`** | Inline next to every line item on **Order Detail** | `label`, `icon`, `look`, `color`, `onExecute(context)` (caught errors display a Backoffice notification toast) |
-| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API |
+| **`merchelloOrderProperty`** | Sidebar card on **Order Detail** | `alias`, `label`, `description`, `readOnly`, `isProtected`; editable values persist via `PUT /umbraco/api/v1/orders/{invoiceId}/extended-data` (`OrdersWrite`), while keys in `ProtectedExtendedData` are locked read-only in both UI and API. Choose an alias of your own: the API refuses the names Merchello uses for its own records on the invoice, such as payments, refunds, links and tax |
 | **`merchelloBulkAction`** | Toolbar slot on target list tables | `label`, `icon`, `targets` (`"orders" \| "products" \| "customers" \| "gift-cards"`), `color`, `onExecute(context)` |
 
 ## Developer Example (Umbraco Backoffice Extension Manifest)
@@ -9996,6 +10239,8 @@ Return `PaymentSessionResult.HostedFields(providerAlias, methodAlias, adapterUrl
 
 `onChargeSent` and `onChargeAnswered` tell the checkout whether a retry must use the same `idempotencyKey`. A result with `status: "unconfirmed"` shows the "you may have been charged" warning instead of a decline.
 
+When the order changes, the checkout calls `teardown()` and then `render()` again. It waits until the first `render()` has ended, at most 10 seconds. If your form takes long to load, let `teardown()` stop a `render()` that is still waiting, so the shopper gets the new form at once.
+
 ### Adapters with their own pay button
 
 A widget that charges from its own button or window must tell the checkout, so nothing else can be charged at the same time. The third argument of `render` has these methods:
@@ -10066,6 +10311,7 @@ To drop a payment method, list its alias in `ReplacesAliases` of the method that
     - **`IsConfirmation`:** `ProcessPaymentRequest.IsConfirmation` is `true` when the shopper already paid at the gateway and Merchello only asks how that ended.
     - **`WebhookProcessingResult.IdempotencyKey`:** Set it when the event contains the key you were given. It names the payment even when its answer was lost.
     - **`GatewayReference`:** Set it on `PaymentResult` and `WebhookProcessingResult` when your webhooks name a payment by another ID than the `TransactionId` you need for captures and refunds. Use a value that is the same in every webhook of one payment and different for each charge. Merchello then matches the webhook to the right payment and records a second charge instead of hiding it. Set it on an unclear result (`IsTransientFailure = true`) too: if checkout has made a new invoice before the customer retries, your provider then gets the `InvoiceId` of the first attempt again, so a reference made from it stays the same.
+    - **Refunds and disputes without your own IDs:** When a refund or dispute event only names the gateway's order, set `GatewayReference` to the same value as in the payment's webhook, and Merchello finds the payment by it. If you ask the gateway which order it is and get no answer, set `OrderLookupError`: when the payment is not found, Merchello answers `500`, so the gateway sends the event again.
     - **`NeedsSettlement`:** Set it on an unclear `ChargeVaultedMethodAsync` result (`IsTransientFailure = true`) when the gateway refuses the idempotency key because it was first used with other details, and you can't find that first payment. Checkout then takes no other payment for the order until staff settle it. Look the payment up first, for example by the key in its metadata, and return its real result if you find it.
     - **`Payment.WebhookEventId`:** Controller derives `webhookEventId` from `WebhookProcessingResult.EventId` (fallback `{EventType}:{TransactionId}`) and deduplicates via `GetPaymentByTransactionIdAsync()` and `PaymentService`. Always return a stable `EventId` / `TransactionId`.
     - **Locked invoice currency:** Never charge from display amounts. Charge `PaymentRequest.Amount` in `PaymentRequest.Currency` (using `ICurrencyService.ToMinorUnits()`). If the gateway settles in another currency, set `SettlementCurrency`, `SettlementExchangeRate`, and `SettlementAmount` on `PaymentResult` / `WebhookProcessingResult`.
@@ -10081,6 +10327,7 @@ Override these virtual methods on `PaymentProviderBase` (and enable matching `Me
 | **Express Checkout** | `GetExpressCheckoutClientConfigAsync(methodAlias, amount, currency, ct)` → `ExpressCheckoutClientConfig?`; `ProcessExpressCheckoutAsync(ExpressCheckoutRequest, ct)` |
 | **Vaulted Payments** | `CreateVaultSetupSessionAsync(VaultSetupRequest, ct)` → `VaultSetupResult`; `ConfirmVaultSetupAsync(VaultConfirmRequest, ct)`; `ChargeVaultedMethodAsync(ChargeVaultedMethodRequest, ct)` → `PaymentResult`; `DeleteVaultedMethodAsync(providerMethodId, providerCustomerId, ct)` |
 | **Payment Links** | `CreatePaymentLinkAsync(PaymentLinkRequest, ct)` → `PaymentLinkResult.Created(url, linkId, expiresUtc)`; `DeactivatePaymentLinkAsync(providerLinkId, ct)`, which returns `true` only when nobody can pay with the link any more |
+| **Settings check** | `FindSettingsProblemAsync(ct)` → a sentence for staff, or `null`. The health check calls it. Only needed for a problem that checkout does not show, such as a token for webhooks that the gateway no longer accepts |
 | **Webhook Simulation** | `GetWebhookEventTemplatesAsync(ct)` → `IReadOnlyList<WebhookEventTemplate>`; `GenerateTestWebhookPayloadAsync(TestWebhookParameters, ct)` → `(string Payload, IDictionary<string, string> Headers)` |
 
 ### Companion Capability Interfaces (Non-Breaking)
@@ -10174,7 +10421,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2; rate-limited to **120 req/min/IP**) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
 | `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
 | `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
-| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels }` (`404` if missing) |
+| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `lowStockThreshold` is `null` unless the store shows its stock levels |
 
 ### JavaScript Basket Recipes
 
@@ -10505,7 +10752,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/process-direct-payment` | `DirectForm` completion (e.g., PO; `ProcessDirectPaymentDto`: `{ invoiceId?, providerAlias, methodAlias, formData }`) → `ProcessPaymentResultDto`. |
 | `POST` | `/process-saved-payment` | Member-only (`401`/`404`). `ProcessSavedPaymentMethodDto`: `{ invoiceId?, savedPaymentMethodId, idempotencyKey, confirmedPaymentIntentId? }` (omit `invoiceId` to auto-create/reuse unpaid invoice) → `ProcessPaymentResultDto`. If `status` is `"RequiresAction"`, complete the 3DS challenge using `actionRequired.clientSecret` (or `redirectUrl`) and resubmit with `confirmedPaymentIntentId`. If `status` is `"pending"`, send the shopper to `redirectUrl`, which waits for the bank. |
 | `POST` | `/complete-free-order` | Completes checkout when net balance due is `0` (100% discount, free items, or full gift-card coverage; **subscription baskets are rejected** because recurring billing requires a subscription payment provider). Optional `CompleteZeroTotalCheckoutDto` → `ProcessPaymentResultDto` (`400` if balance > 0 or basket contains subscriptions). |
-| `GET` | `/return` & `/cancel` | Redirect callback (`PaymentReturnQueryDto`: `invoiceId`, `transactionId`, `sessionId`, `provider`) → `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`). |
+| `GET` | `/return` & `/cancel` | Redirect callback (`PaymentReturnQueryDto`: `invoiceId`, `transactionId`, `sessionId`, `provider`, `source`) → `PaymentReturnResultDto` (`success`, `message`, `invoiceId`, `paymentId`, `redirectUrl`, `hasPostPurchaseOffers`, `isUnknownVisitor`). When `isUnknownVisitor` is `true`, this browser could not be matched with the order, for example after a payment link. The payment may have gone through: show a neutral text, stop polling and do not offer to pay again. |
 | `GET` | `/confirmation/{invoiceId}` | `OrderConfirmationDto` (display totals, `currencyDecimalPlaces`, inc-tax fields, shipping groups, instant digital `downloads`, `confirmationUpsells`, every payment in `payments`, what is still due in `amountDue`, and `purchaseOrder`). `Cache-Control: no-store`. Authorized via `Merchello.ConfirmationToken` **or** matching member (`403` if a different member is signed in, even with cookie). Deletes `MerchBasketId` only when matching `invoice.BasketId`. `200`/`403`/`404`. |
 | `GET` | `/order-status/{token}` | Persistent HMAC-signed guest order-status receipt (`OrderStatusViewDto`) for headless storefronts — works after the 24-hour confirmation cookie expires without requiring a member session. Sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. `200`/`404`/`429` (`60/min/IP`). |
 | `POST` | `/order-lookup` | Guest order lookup by order number and email (`OrderLookupRequestDto`: `{ orderNumber, email }` → `OrderLookupResponseDto`: `{ found, orderStatusUrl, order, message }`). Returns identical non-found responses for unknown orders and mismatched emails (no existence oracle). Sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. `200`/`400`/`429` (`15/15min/IP` & `5/15min/IP+order`). |
@@ -10691,6 +10938,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
   - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
   - `404 Not Found`: target entity ID does not exist.
   - `409 Conflict`: the value was changed by somebody else, or the request targets another store than the active one.
+- **Dates:** All dates are in UTC and end in `Z`, for example `2026-07-01T12:00:00Z`. A date that you send without a time zone counts as UTC. Due dates, expiry dates and billing periods are days: show them in UTC, or readers in another time zone see the day before or after.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---
@@ -10742,7 +10990,7 @@ All checks run from the **Health Checks** dashboard in the Merchello backoffice 
 
 | Alias | Name | Sort | Failure Status | What It Checks |
 | --- | --- | ---: | --- | --- |
-| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), store providers whose saved settings cannot be read (`Error`), store providers that an older version saved without settings while the global settings differ (`Warning`, also logged once when the site starts, see [Multi-Store](../global-commerce/multi-store.md)), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
+| `store-configuration-readiness` | Store Configuration & Go-Live Readiness | `50` | `Error` / `Warning` | Missing/short `DownloadTokenSecret` with digital products (`Error`), `InstallSeedData` enabled outside Development (`Warning`), enabled non-manual payment providers in Test Mode outside Development (`Warning`), store providers whose saved settings cannot be read (`Error`), store providers that an older version saved without settings while the global settings differ (`Warning`, also logged once when the site starts, see [Multi-Store](../global-commerce/multi-store.md)), a payment provider whose gateway no longer accepts the saved settings (`Error`, currently checked for the Admin API access token of Shop Pay), more than one default store (`Error`), and redundant merchant settings in `appsettings.json` once DB store settings exist (`Warning`) |
 | `v1-upgrade-readiness` | v1 to v2 Upgrade Readiness | `60` | `Error` / `Warning` | Audits v1 → v2 breaking changes (non-Admin section permissions, plaintext secrets, paused/legacy unpaid invoices, WorldPay/Stripe/Mollie/Braintree/SFTP hardening, outbound webhooks, Data Protection, and custom `Views/Checkout` / `Views/Emails` overrides) and links to the Upgrade Assistant |
 | `usync-store-configuration` | uSync Store Configuration Files | `70` | `Error` / `Warning` | Only with `Umbraco.Community.Merchello.uSync`: Merchello's uSync files that an import would refuse and failures of the last import on this server (`Error`), and files that differ from the database and were not imported at start-up (`Warning`) (see [Config Sync](../extending/config-sync-and-devops.md#integrity-check)) |
 | `products-missing-warehouses` | Products Missing Warehouses | `100` | `Error` | Physical products (`!IsDigitalProduct`) with no warehouse assigned *(in **Simple Mode**, summaries adapt to "shipping location" wording — e.g. "missing a shipping location" / "linked to your store's shipping location")* |
@@ -10892,7 +11140,7 @@ Merchello registers **32 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `DataSyncCleanupJob` | Fixed `6h` (`5m` delay) | `Merchello:DataSync` | Purges expired DataSync sessions, completed runs, and CSV files, and removes values that older versions copied from import files into presets and runs. Runs on **every** server to delete unused files from its own disk; the database part runs on the scheduling server only |
 | `McpMaintenanceJob` | Fixed `1h` (`2m` startup delay) | `Merchello:Mcp` | Expires stale pending AI proposals; purges expired OAuth requests/codes/grants/API keys and nulls completed proposal payloads >90d |
 | `InvoiceReminderJob` | `CheckIntervalHours` (`24h`) | Backoffice (**Store Settings → General & Policies → Store & Currency**) | Dispatches due-soon (`InvoiceReminderNotification`) and overdue (`InvoiceOverdueNotification`) alerts |
-| `UnfinishedOrderJob` | `5m` | None | Finishes paid orders when the site stopped just after the payment: sends the order emails and webhooks that are missing, sends the order to its fulfilment provider when that did not happen, and for a subscription renewal also reserves the stock and submits the order. It starts 15 minutes after the interruption. An order that was cancelled, refunded or changed by staff in the meantime is left alone, with a note on the order |
+| `UnfinishedOrderJob` | `5m` | None | Finishes paid orders when the site stopped just after the payment: sends the order emails and webhooks that are missing, sends the order to its fulfilment provider when that did not happen (also when a hold or a wait for stock had just ended), and for a subscription renewal also reserves the stock and submits the order. It also takes back or releases bought gift cards when the site stopped just after a refund, dispute or cancellation. It starts 15 minutes after the interruption. An order that was cancelled, refunded or changed by staff in the meantime is left alone, with a note on the order that says what to check |
 | `UnpaidInvoiceExpirationJob` | `UnpaidInvoiceExpirationIntervalMinutes` (`15m`, min `5m`) | Backoffice (**Store Settings → Checkout → Flow & Recovery**) / `Merchello:Checkout` | Cancels unpaid, unconfirmed checkout ghost invoices older than `UnpaidInvoiceExpirationHours` (`24h`) and releases reserved stock *(Backoffice runtime settings take precedence per store over `Merchello:Checkout` defaults)* |
 | `BasketCleanupJob` | `BasketCleanupIntervalHours` (`6h`) | `Merchello:Checkout` | Purges inactive anonymous baskets (`CustomerId == null`) older than `AnonymousBasketRetentionDays` (`30d`) with no active abandoned checkout or unpaid invoice |
 | `CustomUploadCleanupJob` | Fixed `6h` (`10m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced customer personalization uploads from `App_Data/Merchello/CustomUploads` |
@@ -10976,6 +11224,10 @@ Merchant-facing job schedules are configured in Backoffice (**Merchello → Stor
 - **Unpaid Invoice Expiration (`Checkout → Flow & Recovery` tab):** Per-store runtime `UnpaidInvoiceExpirationHours` and `UnpaidInvoiceExpirationIntervalMinutes` override the `Merchello:Checkout` defaults in `appsettings.json`.
 - **Invoice Reminders (`Store & Currency` tab):** `CheckIntervalHours` (`24`), `ReminderDaysBeforeDue` (`7`), `OverdueReminderIntervalDays` (`7`), `MaxOverdueReminders` (`3`).
 - **Product Review Invitations (`Product Reviews` tab):** `Enabled` (`true`), `EnableReviewInvitations` (`false`), `InvitationTrigger` (`ShipmentCreated`), `InvitationDelayDays` (`7`), `SendReminderEmail` (`true`), `ReminderDelayDays` (`7`), `RequireMarketingConsent` (`false`).
+
+### Archived Stores
+
+Jobs that finish business go on for an archived store: `OutboundDeliveryJob`, `FulfilmentPollingJob`, `FulfilmentRetryJob`, `UnfinishedOrderJob`, `UnpaidInvoiceExpirationJob`, `DraftOrderExpiryJob`, `TaxTransactionRetryJob`, `ExchangeRateRefreshJob`, and the release of held orders in `UpsellStatusJob`. Feeds, discounts, reminders, review invitations, abandoned cart and back-in-stock emails run for active stores only.
 
 ### Key Toggles & Monitoring
 

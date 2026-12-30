@@ -15,6 +15,7 @@ import {
   getSafeHttpOrRelativeUrl,
   formatLocalDateInput,
   formatCalendarDay,
+  toMomentOfDay,
   toReceivedMoment,
 } from "@shared/utils/formatting.js";
 
@@ -276,9 +277,22 @@ describe("formatting utilities", () => {
       expect(formatLocalDateInput(new Date())).toBe("2026-12-30");
       expect(formatLocalDateInput(new Date("2026-12-31T06:00:00Z"))).toBe("2026-12-31");
       expect(toReceivedMoment("2026-12-30")).toBeNull();
-      expect(toReceivedMoment("2026-12-29")).toBe("2026-12-29T12:00:00Z");
+      expect(toReceivedMoment("2026-12-29")).toBe("2026-12-29T17:00:00.000Z");
       expect(toReceivedMoment("")).toBeNull();
     });
+
+    it.each(["Pacific/Auckland", "Pacific/Kiritimati", "Pacific/Chatham", "Pacific/Honolulu", "Europe/London", "America/New_York"])(
+      "sends a moment that is on the chosen day here and in UTC, in %s",
+      (zone) => {
+        process.env.TZ = zone;
+
+        for (const day of ["2026-01-15", "2026-07-15"]) {
+          const moment = toMomentOfDay(day);
+          expect(moment).toMatch(new RegExp(`^${day}T(?!00:00:00).*Z$`)); // The server takes midnight as a day without a time
+          expect(formatLocalDateInput(new Date(moment))).toBe(day);
+        }
+      },
+    );
 
     it("sends yesterday as yesterday when it is still yesterday in UTC", () => {
       process.env.TZ = "Australia/Sydney";
