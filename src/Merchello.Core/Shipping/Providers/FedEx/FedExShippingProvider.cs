@@ -522,11 +522,7 @@ public class FedExShippingProvider(
                     }
 
                     var totalCost = rawCost.Value;
-                    var fedexCurrency = !string.IsNullOrWhiteSpace(ratedDetail.Currency)
-                        ? ratedDetail.Currency.Trim().ToUpperInvariant()
-                        : (!string.IsNullOrWhiteSpace(ratedDetail.ShipmentRateDetail?.Currency)
-                            ? ratedDetail.ShipmentRateDetail.Currency.Trim().ToUpperInvariant()
-                            : "USD");
+                    var fedexCurrency = GetIsoCurrency(ratedDetail) ?? "USD";
 
                     if (!string.Equals(fedexCurrency, requestCurrency, StringComparison.OrdinalIgnoreCase))
                     {
@@ -792,6 +788,12 @@ public class FedExShippingProvider(
         };
     }
 
+    private static string? GetIsoCurrency(FedExRatedShipmentDetail detail)
+    {
+        var code = !string.IsNullOrWhiteSpace(detail.Currency) ? detail.Currency : detail.ShipmentRateDetail?.Currency;
+        return string.IsNullOrWhiteSpace(code) ? null : FedExCurrencyCodes.ToIso(code);
+    }
+
     private static FedExRatedShipmentDetail? SelectBestRatedDetail(
         List<FedExRatedShipmentDetail>? details,
         string ratePreference,
@@ -806,7 +808,7 @@ public class FedExShippingProvider(
         {
             return details.FirstOrDefault(r =>
                        string.Equals(r.RateType, "LIST", StringComparison.OrdinalIgnoreCase) &&
-                       string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+                       string.Equals(GetIsoCurrency(r), requestCurrency, StringComparison.OrdinalIgnoreCase))
                    ?? details.FirstOrDefault(r =>
                        string.Equals(r.RateType, "LIST", StringComparison.OrdinalIgnoreCase))
                    ?? details.FirstOrDefault(r =>
@@ -818,10 +820,10 @@ public class FedExShippingProvider(
 
         return details.FirstOrDefault(r =>
                    string.Equals(r.RateType, "ACCOUNT", StringComparison.OrdinalIgnoreCase) &&
-                   string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+                   string.Equals(GetIsoCurrency(r), requestCurrency, StringComparison.OrdinalIgnoreCase))
                ?? details.FirstOrDefault(r =>
                    string.Equals(r.RateType, "PREFERRED_CURRENCY", StringComparison.OrdinalIgnoreCase) &&
-                   string.Equals(r.Currency ?? r.ShipmentRateDetail?.Currency, requestCurrency, StringComparison.OrdinalIgnoreCase))
+                   string.Equals(GetIsoCurrency(r), requestCurrency, StringComparison.OrdinalIgnoreCase))
                ?? details.FirstOrDefault(r =>
                    string.Equals(r.RateType, "ACCOUNT", StringComparison.OrdinalIgnoreCase))
                ?? details.FirstOrDefault(r =>

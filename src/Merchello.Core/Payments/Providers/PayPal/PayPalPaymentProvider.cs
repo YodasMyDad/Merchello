@@ -1784,58 +1784,51 @@ public partial class PayPalPaymentProvider(
             return false;
         }
 
-        try
-        {
-            // Get required headers (case-insensitive lookup)
-            var transmissionId = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-ID");
-            var transmissionTime = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-TIME");
-            var certUrl = GetHeaderValue(headers, "PAYPAL-CERT-URL");
-            var authAlgo = GetHeaderValue(headers, "PAYPAL-AUTH-ALGO");
-            var transmissionSig = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-SIG");
+        // Get required headers (case-insensitive lookup)
+        var transmissionId = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-ID");
+        var transmissionTime = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-TIME");
+        var certUrl = GetHeaderValue(headers, "PAYPAL-CERT-URL");
+        var authAlgo = GetHeaderValue(headers, "PAYPAL-AUTH-ALGO");
+        var transmissionSig = GetHeaderValue(headers, "PAYPAL-TRANSMISSION-SIG");
 
-            // All required headers must be present
-            if (string.IsNullOrEmpty(transmissionId) ||
-                string.IsNullOrEmpty(transmissionTime) ||
-                string.IsNullOrEmpty(certUrl) ||
-                string.IsNullOrEmpty(authAlgo) ||
-                string.IsNullOrEmpty(transmissionSig))
-            {
-                return false;
-            }
-
-            // Enforce replay freshness window on signed PAYPAL-TRANSMISSION-TIME header
-            if (!DateTimeOffset.TryParse(
-                    transmissionTime.Trim(),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out var parsedTransmissionTime) ||
-                DateTimeOffset.UtcNow - parsedTransmissionTime > MaxWebhookAge ||
-                parsedTransmissionTime - DateTimeOffset.UtcNow > MaxWebhookClockSkew)
-            {
-                return false;
-            }
-
-            // Validate that we have a valid JSON payload (trim leading whitespace / UTF-8 BOM)
-            var trimmedPayload = payload?.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-            if (string.IsNullOrEmpty(trimmedPayload) || !trimmedPayload.StartsWith('{'))
-            {
-                return false;
-            }
-
-            // Call PayPal's verify-webhook-signature API
-            return await VerifyWebhookSignatureAsync(
-                transmissionId,
-                transmissionTime,
-                certUrl,
-                authAlgo,
-                transmissionSig,
-                trimmedPayload,
-                cancellationToken);
-        }
-        catch
+        // All required headers must be present
+        if (string.IsNullOrEmpty(transmissionId) ||
+            string.IsNullOrEmpty(transmissionTime) ||
+            string.IsNullOrEmpty(certUrl) ||
+            string.IsNullOrEmpty(authAlgo) ||
+            string.IsNullOrEmpty(transmissionSig))
         {
             return false;
         }
+
+        // Enforce replay freshness window on signed PAYPAL-TRANSMISSION-TIME header
+        if (!DateTimeOffset.TryParse(
+                transmissionTime.Trim(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsedTransmissionTime) ||
+            DateTimeOffset.UtcNow - parsedTransmissionTime > MaxWebhookAge ||
+            parsedTransmissionTime - DateTimeOffset.UtcNow > MaxWebhookClockSkew)
+        {
+            return false;
+        }
+
+        // Validate that we have a valid JSON payload (trim leading whitespace / UTF-8 BOM)
+        var trimmedPayload = payload?.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        if (string.IsNullOrEmpty(trimmedPayload) || !trimmedPayload.StartsWith('{') || !IsJson(trimmedPayload))
+        {
+            return false;
+        }
+
+        // Call PayPal's verify-webhook-signature API
+        return await VerifyWebhookSignatureAsync(
+            transmissionId,
+            transmissionTime,
+            certUrl,
+            authAlgo,
+            transmissionSig,
+            trimmedPayload,
+            cancellationToken);
     }
 
     /// <summary>
@@ -1865,8 +1858,21 @@ public partial class PayPalPaymentProvider(
         return null;
     }
 
+    private static bool IsJson(string text)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// Calls PayPal's verify-webhook-signature API to validate the webhook.
+    /// Asks PayPal whether it sent this event. Throws when PayPal gives no verdict, because "invalid" would be wrong.
     /// </summary>
     private async Task<bool> VerifyWebhookSignatureAsync(
         string transmissionId,
@@ -1877,44 +1883,54 @@ public partial class PayPalPaymentProvider(
         string webhookPayload,
         CancellationToken cancellationToken)
     {
-        // Parse the webhook payload as a JSON element for the request
-        using var webhookEventDoc = JsonDocument.Parse(webhookPayload);
-        var webhookEvent = webhookEventDoc.RootElement;
-
-        var verifyPayload = new
+        using var buffer = new MemoryStream();
+        await using (var writer = new Utf8JsonWriter(buffer))
         {
-            auth_algo = authAlgo,
-            cert_url = certUrl,
-            transmission_id = transmissionId,
-            transmission_sig = transmissionSig,
-            transmission_time = transmissionTime,
-            webhook_id = _webhookId,
-            webhook_event = webhookEvent
-        };
+            writer.WriteStartObject();
+            writer.WriteString("auth_algo", authAlgo);
+            writer.WriteString("cert_url", certUrl);
+            writer.WriteString("transmission_id", transmissionId);
+            writer.WriteString("transmission_sig", transmissionSig);
+            writer.WriteString("transmission_time", transmissionTime);
+            writer.WriteString("webhook_id", _webhookId);
 
-        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
-        var serialized = JsonSerializer.Serialize(verifyPayload, jsonOptions);
+            // The signature covers the text as PayPal wrote it: serializing it again changes spaces, accents and quotes
+            writer.WritePropertyName("webhook_event");
+            writer.WriteRawValue(webhookPayload, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
 
-        var (success, _, body, _) = await SendPayPalRestRequestAsync(
+        var (success, statusCode, body, errorMessage) = await SendPayPalRestRequestAsync(
             HttpMethod.Post,
             "/v1/notifications/verify-webhook-signature",
-            jsonBody: serialized,
+            jsonBody: Encoding.UTF8.GetString(buffer.ToArray()),
             cancellationToken: cancellationToken);
 
-        if (!success || string.IsNullOrWhiteSpace(body))
+        if (!success)
         {
-            return false;
+            if (statusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
+            {
+                _logger?.LogWarning(
+                    "PayPal refused to check a webhook signature ({StatusCode}). Check that the webhook ID in the PayPal settings is right.",
+                    (int)statusCode);
+                return false;
+            }
+
+            throw new HttpRequestException(
+                errorMessage ?? $"PayPal could not check the webhook signature (HTTP {(int)statusCode}).",
+                inner: null,
+                statusCode);
         }
 
         using var verifyDoc = JsonDocument.Parse(body);
-
-        // Check verification_status is "SUCCESS"
-        if (verifyDoc.RootElement.TryGetProperty("verification_status", out var status))
+        if (verifyDoc.RootElement.ValueKind != JsonValueKind.Object ||
+            !verifyDoc.RootElement.TryGetProperty("verification_status", out var status) ||
+            status.ValueKind != JsonValueKind.String)
         {
-            return string.Equals(status.GetString(), "SUCCESS", StringComparison.OrdinalIgnoreCase);
+            throw new HttpRequestException("PayPal did not say whether the webhook signature is valid.");
         }
 
-        return false;
+        return string.Equals(status.GetString(), "SUCCESS", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <inheritdoc />

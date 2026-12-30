@@ -753,6 +753,16 @@ public partial class CheckoutExpressPaymentService(
 
         if (provider == null)
         {
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected because the payment provider was switched off");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,

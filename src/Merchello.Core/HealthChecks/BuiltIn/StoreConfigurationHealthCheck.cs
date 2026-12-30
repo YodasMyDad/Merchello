@@ -27,6 +27,7 @@ namespace Merchello.Core.HealthChecks.BuiltIn;
 /// - Lingering merchant store keys in appsettings.json when DB-backed settings exist
 /// - InstallSeedData enabled in non-Development environments
 /// - Store provider overrides whose settings cannot be read, or that run on defaults while the global settings differ
+/// - Payment provider settings that the gateway no longer accepts
 /// </summary>
 public class StoreConfigurationHealthCheck(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
@@ -46,6 +47,7 @@ public class StoreConfigurationHealthCheck(
 {
     private const int MinDownloadSecretLength = 32;
     private const int MaxInClauseBatchSize = 500;
+    private static readonly TimeSpan GatewayTimeout = TimeSpan.FromSeconds(10);
 
     public HealthCheckMetadata Metadata => new()
     {
@@ -250,6 +252,17 @@ public class StoreConfigurationHealthCheck(
                 IsError: false));
         }
 
+        var refusedSettings = await FindSettingsRefusedByGatewaysAsync(storesWithProviderRows, ct);
+        if (refusedSettings.Count > 0)
+        {
+            issues.Add(new ConfigurationIssue(
+                Id: "payment-provider-settings-refused",
+                Title: "Payment Provider Settings No Longer Accepted",
+                Summary: string.Join(" ", refusedSettings),
+                EditPath: "section/merchello/workspace/merchello-provider-payments/edit/payments",
+                IsError: true));
+        }
+
         if (hasPersistedStore)
         {
             var lingeringKeys = StoreConfigurationDiagnostics.FindConfiguredMerchantSettingKeys(configuration);
@@ -383,6 +396,54 @@ public class StoreConfigurationHealthCheck(
         }
 
         return (unreadable, unclear);
+    }
+
+    /// <summary>
+    /// What the gateways say is wrong with the saved settings of the payment providers that are on.
+    /// </summary>
+    private async Task<SortedSet<string>> FindSettingsRefusedByGatewaysAsync(IReadOnlyCollection<Guid> storeIds, CancellationToken ct)
+    {
+        SortedSet<string> problems = new(StringComparer.OrdinalIgnoreCase);
+        await AddProblemsAsync(credentialsStoreId: null, storeName: null);
+        if (storeContext == null)
+        {
+            return problems;
+        }
+
+        foreach (var storeId in storeIds)
+        {
+            var store = multiStoreService == null ? null : await multiStoreService.GetStoreByIdAsync(storeId, ct);
+            using var storeScope = storeContext.BeginScope(storeId, store?.StoreKey, isDefaultStore: false, isMultiStoreActive: true);
+            await AddProblemsAsync(storeId, store?.DisplayName ?? storeId.ToString());
+        }
+
+        return problems;
+
+        async Task AddProblemsAsync(Guid? credentialsStoreId, string? storeName)
+        {
+            var providers = paymentProviderManager == null ? null : await paymentProviderManager.GetEnabledProvidersAsync(ct);
+            foreach (var registered in providers ?? [])
+            {
+                if (registered.Setting?.CredentialsStoreId != credentialsStoreId)
+                {
+                    continue;
+                }
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(GatewayTimeout);
+                try
+                {
+                    if (await registered.Provider.FindSettingsProblemAsync(timeout.Token) is { Length: > 0 } problem)
+                    {
+                        problems.Add(storeName == null ? $"{registered.DisplayName}: {problem}" : $"{registered.DisplayName} ({storeName}): {problem}");
+                    }
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // A gateway that does not answer says nothing about the settings
+                }
+            }
+        }
     }
 
     private async Task<List<(string Name, ProviderConfiguration? Setting)>> LoadProviderRowsAsync(CancellationToken ct)

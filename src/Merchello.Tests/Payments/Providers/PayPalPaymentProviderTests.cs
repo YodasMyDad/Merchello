@@ -1279,6 +1279,88 @@ public class PayPalPaymentProviderTests
         result.ShouldBe(isValid);
     }
 
+    private static Dictionary<string, string> CreateSignatureHeaders() => new()
+    {
+        ["PAYPAL-TRANSMISSION-ID"] = "tx-id",
+        ["PAYPAL-TRANSMISSION-TIME"] = DateTimeOffset.UtcNow.ToString("O"),
+        ["PAYPAL-CERT-URL"] = "https://api.sandbox.paypal.com/cert?a=1&b=2",
+        ["PAYPAL-AUTH-ALGO"] = "SHA256withRSA",
+        ["PAYPAL-TRANSMISSION-SIG"] = "sig+value/=="
+    };
+
+    private static StubHttpMessageHandler CreateVerifyHandler(Func<string?, HttpResponseMessage> verify) => new((req, body) =>
+        req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)
+            ? JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_wh","expires_in":3600}""")
+            : verify(body));
+
+    /// <summary>PayPal compares the event with what it sent, so an event written anew does not pass.</summary>
+    [Fact]
+    public async Task ValidateWebhookAsync_ReturnsTheEventToPayPal_CharacterForCharacter()
+    {
+        const string payload = """
+            {"id":"WH-1",  "amount" : 10.00, "price":1.50E+2,
+              "summary":"Men's jacket for José & Zoë <b>+1</b> \/ \u00e9 \"new\" 😀", "empty":{ }}
+            """;
+        string? sent = null;
+        using var handler = CreateVerifyHandler(body =>
+        {
+            sent = body;
+            return JsonResponse(HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        });
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        (await provider.ValidateWebhookAsync(payload, CreateSignatureHeaders())).ShouldBeTrue();
+
+        sent.ShouldNotBeNull().ShouldContain(payload);
+        using var request = JsonDocument.Parse(sent);
+        request.RootElement.GetProperty("webhook_id").GetString().ShouldBe("WH-TEST-123");
+        request.RootElement.GetProperty("transmission_id").GetString().ShouldBe("tx-id");
+        request.RootElement.GetProperty("transmission_sig").GetString().ShouldBe("sig+value/==");
+        request.RootElement.GetProperty("cert_url").GetString().ShouldBe("https://api.sandbox.paypal.com/cert?a=1&b=2");
+        request.RootElement.GetProperty("auth_algo").GetString().ShouldBe("SHA256withRSA");
+        request.RootElement.TryGetProperty("transmission_time", out _).ShouldBeTrue();
+        request.RootElement.GetProperty("webhook_event").GetProperty("id").GetString().ShouldBe("WH-1");
+    }
+
+    /// <summary>"Invalid signature" is final for the caller, so it may only be said when PayPal said it.</summary>
+    [Theory]
+    [InlineData("connection-lost")]
+    [InlineData("timeout")]
+    [InlineData("500")]
+    [InlineData("503")]
+    [InlineData("429")]
+    [InlineData("401")]
+    [InlineData("not-json")]
+    [InlineData("no-status")]
+    public async Task ValidateWebhookAsync_PayPalGivesNoVerdict_IsNotCalledInvalid(string answer)
+    {
+        using var handler = CreateVerifyHandler(_ => answer switch
+        {
+            "connection-lost" => throw new HttpRequestException("connection lost"),
+            "timeout" => throw new TaskCanceledException("timeout"),
+            "not-json" => JsonResponse(HttpStatusCode.OK, "<html>"),
+            "no-status" => JsonResponse(HttpStatusCode.OK, "{}"),
+            _ => JsonResponse((HttpStatusCode)int.Parse(answer), "{}")
+        });
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        await Should.ThrowAsync<Exception>(() => provider.ValidateWebhookAsync("""{"id":"WH-1"}""", CreateSignatureHeaders()));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.OK, """{"verification_status":"FAILURE"}""")]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.BadRequest, """{"name":"VALIDATION_ERROR"}""")]
+    [InlineData("""{"id":"WH-1"}""", HttpStatusCode.NotFound, "{}")]
+    [InlineData("""{"id":""", HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""")]
+    [InlineData("""{"id":"WH-1"},"webhook_event":{"id":"WH-2"}""", HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""")]
+    public async Task ValidateWebhookAsync_RefusedByPayPalOrUnreadable_IsInvalid(string payload, HttpStatusCode status, string answer)
+    {
+        using var handler = CreateVerifyHandler(_ => JsonResponse(status, answer));
+        var provider = await CreateConfiguredProviderAsync(handler);
+
+        (await provider.ValidateWebhookAsync(payload, CreateSignatureHeaders())).ShouldBeFalse();
+    }
+
     private static ProcessPaymentRequest CreateProcessRequest(Guid invoiceId) => new()
     {
         InvoiceId = invoiceId,

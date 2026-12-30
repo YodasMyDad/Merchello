@@ -2,6 +2,7 @@ using Merchello.Core;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Settings.Models;
@@ -47,6 +48,28 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
             _requests.Add(request);
             return answer(request);
         });
+
+    /// <summary>
+    /// Some wallets take the money in the browser. Staff can switch the provider off in the seconds before the order.
+    /// </summary>
+    [Fact]
+    public async Task PaidInTheBrowser_ProviderWasSwitchedOff_TheMoneyGoesBack()
+    {
+        var stripe = ExpressCheckoutTestDriver.CreateGateway("stripe");
+        stripe.Setup(p => p.VoidPaymentAsync("pi_paid", It.IsAny<CancellationToken>())).ReturnsAsync(PaymentVoidResult.Successful("pi_paid"));
+        _express.Use(stripe.Object);
+        _fixture.PaymentProviderManagerMock
+            .Setup(m => m.GetProviderAsync("stripe", true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RegisteredPaymentProvider?)null);
+        await Shopper.StartCheckoutAsync();
+        await Shopper.Sessions.SaveActiveExpressOrderAsync(Shopper.BasketId, "pi_paid", "stripe");
+
+        var answer = await _express.PayAsync("stripe", "pi_paid");
+
+        answer.Success.ShouldBeFalse();
+        answer.ErrorMessage!.ShouldContain("is not available");
+        stripe.Verify(p => p.VoidPaymentAsync("pi_paid", It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     /// <summary>
     /// The first answer got lost. The gateway only recognises the second request by its key, and by the same order number.

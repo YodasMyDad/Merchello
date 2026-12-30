@@ -56,6 +56,12 @@ internal static class PaymentGatewayReferences
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// How the reference is written in the invoice's extended data in the database: as JSON inside a JSON text.
+    /// </summary>
+    internal static string ToStoredText(string gatewayReference) =>
+        JsonEncodedText.Encode(JsonEncodedText.Encode(gatewayReference.Trim()).ToString()).ToString();
+
     internal static void Save(Invoice invoice, string gatewayReference, Guid paymentId)
     {
         var references = Read(invoice);

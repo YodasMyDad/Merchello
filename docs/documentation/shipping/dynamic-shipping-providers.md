@@ -29,7 +29,7 @@ Dynamic shipping providers (`ConfigCapabilities.UsesLiveRates = true`) fetch liv
 
 ### FedEx
 
-**Provider Key:** `fedex` | Source: [`FedExShippingProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/FedEx/FedExShippingProvider.cs) (`Constants.ShippingProviders.ConfigKeys`). Uses FedEx REST Rates & Transit Times API v1 (`https://apis.fedex.com/rate/v1/rates/quotes` in production, `https://apis-sandbox.fedex.com` in sandbox) with automatic 401 token refresh retry, `rateRequestControlParameters.returnTransitTimes = true`, US imperial (`LB`/`IN`) vs non-US metric (`KG`/`CM`) units, and automatic `customsClearanceDetail` on international routes.
+**Provider Key:** `fedex` | Source: [`FedExShippingProvider.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Providers/FedEx/FedExShippingProvider.cs) (`Constants.ShippingProviders.ConfigKeys`). Uses FedEx REST Rates & Transit Times API v1 (`https://apis.fedex.com/rate/v1/rates/quotes` in production, `https://apis-sandbox.fedex.com` in sandbox) with automatic 401 token refresh retry, `rateRequestControlParameters.returnTransitTimes = true`, US imperial (`LB`/`IN`) vs non-US metric (`KG`/`CM`) units, automatic `customsClearanceDetail` on international routes, and translation of FedEx's own currency codes (such as `UKL` for `GBP`).
 
 | Key | Required | Notes |
 | --- | --- | --- |

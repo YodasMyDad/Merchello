@@ -299,6 +299,18 @@ public class PaymentWebhookController(
                 result = result.ForInvoice(currentInvoiceId);
             }
 
+            // The gateway may know the payment only by the reference of its first webhook
+            if (result.EventType is WebhookEventType.RefundCompleted or WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved &&
+                !string.IsNullOrWhiteSpace(result.GatewayReference) &&
+                await paymentService.FindPaymentByGatewayReferenceAsync(
+                    providerAlias,
+                    result.GatewayReference,
+                    result.InvoiceId,
+                    cancellationToken) is { } referencedPayment)
+            {
+                result = result.ForPayment(referencedPayment);
+            }
+
             // Handle the event based on type
             handlingOutcome = await HandleWebhookEventAsync(providerAlias, registeredProvider.Provider, result, webhookEventId, cancellationToken);
             if (handlingOutcome.CrossStoreRejected && isSharedUrl && registeredProvider.Setting is not { CredentialsStoreId: not null })
@@ -936,7 +948,8 @@ public class PaymentWebhookController(
                                         ? $"{webhookEventId}:{entry.TransactionId}"
                                         : null,
                                     Reason = entry.Reason ?? result.Reason,
-                                    IsCumulativeAmount = false
+                                    IsCumulativeAmount = false,
+                                    OrderLookupError = result.OrderLookupError
                                 },
                                 CancellationToken.None);
 
@@ -978,7 +991,8 @@ public class PaymentWebhookController(
                             WebhookEventId = webhookEventId,
                             Reason = result.Reason,
                             IsCumulativeAmount = result.IsCumulativeRefundAmount,
-                            IsFullRefund = result.IsFullRefund
+                            IsFullRefund = result.IsFullRefund,
+                            OrderLookupError = result.OrderLookupError
                         },
                         CancellationToken.None);
 
@@ -1375,6 +1389,7 @@ public class PaymentWebhookController(
                 OriginalTransactionId = result.OriginalTransactionId,
                 FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
                 InvoiceId = result.InvoiceId,
+                OrderLookupError = result.OrderLookupError,
                 IsResolved = entry.Outcome != null,
                 Amount = entry.Amount,
                 CurrencyCode = entry.CurrencyCode ?? result.CurrencyCode,
@@ -1393,6 +1408,7 @@ public class PaymentWebhookController(
                     OriginalTransactionId = result.OriginalTransactionId,
                     FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
                     InvoiceId = result.InvoiceId,
+                    OrderLookupError = result.OrderLookupError,
                     IsResolved = isResolved,
                     Amount = result.Amount,
                     CurrencyCode = result.CurrencyCode,

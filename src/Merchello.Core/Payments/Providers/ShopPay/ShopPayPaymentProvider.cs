@@ -151,6 +151,11 @@ public partial class ShopPayPaymentProvider(
         }
         """;
 
+    private const string NoAnswerMessage = "Shopify did not say which order this is about.";
+
+    private const string AccessRefusedMessage =
+        "Shopify refuses the Admin API access token, so refunds and disputes made in Shopify are not recorded. Enter a token with the read_orders and write_orders permissions in the Shop Pay settings.";
+
     private const string OrderReconciliationQuery = """
         query GetShopPayOrderForReconciliation($id: ID!) {
           order(id: $id) {
@@ -1438,18 +1443,16 @@ public partial class ShopPayPaymentProvider(
                     ?? Guid.NewGuid().ToString("N");
 
         // Enrich missing InvoiceId / OriginalTransactionId via Shopify Admin GraphQL when AdminAccessToken is configured
+        string? lookupError = null;
         if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(originalTransactionId)) &&
             !string.IsNullOrWhiteSpace(rawOrderId) &&
             config is { IsConfigured: true } &&
             !string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            var (resolvedInvoiceId, resolvedOriginalTxId) = await LookupOrderForReconciliationAsync(
-                config,
-                rawOrderId,
-                cancellationToken);
-
-            invoiceId ??= resolvedInvoiceId;
-            originalTransactionId ??= resolvedOriginalTxId;
+            var lookup = await LookupOrderForReconciliationAsync(config, rawOrderId, cancellationToken);
+            invoiceId ??= lookup.InvoiceId;
+            originalTransactionId ??= lookup.OriginalTransactionId;
+            lookupError = lookup.Error;
         }
 
         decimal? amount = null;
@@ -1504,14 +1507,19 @@ public partial class ShopPayPaymentProvider(
                 originalTransactionId: originalTransactionId);
         }
 
-        return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.RefundCompleted,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency,
-            originalTransactionId: originalTransactionId);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.RefundCompleted,
+            EventId = eventId,
+            TransactionId = transactionId,
+            OriginalTransactionId = originalTransactionId,
+            GatewayReference = ToOrderReference(rawOrderId),
+            OrderLookupError = lookupError,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency
+        };
     }
 
     /// <summary>
@@ -1552,23 +1560,19 @@ public partial class ShopPayPaymentProvider(
             ? dispute.CheckoutToken.Trim()
             : null;
 
+        string? lookupError = null;
         if ((!invoiceId.HasValue || string.IsNullOrWhiteSpace(originalTransactionId)) &&
             !string.IsNullOrWhiteSpace(rawOrderId) &&
             config is { IsConfigured: true } &&
             !string.IsNullOrWhiteSpace(config.AdminAccessToken))
         {
-            var (resolvedInvoiceId, resolvedOriginalTxId) = await LookupOrderForReconciliationAsync(
-                config,
-                rawOrderId,
-                cancellationToken);
-
-            invoiceId ??= resolvedInvoiceId;
-            originalTransactionId ??= resolvedOriginalTxId;
+            var lookup = await LookupOrderForReconciliationAsync(config, rawOrderId, cancellationToken);
+            invoiceId ??= lookup.InvoiceId;
+            originalTransactionId ??= lookup.OriginalTransactionId;
+            lookupError = lookup.Error;
         }
 
-        originalTransactionId ??= !string.IsNullOrWhiteSpace(rawOrderId)
-            ? NormalizeShopifyGid(rawOrderId, "Order")
-            : null;
+        originalTransactionId ??= ToOrderReference(rawOrderId);
 
         decimal? amount = decimal.TryParse(dispute.Amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount)
             ? parsedAmount
@@ -1606,19 +1610,33 @@ public partial class ShopPayPaymentProvider(
             ? webhookId
             : $"{topic}:{transactionId}";
 
-        return WebhookProcessingResult.Successful(
-            eventType: eventType,
-            transactionId: transactionId,
-            invoiceId: invoiceId,
-            amount: amount,
-            eventId: eventId,
-            currencyCode: currency,
-            originalTransactionId: originalTransactionId,
-            reason: dispute.Reason,
-            disputeOutcome: disputeOutcome);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = eventType,
+            EventId = eventId,
+            TransactionId = transactionId,
+            OriginalTransactionId = originalTransactionId,
+            GatewayReference = ToOrderReference(rawOrderId),
+            OrderLookupError = lookupError,
+            InvoiceId = invoiceId,
+            Amount = amount,
+            CurrencyCode = currency,
+            Reason = dispute.Reason,
+            DisputeOutcome = disputeOutcome
+        };
     }
 
-    private async Task<(Guid? InvoiceId, string? OriginalTransactionId)> LookupOrderForReconciliationAsync(
+    /// <summary>
+    /// The reference that a payment gets from its <c>orders/paid</c> webhook.
+    /// </summary>
+    private static string? ToOrderReference(string? rawOrderId) =>
+        string.IsNullOrWhiteSpace(rawOrderId) ? null : NormalizeShopifyGid(rawOrderId, "Order");
+
+    /// <summary>
+    /// Asks Shopify which invoice and payment an order is about. An error means that Shopify did not say, not that there is none.
+    /// </summary>
+    private async Task<(Guid? InvoiceId, string? OriginalTransactionId, string? Error)> LookupOrderForReconciliationAsync(
         ShopPayConfig config,
         string rawOrderId,
         CancellationToken cancellationToken)
@@ -1635,7 +1653,7 @@ public partial class ShopPayPaymentProvider(
                 }
             };
 
-            var (ok, doc, errorMsg, _) = await SendGraphQlAsync(
+            var (ok, doc, errorMsg, errorCode) = await SendGraphQlAsync(
                 endpointUrl: BuildAdminGraphQlUrl(config),
                 accessTokenHeaderName: "X-Shopify-Access-Token",
                 accessToken: config.AdminAccessToken!,
@@ -1645,19 +1663,26 @@ public partial class ShopPayPaymentProvider(
 
             if (!ok || doc is null)
             {
-                logger.LogWarning(
-                    "Shop Pay Admin GraphQL order lookup failed during webhook reconciliation for order '{OrderId}': {Error}",
+                var isRefused = IsAccessRefused(errorCode);
+                logger.Log(
+                    isRefused ? LogLevel.Error : LogLevel.Warning,
+                    "Shop Pay Admin GraphQL order lookup failed during webhook reconciliation for order '{OrderId}': {Error} {Advice}",
                     orderGid,
-                    errorMsg);
-                return (null, null);
+                    errorMsg,
+                    isRefused ? AccessRefusedMessage : "Shopify is expected to send the webhook again.");
+                return (null, null, isRefused ? AccessRefusedMessage : NoAnswerMessage);
             }
 
             using (doc)
             {
-                if (!TryGetObjectProperty(doc.RootElement, "data", out var dataElement) ||
-                    !TryGetObjectProperty(dataElement, "order", out var orderElement))
+                if (!TryGetObjectProperty(doc.RootElement, "data", out var dataElement))
                 {
-                    return (null, null);
+                    return (null, null, NoAnswerMessage);
+                }
+
+                if (!TryGetObjectProperty(dataElement, "order", out var orderElement))
+                {
+                    return (null, null, null);
                 }
 
                 var resolvedInvoiceId = ReadSourceIdentifier(GetStringProperty(orderElement, "sourceIdentifier"));
@@ -1697,17 +1722,45 @@ public partial class ShopPayPaymentProvider(
                     }
                 }
 
-                return (resolvedInvoiceId, resolvedOriginalTxId);
+                return (resolvedInvoiceId, resolvedOriginalTxId, null);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(
                 ex,
                 "Failed to query Shopify Admin GraphQL for order '{OrderId}' during webhook reconciliation.",
                 rawOrderId);
-            return (null, null);
+            return (null, null, NoAnswerMessage);
         }
+    }
+
+    /// <summary>
+    /// Whether Shopify turned the Admin API token down. Asking again does not help then.
+    /// </summary>
+    private static bool IsAccessRefused(string? errorCode) => errorCode is "401" or "403" or "ACCESS_DENIED";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Checkout works without a valid Admin API token, so nothing else tells staff that refunds and disputes made in Shopify
+    /// are no longer recorded.
+    /// </remarks>
+    public override async Task<string?> FindSettingsProblemAsync(CancellationToken cancellationToken = default)
+    {
+        if (_config is not { IsConfigured: true, AdminAccessToken: { Length: > 0 } adminAccessToken } config)
+        {
+            return null;
+        }
+
+        var (ok, doc, _, errorCode) = await SendGraphQlAsync(
+            endpointUrl: BuildAdminGraphQlUrl(config),
+            accessTokenHeaderName: "X-Shopify-Access-Token",
+            accessToken: adminAccessToken,
+            graphQlRequest: new ShopPayGraphQlRequest { Query = "query { orders(first: 1) { nodes { id } } }" },
+            idempotencyKey: null,
+            cancellationToken: cancellationToken);
+        doc?.Dispose();
+        return !ok && IsAccessRefused(errorCode) ? AccessRefusedMessage : null;
     }
 
     private static (decimal Total, bool HasAny, string? Currency) SumRefundTransactionsByStatus(
