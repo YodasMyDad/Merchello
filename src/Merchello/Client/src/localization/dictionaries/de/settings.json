@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Agents erlauben, Produkte mit Abfragefiltern und Seitennummerierung zu durchsuchen.",
     "ucpCapabilityCatalogSearchLabel": "Katalogsuche",
     "ucpCapabilityCheckoutDesc": "Agents erlauben, Kassensitzungen zu erstellen und zu verwalten.",
-    "ucpCapabilityIdentityDesc": "Agents erlauben, externe Käuferidentitäten über OAuth 2.0 zu verknüpfen.",
-    "ucpCapabilityIdentityLabel": "Identitätsverknüpfung",
     "ucpCapabilityOrderDesc": "Agents erlauben, Bestelldetails und -status nach dem Kassenvorgang abzurufen.",
     "ucpCapabilityOrderLabel": "Bestellung",
     "ucpClipboardFailed": "Schreiben in die Zwischenablage fehlgeschlagen.",

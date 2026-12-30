@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Разрешить агентам искать товары с фильтрами запросов и постраничной навигацией.",
     "ucpCapabilityCatalogSearchLabel": "Поиск по каталогу",
     "ucpCapabilityCheckoutDesc": "Разрешить агентам создавать сеансы оформления заказа и управлять ими.",
-    "ucpCapabilityIdentityDesc": "Разрешить агентам привязывать внешние идентификаторы покупателей через OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Привязка идентификации",
     "ucpCapabilityOrderDesc": "Разрешить агентам получать данные и статус заказа после оформления.",
     "ucpCapabilityOrderLabel": "Заказ",
     "ucpClipboardFailed": "Не удалось записать в буфер обмена.",

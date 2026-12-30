@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Aracıların sorgu filtreleri ve sayfalandırma ile ürün aramasına izin ver.",
     "ucpCapabilityCatalogSearchLabel": "Katalog Arama",
     "ucpCapabilityCheckoutDesc": "Aracıların ödeme oturumları oluşturmasına ve yönetmesine izin ver.",
-    "ucpCapabilityIdentityDesc": "Aracıların OAuth 2.0 üzerinden harici alıcı kimliklerini bağlamasına izin ver.",
-    "ucpCapabilityIdentityLabel": "Kimlik Bağlama",
     "ucpCapabilityOrderDesc": "Aracıların ödemeden sonra sipariş ayrıntılarını ve durumunu almasına izin ver.",
     "ucpCapabilityOrderLabel": "Sipariş",
     "ucpClipboardFailed": "Panoya yazma başarısız oldu.",

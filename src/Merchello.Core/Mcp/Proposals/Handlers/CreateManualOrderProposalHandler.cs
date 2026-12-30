@@ -104,22 +104,33 @@ public class CreateManualOrderProposalHandler(
             }
         }
 
-        var estimate = await EstimateAsync(request, ct);
-        var currency = runtime.Merchello.StoreCurrencyCode;
+        var totals = await invoiceService.PreviewManualOrderAsync(request, ct);
+        if (!totals.Success || totals.Data is not { } estimate)
+        {
+            return McpProposalResult.Rejected(totals.ErrorMessage ?? "The total of the order could not be worked out.");
+        }
+
+        List<string> warnings =
+        [
+            "The order is assigned to the store's default warehouse and its first shipping option.",
+            "The enabled emails and webhooks for a new order are sent when the order is created."
+        ];
+        if (estimate.TaxServiceName is { } taxServiceName)
+        {
+            warnings.Add($"{taxServiceName} works out the tax when the order is created. The total shown uses the store's own tax rates, so it can differ.");
+        }
+
         var payloadJson = McpProposalJson.Serialize(args.ToCreatePayload());
         using var payloadDoc = JsonDocument.Parse(payloadJson);
         var preview = new McpProposalPreview
         {
             Skipped = skipped,
             AffectedCount = 1,
-            Warnings =
-            [
-                "The order is assigned to the store's default warehouse and its first shipping option.",
-                "The enabled emails and webhooks for a new order are sent when the order is created."
-            ],
+            Warnings = warnings,
             Metadata = new Dictionary<string, object?>
             {
-                ["currencyCode"] = currency,
+                ["currencyCode"] = estimate.CurrencyCode,
+                ["pricesIncludeTax"] = estimate.PricesIncludeTax,
                 ["subTotal"] = estimate.SubTotal,
                 ["estimatedTax"] = estimate.Tax,
                 ["estimatedTotal"] = estimate.Total,
@@ -134,7 +145,7 @@ public class CreateManualOrderProposalHandler(
                 ActionKind = ActionKind,
                 Mode = Mode,
                 Title = $"Create Manual Order ({request.CustomItems.Count} item{(request.CustomItems.Count == 1 ? "" : "s")})",
-                Summary = $"Create manual order (Est. total {estimate.Total:0.00} {currency}).", // No name: erasure finds proposals by email address
+                Summary = $"Create manual order (Est. total {estimate.Total:0.00} {estimate.CurrencyCode}).", // No name: erasure finds proposals by email address
                 PayloadJson = payloadJson,
                 Preview = preview,
                 TargetIds = [],
@@ -149,8 +160,7 @@ public class CreateManualOrderProposalHandler(
     public async Task<McpProposalState?> ReadCurrentStateAsync(JsonElement payload, CancellationToken ct = default)
     {
         var change = payload.Deserialize<CreateManualOrderDto>(McpProposalJson.Options)!;
-        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var estimate = await EstimateAsync(change, ct);
+        var totals = await invoiceService.PreviewManualOrderAsync(change, ct);
         var labels = new Dictionary<string, string> { [string.Empty] = "ManualOrder" };
         for (var i = 0; i < change.CustomItems.Count; i++)
         {
@@ -170,30 +180,20 @@ public class CreateManualOrderProposalHandler(
                 {
                     Entity = "ManualOrder",
                     Field = "EstimatedTotal",
-                    NewValue = $"{estimate.Total:0.00} {runtime.Merchello.StoreCurrencyCode} (items {estimate.SubTotal:0.00}, tax {estimate.Tax:0.00})",
+                    NewValue = totals.Data is { } estimate
+                        ? DescribeTotal(estimate)
+                        : totals.ErrorMessage ?? "The total of the order could not be worked out.",
                     Operation = "create"
                 }
             ]
         };
     }
 
-    private async Task<(decimal SubTotal, decimal Tax, decimal Total)> EstimateAsync(CreateManualOrderDto request, CancellationToken ct)
+    private static string DescribeTotal(ManualOrderTotalsDto totals)
     {
-        var address = request.ShippingAddress ?? request.BillingAddress;
-        var subTotal = 0m;
-        var tax = 0m;
-        foreach (var item in request.CustomItems)
-        {
-            var line = Math.Round(item.Price * item.Quantity, 2, MidpointRounding.AwayFromZero);
-            subTotal += line;
-            if (item.TaxGroupId.HasValue && address.CountryCode != null)
-            {
-                var rate = await taxService.GetApplicableRateAsync(item.TaxGroupId.Value, address.CountryCode, address.RegionCode, ct);
-                tax += Math.Round(line * (rate / 100m), 2, MidpointRounding.AwayFromZero);
-            }
-        }
-
-        return (subTotal, tax, subTotal + tax);
+        var tax = totals.PricesIncludeTax ? "of which tax" : "tax";
+        var taxService = totals.TaxServiceName == null ? string.Empty : $", before {totals.TaxServiceName} works out the tax";
+        return $"{totals.Total:0.00} {totals.CurrencyCode} (items {totals.SubTotal:0.00}, {tax} {totals.Tax:0.00}{taxService})";
     }
 
     public async Task<string> ComputeSnapshotHashAsync(

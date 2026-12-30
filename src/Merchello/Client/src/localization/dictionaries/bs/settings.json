@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Dozvoli agentima pretragu proizvoda sa filterima upita i paginacijom.",
     "ucpCapabilityCatalogSearchLabel": "Pretraga kataloga",
     "ucpCapabilityCheckoutDesc": "Dozvoli agentima kreiranje i upravljanje sesijama naplate.",
-    "ucpCapabilityIdentityDesc": "Dozvoli agentima povezivanje vanjskih identiteta kupaca putem OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Povezivanje identiteta",
     "ucpCapabilityOrderDesc": "Dozvoli agentima preuzimanje detalja i statusa narudžbe nakon naplate.",
     "ucpCapabilityOrderLabel": "Narudžba",
     "ucpClipboardFailed": "Kopiranje u međuspremnik nije uspjelo.",

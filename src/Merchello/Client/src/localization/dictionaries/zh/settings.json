@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "允许代理使用查询筛选器和分页搜索商品。",
     "ucpCapabilityCatalogSearchLabel": "目录搜索",
     "ucpCapabilityCheckoutDesc": "允许代理创建和管理结账会话。",
-    "ucpCapabilityIdentityDesc": "允许代理通过 OAuth 2.0 关联外部买家身份。",
-    "ucpCapabilityIdentityLabel": "身份关联",
     "ucpCapabilityOrderDesc": "允许代理在结账后检索订单详情和状态。",
     "ucpCapabilityOrderLabel": "订单",
     "ucpClipboardFailed": "写入剪贴板失败。",

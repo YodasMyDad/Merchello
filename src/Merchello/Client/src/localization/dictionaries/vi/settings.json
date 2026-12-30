@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Cho phép tác nhân tìm kiếm sản phẩm với bộ lọc truy vấn và phân trang.",
     "ucpCapabilityCatalogSearchLabel": "Tìm kiếm danh mục",
     "ucpCapabilityCheckoutDesc": "Cho phép tác nhân tạo và quản lý các phiên thanh toán.",
-    "ucpCapabilityIdentityDesc": "Cho phép tác nhân liên kết danh tính người mua bên ngoài qua OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Liên kết danh tính",
     "ucpCapabilityOrderDesc": "Cho phép tác nhân truy xuất chi tiết và trạng thái đơn hàng sau khi thanh toán.",
     "ucpCapabilityOrderLabel": "Đơn hàng",
     "ucpClipboardFailed": "Không thể ghi vào bộ nhớ tạm.",

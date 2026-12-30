@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Tillad agenter at søge i produkter med forespørgselsfiltre og sideinddeling.",
     "ucpCapabilityCatalogSearchLabel": "Katalogsøgning",
     "ucpCapabilityCheckoutDesc": "Tillad agenter at oprette og administrere checkout-sessioner.",
-    "ucpCapabilityIdentityDesc": "Tillad agenter at koble eksterne køberidentiteter via OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Identitetskobling",
     "ucpCapabilityOrderDesc": "Tillad agenter at hente ordredetaljer og status efter checkout.",
     "ucpCapabilityOrderLabel": "Ordre",
     "ucpClipboardFailed": "Kopiering til udklipsholder mislykkedes.",

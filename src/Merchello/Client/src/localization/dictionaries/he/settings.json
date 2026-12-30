@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "אפשר לסוכנים לחפש מוצרים באמצעות מסנני שאילתה ועימוד.",
     "ucpCapabilityCatalogSearchLabel": "חיפוש בקטלוג",
     "ucpCapabilityCheckoutDesc": "אפשר לסוכנים ליצור ולנהל סשנים של קופה.",
-    "ucpCapabilityIdentityDesc": "אפשר לסוכנים לקשר זהויות קונים חיצוניות באמצעות OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "קישור זהות",
     "ucpCapabilityOrderDesc": "אפשר לסוכנים לאחזר פרטי הזמנה וסטטוס לאחר התשלום.",
     "ucpCapabilityOrderLabel": "הזמנה",
     "ucpClipboardFailed": "הכתיבה ללוח נכשלה.",

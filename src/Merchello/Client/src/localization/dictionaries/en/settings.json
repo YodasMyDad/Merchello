@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Allow agents to search products with query filters and pagination.",
     "ucpCapabilityCatalogSearchLabel": "Catalogue Search",
     "ucpCapabilityCheckoutDesc": "Allow agents to create and manage checkout sessions.",
-    "ucpCapabilityIdentityDesc": "Allow agents to link external buyer identities via OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Identity Linking",
     "ucpCapabilityOrderDesc": "Allow agents to retrieve order details and status after checkout.",
     "ucpCapabilityOrderLabel": "Order",
     "ucpClipboardFailed": "Clipboard write failed.",

@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "السماح للوكلاء بالبحث عن المنتجات باستخدام عوامل تصفية الاستعلام وترقيم الصفحات.",
     "ucpCapabilityCatalogSearchLabel": "بحث الكتالوج",
     "ucpCapabilityCheckoutDesc": "السماح للوكلاء بإنشاء جلسات إتمام الطلب وإدارتها.",
-    "ucpCapabilityIdentityDesc": "السماح للوكلاء بربط هويات المشترين الخارجية عبر OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "ربط الهوية",
     "ucpCapabilityOrderDesc": "السماح للوكلاء باسترداد تفاصيل الطلب وحالته بعد إتمام الطلب.",
     "ucpCapabilityOrderLabel": "الطلب",
     "ucpClipboardFailed": "فشلت الكتابة إلى الحافظة.",

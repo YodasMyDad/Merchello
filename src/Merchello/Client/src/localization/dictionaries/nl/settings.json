@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Sta agents toe producten te zoeken met filters en paginering.",
     "ucpCapabilityCatalogSearchLabel": "Catalogus doorzoeken",
     "ucpCapabilityCheckoutDesc": "Sta agents toe checkout-sessies aan te maken en te beheren.",
-    "ucpCapabilityIdentityDesc": "Sta agents toe externe koperidentiteiten te koppelen via OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Identiteitskoppeling",
     "ucpCapabilityOrderDesc": "Sta agents toe bestelgegevens en status op te halen na de checkout.",
     "ucpCapabilityOrderLabel": "Bestelling",
     "ucpClipboardFailed": "Kopiëren naar klembord mislukt.",

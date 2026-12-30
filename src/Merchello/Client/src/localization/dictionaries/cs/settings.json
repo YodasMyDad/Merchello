@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Umožnit agentům vyhledávat produkty pomocí filtrů dotazů a stránkování.",
     "ucpCapabilityCatalogSearchLabel": "Vyhledávání v katalogu",
     "ucpCapabilityCheckoutDesc": "Umožnit agentům vytvářet a spravovat relace pokladny.",
-    "ucpCapabilityIdentityDesc": "Umožnit agentům propojovat externí identity kupujících prostřednictvím OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Propojení identity",
     "ucpCapabilityOrderDesc": "Umožnit agentům načítat podrobnosti a stav objednávky po dokončení pokladny.",
     "ucpCapabilityOrderLabel": "Objednávka",
     "ucpClipboardFailed": "Zápis do schránky se nezdařil.",

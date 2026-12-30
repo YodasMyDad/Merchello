@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "允許代理程式使用查詢篩選與分頁搜尋商品。",
     "ucpCapabilityCatalogSearchLabel": "目錄搜尋",
     "ucpCapabilityCheckoutDesc": "允許代理程式建立及管理結帳工作階段。",
-    "ucpCapabilityIdentityDesc": "允許代理程式透過 OAuth 2.0 連結外部買家身分。",
-    "ucpCapabilityIdentityLabel": "身分連結",
     "ucpCapabilityOrderDesc": "允許代理程式在結帳後擷取訂單詳細資料與狀態。",
     "ucpCapabilityOrderLabel": "訂單",
     "ucpClipboardFailed": "寫入剪貼簿失敗。",

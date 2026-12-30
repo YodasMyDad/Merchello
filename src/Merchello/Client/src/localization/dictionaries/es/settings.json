@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Permite a los agentes buscar productos con filtros de consulta y paginación.",
     "ucpCapabilityCatalogSearchLabel": "Búsqueda en el catálogo",
     "ucpCapabilityCheckoutDesc": "Permite a los agentes crear y gestionar sesiones de finalizar compra.",
-    "ucpCapabilityIdentityDesc": "Permite a los agentes vincular identidades externas de compradores mediante OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Vinculación de identidad",
     "ucpCapabilityOrderDesc": "Permite a los agentes obtener los detalles y el estado del pedido tras finalizar compra.",
     "ucpCapabilityOrderLabel": "Pedido",
     "ucpClipboardFailed": "Error al escribir en el portapapeles.",

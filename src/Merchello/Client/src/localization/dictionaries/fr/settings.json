@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Autoriser les agents à rechercher des produits avec filtres de requête et pagination.",
     "ucpCapabilityCatalogSearchLabel": "Recherche dans le catalogue",
     "ucpCapabilityCheckoutDesc": "Autoriser les agents à créer et gérer des sessions de paiement.",
-    "ucpCapabilityIdentityDesc": "Autoriser les agents à lier des identités d'acheteur externes via OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Liaison d'identité",
     "ucpCapabilityOrderDesc": "Autoriser les agents à récupérer les détails et le statut d'une commande après le paiement.",
     "ucpCapabilityOrderLabel": "Commande",
     "ucpClipboardFailed": "Échec de l'écriture dans le presse-papiers.",

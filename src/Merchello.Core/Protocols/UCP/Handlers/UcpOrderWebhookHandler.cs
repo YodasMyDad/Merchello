@@ -529,7 +529,6 @@ public class UcpOrderWebhookHandler(
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup

@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Permite agenților să caute produse cu filtre de interogare și paginare.",
     "ucpCapabilityCatalogSearchLabel": "Căutare în catalog",
     "ucpCapabilityCheckoutDesc": "Permite agenților să creeze și să gestioneze sesiuni de finalizare a comenzii.",
-    "ucpCapabilityIdentityDesc": "Permite agenților să asocieze identități externe ale cumpărătorilor prin OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Asociere identitate",
     "ucpCapabilityOrderDesc": "Permite agenților să preia detaliile și starea comenzii după finalizare.",
     "ucpCapabilityOrderLabel": "Comandă",
     "ucpClipboardFailed": "Scrierea în clipboard a eșuat.",

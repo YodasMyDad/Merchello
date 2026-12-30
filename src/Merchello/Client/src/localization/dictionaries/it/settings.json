@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Consenti agli agenti di cercare prodotti con filtri di query e paginazione.",
     "ucpCapabilityCatalogSearchLabel": "Ricerca catalogo",
     "ucpCapabilityCheckoutDesc": "Consenti agli agenti di creare e gestire sessioni di checkout.",
-    "ucpCapabilityIdentityDesc": "Consenti agli agenti di collegare identità esterne dell'acquirente tramite OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Collegamento identità",
     "ucpCapabilityOrderDesc": "Consenti agli agenti di recuperare i dettagli e lo stato dell'ordine dopo il checkout.",
     "ucpCapabilityOrderLabel": "Ordine",
     "ucpClipboardFailed": "Scrittura negli appunti non riuscita.",

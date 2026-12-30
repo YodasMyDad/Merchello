@@ -591,8 +591,6 @@
     "ucpCapabilityCatalogSearchDesc": "Zezwalaj agentom na wyszukiwanie produktów z użyciem filtrów zapytań i stronicowania.",
     "ucpCapabilityCatalogSearchLabel": "Przeszukiwanie katalogu",
     "ucpCapabilityCheckoutDesc": "Zezwalaj agentom na tworzenie sesji kasy i zarządzanie nimi.",
-    "ucpCapabilityIdentityDesc": "Zezwalaj agentom na łączenie zewnętrznych tożsamości kupujących za pomocą OAuth 2.0.",
-    "ucpCapabilityIdentityLabel": "Łączenie tożsamości",
     "ucpCapabilityOrderDesc": "Zezwalaj agentom na pobieranie szczegółów i statusu zamówienia po zakończeniu zakupów w kasie.",
     "ucpCapabilityOrderLabel": "Zamówienie",
     "ucpClipboardFailed": "Zapis do schowka nie powiódł się.",
