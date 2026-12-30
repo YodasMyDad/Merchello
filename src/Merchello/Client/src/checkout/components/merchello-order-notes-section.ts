@@ -120,6 +120,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                     <input
                       id="checkout-is-gift"
                       type="checkbox"
+                      autocomplete="off"
                       .checked=${s.isGift}
                       aria-describedby=${s.isGift ? "checkout-is-gift-hint" : nothing}
                       @change=${(e: Event) =>

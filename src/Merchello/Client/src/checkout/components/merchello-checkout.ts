@@ -442,6 +442,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                     <input
                                       id="checkout-fulfillment-ship"
                                       type="radio"
+                                      autocomplete="off"
                                       name="checkout-fulfillment-mode"
                                       value="ship"
                                       .checked=${!this.engine.isLocalPickup}
@@ -461,6 +462,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                     <input
                                       id="checkout-fulfillment-pickup"
                                       type="radio"
+                                      autocomplete="off"
                                       name="checkout-fulfillment-mode"
                                       value="pickup"
                                       .checked=${this.engine.isLocalPickup}
@@ -604,6 +606,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
               >
                 <input
                   type="radio"
+                  autocomplete="off"
                   name="checkout-pickup-location"
                   value=${warehouseId}
                   .checked=${isSelected}

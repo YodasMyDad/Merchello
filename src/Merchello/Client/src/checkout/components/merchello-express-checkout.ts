@@ -492,6 +492,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
           <label for="express-accept-terms" class="checkout-check">
             <input
               type="checkbox"
+              autocomplete="off"
               id="express-accept-terms"
               .checked=${s.acceptedTerms}
               @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}

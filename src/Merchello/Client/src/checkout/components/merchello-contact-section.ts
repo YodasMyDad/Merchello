@@ -70,6 +70,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   <input
                     id="checkout-accepts-marketing"
                     type="checkbox"
+                    autocomplete="off"
                     .checked=${s.acceptsMarketing}
                     aria-describedby=${s.requireMarketingDoubleOptIn && s.acceptsMarketing
                       ? "checkout-marketing-double-optin-hint"
@@ -266,6 +267,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
               <label class="checkout-check">
                 <input
                   type="checkbox"
+                  autocomplete="off"
                   .checked=${s.createAccount}
                   aria-expanded=${s.createAccount ? "true" : "false"}
                   aria-controls="checkout-create-account-panel"
