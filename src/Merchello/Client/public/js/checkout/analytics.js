@@ -77,9 +77,10 @@
  * checkout:error
  *   Emitted on checkout errors
  *   Payload: {
- *     error_type: string,        // e.g., "payment_failed", "validation_error"
+ *     error_type: string,        // "payment_failed", "payment_refused" (not charged, e.g. the total changed),
+ *                                // "payment_unconfirmed" (nobody knows yet) or "checkout_failed"
  *     error_message: string,
- *     step: string               // current checkout step
+ *     step: string               // "payment" or "checkout"
  *   }
  *
  * Item Object Schema:

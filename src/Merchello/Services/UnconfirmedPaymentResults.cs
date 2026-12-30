@@ -44,6 +44,19 @@ internal static class UnconfirmedPaymentResults
         ErrorMessage = refusal.ErrorMessage
     };
 
+    /// <summary>
+    /// The page locks itself on <see cref="Status"/>, as it does after a card payment without an answer.
+    /// </summary>
+    internal static CheckoutApiResult CreateExpress(Guid? invoiceId, string message = Message) =>
+        CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+        {
+            Success = false,
+            InvoiceId = invoiceId,
+            Status = Status,
+            ErrorMessage = message,
+            ErrorCode = "PAYMENT_UNCONFIRMED"
+        });
+
     internal static ProcessPaymentResultDto Create(Guid invoiceId) => new()
     {
         Success = false,

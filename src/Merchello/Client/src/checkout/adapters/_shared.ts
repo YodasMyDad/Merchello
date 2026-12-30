@@ -128,6 +128,12 @@ export function resolveAdapterCheckoutPath(subPath: string): string {
   return `${normalizedBase}${normalizedSuffix}`;
 }
 
+/** The page that finds out how a payment without a clear answer ended. */
+export function resolvePaymentReturnPath(invoiceId: string | null | undefined, providerAlias: string): string {
+  const order = invoiceId ? `invoiceId=${encodeURIComponent(invoiceId)}&` : "";
+  return resolveAdapterCheckoutPath(`return?${order}provider=${encodeURIComponent(providerAlias)}`);
+}
+
 export function buildStripePendingReturnResult(
   invoiceId: string,
   providerAlias = "stripe",
@@ -136,9 +142,7 @@ export function buildStripePendingReturnResult(
     success: true,
     status: "pending",
     invoiceId,
-    redirectUrl: resolveAdapterCheckoutPath(
-      `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
-    ),
+    redirectUrl: resolvePaymentReturnPath(invoiceId, providerAlias),
   };
 }
 
@@ -507,10 +511,11 @@ export async function fetchWithTimeout(
 export async function postCharge(
   body: Record<string, unknown>,
   tracking: ChargeTracking = {},
+  url = "/api/merchello/checkout/process-payment",
 ): Promise<ChargeResult> {
   return runCharge(async () => {
     const response = await fetchWithTimeout(
-      "/api/merchello/checkout/process-payment",
+      url,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },

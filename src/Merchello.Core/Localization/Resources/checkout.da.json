@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Vi kunne ikke oprette en konto med disse oplysninger. Hvis du allerede har en konto, kan du logge ind ovenfor.",
   "checkout.accountCreatedEnterPayment": "Konto oprettet. Indtast dine betalingsoplysninger for at gennemføre din ordre.",
   "checkout.paymentFormReloading": "Opdaterer betalingsformularen. Indtast dine kortoplysninger, når den er indlæst igen.",
+  "checkout.paymentMethodReplaced": "Den betalingsmetode, du valgte, er ikke længere tilgængelig. Kontrollér, hvordan du vil betale.",
   "checkout.quantity": "Antal",
   "checkout.processingYourOrder": "Behandler din ordre...",
   "checkout.saveAddressesError": "Kunne ikke gemme adresser.",

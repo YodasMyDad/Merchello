@@ -1244,12 +1244,9 @@ public partial class CheckoutExpressPaymentService(
                         request.PaymentToken,
                         "Express checkout rejected because the wallet did not show the total of the quote"))
                 {
-                    return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                    {
-                        Success = false,
-                        ErrorMessage = $"Your order total is now {QuoteTotalGuard.FormatTotal(basket, currencyService)}. {UnconfirmedPaymentResults.Message}",
-                        ErrorCode = "PAYMENT_UNCONFIRMED"
-                    });
+                    return UnconfirmedPaymentResults.CreateExpress(
+                        null,
+                        $"Your order total is now {QuoteTotalGuard.FormatTotal(basket, currencyService)}. {UnconfirmedPaymentResults.Message}");
                 }
 
                 return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1387,13 +1384,7 @@ public partial class CheckoutExpressPaymentService(
                             "Express checkout gift card redemption failed",
                             invoiceId: invoice.Id))
                     {
-                        return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                        {
-                            Success = false,
-                            InvoiceId = invoice.Id,
-                            ErrorMessage = UnconfirmedPaymentResults.Message,
-                            ErrorCode = "PAYMENT_UNCONFIRMED"
-                        });
+                        return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
                     }
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1574,13 +1565,7 @@ public partial class CheckoutExpressPaymentService(
                     }
                 }
 
-                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                {
-                    Success = false,
-                    InvoiceId = invoice.Id,
-                    ErrorMessage = UnconfirmedPaymentResults.Message,
-                    ErrorCode = "PAYMENT_UNCONFIRMED"
-                });
+                return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
             }
 
             if (!result.Success)

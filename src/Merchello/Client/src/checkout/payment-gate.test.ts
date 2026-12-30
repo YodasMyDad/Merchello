@@ -919,10 +919,18 @@ describe("payment gate", () => {
       vi.spyOn(api, "processExpressCheckout").mockResolvedValue({ success: false, errorMessage: "Express declined." } as never);
       await e.processExpressCheckout("stripe", "applepay", "pi_1", { email: "a@b.c" } as never);
     }), "Express declined."],
-    ["an express wallet fails to answer", IntegrationType.HostedFields, express(async (e) => {
+    ["an express wallet fails to answer, and they pay another way", IntegrationType.HostedFields, async (page) => {
       vi.spyOn(api, "processExpressCheckout").mockRejectedValue(new Error("Network down"));
-      await e.processExpressCheckout("stripe", "applepay", "pi_1", { email: "a@b.c" } as never);
-    }), "Network down"],
+      await express(async (e) => {
+        const result = await e.processExpressCheckout("stripe", "applepay", "pi_1", { email: "a@b.c" } as never);
+        expect(result.errorMessage).toContain("hasn't been confirmed yet");
+      })();
+      await engine.submitOrder();
+      expect(server.charges).toHaveLength(0); // The wallet may have been charged, so paying again is a choice of its own
+      await vi.waitFor(() => expect(page.querySelector("[data-pay-another-way] button:not([disabled])")).not.toBeNull());
+      page.querySelector<HTMLButtonElement>("[data-pay-another-way] button")!.click();
+      await vi.waitFor(() => expect(engine.isPaymentGivenUp).toBe(false));
+    }, null],
     ["an express wallet is cancelled", IntegrationType.HostedFields, express(async () => undefined), null],
     ["an express order is refused for an unconfirmed payment", IntegrationType.HostedFields, async (page) => {
       const rendered = stubPayPal();

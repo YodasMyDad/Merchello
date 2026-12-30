@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Vi kunne ikke opprette en konto med disse opplysningene. Hvis du allerede har en konto, kan du logge inn ovenfor.",
   "checkout.accountCreatedEnterPayment": "Konto opprettet. Legg inn betalingsopplysningene dine for å fullføre ordren.",
   "checkout.paymentFormReloading": "Oppdaterer betalingsskjemaet. Legg inn kortopplysningene dine når det er lastet inn på nytt.",
+  "checkout.paymentMethodReplaced": "Betalingsmåten du valgte, er ikke lenger tilgjengelig. Kontroller hvordan du vil betale.",
   "checkout.quantity": "Antall",
   "checkout.processingYourOrder": "Behandler ordren din...",
   "checkout.saveAddressesError": "Kunne ikke lagre adresser.",

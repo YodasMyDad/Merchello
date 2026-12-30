@@ -127,6 +127,8 @@ Return `PaymentSessionResult.HostedFields(providerAlias, methodAlias, adapterUrl
 
 `onChargeSent` and `onChargeAnswered` tell the checkout whether a retry must use the same `idempotencyKey`. A result with `status: "unconfirmed"` shows the "you may have been charged" warning instead of a decline.
 
+When the order changes, the checkout calls `teardown()` and then `render()` again. It waits until the first `render()` has ended, at most 10 seconds. If your form takes long to load, let `teardown()` stop a `render()` that is still waiting, so the shopper gets the new form at once.
+
 ### Adapters with their own pay button
 
 A widget that charges from its own button or window must tell the checkout, so nothing else can be charged at the same time. The third argument of `render` has these methods:

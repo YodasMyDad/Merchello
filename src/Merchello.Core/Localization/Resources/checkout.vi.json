@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Chúng tôi không thể tạo tài khoản với thông tin này. Nếu bạn đã có tài khoản, hãy đăng nhập ở trên.",
   "checkout.accountCreatedEnterPayment": "Đã tạo tài khoản. Nhập thông tin thanh toán để hoàn tất đơn hàng.",
   "checkout.paymentFormReloading": "Đang cập nhật biểu mẫu thanh toán. Hãy nhập thông tin thẻ sau khi biểu mẫu tải lại xong.",
+  "checkout.paymentMethodReplaced": "Phương thức thanh toán bạn đã chọn không còn khả dụng. Vui lòng kiểm tra cách bạn muốn thanh toán.",
   "checkout.quantity": "Số lượng",
   "checkout.processingYourOrder": "Đang xử lý đơn hàng của bạn...",
   "checkout.saveAddressesError": "Không thể lưu địa chỉ.",

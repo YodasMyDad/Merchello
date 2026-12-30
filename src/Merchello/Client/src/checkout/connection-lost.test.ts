@@ -99,6 +99,81 @@ describe("the shop does not answer", () => {
     expect(engine.state.generalError).toBe(result.errorMessage);
   });
 
+  describe("a wallet payment", () => {
+    const returnPage = "/checkout/return?provider=gateway";
+    let assign: ReturnType<typeof vi.fn>;
+    let answer: () => Response;
+    let isBasketEmpty: boolean;
+
+    beforeEach(() => {
+      isBasketEmpty = false;
+      assign = vi.fn();
+      vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, origin: window.location.origin, assign } as unknown as Location);
+      const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/checkout/express")) return answer();
+        if (url.includes("/checkout/state")) {
+          return json({ ...payload.state, basket: { ...payload.state.basket, isEmpty: isBasketEmpty } });
+        }
+        return json({ success: true });
+      }));
+    });
+
+    const pay = (): Promise<{ success: boolean; errorMessage?: string }> =>
+      (engine as unknown as Record<string, (...args: unknown[]) => Promise<{ success: boolean; errorMessage?: string }>>)
+        ["_processExpressCheckout"]!.call(engine, "gateway", "wallet", "token", { email: "jane@example.com" });
+
+    it.each([
+      ["a page of the proxy", () => new Response("<html>Gateway timeout</html>", { status: 504, headers: { "content-type": "text/html" } })],
+      ["a lost connection", () => { throw new TypeError("Failed to fetch"); }],
+      ["the server that does not know either", () => new Response(JSON.stringify({ success: false, status: "unconfirmed", errorMessage: "x" }), { status: 200, headers: { "content-type": "application/json" } })],
+    ])("is never shown as failed, and nothing else can be paid, after %s", async (_, response) => {
+      answer = response as () => Response;
+
+      const result = await pay();
+
+      expect(result.success).toBe(false);
+      expect(result.errorMessage).toContain("hasn't been confirmed yet");
+      expect(result.errorMessage).not.toContain("try again");
+      expect(engine.state.generalError).toBe(result.errorMessage);
+      expect(engine.isPaymentGivenUp).toBe(true);
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it("goes to the return page when the order was finished without the page knowing", async () => {
+      answer = () => new Response("", { status: 504, headers: { "content-type": "text/html" } });
+      isBasketEmpty = true;
+
+      const settled = vi.fn();
+      void pay().then(settled);
+      await vi.waitFor(() => expect(assign).toHaveBeenCalled());
+
+      expect(String(assign.mock.calls[0]?.[0])).toContain(returnPage);
+      expect(settled).not.toHaveBeenCalled(); // The wallet would show an error for a payment that worked
+    });
+
+    it("is shown as failed when the gateway said no", async () => {
+      answer = () => new Response(JSON.stringify({ success: false, errorMessage: "Card declined" }), { status: 200, headers: { "content-type": "application/json" } });
+
+      expect((await pay()).errorMessage).toBe("Card declined");
+      expect(engine.isPaymentGivenUp).toBe(false);
+    });
+  });
+
+  it("tells analytics scripts what went wrong, in the documented fields", async () => {
+    const emit = vi.fn();
+    vi.stubGlobal("MerchelloCheckout", { emit });
+    failure = new TypeError("Failed to fetch");
+    silent = "/checkout/addresses";
+
+    await engine.submitOrder();
+
+    expect(emit).toHaveBeenCalledWith("checkout:error", {
+      error_type: "checkout_failed", error_message: NO_ANSWER, step: "checkout", stage: "checkout", message: NO_ANSWER,
+    });
+  });
+
   it("leaves a request alone that the page gave up itself", async () => {
     silent = "/checkout/state";
     failure = new DOMException("The page moved on", "AbortError");

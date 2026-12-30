@@ -21,10 +21,13 @@ import {
   getCustomerContext,
   getVaultSettings,
   parseJsonResponse,
+  postCharge,
   renderAdapterError,
   resolveAdapterCheckoutPath,
+  resolvePaymentReturnPath,
   safeAdapterRedirect,
 } from "./_shared.js";
+import { getChargeOutcome } from "../utils/charge-result.js";
 
 interface PatchPayPalExpressOrderRequest {
   orderId: string;
@@ -284,10 +287,8 @@ async function handleStandardApproval(
 
   try {
     const consentCtx = getCustomerContext();
-    const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const result = await postCharge(
+      {
         orderId: data.orderID,
         sessionId: session.sessionId,
         invoiceId: session.invoiceId,
@@ -297,22 +298,16 @@ async function handleStandardApproval(
         setAsDefaultMethod: vault.setAsDefaultMethod,
         acceptedTerms: consentCtx?.acceptedTerms,
         acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
-      }),
-    });
-
-    const parsed = await parseJsonResponse<ProcessPaymentResultDto>(
-      response,
-      `PayPal payment capture failed (${response.status}).`,
+      },
+      {},
+      `/api/merchello/checkout/${providerAlias}/capture-order`,
     );
 
-    if (!parsed.ok || !parsed.data) {
-      const msg = parsed.errorMessage || "PayPal payment capture failed.";
-      showInlineError(msg);
-      return { success: false, error: msg, errorMessage: msg };
-    }
-
-    const result = parsed.data;
-    if (result.success) {
+    if (getChargeOutcome(result) === "unconfirmed") {
+      // PayPal may have taken the money, so this is never shown as a failed payment
+      didRedirect = true;
+      safeAdapterRedirect(resolvePaymentReturnPath(result.invoiceId || session.invoiceId, providerAlias));
+    } else if (result.success) {
       didRedirect = true;
       safeAdapterRedirect(
         result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId || session.invoiceId}`),
@@ -321,10 +316,6 @@ async function handleStandardApproval(
       showInlineError(result.errorMessage || "PayPal payment capture failed.");
     }
     return result;
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "PayPal payment capture failed.";
-    showInlineError(msg);
-    return { success: false, error: msg, errorMessage: msg };
   } finally {
     if (!didRedirect) {
       window.MerchelloPayment?.endExternalSubmit?.(submitId);

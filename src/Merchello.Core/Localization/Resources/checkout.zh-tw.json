@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "無法使用這些資料建立帳戶。如果您已有帳戶，請在上方登入。",
   "checkout.accountCreatedEnterPayment": "帳戶已建立。請輸入您的付款資訊以完成訂單。",
   "checkout.paymentFormReloading": "正在更新付款表單。重新載入完成後，請輸入您的卡片資訊。",
+  "checkout.paymentMethodReplaced": "您選擇的付款方式已無法使用。請確認您要使用的付款方式。",
   "checkout.quantity": "數量",
   "checkout.processingYourOrder": "正在處理您的訂單...",
   "checkout.saveAddressesError": "無法儲存地址。",

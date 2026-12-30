@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Nu am putut crea un cont cu aceste date. Dacă ai deja un cont, autentifică-te mai sus.",
   "checkout.accountCreatedEnterPayment": "Contul a fost creat. Introdu datele de plată pentru a finaliza comanda.",
   "checkout.paymentFormReloading": "Se actualizează formularul de plată. Introdu datele cardului după ce se reîncarcă.",
+  "checkout.paymentMethodReplaced": "Metoda de plată aleasă nu mai este disponibilă. Verifică cum dorești să plătești.",
   "checkout.quantity": "Cantitate",
   "checkout.processingYourOrder": "Se procesează comanda dvs...",
   "checkout.saveAddressesError": "Nu s-au putut salva adresele.",

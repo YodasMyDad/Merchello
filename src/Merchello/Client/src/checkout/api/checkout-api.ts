@@ -186,15 +186,17 @@ export interface ExpressProcessPayload {
   acceptsMarketing?: boolean;
 }
 
-export interface ExpressProcessResponse {
+export interface ExpressProcessResponse extends ApiFailureInfo {
   success: boolean;
-  invoiceId?: string;
-  redirectUrl?: string;
+  /** `unconfirmed` when the wallet may have been charged but nobody knows. */
+  status?: string | null;
+  invoiceId?: string | null;
+  redirectUrl?: string | null;
   hasPostPurchaseOffers?: boolean;
-  errorMessage?: string;
+  errorMessage?: string | null;
   errorMessageKey?: string | null;
-  /** The total for the address in the wallet, when the shopper had not seen it. */
   formattedTotal?: string | null;
+  /** The total for the address in the wallet, when the shopper had not seen it. */
   total?: number | null;
   currency?: string | null;
   message?: string;
@@ -864,11 +866,15 @@ export class CheckoutApiClient {
     payload: ExpressProcessPayload,
     signal?: AbortSignal,
   ): Promise<ExpressProcessResponse> {
-    return fetchJson<ExpressProcessResponse>(`${CHECKOUT_BASE_URL}/express`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal,
-    });
+    return fetchJson<ExpressProcessResponse>(
+      `${CHECKOUT_BASE_URL}/express`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      CHARGE_TIMEOUT_MS,
+    );
   }
 
   public async getAddressLookupConfig(signal?: AbortSignal): Promise<AddressLookupClientConfigDto> {

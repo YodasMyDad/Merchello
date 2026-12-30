@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Ni allem greu cyfrif gyda'r manylion hyn. Os oes gennych chi gyfrif eisoes, mewngofnodwch uchod.",
   "checkout.accountCreatedEnterPayment": "Cyfrif wedi'i greu. Rhowch eich manylion talu i gwblhau eich archeb.",
   "checkout.paymentFormReloading": "Yn diweddaru'r ffurflen dalu. Rhowch fanylion eich cerdyn ar ôl iddi ail-lwytho.",
+  "checkout.paymentMethodReplaced": "Nid yw'r dull talu a ddewisoch ar gael mwyach. Gwiriwch sut rydych am dalu.",
   "checkout.quantity": "Nifer",
   "checkout.processingYourOrder": "Yn prosesu eich archeb...",
   "checkout.saveAddressesError": "Methu cadw cyfeiriadau.",

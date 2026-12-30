@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Non siamo riusciti a creare un account con questi dati. Se hai già un account, accedi qui sopra.",
   "checkout.accountCreatedEnterPayment": "Account creato. Inserisci i dati di pagamento per completare l'ordine.",
   "checkout.paymentFormReloading": "Aggiornamento del modulo di pagamento in corso. Inserisci i dati della carta non appena sarà ricaricato.",
+  "checkout.paymentMethodReplaced": "Il metodo di pagamento scelto non è più disponibile. Verifica come vuoi pagare.",
   "checkout.quantity": "Quantità",
   "checkout.processingYourOrder": "Elaborazione dell'ordine...",
   "checkout.saveAddressesError": "Impossibile salvare gli indirizzi.",

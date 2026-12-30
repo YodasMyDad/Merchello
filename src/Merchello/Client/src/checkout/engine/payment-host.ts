@@ -74,6 +74,9 @@ function createErrorIcon(): SVGSVGElement {
   );
 }
 
+/** A form that takes longer to stop than this is left alone, so the shopper gets the new one. */
+const MAX_WAIT_FOR_EARLIER_RENDER_MS = 10_000;
+
 export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
@@ -99,6 +102,10 @@ export class PaymentHost implements PaymentHostApi {
   public translate?: (key: string, fallback: string, ...args: Array<string | number>) => string;
 
   private _renderSequence = 0;
+  /** The flow that last started to render. */
+  private _renderedSequence = 0;
+  /** Ends when the last render, with its own clean-up, has ended. */
+  private _rendering: Promise<void> = Promise.resolve();
   private _externalSubmitCount = 0;
   private _callbacks: PaymentHostCallbacks;
 
@@ -624,22 +631,13 @@ export class PaymentHost implements PaymentHostApi {
         throw new Error(`Payment adapter not registered for '${providerMethodKey || providerKey}'.`);
       }
 
-      this.currentAdapter = adapter;
-      await adapter.render(container, session, this);
+      await this._waitForEarlierRender();
+      if (renderSeq !== this._renderSequence) return;
 
-      if (renderSeq !== this._renderSequence) {
-        if (typeof adapter.teardown === "function") {
-          try {
-            await adapter.teardown();
-          } catch (teardownError) {
-            console.warn("[PaymentHost] Superseded adapter teardown failed:", teardownError);
-          }
-        }
-        if (this.currentAdapter === adapter) {
-          this.currentAdapter = null;
-        }
-        return;
-      }
+      const render = this._renderAdapter(adapter, container, session, renderSeq);
+      this._rendering = render.catch(() => undefined);
+      await render;
+      if (renderSeq !== this._renderSequence) return;
 
       onReady?.(session);
     } catch (error) {
@@ -651,6 +649,46 @@ export class PaymentHost implements PaymentHostApi {
       onError?.(err);
       throw err;
     }
+  }
+
+  /**
+   * An adapter is one object for the whole page and keeps its form in variables of its own. Two renders at the same time
+   * would take each other's form away, so the next one starts when this one has ended.
+   */
+  private async _renderAdapter(
+    adapter: IMerchelloPaymentAdapter,
+    container: HTMLElement,
+    session: PaymentSessionResultDto,
+    renderSeq: number,
+  ): Promise<void> {
+    this._renderedSequence = renderSeq;
+    this.currentAdapter = adapter;
+    try {
+      await adapter.render(container, session, this);
+    } finally {
+      // A form that nobody waits for any more. When a newer one did not wait for it, the adapter is already in use again.
+      if (renderSeq !== this._renderSequence && renderSeq === this._renderedSequence) {
+        if (this.currentAdapter === adapter) {
+          this.currentAdapter = null;
+        }
+        try {
+          await adapter.teardown?.();
+        } catch (teardownError) {
+          console.warn("[PaymentHost] Superseded adapter teardown failed:", teardownError);
+        }
+      }
+    }
+  }
+
+  private async _waitForEarlierRender(): Promise<void> {
+    let timer = 0;
+    await Promise.race([
+      this._rendering,
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, MAX_WAIT_FOR_EARLIER_RENDER_MS);
+      }),
+    ]);
+    window.clearTimeout(timer);
   }
 
   private async _handleDirectFormFlow(

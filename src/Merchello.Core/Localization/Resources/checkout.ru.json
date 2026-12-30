@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Не удалось создать аккаунт с этими данными. Если у вас уже есть аккаунт, войдите выше.",
   "checkout.accountCreatedEnterPayment": "Аккаунт создан. Введите платёжные данные, чтобы завершить заказ.",
   "checkout.paymentFormReloading": "Платёжная форма обновляется. Введите данные карты после её перезагрузки.",
+  "checkout.paymentMethodReplaced": "Выбранный способ оплаты больше недоступен. Проверьте, как вы хотите оплатить.",
   "checkout.quantity": "Количество",
   "checkout.processingYourOrder": "Обработка вашего заказа...",
   "checkout.saveAddressesError": "Не удалось сохранить адреса.",

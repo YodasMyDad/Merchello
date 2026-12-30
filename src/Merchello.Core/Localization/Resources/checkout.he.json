@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "לא הצלחנו ליצור חשבון עם הפרטים האלה. אם כבר יש לך חשבון, התחבר למעלה.",
   "checkout.accountCreatedEnterPayment": "החשבון נוצר. הזן את פרטי התשלום כדי להשלים את ההזמנה.",
   "checkout.paymentFormReloading": "מעדכן את טופס התשלום. הזן את פרטי הכרטיס לאחר שהטופס ייטען מחדש.",
+  "checkout.paymentMethodReplaced": "אמצעי התשלום שבחרת כבר אינו זמין. יש לבדוק כיצד ברצונך לשלם.",
   "checkout.quantity": "כמות",
   "checkout.processingYourOrder": "מעבד את הזמנתך...",
   "checkout.saveAddressesError": "לא ניתן לשמור את הכתובות.",

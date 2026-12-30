@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Nismo uspjeli izraditi račun s ovim podacima. Ako već imate račun, prijavite se iznad.",
   "checkout.accountCreatedEnterPayment": "Račun je izrađen. Unesite podatke za plaćanje kako biste dovršili narudžbu.",
   "checkout.paymentFormReloading": "Ažuriranje obrasca za plaćanje. Unesite podatke o kartici nakon što se ponovno učita.",
+  "checkout.paymentMethodReplaced": "Način plaćanja koji ste odabrali više nije dostupan. Provjerite kako želite platiti.",
   "checkout.quantity": "Količina",
   "checkout.processingYourOrder": "Obrada vaše narudžbe...",
   "checkout.saveAddressesError": "Nije moguće spremiti adrese.",
