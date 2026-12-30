@@ -13,6 +13,7 @@ using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Email.Services.Parameters;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Models;
@@ -102,6 +103,37 @@ public class PaidOrderDownloadsTests : IClassFixture<ServiceTestFixture>
         (await GetLinksAsync()).ShouldHaveSingleItem().Id.ShouldBe(before.Id);
         (await CountEmailsAsync()).ShouldBe(1);
         (await GetOrderAsync()).Status.ShouldNotBe(OrderStatus.Completed);
+    }
+
+    /// <summary>
+    /// An order from the old shop was paid there, and the customer has the book. Only what staff add now is delivered.
+    /// </summary>
+    [Fact]
+    public async Task PaidOrderThatNeverHadLinks_OnlyGetsThemForAnAddedBook()
+    {
+        await SeedAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            db.Payments.Add(new Payment
+            {
+                InvoiceId = _invoice.Id,
+                Amount = _invoice.Total,
+                CurrencyCode = _invoice.CurrencyCode,
+                PaymentType = PaymentType.Payment,
+                PaymentSuccess = true,
+                CaptureStatus = PaymentCaptureStatus.Captured,
+                PaymentProviderAlias = "manual"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await EditAsync(remove: "Mug");
+        (await GetLinksAsync()).ShouldBeEmpty();
+        (await CountEmailsAsync()).ShouldBe(0);
+
+        await EditAsync(add: _secondBook);
+        (await GetLinksAsync()).ShouldHaveSingleItem().LineItemId.ShouldBe(await GetLineIdAsync("Second book"));
+        (await CountEmailsAsync()).ShouldBe(1);
     }
 
     /// <summary>The new book costs more. The old one is off the order now, and the new one comes with the rest of the money.</summary>
@@ -294,7 +326,7 @@ public class PaidOrderDownloadsTests : IClassFixture<ServiceTestFixture>
         _fixture.DbContext.ChangeTracker.Clear();
     }
 
-    private async Task EditAsync(string remove, Product? add = null)
+    private async Task EditAsync(string? remove = null, Product? add = null)
     {
         var edit = await _fixture.GetService<IInvoiceEditService>().EditInvoiceAsync(new EditInvoiceParameters
         {
@@ -304,7 +336,7 @@ public class PaidOrderDownloadsTests : IClassFixture<ServiceTestFixture>
             Request = new EditInvoiceDto
             {
                 EditReason = "Wrong item",
-                RemovedLineItems = [new RemoveLineItemDto { Id = await GetLineIdAsync(remove) }],
+                RemovedLineItems = remove == null ? [] : [new RemoveLineItemDto { Id = await GetLineIdAsync(remove) }],
                 ProductsToAdd = add == null
                     ? []
                     : [new AddProductToOrderDto { ProductId = add.Id, WarehouseId = _warehouse.Id, ShippingOptionId = _shipping.Id }]

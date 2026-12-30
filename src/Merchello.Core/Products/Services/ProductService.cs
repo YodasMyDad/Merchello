@@ -3111,7 +3111,8 @@ public partial class ProductService(
             return true;
         }
 
-        if (keepWhenRefused)
+        // An earlier version saved URLs that are refused now. They must not stop a change of something else.
+        if (keepWhenRefused || wanted == current)
         {
             result.AddWarningMessage($"{problem} This product keeps '{productRoot.RootUrl}'.");
             return true;

@@ -73,7 +73,7 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
 | `GiftCardsSold` | What customers paid for gift cards, less the cards that were refunded. It is in none of the figures above |
 
 !!! note "Gift cards"
-    Selling a gift card is not a sale yet: the shop owes the customer goods. The sale is the order that is paid with the card, and tax is due then. So a sold card is not in the sales, the profit, the average order value or the tax report, and has its own figure, *Gift cards sold*. An order with only gift cards still counts as an order. In the payment report, money paid with a gift card is not in *Net collected*, because the shop got it when it sold the card. It is shown next to it as *Gift cards redeemed*.
+    Selling a gift card is not a sale yet: the shop owes the customer goods. The sale is the order that is paid with the card, and tax is due then. So a sold card is not in the sales, the profit, the average order value or the tax report, and has its own figure, *Gift cards sold*. That figure is what customers paid for the cards: a discount on a card is taken off there, and not from the sales. An order with only gift cards still counts as an order. In the payment report, money paid with a gift card is not in *Net collected*, because the shop got it when it sold the card. It is shown next to it as *Gift cards redeemed*.
 
     - **Discounts:** a discount on an order with a card stays in *Discounts* in full. The card can be spent for its full value, so the discount on it is a cost.
     - **Refunds:** a refund does not say what it was for. A return is always for goods. A refund of exactly the price of cards is for these cards. Any other refund is for the goods first, and for the cards when more was refunded.

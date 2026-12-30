@@ -66,7 +66,7 @@ public class DigitalProductPaymentHandler(
                 Invoice: { IsCancelled: false, IsDeleted: false } invoice
             })
         {
-            await HandlePaidInvoiceAsync(invoice.Id, invoice.StoreId, ct, isEdit: true);
+            await HandlePaidInvoiceAsync(invoice.Id, invoice.StoreId, ct, notification.AddedLineItemIds);
         }
     }
 
@@ -88,11 +88,18 @@ public class DigitalProductPaymentHandler(
         }
     }
 
-    /// <param name="isEdit">
-    /// Staff changed the order. Only new lines get links, and the order is not completed: it could not be edited any more.
+    /// <param name="addedLineItemIds">
+    /// The lines that staff added when they changed the order, or null when it was not changed but paid. Only these lines get
+    /// links, because the customer can have the rest from elsewhere: an imported order was paid and delivered by another
+    /// shop. The order is not completed either: it could not be edited any more.
     /// </param>
-    private async Task HandlePaidInvoiceAsync(Guid invoiceId, Guid? invoiceStoreId, CancellationToken ct, bool isEdit = false)
+    private async Task HandlePaidInvoiceAsync(
+        Guid invoiceId,
+        Guid? invoiceStoreId,
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? addedLineItemIds = null)
     {
+        var isEdit = addedLineItemIds != null;
         try
         {
             if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
@@ -108,6 +115,10 @@ public class DigitalProductPaymentHandler(
             {
                 // Also when the order is not paid in full any more
                 await digitalProductService.DeleteLinksOfRemovedLinesAsync(invoiceId, ct);
+                if (addedLineItemIds is { Count: 0 })
+                {
+                    return;
+                }
             }
 
             // Only process when invoice is fully paid
@@ -119,7 +130,7 @@ public class DigitalProductPaymentHandler(
 
             // Create download links for digital products and distinguish new vs existing links
             var result = await digitalProductService.CreateDownloadLinksWithStatusAsync(
-                new CreateDownloadLinksParameters { InvoiceId = invoiceId, OnlyLinesWithoutLinks = isEdit },
+                new CreateDownloadLinksParameters { InvoiceId = invoiceId, LineItemIds = addedLineItemIds },
                 ct);
 
             if (!result.Success || result.ResultObject == null)

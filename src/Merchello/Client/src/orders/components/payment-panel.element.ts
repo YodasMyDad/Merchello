@@ -752,7 +752,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
             ${this._canWriteOrders &&
             !isDebit &&
             !payment.isDisputed &&
-            payment.disputeStatus?.toLowerCase() === "lost" &&
+            payment.disputeStatus?.toLowerCase() !== "resolved_unknown" &&
             (payment.chargedBackAmount ?? 0) > 0
               ? html`
                   <uui-button

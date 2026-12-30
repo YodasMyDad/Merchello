@@ -52,7 +52,7 @@ public partial class PaymentService
     /// The dispute that staff settle. A payment can have more than one, and an earlier one can have a chargeback of its own.
     /// So an open dispute comes first, then the one whose outcome nobody knows, and only then the lost one.
     /// </summary>
-    private static string? FindDisputeToResolve(Payment payment, Invoice? invoice, Payment? activeChargeback)
+    private static string? FindDisputeToResolve(Payment payment, Invoice? invoice, Payment? activeChargeback, bool isLost)
     {
         if (payment.IsDisputed)
         {
@@ -61,7 +61,7 @@ public partial class PaymentService
 
         var latest = invoice != null ? DisputeHistory.FindLatestDisputeId(invoice.ExtendedData, payment.Id) : null;
         var lost = ExtractDisputeIdFromChargeback(activeChargeback);
-        return IsLostDisputeOutcome(payment.DisputeStatus) ? lost ?? latest : latest ?? lost;
+        return isLost || IsLostDisputeOutcome(payment.DisputeStatus) ? lost ?? latest : latest ?? lost;
     }
 
     /// <summary>
@@ -188,9 +188,9 @@ public partial class PaymentService
 
                 var activeChargeback = allChargebacks.FirstOrDefault(p => p.PaymentSuccess);
                 var isResolvedUnknown = string.Equals(payment.DisputeStatus, "resolved_unknown", StringComparison.OrdinalIgnoreCase);
-                var isLostWithActiveChargeback = !payment.IsDisputed &&
-                                                 string.Equals(payment.DisputeStatus, "lost", StringComparison.OrdinalIgnoreCase) &&
-                                                 activeChargeback != null;
+
+                // Whatever a later dispute did to the status of the payment: this one was lost, and can still be won.
+                var isLostWithActiveChargeback = !payment.IsDisputed && !isResolvedUnknown && activeChargeback != null;
 
                 if (isWon)
                 {
@@ -210,11 +210,11 @@ public partial class PaymentService
                 }
 
                 var nowUtc = DateTime.UtcNow;
-                previousStatus = payment.IsDisputed
-                    ? "open"
-                    : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
+                previousStatus = isLostWithActiveChargeback
+                    ? "lost"
+                    : payment.IsDisputed ? "open" : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
 
-                var disputeId = FindDisputeToResolve(payment, owningInvoice, activeChargeback) ?? $"manual-{payment.Id:N}";
+                var disputeId = FindDisputeToResolve(payment, owningInvoice, activeChargeback, isLostWithActiveChargeback) ?? $"manual-{payment.Id:N}";
                 resolvedDisputeId = disputeId;
 
                 var chargebackTxId = GetChargebackTransactionId(payment, disputeId);

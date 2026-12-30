@@ -147,9 +147,9 @@ public class DigitalProductService(
         }
 
         var newLinks = buildResult.ResultObject;
-        if (parameters.OnlyLinesWithoutLinks)
+        if (parameters.LineItemIds is { } lineItemIds)
         {
-            newLinks.RemoveAll(link => existingLinks.Any(existing => existing.LineItemId == link.LineItemId));
+            newLinks.RemoveAll(link => !lineItemIds.Contains(link.LineItemId));
         }
 
         if (newLinks.Count == 0)

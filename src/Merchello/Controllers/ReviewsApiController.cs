@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
@@ -17,8 +18,12 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class ReviewsApiController(
     IReviewService reviewService,
-    IBackOfficeSecurityAccessor backOfficeSecurityAccessor) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor backOfficeSecurityAccessor,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
+    // The name of an author is public, the address is not.
+    private bool CanViewCustomers => currentUserPermissionService.CanViewCustomers();
+
     [HttpGet("reviews")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ReviewsRead)]
     [ProducesResponseType<ReviewAdminPageDto>(StatusCodes.Status200OK)]
@@ -26,7 +31,7 @@ public class ReviewsApiController(
         [FromQuery] ReviewQueryDto query,
         CancellationToken cancellationToken = default)
     {
-        return await reviewService.QueryReviewsAsync(new ReviewQueryParameters
+        var page = await reviewService.QueryReviewsAsync(new ReviewQueryParameters
         {
             Status = query.Status,
             ProductRootId = query.ProductRootId,
@@ -34,10 +39,17 @@ public class ReviewsApiController(
             VerifiedOnly = query.VerifiedOnly,
             WithPhotosOnly = query.WithPhotosOnly,
             Search = query.Search,
+            CanSearchCustomerEmail = CanViewCustomers,
             SortBy = query.SortBy,
             Page = query.Page,
             PageSize = query.PageSize
         }, cancellationToken);
+        foreach (var review in page.Items)
+        {
+            HideCustomer(review);
+        }
+
+        return page;
     }
 
     [HttpGet("reviews/summary")]
@@ -55,7 +67,7 @@ public class ReviewsApiController(
     public async Task<IActionResult> GetReview(Guid id, CancellationToken cancellationToken = default)
     {
         var review = await reviewService.GetReviewByIdAsync(id, cancellationToken);
-        return review == null ? NotFound() : Ok(review);
+        return review == null ? NotFound() : Ok(HideCustomer(review));
     }
 
     [HttpPut("reviews/{id:guid}/status")]
@@ -78,7 +90,7 @@ public class ReviewsApiController(
             return NotFound(new { message = result.Messages.FirstOrDefault()?.Message ?? "Review not found." });
         }
 
-        return Ok(result.ResultObject);
+        return Ok(HideCustomer(result.ResultObject));
     }
 
     [HttpPost("reviews/bulk-status")]
@@ -117,7 +129,7 @@ public class ReviewsApiController(
             return NotFound(new { message = result.Messages.FirstOrDefault()?.Message ?? "Review not found." });
         }
 
-        return Ok(result.ResultObject);
+        return Ok(HideCustomer(result.ResultObject));
     }
 
     [HttpDelete("reviews/{id:guid}")]
@@ -144,5 +156,15 @@ public class ReviewsApiController(
     {
         var result = await reviewService.BulkDeleteReviewsAsync(request.ReviewIds, cancellationToken);
         return Ok(new { deletedCount = result.ResultObject });
+    }
+
+    private ReviewAdminDto HideCustomer(ReviewAdminDto review)
+    {
+        if (!CanViewCustomers)
+        {
+            review.AuthorEmail = CustomerDataMask.Email(review.AuthorEmail);
+        }
+
+        return review;
     }
 }

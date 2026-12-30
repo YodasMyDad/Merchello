@@ -3,6 +3,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Tests.DataSync;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -132,6 +133,31 @@ public class ProductPageUrlTests : IClassFixture<ServiceTestFixture>
         saved.Success.ShouldBeTrue(saved.Messages.FirstOrDefault()?.Message);
         (saved.ResultObject!.RootName, saved.ResultObject.RootUrl).ShouldBe(("Blue shirt", "shirt"));
         (await UpdatedAsync(second, "blue-shirt")).RootUrl.ShouldBe("blue-shirt");
+    }
+
+    /// <summary>
+    /// An earlier version saved URLs that this one refuses. The page of the product sends its URL with every change, so a
+    /// new price must not need a new URL.
+    /// </summary>
+    [Theory]
+    [InlineData("/my-shirt")]
+    [InlineData("My-Shirt")]
+    [InlineData("shirts:blue")]
+    [InlineData("shirt..blue")]
+    [InlineData("what-is-it?")]
+    public async Task UrlOfAnEarlierVersionThatIsRefusedNow_StaysWhileOtherThingsAreSaved(string stored)
+    {
+        await CreatedAsync("My Shirt");
+        var product = await CreatedAsync("Shirt");
+        await _fixture.DbContext.RootProducts.Where(root => root.Id == product.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(root => root.RootUrl, stored));
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var saved = await Products.UpdateProductRoot(product.Id, new UpdateProductRootDto { RootName = "Blue shirt", RootUrl = stored });
+
+        saved.Success.ShouldBeTrue(saved.Messages.FirstOrDefault()?.Message);
+        (saved.ResultObject!.RootName, saved.ResultObject.RootUrl).ShouldBe(("Blue shirt", stored));
+        saved.Messages.ShouldHaveSingleItem().ResultMessageType.ShouldBe(ResultMessageType.Warning);
     }
 
     /// <summary>

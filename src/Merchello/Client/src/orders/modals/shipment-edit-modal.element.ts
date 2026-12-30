@@ -78,7 +78,7 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
         canEditDeliveryDate && Boolean(this.#initialDeliveryDateInput) && !this._actualDeliveryDate;
       const nextActualDeliveryDate =
         canEditDeliveryDate && deliveryDateChanged && this._actualDeliveryDate
-          ? `${this._actualDeliveryDate}T12:00:00Z`
+          ? new Date(`${this._actualDeliveryDate}T12:00:00`).toISOString() // Shown in local time, so sent as local noon
           : undefined;
 
       const request: UpdateShipmentDto = {

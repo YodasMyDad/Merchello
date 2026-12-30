@@ -1964,6 +1964,7 @@ public partial class InvoiceEditService(
             ?? (storeContext?.CurrentStoreId is { } activeStoreId && activeStoreId != Guid.Empty ? activeStoreId : null);
 
         Invoice? updatedInvoiceForNotification = null;
+        List<Guid> addedLineItemIds = [];
         var canBePaidByEdit = false;
         List<(Order Order, OrderStatus OldStatus, OrderStatus NewStatus)> orderStatusTransitions = [];
 
@@ -3477,6 +3478,11 @@ public partial class InvoiceEditService(
                             canBePaidByEdit = await PaidByEdit.CheckAsync(db, invoice, totalBefore, paymentService, cancellationToken);
                             await db.SaveChangesAsync(cancellationToken);
                             updatedInvoiceForNotification = invoice;
+                            addedLineItemIds = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .Select(li => li.Id)
+                                .Where(id => !initialLineItemIds.Contains(id))
+                                .ToList();
 
                             logger.LogInformation("Invoice {InvoiceId} edited: {Changes}", invoiceId, string.Join("; ", changes));
 
@@ -3594,7 +3600,10 @@ public partial class InvoiceEditService(
                     updatedInvoiceForNotification,
                     AggregateChangeType.Updated,
                     AggregateChangeSource.Invoice,
-                    updatedInvoiceForNotification),
+                    updatedInvoiceForNotification)
+                {
+                    AddedLineItemIds = addedLineItemIds
+                },
                 cancellationToken);
 
             if (canBePaidByEdit)

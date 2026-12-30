@@ -200,13 +200,19 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
     }
 
     /// <summary>
-    /// 10 percent off a scarf of 50 and a card of 50. The tax is that of a scarf of 45. The card can be spent for 50, so the
-    /// discount on it is a cost of the shop.
+    /// 10 percent off a scarf of 50 and a card of 50. The scarf is sold for 45 + 9 tax and the card for 45.
     /// </summary>
-    [Fact]
-    public async Task DiscountOnTheWholeOrder_ReportsTheTaxOfWhatTheGoodsCost()
+    [Theory]
+    [InlineData("nothing", "", 0, 0)]
+    [InlineData("everything at once", "refund 99", 54, 45)]
+    [InlineData("the scarf", "refund 54", 54, 0)]
+    [InlineData("half of the scarf", "refund 27", 27, 0)]
+    [InlineData("the card", "refund 45", 0, 45)]
+    [InlineData("the card, then the scarf", "refund 45, refund 54", 54, 45)]
+    [InlineData("the scarf came back, then the card", "rma 54, refund 45", 54, 45)]
+    public async Task DiscountOnTheWholeOrder_CardAndGoodsTakeTheirShare(string name, string refunds, int goods, int refundedCards)
     {
-        await CreateOrderAsync(January, goods: 50m, cards: [50m], "manual 99 1", invoice =>
+        await CreateOrderAsync(January, goods: 50m, cards: [50m], WithRefunds("manual 99 1", refunds), invoice =>
         {
             invoice.Discount = 10m;
             invoice.AdjustedSubTotal = 90m;
@@ -214,13 +220,63 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
             invoice.Total = 99m;
         });
 
+        await CheckReportsAsync(January, January.AddDays(30), new Expected(45m, 9m, GiftCards: 45m), "January");
+        await CheckReportsAsync(January, February.AddDays(27), new Expected((54m - goods) / 1.2m, (54m - goods) / 6m, 45m - refundedCards), "both months");
         var sales = await _fixture.GetService<IReportingService>().GetSalesBreakdownAsync(January, January.AddDays(30));
-        Check("breakdown", (sales.GrossSales, sales.Discounts, sales.NetSales, sales.Taxes, sales.TotalSales, sales.GiftCardsSold), (50m, 10m, 40m, 9m, 49m, 50m));
-        var tax = await _fixture.GetService<IFinancialReportingService>().GetTaxLiabilityReportAsync(
-            new TaxLiabilityReportParameters { StartDate = January, EndDate = January.AddDays(30) });
-        Check("tax report", (tax.TotalNetSales, tax.TotalTaxableSales, tax.TotalTaxCollected), (45m, 45m, 9m));
+        Check("gross sales and discounts", (sales.GrossSales, sales.Discounts), (50m, 5m));
+        _wrong.ShouldBeEmpty(name);
+    }
+
+    /// <summary>
+    /// A discount of 5 on the card only, or on the scarf only.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 50, 10, 45)]
+    [InlineData(false, 45, 9, 50)]
+    public async Task DiscountOfOneLine_CountsOnlyForThatLine(bool isForCard, int netSales, int tax, int giftCards)
+    {
+        await CreateOrderAsync(
+            January,
+            goods: 50m,
+            cards: [50m],
+            $"manual {netSales + tax + giftCards} 1, refund {giftCards} 2",
+            invoice =>
+            {
+                invoice.Discount = 5m;
+                invoice.AdjustedSubTotal = 95m;
+                invoice.Tax = tax;
+                invoice.Total = netSales + tax + giftCards;
+            },
+            discountOf: isForCard ? "Gift card" : "Scarf");
+
+        await CheckReportsAsync(January, January.AddDays(30), new Expected(netSales, tax, giftCards), "January");
+        await CheckReportsAsync(January, February.AddDays(27), new Expected(netSales, tax, GiftCards: 0m), "both months");
         _wrong.ShouldBeEmpty();
     }
+
+    /// <summary>
+    /// Two cards of 33.33 with 10 percent off cost 59.99. One of them costs 30.
+    /// </summary>
+    [Theory]
+    [InlineData("", "59.99")]
+    [InlineData("refund 30", "29.99")]
+    [InlineData("refund 59.99", "0")]
+    public async Task OrderWithOnlyDiscountedCards_IsNoSale(string refunds, string giftCards)
+    {
+        await CreateOrderAsync(January, goods: 0m, cards: [33.33m, 33.33m], WithRefunds("manual 59.99 1", refunds), invoice =>
+        {
+            invoice.Discount = 6.67m;
+            invoice.AdjustedSubTotal = invoice.Total = 59.99m;
+        });
+
+        await CheckReportsAsync(January, February.AddDays(27), new Expected(0m, 0m, decimal.Parse(giftCards, CultureInfo.InvariantCulture)), "both months");
+        var sales = await _fixture.GetService<IReportingService>().GetSalesBreakdownAsync(January, February.AddDays(27));
+        Check("gross sales and discounts", (sales.GrossSales, sales.Discounts), (0m, 0m));
+        _wrong.ShouldBeEmpty();
+    }
+
+    private static string WithRefunds(string payment, string refunds) =>
+        string.Join(", ", refunds.Split(", ", StringSplitOptions.RemoveEmptyEntries).Select(r => $"{r} 2").Prepend(payment));
 
     [Fact]
     public async Task GiftCardsSold_AreComparedWithThePeriodBefore()
@@ -257,7 +313,8 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
         decimal[] cards,
         string events,
         Action<Invoice>? change = null,
-        decimal? goodsPrice = null)
+        decimal? goodsPrice = null,
+        string? discountOf = null)
     {
         var builder = _fixture.CreateDataBuilder();
         var invoice = builder.CreateInvoice(total: (goods * 1.2m) + cards.Sum());
@@ -274,6 +331,14 @@ public class SoldGiftCardReportTests : IClassFixture<ServiceTestFixture>, IDispo
             var line = builder.CreateLineItem(order, name: "Gift card", quantity: card.Count(), amount: card.Key, taxRate: 0m);
             line.LineItemType = LineItemType.GiftCard;
             line.IsTaxable = false;
+        }
+
+        if (discountOf != null)
+        {
+            var target = order.LineItems.ShouldNotBeNull().First(li => li.Name == discountOf);
+            var discount = builder.CreateLineItem(order, name: "Discount", quantity: 1, amount: -invoice.Discount, taxRate: 0m);
+            discount.LineItemType = LineItemType.Discount;
+            discount.DependantLineItemSku = target.Sku.ShouldNotBeNull();
         }
 
         var number = 0;

@@ -6,7 +6,7 @@ namespace Merchello.Authorization;
 
 /// <summary>
 /// Hides customer data on pages that open without <c>Merchello.Customers.Read</c>: the audit trail, e-mail and webhook
-/// logs, the waiting list and gift cards.
+/// logs, the waiting list, gift cards and reviews.
 /// </summary>
 internal static partial class CustomerDataMask
 {

@@ -17,7 +17,7 @@ public class CreateDownloadLinksParameters
     public int? ExpiryDaysOverride { get; init; }
 
     /// <summary>
-    /// Leaves out lines that have a link already, also when their product got another file since then.
+    /// The lines that can get new links. When null, all lines of the invoice.
     /// </summary>
-    public bool OnlyLinesWithoutLinks { get; init; }
+    public IReadOnlyCollection<Guid>? LineItemIds { get; init; }
 }

@@ -11,7 +11,7 @@ import type { StoreSummaryDto } from "@stores/types/store.types.js";
 import { ALL_STORES_TOKEN, getActiveStoreId } from "@stores/services/active-store.store.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@shared/components/load-error.element.js";
-import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
@@ -440,7 +440,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
             <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_colExpires", "Expires")}</span>
             <span class="readonly-value">
               ${apiKey.expiresAtUtc
-                ? formatDateTime(apiKey.expiresAtUtc)
+                ? formatCalendarDay(apiKey.expiresAtUtc)
                 : localizeTerm(this, "merchelloApiKeys_expiresNever", "Never expires")}
             </span>
           </div>

@@ -24,8 +24,8 @@ namespace Merchello.Core.Accounting.Helpers;
 /// Every refund keeps its own date, so it still counts in the period in which it was made.
 /// <para>
 /// A report that does not count sold gift cards as sales asks for them on their own. Refunds do not say what they were for:
-/// a return is always for goods, a refund of exactly the price of cards is for these cards, and any other one is for the
-/// goods first.
+/// a return is always for goods, a refund of exactly what was paid for cards is for these cards, and any other one is for
+/// the goods first.
 /// </para>
 /// </summary>
 internal sealed class ReturnedSales

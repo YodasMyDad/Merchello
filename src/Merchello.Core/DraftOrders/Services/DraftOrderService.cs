@@ -23,6 +23,7 @@ using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
@@ -582,6 +583,43 @@ public partial class DraftOrderService(
             notificationPublisher, cancelledOrders, OrderStatusChangeSource.DraftOrderChanged, logger);
     }
 
+    /// <summary>
+    /// Takes as many units as the held stock is enough for. Stock is held by product, so a bundle that is sent in parts needs
+    /// all its parts.
+    /// </summary>
+    /// <returns>How many units were taken, and whether any of that stock is not there yet.</returns>
+    private static (int Taken, bool IsBackordered) TakeHeldStock(
+        Dictionary<(Guid ProductId, Guid WarehouseId), StockHold> held,
+        IReadOnlyList<(Guid ProductId, int PerUnit)> parts,
+        Guid warehouseId,
+        int quantity)
+    {
+        var taken = Math.Min(quantity, parts.Min(part => held.TryGetValue((part.ProductId, warehouseId), out var hold) ? hold.Quantity / part.PerUnit : 0));
+        if (taken <= 0)
+        {
+            return (0, false);
+        }
+
+        var isBackordered = false;
+        foreach (var (productId, perUnit) in parts)
+        {
+            var hold = held[(productId, warehouseId)];
+            held[(productId, warehouseId)] = hold with { Quantity = hold.Quantity - (taken * perUnit) };
+            isBackordered |= hold.IsBackordered;
+        }
+
+        return (taken, isBackordered);
+    }
+
+    private async Task<Dictionary<Guid, List<BundlePart>>> LoadBundlesAsync(DraftOrder draft, CancellationToken ct)
+    {
+        var productIds = draft.LineItems.Where(li => li.ProductId.HasValue).Select(li => li.ProductId!.Value).ToHashSet();
+        using var scope = efCoreScopeProvider.CreateScope();
+        var bundles = await scope.ExecuteWithContextAsync(db => OrderBundles.LoadCurrentAsync(db, productIds, ct));
+        scope.Complete();
+        return bundles;
+    }
+
     private async Task ReleaseReservationsAsync(DraftOrder draft, List<StockHold> reservations)
     {
         foreach (var (productId, warehouseId, quantity, _) in reservations)
@@ -1118,6 +1156,15 @@ public partial class DraftOrderService(
             // holds comes first: it may be the last stock there is.
             var newlyReserved = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
             var heldByCheckout = checkoutStock.ToDictionary(hold => (hold.ProductId, hold.WarehouseId));
+            var bundles = holdPinned ? OrderBundles.Read(draft.ExtendedData) : [];
+            if (checkoutStock.Count > 0)
+            {
+                foreach (var (bundleId, parts) in await LoadBundlesAsync(draft, ct))
+                {
+                    bundles.TryAdd(bundleId, parts);
+                }
+            }
+
             var backorderedStockKeys = new HashSet<(Guid ProductId, Guid WarehouseId)>();
             var unusedHold = new List<StockHold>();
             var reservationFailed = false;
@@ -1155,20 +1202,17 @@ public partial class DraftOrderService(
 
                 var quantity = item.Quantity;
                 var stockKey = (item.ProductId!.Value, targetWarehouseId);
-                if (heldByCheckout.TryGetValue(stockKey, out var held) && held.Quantity > 0)
+                var (taken, isTakenFromBackorder) = TakeHeldStock(
+                    heldByCheckout, OrderBundles.GetParts(bundles, item.ProductId.Value), targetWarehouseId, quantity);
+                quantity -= taken;
+                if (isTakenFromBackorder)
                 {
-                    var taken = Math.Min(quantity, held.Quantity);
-                    heldByCheckout[stockKey] = held with { Quantity = held.Quantity - taken };
-                    quantity -= taken;
-                    if (held.IsBackordered)
-                    {
-                        backorderedStockKeys.Add(stockKey);
-                    }
+                    backorderedStockKeys.Add(stockKey);
+                }
 
-                    if (quantity == 0)
-                    {
-                        continue;
-                    }
+                if (quantity == 0)
+                {
+                    continue;
                 }
 
                 CrudResult<StockReservationResult> reserveRes;

@@ -4944,15 +4944,17 @@ public class FinancialReportingService(
 
         public DimInvoiceProjection Without(SoldGiftCards giftCards)
         {
-            var (amount, inStoreCurrency) = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
             return this with
             {
-                SubTotal = SubTotal - amount,
-                SubTotalInStoreCurrency = SubTotalInStoreCurrency - inStoreCurrency,
-                AdjustedSubTotal = AdjustedSubTotal - amount,
-                Total = Total - amount,
-                TotalInStoreCurrency = TotalInStoreCurrency - inStoreCurrency,
-                HasOnlyGiftCards = amount > 0m && amount == SubTotal
+                SubTotal = SubTotal - cards.Price,
+                SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency,
+                Discount = Discount - cards.Discount,
+                DiscountInStoreCurrency = DiscountInStoreCurrency - cards.DiscountInStoreCurrency,
+                AdjustedSubTotal = AdjustedSubTotal - cards.Paid,
+                Total = Total - cards.Paid,
+                TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency,
+                HasOnlyGiftCards = giftCards.IsOnlyCards(Id, SubTotal)
             };
         }
     }

@@ -426,7 +426,7 @@ public class ReportingService(
                 // An order with only gift cards is no order with a value, so it does not lower the average
                 List<TimeSeriesInvoiceProjection> WithoutGiftCards(List<TimeSeriesInvoiceProjection> invoices, SoldGiftCards giftCards) =>
                     invoices
-                        .Where(i => !isAverage || giftCards.GetTotal(i.Id) == 0m || giftCards.GetTotal(i.Id) < i.SubTotal)
+                        .Where(i => !isAverage || !giftCards.IsOnlyCards(i.Id, i.SubTotal))
                         .Select(i => i.Without(giftCards))
                         .ToList();
             });
@@ -1270,8 +1270,8 @@ public class ReportingService(
     {
         public AnalyticsInvoiceProjection Without(SoldGiftCards giftCards)
         {
-            var (amount, inStoreCurrency) = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
-            return this with { SubTotal = SubTotal - amount, SubTotalInStoreCurrency = SubTotalInStoreCurrency - inStoreCurrency };
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { SubTotal = SubTotal - cards.Price, SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency };
         }
     }
 
@@ -1288,8 +1288,8 @@ public class ReportingService(
     {
         public TimeSeriesInvoiceProjection Without(SoldGiftCards giftCards)
         {
-            var (amount, inStoreCurrency) = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
-            return this with { Total = Total - amount, TotalInStoreCurrency = TotalInStoreCurrency - inStoreCurrency };
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { Total = Total - cards.Paid, TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency };
         }
     }
 
@@ -1318,16 +1318,18 @@ public class ReportingService(
 
         public BreakdownInvoiceProjection Without(SoldGiftCards giftCards)
         {
-            var (amount, inStoreCurrency) = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
             return this with
             {
-                SubTotal = SubTotal - amount,
-                SubTotalInStoreCurrency = SubTotalInStoreCurrency - inStoreCurrency,
-                AdjustedSubTotal = AdjustedSubTotal - amount,
-                Total = Total - amount,
-                TotalInStoreCurrency = TotalInStoreCurrency - inStoreCurrency,
-                GiftCards = amount,
-                GiftCardsInStoreCurrency = inStoreCurrency
+                SubTotal = SubTotal - cards.Price,
+                SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency,
+                Discount = Discount - cards.Discount,
+                DiscountInStoreCurrency = DiscountInStoreCurrency - cards.DiscountInStoreCurrency,
+                AdjustedSubTotal = AdjustedSubTotal - cards.Paid,
+                Total = Total - cards.Paid,
+                TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency,
+                GiftCards = cards.Paid,
+                GiftCardsInStoreCurrency = cards.PaidInStoreCurrency
             };
         }
     }
@@ -2127,8 +2129,8 @@ public class ReportingService(
     {
         public DashboardInvoiceProjection Without(SoldGiftCards giftCards)
         {
-            var (amount, inStoreCurrency) = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
-            return this with { Total = Total - amount, TotalInStoreCurrency = TotalInStoreCurrency - inStoreCurrency };
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with { Total = Total - cards.Paid, TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency };
         }
     }
 

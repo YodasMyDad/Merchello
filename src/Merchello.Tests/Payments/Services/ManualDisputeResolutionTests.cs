@@ -301,6 +301,50 @@ public class ManualDisputeResolutionTests(SiteHandlersFixture fixture) : IClassF
         DisputeHistory.Read(extendedData, payment.Id, "dp_second").IsLast(staffOutcome).ShouldBeTrue();
     }
 
+    /// <summary>
+    /// A later dispute that was won changes the status of the payment, but the first one still took its money. When the shop
+    /// wins that one after all, staff can say so.
+    /// </summary>
+    [Fact]
+    public async Task ResolvePaymentDisputeManuallyAsync_LostDisputeBeforeAWonOne_CanStillBeWon()
+    {
+        fixture.ResetDatabase();
+        fixture.ResetMocks();
+        var (invoice, payment) = await SeedDisputedPaymentAsync("dp_first");
+        await RecordDisputeAsync(payment, "dp_first", "lost", 40m);
+        await RecordDisputeAsync(payment, "dp_second", null, 60m);
+        await RecordDisputeAsync(payment, "dp_second", "won", 60m);
+        PaymentDisputeResolvedNotification? published = null;
+        fixture.Handlers.On<PaymentDisputeResolvedNotification>(n =>
+        {
+            published = n;
+            return Task.CompletedTask;
+        });
+
+        var resolved = await fixture.GetService<IPaymentService>().ResolvePaymentDisputeManuallyAsync(new ResolvePaymentDisputeParameters
+        {
+            PaymentId = payment.Id,
+            Outcome = "won",
+            ResolvedBy = "Staff"
+        });
+
+        resolved.Success.ShouldBeTrue(string.Join("; ", resolved.Messages.Select(m => m.Message)));
+        published.ShouldNotBeNull();
+        (published.DisputeId, published.PreviousStatus, published.ReversedChargeback?.Amount).ShouldBe(("dp_first", "lost", -40m));
+        await using var db = fixture.CreateDbContext();
+        (await db.Payments.AnyAsync(p => p.InvoiceId == invoice.Id && p.PaymentType == PaymentType.Chargeback && p.PaymentSuccess)).ShouldBeFalse();
+        var extendedData = (await db.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id)).ExtendedData;
+        DisputeHistory.Read(extendedData, payment.Id, "dp_first").IsLast("won").ShouldBeTrue();
+
+        // Nothing is left to win
+        (await fixture.GetService<IPaymentService>().ResolvePaymentDisputeManuallyAsync(new ResolvePaymentDisputeParameters
+        {
+            PaymentId = payment.Id,
+            Outcome = "won",
+            ResolvedBy = "Staff"
+        })).Success.ShouldBeFalse();
+    }
+
     private async Task RecordDisputeAsync(Payment payment, string disputeId, string? outcome, decimal amount)
     {
         (await fixture.GetService<IPaymentService>().RecordPaymentDisputeAsync(new RecordPaymentDisputeParameters

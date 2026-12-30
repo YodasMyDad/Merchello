@@ -337,7 +337,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._showSession(data);
+    this._showSession(data, { isOptionsChanged: true });
     this._notify(
       "positive",
       localizeTerm(this, "merchelloImportExport_autoFixAppliedHeadline", "Auto-fix applied"),
@@ -369,7 +369,9 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     }
 
     this._showSession(data, {
-      isMappingChanged: patch.columnMappings !== undefined || patch.entityType !== undefined || patch.sourceAdapterAlias !== undefined,
+      isMappingChanged: patch.columnMappings !== undefined,
+      isOptionsChanged: patch.options !== undefined,
+      isSourceChanged: patch.entityType !== undefined || patch.sourceAdapterAlias !== undefined,
     });
     this._entityType = data.entityType;
     this._adapterAlias = data.sourceAdapterAlias;

@@ -23,6 +23,9 @@ describe("Changes of others in an import session", () => {
   const session = (cells: ReturnType<typeof cell>[], target: string | null = "Title"): DataSyncSessionDto =>
     ({ cellOverrides: cells, columnMappings: [{ sourceHeader: "Name", targetField: target }] }) as unknown as DataSyncSessionDto;
 
+  const withOptions = (options: Partial<DataSyncSessionDto["options"]>): DataSyncSessionDto =>
+    ({ ...session([]), options }) as DataSyncSessionDto;
+
   it.each([
     ["nothing changed", session([cell("5")]), session([cell("5")]), {}, false],
     ["a cell that was sent, with the name as the server writes it", session([]), session([cell("5")]), { cells: [cell("5", " price ")] }, false],
@@ -31,6 +34,13 @@ describe("Changes of others in an import session", () => {
     ["a cell that was sent and is different now", session([]), session([cell("1")]), { cells: [cell("5")] }, true],
     ["another mapping", session([]), session([], "Vendor"), {}, true],
     ["the mapping that was sent", session([]), session([], "Vendor"), { isMappingChanged: true }, false],
+    ["another option", session([]), withOptions({ updateMode: 1 }), {}, true],
+    ["another warehouse for a location", withOptions({ locationWarehouseMap: { a: "1" } }), withOptions({ locationWarehouseMap: { a: "2" } }), {}, true],
+    ["the same options in another order", withOptions({ updateMode: 1, urlPrefix: "p" }), withOptions({ urlPrefix: "p", updateMode: 1 }), {}, false],
+    ["the options that were sent", session([]), withOptions({ updateMode: 1 }), { isOptionsChanged: true }, false],
+    ["another kind of data", session([]), { ...session([]), entityType: DataSyncEntityType.Orders }, {}, true],
+    ["another source", session([]), { ...session([]), sourceAdapterAlias: "shopify" }, {}, true],
+    ["the source that was sent", session([]), { ...session([]), sourceAdapterAlias: "shopify" }, { isSourceChanged: true }, false],
   ])("%s", (_name, before, after, sent, expected) => {
     expect(hasChangesOfOthers(before, after, sent)).toBe(expected);
   });

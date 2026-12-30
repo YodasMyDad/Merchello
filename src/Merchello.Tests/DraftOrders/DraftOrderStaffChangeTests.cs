@@ -12,6 +12,7 @@ using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.DraftOrders.Services.Parameters;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Services;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -123,6 +124,54 @@ public class DraftOrderStaffChangeTests : IClassFixture<ServiceTestFixture>, IDi
         var isCancelled = (await db.Invoices.AsNoTracking().SingleAsync(x => x.Id == invoiceId)).IsCancelled;
         isCancelled.ShouldBe(action is "save" or "cancel" or "delete" or "convert");
         (await GetReservedAsync()).ShouldBe(isCancelled && action != "convert" ? 0 : 3, "the stock that the order held");
+    }
+
+    /// <summary>
+    /// The buyer's unpaid order holds the last parts of a bundle. They are for this buyer, so staff can make the order. When
+    /// the order holds too little of one part, staff only need what is missing.
+    /// </summary>
+    [Theory]
+    [InlineData(3, 0, true)]
+    [InlineData(5, 0, false)]
+    [InlineData(5, 4, true)]
+    public async Task UnpaidOrder_HoldsTheLastPartsOfABundle_StaffCanMakeTheOrder(int quantity, int extraStock, bool isMade)
+    {
+        var draft = await _store.CreateQuoteAsync(false, false, "GBP", "shop rate");
+        var catalog = new BundleTestCatalog(_fixture);
+        var (cup, spoon) = (await catalog.CreateProductAsync("Cup"), await catalog.CreateProductAsync("Spoon"));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var warehouseId = (await db.ProductWarehouses.SingleAsync(x => x.ProductId == _store.ProductId)).WarehouseId;
+            db.ProductWarehouses.AddRange(
+                new ProductWarehouse { ProductId = cup.Id, WarehouseId = warehouseId, Stock = 6 + extraStock, TrackStock = true },
+                new ProductWarehouse { ProductId = spoon.Id, WarehouseId = warehouseId, Stock = 3 + extraStock, TrackStock = true });
+            await db.SaveChangesAsync();
+            await catalog.SaveBundleAsync(await db.Products.SingleAsync(x => x.Id == _store.ProductId), (cup, 2), (spoon, 1));
+        }
+
+        var invoiceId = (await _store.PlaceOrderAsync(await _store.OpenLinkAsync(draft))).Id;
+        (await GetReservedPartsAsync()).ShouldBe((6, 3));
+        await using (var db = _fixture.CreateDbContext())
+        {
+            await db.DraftOrderLineItems.Where(x => x.DraftOrderId == draft.Id && x.ProductId == _store.ProductId)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Quantity, quantity));
+        }
+
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var made = await ActAsync("convert", draft.Id);
+
+        made.IsChanged.ShouldBe(isMade, made.Message);
+        (await GetReservedPartsAsync()).ShouldBe(isMade ? (quantity * 2, quantity) : (6, 3));
+        await using var after = _fixture.CreateDbContext();
+        (await after.Invoices.AsNoTracking().SingleAsync(x => x.Id == invoiceId)).IsCancelled.ShouldBe(isMade);
+
+        async Task<(int Cups, int Spoons)> GetReservedPartsAsync()
+        {
+            await using var db = _fixture.CreateDbContext();
+            var reserved = await db.ProductWarehouses.AsNoTracking().ToDictionaryAsync(x => x.ProductId, x => x.ReservedStock);
+            return (reserved[cup.Id], reserved[spoon.Id]);
+        }
     }
 
     /// <summary>

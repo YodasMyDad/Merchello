@@ -72,6 +72,7 @@ Some pages open with another permission but hold customer data. Without `Merchel
 | Audit trail | `Merchello.Settings.Read` | E-mail addresses |
 | Back-in-stock waiting list | `Merchello.Catalog.Read` | E-mail addresses |
 | Gift cards | `Merchello.Discounts.Read` | Name, e-mail address and message of the recipient |
+| Reviews | `Merchello.Reviews.Read` | E-mail address of the author |
 
 Hidden values show as `[redacted]` or `[redacted-email]`. Pages about orders show their customer with `Merchello.Orders.Read`.
 

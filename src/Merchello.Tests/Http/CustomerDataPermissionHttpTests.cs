@@ -6,6 +6,7 @@ using Merchello.Core.Authorization;
 using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
@@ -17,7 +18,7 @@ using Xunit;
 namespace Merchello.Tests.Http;
 
 /// <summary>
-/// E-mail and webhook logs, the waiting list and gift cards open with a settings, catalogue or discount permission.
+/// E-mail and webhook logs, the waiting list, gift cards and reviews open with a permission of their own.
 /// What they hold about customers needs <c>Merchello.Customers.Read</c> as well.
 /// </summary>
 [Collection(HttpTestCollection.Name)]
@@ -160,6 +161,38 @@ public class CustomerDataPermissionHttpTests(MerchelloHttpFixture site)
             var search = $"{Api}/gift-cards?pageSize=200&search={Uri.EscapeDataString(term)}";
             (await ReadAsync(search, MerchelloPermissions.Discounts.Read)).ShouldNotContain(card);
             (await ReadAsync(search, MerchelloPermissions.Discounts.Read, MerchelloPermissions.Customers.Read)).ShouldContain(card);
+        }
+    }
+
+    [Fact]
+    public async Task Reviews_ShowAndFindTheAddressOfTheAuthor_OnlyWithTheCustomerPermission()
+    {
+        var review = new ProductReview { AuthorName = "Mina", AuthorEmail = _email, Rating = 5, Body = "Boils fast." };
+        await site.SeedAsync(data =>
+        {
+            review.ProductRootId = data.CreateProduct($"Kettle {Guid.NewGuid():N}").ProductRootId;
+            data.Add(review);
+        });
+
+        var search = $"{Api}/reviews?search={Uri.EscapeDataString(_email)}";
+        foreach (var path in new[] { $"{Api}/reviews?pageSize=200", $"{Api}/reviews/{review.Id}" })
+        {
+            var hidden = await ReadAsync(path, MerchelloPermissions.Reviews.Read);
+            hidden.ShouldContain(review.Id.ToString());
+            ShouldHideTheCustomer(hidden);
+            (await ReadAsync(path, MerchelloPermissions.Reviews.Read, MerchelloPermissions.Customers.Read)).ShouldContain(_email);
+        }
+
+        (await ReadAsync(search, MerchelloPermissions.Reviews.Read)).ShouldNotContain(review.Id.ToString());
+        (await ReadAsync(search, MerchelloPermissions.Reviews.Read, MerchelloPermissions.Customers.Read)).ShouldContain(review.Id.ToString());
+
+        using var moderator = await site.CreateBackofficeClientAsync(true, MerchelloPermissions.Reviews.Read, MerchelloPermissions.Reviews.Write);
+        foreach (var (path, change) in new (string, object)[] { ("status", new { status = (int)ReviewStatus.Approved }), ("reply", new { reply = "Thank you" }) })
+        {
+            using var response = await moderator.PutAsJsonAsync($"{Api}/reviews/{review.Id}/{path}", change);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+            ShouldHideTheCustomer(body);
         }
     }
 
