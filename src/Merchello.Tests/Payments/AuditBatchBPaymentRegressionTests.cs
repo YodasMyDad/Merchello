@@ -316,7 +316,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var afterFirst = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         afterFirst.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeFalse();
-        afterFirst.ExtendedData["KeepKey"].UnwrapJsonElement()?.ToString().ShouldBe("KeepValue");
+        afterFirst.ExtendedData["KeepKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("KeepValue");
 
         // Second call (retry) must succeed and persist NotificationsPublished = true
         await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
@@ -324,7 +324,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var afterSecond = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         afterSecond.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeTrue();
-        afterSecond.ExtendedData["KeepKey"].UnwrapJsonElement()?.ToString().ShouldBe("KeepValue");
+        afterSecond.ExtendedData["KeepKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("KeepValue");
         attempts.ShouldBe(2);
     }
 
@@ -438,13 +438,13 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
             Amount = 100m
         });
         pendingResult.Success.ShouldBeTrue();
-        pendingResult.ResultObject?.PaymentResult?.Status.ShouldBe(PaymentResultStatus.Pending);
+        pendingResult.ResultObject.ShouldNotBeNull().PaymentResult.ShouldNotBeNull().Status.ShouldBe(PaymentResultStatus.Pending);
 
         _fixture.DbContext.ChangeTracker.Clear();
         var stamped = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         stamped.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.PendingPaymentInitiatedUtc).ShouldBeTrue();
-        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentProviderAlias].UnwrapJsonElement()?.ToString().ShouldBe("stripe-sepa");
-        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId].UnwrapJsonElement()?.ToString().ShouldBe("pi_sepa_pending_1");
+        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentProviderAlias].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("stripe-sepa");
+        stamped.ExtendedData[Constants.ExtendedDataKeys.PendingPaymentTransactionId].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("pi_sepa_pending_1");
 
         // Expiry job with 24h cutoff MUST skip the pending async invoice (within 14-day pending TTL)
         var expiredWithinTtl = await _expirationService.ExpireUnpaidCheckoutInvoicesAsync(TimeSpan.FromHours(24));
@@ -1257,7 +1257,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         _fixture.DbContext.ChangeTracker.Clear();
         var persisted = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
         persisted.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished).ShouldBeTrue();
-        persisted.ExtendedData["OriginalKey"].UnwrapJsonElement()?.ToString().ShouldBe("Preserved");
+        persisted.ExtendedData["OriginalKey"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("Preserved");
     }
 
     #endregion

@@ -62,7 +62,7 @@ public class ForeignCurrencyInvoiceReuseTests : IClassFixture<ServiceTestFixture
             var (basket, invoice) = await CheckOutAsync(storeCurrency, shopperCurrency, price, quantity, taxRate);
             invoice.CurrencyCode.ShouldBe(shopperCurrency);
 
-            (await FindReusableInvoiceAsync(basket))?.Id.ShouldBe(invoice.Id);
+            (await FindReusableInvoiceAsync(basket)).ShouldNotBeNull().Id.ShouldBe(invoice.Id);
             (await FindReusableInvoiceAsync(basket)).ShouldNotBeNull(
                 $"basket={basket.Total} {storeCurrency}, invoice={invoice.Total} {shopperCurrency} = {invoice.TotalInStoreCurrency}");
 

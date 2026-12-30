@@ -64,14 +64,9 @@ public class DataSyncFileRetentionTests
         (await _sync.DeleteUnusedLocalFilesAsync()).ShouldBe(0);
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task FileThatIsOpen_IsDeletedOnALaterRun()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return; // Other systems delete an open file.
-        }
-
         var file = await CreateFileAsync(ageInHours: 3);
         await AddRunAsync(DataSyncRunStatus.Completed, file, ageInDays: 31);
         await using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))

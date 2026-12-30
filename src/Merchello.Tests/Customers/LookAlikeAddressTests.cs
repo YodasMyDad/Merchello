@@ -165,8 +165,7 @@ public class LookAlikeAddressTests(SqlServerFixture sql)
 
         await CreateMemberService(fixture, CreateMember(Strasse), publisher.Object).InitiatePasswordResetAsync(typedEmail);
 
-        sent?.CustomerEmail.ShouldBe(Strasse);
-        (sent != null).ShouldBe(isSent);
+        (sent?.CustomerEmail).ShouldBe(isSent ? Strasse : null);
     }
 
     [SqlServerFact]

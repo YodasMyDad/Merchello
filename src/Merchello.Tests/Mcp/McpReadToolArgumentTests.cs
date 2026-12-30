@@ -44,8 +44,9 @@ public class McpReadToolArgumentTests
         return data;
     }
 
-    public static TheoryData<string> ToolsWithOptionalArguments() =>
-        new(OptionalArguments().Select(row => (string)row[0]).Distinct().ToArray());
+    /// <summary>Without the provider lists: their only argument also takes other spellings, so they check just that one.</summary>
+    public static TheoryData<string> ToolsThatRefuseUnknownArguments() =>
+        new(OptionalArguments().Select(row => (string)row[0]).Distinct().Except(["list_available_providers", "list_configured_providers"]).ToArray());
 
     [Theory]
     [MemberData(nameof(OptionalArguments))]
@@ -65,15 +66,10 @@ public class McpReadToolArgumentTests
     }
 
     [Theory]
-    [MemberData(nameof(ToolsWithOptionalArguments))]
+    [MemberData(nameof(ToolsThatRefuseUnknownArguments))]
     public async Task UnknownArgument_IsAnErrorThatNamesTheKnownOnes(string toolName)
     {
         var tool = Tools.Single(t => t.Name == toolName);
-        if (toolName is "list_available_providers" or "list_configured_providers")
-        {
-            // Their only argument also takes other spellings, so they check just that one.
-            return;
-        }
 
         var error = await GetErrorAsync(tool, new JsonObject { ["filterThatDoesNotExist"] = "x" });
 

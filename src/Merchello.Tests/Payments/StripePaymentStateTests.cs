@@ -92,9 +92,8 @@ public class StripePaymentStateTests(ServiceTestFixture fixture) : IClassFixture
         var payment = _harness.Published.Published.OfType<PaymentCreatedNotification>().ShouldHaveSingleItem().Payment;
         payment.TransactionId.ShouldBe("pi_2");
         var card = payment.PaymentResult?.VaultedMethodDetails;
-        card?.ProviderMethodId.ShouldBe("pm_order");
-        card?.ProviderCustomerId.ShouldBe("cus_order");
-        (card != null).ShouldBe(isKeptForOrder);
+        (card?.ProviderMethodId).ShouldBe(isKeptForOrder ? "pm_order" : null);
+        (card?.ProviderCustomerId).ShouldBe(isKeptForOrder ? "cus_order" : null);
     }
 
     private Task<int> PostFailureAsync() => PostAsync("payment_intent.payment_failed", Intent("requires_payment_method"));

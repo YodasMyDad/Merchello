@@ -140,7 +140,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         var blockedUpdate = await adapter.UpdateCartAsync(cartId, new UcpUpdateCartRequestDto { Currency = "USD" }, agent);
         blockedUpdate.Success.ShouldBeFalse();
         blockedUpdate.StatusCode.ShouldBe(400);
-        blockedUpdate.Error?.Message.ShouldBe("Cart locked for update");
+        blockedUpdate.Error.ShouldNotBeNull().Message.ShouldBe("Cart locked for update");
 
         // 4. Cancel cart -> Canceled
         var cancelRes = await adapter.CancelCartAsync(cartId, agent);
@@ -157,7 +157,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         var blockedCreate = await adapter.CreateCartAsync(new UcpCreateCartRequestDto { Currency = "USD" }, agent);
         blockedCreate.Success.ShouldBeFalse();
         blockedCreate.StatusCode.ShouldBe(400);
-        blockedCreate.Error?.Message.ShouldBe("Agent quota exceeded");
+        blockedCreate.Error.ShouldNotBeNull().Message.ShouldBe("Agent quota exceeded");
     }
 
     [Fact]
@@ -345,7 +345,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         created.ResultObject.ShouldNotBeNull();
         created.ResultObject!.PlanName.ShouldBe("VIP Mutated Plan");
         created.ResultObject.Amount.ShouldBe(19.99m);
-        created.ResultObject.ExtendedData["handlerTag"]?.ToString().ShouldBe("vip-applied");
+        created.ResultObject.ExtendedData["handlerTag"].ShouldNotBeNull().ToString().ShouldBe("vip-applied");
 
         // 2. Publisher returning true without setting notification.Cancel still blocks creation
         var booleanCancelPublisher = new Mock<IMerchelloNotificationPublisher>();

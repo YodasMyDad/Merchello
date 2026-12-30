@@ -241,7 +241,7 @@ public class UcpBuyerConsentAndAp2Tests : IClassFixture<ServiceTestFixture>
             }, agent);
 
             missingMandateResponse.Success.ShouldBeFalse();
-            missingMandateResponse.Error?.Code.ShouldBe(ProtocolMessageCodes.MandateRequired);
+            missingMandateResponse.Error.ShouldNotBeNull().Code.ShouldBe(ProtocolMessageCodes.MandateRequired);
         }
         finally
         {

@@ -85,7 +85,7 @@ public class LowStockBundleTests : IClassFixture<ServiceTestFixture>
         async Task<WarehouseSelectionResult> Checkout(int quantity) => await _fixture.GetService<IWarehouseService>().SelectWarehouseForProduct(
             new SelectWarehouseForProductParameters { Product = loaded, ShippingAddress = new Address { CountryCode = "GB" }, Quantity = quantity });
         var six = await Checkout(6);
-        six.Warehouse?.Id.ShouldBe(main.Id, "checkout sells the kit from this stock");
+        six.Warehouse.ShouldNotBeNull().Id.ShouldBe(main.Id, "checkout sells the kit from this stock");
         (await Checkout(7)).Warehouse.ShouldBeNull("and from no more than this stock");
 
         var publisher = new RecordingNotificationPublisher(_fixture.GetService<IMerchelloNotificationPublisher>());

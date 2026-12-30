@@ -311,9 +311,10 @@ jobs:
           sed -i 's/"Umbraco.Web.UI"/"Merchello.Site.Web"/' \
             "${PROJECT_DIR}/Properties/launchSettings.json"
 
-          # Rewrite namespaces: Merchello.Site. -> Merchello.Site.Web. in .cs and .cshtml files
+          # Rewrite namespaces in .cs and .cshtml files to their own placeholder (rootNamespace in template.json).
+          # The project name can have a hyphen, a space or a leading digit, and a namespace cannot.
           find "${PROJECT_DIR}" \( -name '*.cs' -o -name '*.cshtml' \) -exec \
-            sed -i 's/Merchello\.Site\./Merchello.Site.Web./g' {} +
+            sed -i 's/Merchello\.Site\./MerchelloStarterNamespace./g' {} +
 
           # Strip Windows carriage returns so sed patterns match reliably
           sed -i 's/\r$//' "${PROJECT_DIR}/Merchello.Site.Web.csproj"
@@ -468,7 +469,9 @@ jobs:
           STARTER_NUPKG="${FEED_DIR}/Umbraco.Community.Merchello.StarterSite.${VERSION}.nupkg"
 
           dotnet new install "${STARTER_NUPKG}" --debug:custom-hive "${HIVE_DIR}"
-          dotnet new merchello-starter -n SmokeStore -o "${APP_DIR}" --debug:custom-hive "${HIVE_DIR}"
+          dotnet new merchello-starter -n SmokeStore -o "${APP_DIR}/SmokeStore" --debug:custom-hive "${HIVE_DIR}"
+          # A usual repository name, which is not a valid namespace
+          dotnet new merchello-starter -n my-smoke-store -o "${APP_DIR}/my-smoke-store" --debug:custom-hive "${HIVE_DIR}"
 
           cat <<EOF > "${APP_DIR}/nuget.config"
           <?xml version="1.0" encoding="utf-8"?>
@@ -481,7 +484,8 @@ jobs:
           </configuration>
           EOF
 
-          dotnet build "${APP_DIR}/SmokeStore.Web/SmokeStore.Web.csproj" -c Release
+          dotnet build "${APP_DIR}/SmokeStore/SmokeStore.Web/SmokeStore.Web.csproj" -c Release
+          dotnet build "${APP_DIR}/my-smoke-store/my-smoke-store.Web/my-smoke-store.Web.csproj" -c Release
           rm -rf "${SMOKE_ROOT}"
           echo "✓ StarterSite template scaffolded and compiled cleanly"
 

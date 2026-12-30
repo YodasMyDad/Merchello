@@ -57,11 +57,11 @@ public class GooglePromotionFeedGeneratorTests
 
         // Must emit spec-compliant <g:generic_redemption_code>, never invalid <g:coupon_code>
         item.Element(GoogleNs + "coupon_code").ShouldBeNull();
-        item.Element(GoogleNs + "generic_redemption_code")?.Value.ShouldBe("SAVE20");
-        item.Element(GoogleNs + "offer_type")?.Value.ShouldBe("GENERIC_CODE");
-        item.Element(GoogleNs + "product_applicability")?.Value.ShouldBe("SPECIFIC_PRODUCTS");
-        item.Element(GoogleNs + "redemption_channel")?.Value.ShouldBe("ONLINE");
-        item.Element(GoogleNs + "percent_off")?.Value.ShouldBe("20");
+        item.Element(GoogleNs + "generic_redemption_code").ShouldNotBeNull().Value.ShouldBe("SAVE20");
+        item.Element(GoogleNs + "offer_type").ShouldNotBeNull().Value.ShouldBe("GENERIC_CODE");
+        item.Element(GoogleNs + "product_applicability").ShouldNotBeNull().Value.ShouldBe("SPECIFIC_PRODUCTS");
+        item.Element(GoogleNs + "redemption_channel").ShouldNotBeNull().Value.ShouldBe("ONLINE");
+        item.Element(GoogleNs + "percent_off").ShouldNotBeNull().Value.ShouldBe("20");
 
         var destinations = item.Elements(GoogleNs + "promotion_destination").Select(x => x.Value).ToList();
         destinations.ShouldBe(["Shopping_ads", "Free_listings"]);
@@ -106,7 +106,7 @@ public class GooglePromotionFeedGeneratorTests
         var parsedStart = DateTime.Parse(parts[0]).ToUniversalTime();
         var parsedEnd = DateTime.Parse(parts[1]).ToUniversalTime();
         (parsedEnd - parsedStart).TotalDays.ShouldBe(183);
-        item.Element(GoogleNs + "offer_type")?.Value.ShouldBe("NO_CODE");
+        item.Element(GoogleNs + "offer_type").ShouldNotBeNull().Value.ShouldBe("NO_CODE");
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public class GooglePromotionFeedGeneratorTests
         var parsedStart = DateTime.Parse(parts[0]).ToUniversalTime();
         var parsedEnd = DateTime.Parse(parts[1]).ToUniversalTime();
         (parsedEnd - parsedStart).TotalDays.ShouldBe(180);
-        item.Element(GoogleNs + "money_off_amount")?.Value.ShouldBe("15.00 USD");
+        item.Element(GoogleNs + "money_off_amount").ShouldNotBeNull().Value.ShouldBe("15.00 USD");
     }
 
     [Fact]
@@ -220,10 +220,10 @@ public class GooglePromotionFeedGeneratorTests
         var doc = XDocument.Parse(result.Xml);
         var item = doc.Descendants("item").Single();
 
-        item.Element(GoogleNs + "money_off_amount")?.Value.ShouldBe("16.00 GBP");
-        item.Element(GoogleNs + "minimum_purchase_amount")?.Value.ShouldBe("80.00 GBP");
-        item.Element(GoogleNs + "country_code")?.Value.ShouldBe("GB");
-        item.Element(GoogleNs + "currency_code")?.Value.ShouldBe("GBP");
+        item.Element(GoogleNs + "money_off_amount").ShouldNotBeNull().Value.ShouldBe("16.00 GBP");
+        item.Element(GoogleNs + "minimum_purchase_amount").ShouldNotBeNull().Value.ShouldBe("80.00 GBP");
+        item.Element(GoogleNs + "country_code").ShouldNotBeNull().Value.ShouldBe("GB");
+        item.Element(GoogleNs + "currency_code").ShouldNotBeNull().Value.ShouldBe("GBP");
         item.Elements(GoogleNs + "promotion_destination").Select(x => x.Value).ShouldBe(
         [
             "Shopping_ads",

@@ -428,7 +428,7 @@ public sealed class MerchelloUSyncStartupImportTests : IClassFixture<ServiceTest
         {
             var before = (await GetStoreAsync())?.DisplayName;
             (await ImportAsync()).ShouldBeEmpty();
-            (await GetStoreAsync())?.DisplayName.ShouldBe(before);
+            ((await GetStoreAsync())?.DisplayName).ShouldBe(before);
         }
 
         if (isMigrated)

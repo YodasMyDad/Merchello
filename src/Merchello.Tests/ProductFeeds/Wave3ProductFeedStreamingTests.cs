@@ -137,7 +137,7 @@ public class Wave3ProductFeedStreamingTests : IClassFixture<ServiceTestFixture>
 
         // Visible sibling of a 2-variant root MUST retain item_group_id even though its sibling has RemoveFromFeed = true
         var siblingItem = items.Single(i => i.Element(GoogleNs + "id")!.Value == visibleSibling.Id.ToString());
-        siblingItem.Element(GoogleNs + "item_group_id")?.Value.ShouldBe(multiRoot.Id.ToString());
+        siblingItem.Element(GoogleNs + "item_group_id").ShouldNotBeNull().Value.ShouldBe(multiRoot.Id.ToString());
     }
 
     [Fact]
@@ -206,7 +206,7 @@ public class Wave3ProductFeedStreamingTests : IClassFixture<ServiceTestFixture>
             xmlText.ShouldNotBeNullOrWhiteSpace();
             var doc = XDocument.Parse(xmlText!);
             doc.Descendants("item").Count().ShouldBe(1);
-            doc.Descendants("item").Single().Element(GoogleNs + "id")?.Value.ShouldBe(variant.Id.ToString());
+            doc.Descendants("item").Single().Element(GoogleNs + "id").ShouldNotBeNull().Value.ShouldBe(variant.Id.ToString());
         }
         finally
         {

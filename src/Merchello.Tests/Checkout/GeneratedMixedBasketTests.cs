@@ -89,7 +89,7 @@ public class GeneratedMixedBasketTests(ServiceTestFixture fixture) : IClassFixtu
             var invoice = await store.CheckOutAsync(basket);
             var charged = Amounts(invoice);
             charged.ShouldBe((basket.Total, basket.Tax, basket.SubTotal, basket.Discount, basket.AdjustedSubTotal), name);
-            (await fixture.GetService<IInvoiceService>().GetUnpaidInvoiceForBasketAsync(basket.Id))?.Id.ShouldBe(invoice.Id, name);
+            (await fixture.GetService<IInvoiceService>().GetUnpaidInvoiceForBasketAsync(basket.Id)).ShouldNotBeNull().Id.ShouldBe(invoice.Id, name);
             basket.DateUpdated = invoice.DateCreated.AddMinutes(1);
             CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(invoice, basket).ShouldBeNull(name);
 
@@ -118,7 +118,7 @@ public class GeneratedMixedBasketTests(ServiceTestFixture fixture) : IClassFixtu
                 gatewayLines.Sum(l => l.TaxAmount).ShouldBe(charged.Tax, goods.TaxTolerance, name);
             }
 
-            gatewayLines?.Sum(l => l.TotalAmount).ShouldBe(charged.Total, name);
+            (gatewayLines?.Sum(l => l.TotalAmount) ?? charged.Total).ShouldBe(charged.Total, name);
             var taxLines = LineItemTaxCalculationExtensions.BuildDiscountedTaxableLineItems(
                 restored.Orders!.SelectMany(o => o.LineItems!), currencyService, currency, restored.PricesIncludeTax);
             var goodsFromTaxLines = taxLines.Sum(l =>

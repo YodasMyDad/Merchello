@@ -66,7 +66,6 @@ public class OrderLineRoundingTests(ServiceTestFixture fixture) : IClassFixture<
 
         session.Success.ShouldBeTrue(session.ErrorMessage);
         var lines = sent.ShouldNotBeNull().OrderLines;
-        (lines != null).ShouldBe(isSent);
-        lines?.Sum(l => l.TotalAmount).ShouldBe(total);
+        (lines?.Sum(l => l.TotalAmount)).ShouldBe(isSent ? total : null);
     }
 }

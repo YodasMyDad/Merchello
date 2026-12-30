@@ -119,7 +119,7 @@ public class DraftOrderIntegrationTests : IClassFixture<ServiceTestFixture>
         });
         convertRes.Success.ShouldBeTrue();
         var invoice = convertRes.ResultObject!;
-        invoice.Source?.Type.ShouldBe(Constants.InvoiceSources.Draft);
+        invoice.Source.ShouldNotBeNull().Type.ShouldBe(Constants.InvoiceSources.Draft);
         invoice.PurchaseOrder.ShouldBe("PO-ACME-77");
         invoice.Total.ShouldBe(465m);
 

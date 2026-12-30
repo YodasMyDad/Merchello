@@ -851,14 +851,14 @@ public class MultiStoreIntegrationTests : IClassFixture<ServiceTestFixture>
 
         // Resolves on any host with /eu or /eu/checkout
         var (fromLocalhost, _) = await multiStoreService.ResolveStoreAsync(null, null, "localhost:46091", "/eu");
-        fromLocalhost?.Id.ShouldBe(euStore.Id);
+        fromLocalhost.ShouldNotBeNull().Id.ShouldBe(euStore.Id);
 
         var (fromStaging, _) = await multiStoreService.ResolveStoreAsync(null, null, "staging.example.com", "/eu/checkout");
-        fromStaging?.Id.ShouldBe(euStore.Id);
+        fromStaging.ShouldNotBeNull().Id.ShouldBe(euStore.Id);
 
         // Segment boundary: /europe must NOT match /eu!
         var (nonMatchingSegment, _) = await multiStoreService.ResolveStoreAsync(null, null, "localhost:46091", "/europe");
-        nonMatchingSegment?.Id.ShouldNotBe(euStore.Id);
+        (nonMatchingSegment?.Id).ShouldNotBe(euStore.Id);
 
         // Duplicate host-agnostic /eu binding on another store MUST be blocked
         var secondRes = await multiStoreService.CreateStoreAsync(new CreateStoreParameters

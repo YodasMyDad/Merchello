@@ -1159,7 +1159,7 @@ public class AdversarialAuditCoreEngineTests : IClassFixture<ServiceTestFixture>
                 CountryCode = "CA"
             });
             dynAddrRes.Success.ShouldBeTrue(string.Join("; ", dynAddrRes.Messages.Select(m => m.Message)));
-            dynAddrRes.ResultObject!.ExtendedData[Constants.ExtendedDataKeys.SubscriptionWarehouseId].UnwrapJsonElement()?.ToString()
+            dynAddrRes.ResultObject!.ExtendedData[Constants.ExtendedDataKeys.SubscriptionWarehouseId].UnwrapJsonElement().ShouldNotBeNull().ToString()
                 .ShouldBe(whCa.Id.ToString());
             dynAddrRes.ResultObject.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.SubscriptionShippingOptionId).ShouldBeFalse();
             dynAddrRes.ResultObject.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.SubscriptionShippingCost).ShouldBeFalse();

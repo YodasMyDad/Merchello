@@ -24,17 +24,11 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
     /// A person can release the order again in the Backoffice. After 15 minutes, that finds the email of the first release
     /// and saves it with the order. The supplier does not get a second one.
     /// </summary>
-    [Theory]
+    [SqliteTheory]
     [InlineData(0)]
     [InlineData(16)]
     public async Task Backoffice_CanReleaseAfterAnUncertainRelease(int minutes)
     {
-        // The interruption is a trigger of SQLite
-        if (ServiceTestFixture.UsesSqlServer)
-        {
-            return;
-        }
-
         var (orderId, arguments) = await UncertainAsync(minutes);
         (await _host.RefusedAsync(Kind, arguments)).ShouldContain("Backoffice");
         using var client = await site.CreateAdministratorClientAsync();
@@ -46,15 +40,9 @@ public class McpSupplierReleaseRepeatTests(MerchelloHttpFixture site, ITestOutpu
         (await CountAsync(orderId)).ShouldBe(1);
     }
 
-    [Fact]
+    [SqliteFact]
     public async Task AnUncertainRelease_IsNotSentAgainByTheRetryJob()
     {
-        // The interruption is a trigger of SQLite
-        if (ServiceTestFixture.UsesSqlServer)
-        {
-            return;
-        }
-
         var (orderId, _) = await UncertainAsync(16);
         await using var scope = site.Services.CreateAsyncScope();
         var ready = await scope.ServiceProvider.GetRequiredService<IFulfilmentService>().GetOrdersReadyForRetryAsync();

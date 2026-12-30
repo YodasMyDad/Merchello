@@ -127,14 +127,9 @@ public class McpProposalRound2Tests(MerchelloHttpFixture site)
     /// The supplier is told first and the outcome is saved afterwards. When only that last save fails, the screen says that
     /// the order was not released, although the supplier has it. Only on SQLite, because it uses a trigger.
     /// </summary>
-    [Fact]
+    [SqliteFact]
     public async Task SupplierHasTheOrder_TheScreenMayNotSayItWasNotReleased()
     {
-        if (ServiceTestFixture.UsesSqlServer)
-        {
-            return;
-        }
-
         var scenario = McpProposalScenarios.All.Single(s => s.Name == "supplier fulfilment");
         var arguments = await scenario.PrepareAsync(_host);
         var proposal = await _host.StageAsync(scenario.Kind, arguments);
