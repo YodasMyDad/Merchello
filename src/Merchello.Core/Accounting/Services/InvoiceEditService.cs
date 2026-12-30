@@ -1591,7 +1591,7 @@ public partial class InvoiceEditService(
                         CustomerEmail = invoice.BillingAddress?.Email,
                         IsTaxExempt = effectiveIsTaxExempt,
                         TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
-                        TransactionDate = DateTime.UtcNow,
+                        TransactionDate = invoice.DateCreated,
                         ReferenceNumber = invoice.InvoiceNumber,
                         AllowEstimate = true,
                         PricesIncludeTax = previewPricesIncludeTax && !previewStripHomeVatForExternalProvider,
@@ -5280,7 +5280,8 @@ public partial class InvoiceEditService(
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
                     TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
-                    TransactionDate = DateTime.UtcNow,
+                    // The provider picks the rates and the period of its tax return by the date of the sale, not of the edit
+                    TransactionDate = invoice.DateCreated,
                     ReferenceNumber = invoice.InvoiceNumber,
                     AllowEstimate = false,
                     PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
@@ -7,10 +8,15 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.ShippingTaxOverride;
 using Merchello.Core.Notifications.TaxGroup;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Tax.Models;
+using Merchello.Core.Tax.Providers.BuiltIn;
+using Merchello.Core.Tax.Providers.Interfaces;
+using Merchello.Core.Tax.Providers.Models;
 using Microsoft.EntityFrameworkCore;
 using Merchello.Core.Caching.Services.Interfaces;
 using Microsoft.Extensions.Logging;
@@ -24,7 +30,8 @@ public class TaxService(
     TaxGroupFactory taxGroupFactory,
     ICacheService cacheService,
     ILogger<TaxService> logger,
-    IStoreContext? storeContext = null) : ITaxService
+    IStoreContext? storeContext = null,
+    IProviderSettingsProtector? providerSettingsProtector = null) : ITaxService
 {
     private const string TaxCacheTag = Constants.CacheTags.Tax;
 
@@ -298,18 +305,84 @@ public class TaxService(
                 return null;
             }
 
-            // Check if tax group is in use
-            var productsUsingTaxGroup = await db.RootProducts
-                .AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken);
-
-            if (productsUsingTaxGroup)
+            List<string> uses;
+            try
             {
-                result.AddErrorMessage("Cannot delete tax group - it is in use by products");
+                uses = await GetTaxGroupUsesAsync(db, taxGroupId, cancellationToken);
+            }
+            catch (CryptographicException ex)
+            {
+                logger.LogWarning(ex, "Could not read the settings of the manual tax provider to see which tax group it uses.");
+                result.AddErrorMessage(
+                    "Cannot delete tax group - the settings of the manual tax provider cannot be read, and it may use this group. Save those settings again first.");
+                return null;
+            }
+
+            if (uses.Count > 0)
+            {
+                result.AddErrorMessage($"Cannot delete tax group - it is in use by {string.Join(", ", uses)}");
                 return null;
             }
 
             return taxGroup;
         }
+    }
+
+    /// <summary>
+    /// What would have no tax any more without the group. Only the products have a foreign key that prevents that.
+    /// </summary>
+    [CrossStoreQuery("Tax groups are shared by all stores, so one is in use when any store uses it.")]
+    private async Task<List<string>> GetTaxGroupUsesAsync(MerchelloDbContext db, Guid taxGroupId, CancellationToken cancellationToken)
+    {
+        List<string> uses = [];
+        if (await db.RootProducts.AnyAsync(p => p.TaxGroupId == taxGroupId, cancellationToken))
+        {
+            uses.Add("products");
+        }
+
+        var storeNames = await db.MerchelloStores
+            .Select(s => new { s.Id, s.DisplayName })
+            .ToDictionaryAsync(s => s.Id, s => s.DisplayName, cancellationToken);
+        var overrides = await db.ShippingTaxOverrides
+            .AsNoTracking()
+            .Where(o => o.ShippingTaxGroupId == taxGroupId)
+            .OrderBy(o => o.CountryCode)
+            .ThenBy(o => o.RegionCode)
+            .ToListAsync(cancellationToken);
+        uses.AddRange(overrides.Select(o =>
+            $"the tax on delivery to {string.Join('-', new[] { o.CountryCode, o.RegionCode }.Where(code => !string.IsNullOrEmpty(code)))}{InStore(o.StoreId)}"));
+
+        var manualProviders = await db.ProviderConfigurations
+            .OfType<TaxProviderSetting>()
+            .AsNoTracking()
+            .Where(p => p.ProviderKey.ToLower() == ManualTaxProvider.Alias && p.SettingsJson != null)
+            .ToListAsync(cancellationToken);
+        uses.AddRange(manualProviders
+            .Where(p => IsShippingTaxGroup(p.SettingsJson!, taxGroupId))
+            .Select(p => $"the tax on delivery in the manual tax provider{InStore(p.StoreId)}"));
+
+        var paymentProviders = await db.ProviderConfigurations
+            .OfType<PaymentProviderSetting>()
+            .AsNoTracking()
+            .Where(p => p.MethodSettingsJson != null)
+            .OrderBy(p => p.SortOrder)
+            .ToListAsync(cancellationToken);
+        uses.AddRange(paymentProviders.SelectMany(provider => provider.MethodSettings
+            .Where(method => method.FeeTaxGroupId == taxGroupId)
+            .Select(method => $"the payment fee of {method.DisplayNameOverride ?? method.MethodAlias}{InStore(provider.StoreId)}")));
+        return uses;
+
+        string InStore(Guid? storeId) =>
+            storeId is { } id && storeNames.TryGetValue(id, out var name) ? $" (store {name})" : string.Empty;
+    }
+
+    private bool IsShippingTaxGroup(string settingsJson, Guid taxGroupId)
+    {
+        var json = providerSettingsProtector?.IsProtected(settingsJson) == true
+            ? providerSettingsProtector.Unprotect(settingsJson)
+            : settingsJson;
+        return Guid.TryParse(new TaxProviderConfiguration(json).GetValue(ManualTaxProvider.ShippingTaxGroupKey), out var id) &&
+               id == taxGroupId;
     }
 
     #region Tax Group Rates

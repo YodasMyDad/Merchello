@@ -16,8 +16,11 @@ public class ManualTaxProvider(
     ICurrencyService currencyService,
     ITaxCalculationService taxCalculationService) : TaxProviderBase
 {
+    internal const string Alias = "manual";
+    internal const string ShippingTaxGroupKey = "shippingTaxGroupId";
+
     public override TaxProviderMetadata Metadata => new(
-        Alias: "manual",
+        Alias: Alias,
         DisplayName: "Manual Tax Rates",
         Icon: "icon-calculator",
         Description: "Define tax rates manually per country/state for each tax group",
@@ -45,7 +48,7 @@ public class ManualTaxProvider(
             },
             new()
             {
-                Key = "shippingTaxGroupId",
+                Key = ShippingTaxGroupKey,
                 Label = "Shipping Tax Group",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
@@ -178,7 +181,7 @@ public class ManualTaxProvider(
             return ShippingTaxConfigurationResult.NotTaxed();
         }
 
-        var shippingTaxGroupIdStr = GetConfigValue("shippingTaxGroupId");
+        var shippingTaxGroupIdStr = GetConfigValue(ShippingTaxGroupKey);
         if (!string.IsNullOrWhiteSpace(shippingTaxGroupIdStr) &&
             Guid.TryParse(shippingTaxGroupIdStr, out var shippingTaxGroupId))
         {

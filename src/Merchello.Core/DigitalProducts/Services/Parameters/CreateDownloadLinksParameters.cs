@@ -15,4 +15,9 @@ public class CreateDownloadLinksParameters
     /// When null, uses the product setting or global default.
     /// </summary>
     public int? ExpiryDaysOverride { get; init; }
+
+    /// <summary>
+    /// Leaves out lines that have a link already, also when their product got another file since then.
+    /// </summary>
+    public bool OnlyLinesWithoutLinks { get; init; }
 }

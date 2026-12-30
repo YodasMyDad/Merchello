@@ -118,7 +118,7 @@ Set `Customer.TaxExempt = true` and optional certificate/VAT ID in `Customer.Tax
 
 ## Admin API, Service & Notifications
 
-Admin API (`/umbraco/api/v1`): `GET /tax-groups`, `GET /tax-groups/{id}`, `POST /tax-groups` (`{ name, taxPercentage }`), `PUT /tax-groups/{id}`, `DELETE /tax-groups/{id}` (fails if referenced by any `ProductRoot`), `GET/POST /tax-groups/{taxGroupId}/rates` (`{ countryCode, regionCode, taxPercentage }`), `PUT/DELETE /tax-groups/rates/{rateId}`.
+Admin API (`/umbraco/api/v1`): `GET /tax-groups`, `GET /tax-groups/{id}`, `POST /tax-groups` (`{ name, taxPercentage }`), `PUT /tax-groups/{id}`, `DELETE /tax-groups/{id}` (fails while products, the tax on delivery of any store, or a payment fee use the group; the message says which), `GET/POST /tax-groups/{taxGroupId}/rates` (`{ countryCode, regionCode, taxPercentage }`), `PUT/DELETE /tax-groups/rates/{rateId}`.
 
 `TaxGroup` mutations publish cancelable before / after notifications (`TaxGroupCreating`/`Created`, `TaxGroupSaving`/`Saved`, `TaxGroupDeleting`/`Deleted`); `TaxGroupRate` mutations invalidate cache without separate notifications. Key `ITaxService` methods: `GetApplicableRateAsync()`, `GetTaxGroups()`, `GetTaxGroup()`, `CreateTaxGroup()`, `UpdateTaxGroup()`, `DeleteTaxGroup()`, `GetRatesForTaxGroup()`, `CreateTaxGroupRate()`, `UpdateTaxGroupRate()`, `DeleteTaxGroupRate()`.
 

@@ -307,6 +307,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
         builder.AddNotificationAsyncHandler<InvoicePaidByEditNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.DigitalProducts.Handlers.DigitalProductPaymentHandler>();
 
         // =====================================================
