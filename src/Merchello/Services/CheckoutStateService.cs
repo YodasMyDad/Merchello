@@ -11,6 +11,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.DraftOrders.Helpers;
@@ -535,11 +536,7 @@ public class CheckoutStateService(
         CancellationToken ct)
     {
         Dictionary<Guid, decimal> rates = [];
-        var isTaxExempt = basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
-                          bool.TryParse(rawExempt, out var parsedExempt)
-            ? parsedExempt
-            : basket.IsTaxExempt;
-        if (isTaxExempt)
+        if (BasketTaxExemption.IsExempt(basket))
         {
             return rates;
         }

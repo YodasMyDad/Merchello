@@ -676,12 +676,7 @@ public class LineItemFactory(ICurrencyService currencyService)
     /// <summary>
     /// Safely extracts a decimal value from ExtendedData, handling JSON deserialization edge cases.
     /// </summary>
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-            return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-        catch { return 0m; }
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 }
 

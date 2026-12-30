@@ -6,6 +6,7 @@ using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.Locality.Dtos;
@@ -222,17 +223,7 @@ public class CheckoutDtoMapper(
         var exchangeRate = displayContext.ExchangeRate;
 
         // Honor Market-level PricesIncludeTax override and B2B tax exemption across all line items, add-ons, and discounts
-        var protectedData = basket.GetProtectedExtendedData();
-        var parsedExempt = false;
-        var hasExplicitExempt = protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
-                                bool.TryParse(rawExempt, out parsedExempt);
-        var isTaxExemptBasket = hasExplicitExempt
-            ? parsedExempt
-            : basket.IsTaxExempt || (basket.Tax == 0m &&
-                                     basket.AdjustedSubTotal > 0m &&
-                                     basket.LineItems.Any(li =>
-                                         li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
-                                         li.IsTaxable && li.TaxRate > 0m));
+        var isTaxExemptBasket = BasketTaxExemption.IsShownWithoutTax(basket);
         var effectiveCatalogPricesIncludeTax = basket.GetPricesIncludeTax(displayContext.CatalogPricesIncludeTax);
         var effectiveContext = displayContext with
         {

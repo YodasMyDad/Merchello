@@ -47,6 +47,8 @@ internal sealed class MarketPricedShop : IDisposable
 
     public ICheckoutService Checkout { get; private set; } = null!;
 
+    private ILocationsService _locations = null!;
+
     public static async Task<MarketPricedShop> CreateAsync(ServiceTestFixture fixture, bool freeze, bool hasMarkets = true)
     {
         fixture.ResetDatabase();
@@ -78,6 +80,10 @@ internal sealed class MarketPricedShop : IDisposable
         return basket;
     }
 
+    /// <summary>The checkout of another request, with some of its services replaced.</summary>
+    public ICheckoutService CreateCheckout(params object[] services) =>
+        ActivatorUtilities.CreateInstance<CheckoutService>(_fixture.ServiceProvider, [_locations, .. services]);
+
     public async Task<Basket> LoadAsync(Guid basketId)
     {
         await using var db = _fixture.CreateDbContext();
@@ -105,6 +111,7 @@ internal sealed class MarketPricedShop : IDisposable
     {
         var builder = _fixture.CreateDataBuilder();
         var warehouse = builder.CreateWarehouse("Main", "FR");
+        builder.CreateShippingOption("Free delivery", warehouse, fixedCost: 0m);
         var tax = builder.CreateTaxGroup("VAT", 0m);
         foreach (var (country, rate) in new[] { ("FR", 20m), ("DE", 19m), ("GB", hasMarkets ? 0m : 20m), ("ES", 21m) })
         {
@@ -132,7 +139,8 @@ internal sealed class MarketPricedShop : IDisposable
         locations
             .Setup(l => l.GetAvailableRegionsAsync(It.IsAny<GetAvailableRegionsParameters>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
-        Checkout = ActivatorUtilities.CreateInstance<CheckoutService>(_fixture.ServiceProvider, locations.Object);
+        _locations = locations.Object;
+        Checkout = CreateCheckout();
     }
 
     private async Task<Market> CreateMarketAsync(string name, string country, decimal price, decimal priceFromTen)

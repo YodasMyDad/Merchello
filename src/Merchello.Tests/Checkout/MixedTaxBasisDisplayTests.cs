@@ -9,6 +9,7 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Shouldly;
 using Xunit;
@@ -94,6 +95,32 @@ public class MixedTaxBasisDisplayTests(ServiceTestFixture fixture) : IClassFixtu
         state.LineItems.Sum(li => li.LineTotal).ShouldBe(34500);
         (state.LineItems.Sum(li => li.FinalTotal) - state.Discounts.Sum(d => d.Amount)).ShouldBe((long)(basket.Total * 100m));
         state.Totals.Total.ShouldBe((long)(basket.Total * 100m));
+    }
+
+    /// <summary>A price of a list in euros says nothing about a session in pounds.</summary>
+    [Fact]
+    public async Task ShoppingAgents_GetAListPriceInAnotherCurrencyConverted()
+    {
+        using var shop = await MarketPricedShop.CreateAsync(fixture, freeze: false);
+        fixture.SetExchangeRate("USD", "GBP", 0.75m);
+        fixture.SetExchangeRate("GBP", "USD", 1m / 0.75m);
+        var basket = await shop.AddAsync("FR", "EUR", 2);
+        basket.LineItems.ShouldHaveSingleItem().PresentmentUnitPriceOverride.ShouldBe(80m);
+        await using (var db = fixture.CreateDbContext())
+        {
+            (await db.Baskets.SingleAsync(b => b.Id == basket.Id)).Currency = "GBP";
+            await db.SaveChangesAsync();
+        }
+
+        var state = await fixture.GetService<ICheckoutProtocolStateService>().GetSessionStateAsync(new GetSessionStateParameters { BasketId = basket.Id });
+
+        // 80 euros are 100 dollars, and those are 75 pounds
+        state.ShouldNotBeNull();
+        state.Totals.Currency.ShouldBe("GBP");
+        var line = state.LineItems.ShouldHaveSingleItem();
+        line.UnitPrice.ShouldBe(7500);
+        line.LineTotal.ShouldBe(15000);
+        line.LineTotal.ShouldBe(state.Totals.Subtotal);
     }
 
     private Task<MixedTaxBasisStore> CreateStoreAsync(bool storePricesIncludeTax, bool listPricesIncludeTax) =>

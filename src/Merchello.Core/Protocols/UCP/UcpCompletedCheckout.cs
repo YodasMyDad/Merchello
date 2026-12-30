@@ -139,10 +139,7 @@ internal static class UcpCompletedCheckout
         {
             var excess = computed - totalBefore;
             if (shipping > 0 &&
-                invoice.ExtendedData != null &&
-                invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rateObj) &&
-                decimal.TryParse(rateObj.UnwrapJsonElement()?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var shipRate) &&
-                shipRate > 0m)
+                invoice.ExtendedData?.GetValueOrDefault(Constants.ExtendedDataKeys.EffectiveShippingTaxRate).ToDecimalOrZero() is > 0m and var shipRate)
             {
                 var netShip = Math.Round(shipping / (1m + (shipRate / 100m)), 0, MidpointRounding.AwayFromZero);
                 var embeddedShipVat = Math.Max(0L, shipping - (long)netShip);

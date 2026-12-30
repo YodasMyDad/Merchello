@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
@@ -544,7 +545,7 @@ public class ShippingQuoteService(
         }
 
         var currency = string.IsNullOrWhiteSpace(currencyCode) ? _settings.StoreCurrencyCode : currencyCode;
-        var isTaxExemptBasket = ShippingGroupMetricsHelper.IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
 
         // Include subtotal/discount/tax/currency flags in content hash so order-value shipping tiers never serve stale cached quotes
         var totalsPart = $"{basket.SubTotal.ToString(CultureInfo.InvariantCulture)}|{basket.Discount.ToString(CultureInfo.InvariantCulture)}|{basket.PricesIncludeTax}|{isTaxExemptBasket}|{basket.Currency}";
@@ -1222,13 +1223,8 @@ public class ShippingQuoteService(
     /// <summary>
     /// Safely extracts a decimal value from ExtendedData, handling JSON deserialization edge cases.
     /// </summary>
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-            return 0m;
-        try { return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-        catch { return 0m; }
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 
     private static bool IsDigitalLineItem(LineItem lineItem)
     {

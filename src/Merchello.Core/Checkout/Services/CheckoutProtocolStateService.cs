@@ -275,11 +275,12 @@ public class CheckoutProtocolStateService(
             .Where(li => li.LineItemType == LineItemType.Product)
             .Select(li =>
             {
-                var unitDisplayAmount = li.PresentmentUnitPriceOverride.HasValue
-                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride.Value, pricesIncludeTax), currencyCode)
+                var hasFixedPrice = li.HasMatchingPresentmentOverride(currencyCode);
+                var unitDisplayAmount = hasFixedPrice
+                    ? currencyService.Round(li.ToContainerAmount(li.PresentmentUnitPriceOverride!.Value, pricesIncludeTax), currencyCode)
                     : ConvertAmountForDisplay(li.ToContainerAmount(li.Amount, pricesIncludeTax), currencyCode, storeCurrencyCode, pricingRate);
                 // An invoice converts the price of one and multiplies it, so the lines add up to its subtotal
-                var lineGrossDisplayAmount = li.PresentmentUnitPriceOverride.HasValue ||
+                var lineGrossDisplayAmount = hasFixedPrice ||
                                              !string.Equals(currencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase)
                     ? currencyService.Round(unitDisplayAmount * li.Quantity, currencyCode)
                     : li.ToContainerAmount(li.Amount * li.Quantity, pricesIncludeTax);
@@ -608,7 +609,7 @@ public class CheckoutProtocolStateService(
             ? basket.ShippingAddress.CountryCode
             : effectiveSettings.DefaultShippingCountry;
         var destRegion = basket.ShippingAddress.CountyState?.RegionCode;
-        var isTaxExempt = basket.IsTaxExempt;
+        var isTaxExempt = BasketTaxExemption.IsExempt(basket);
         var enableCrossBorderDynamicVat = effectiveShippingPricesIncludeTax &&
                                           !isTaxExempt &&
                                           effectiveSettings.ReplacesHomeTax(destCountry);
@@ -834,7 +835,7 @@ public class CheckoutProtocolStateService(
         if (basket.LineItems.Any(li => li.GetReplacedHomeTaxRate().HasValue))
         {
             // These hold the home country's tax. The lines and the total hold the destination's.
-            var prices = ShownLinePrices.For(basket, pricesIncludeTax, basket.IsTaxExempt, storeCurrencyCode, currencyService);
+            var prices = ShownLinePrices.For(basket, pricesIncludeTax, BasketTaxExemption.IsExempt(basket), storeCurrencyCode, currencyService);
             subTotal = ConvertAmountForDisplay(prices.SubTotal, currency, storeCurrencyCode, pricingRate);
             discount = ConvertAmountForDisplay(prices.Discount, currency, storeCurrencyCode, pricingRate);
         }
