@@ -5,6 +5,7 @@ import {
   getEntityLabel,
   getMigrationPipelineSteps,
   getNextMigrationEntity,
+  hasChangesOfOthers,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import {
   DataSyncDirection,
@@ -13,8 +14,27 @@ import {
   type DataSyncColumnMappingDto,
   type DataSyncMigrationOverviewDto,
   type DataSyncRunDto,
+  type DataSyncSessionDto,
   type DataSyncTargetFieldDto,
 } from "@product-import-export/types/data-sync.types.js";
+
+describe("Changes of others in an import session", () => {
+  const cell = (value: string | null, columnName = "Price") => ({ rowNumber: 2, columnName, value });
+  const session = (cells: ReturnType<typeof cell>[], target: string | null = "Title"): DataSyncSessionDto =>
+    ({ cellOverrides: cells, columnMappings: [{ sourceHeader: "Name", targetField: target }] }) as unknown as DataSyncSessionDto;
+
+  it.each([
+    ["nothing changed", session([cell("5")]), session([cell("5")]), {}, false],
+    ["a cell that was sent, with the name as the server writes it", session([]), session([cell("5")]), { cells: [cell("5", " price ")] }, false],
+    ["another cell", session([]), session([cell("5"), cell("x", "Title")]), { cells: [cell("5")] }, true],
+    ["another value in the same cell", session([cell("5")]), session([cell("1")]), {}, true],
+    ["a cell that was sent and is different now", session([]), session([cell("1")]), { cells: [cell("5")] }, true],
+    ["another mapping", session([]), session([], "Vendor"), {}, true],
+    ["the mapping that was sent", session([]), session([], "Vendor"), { isMappingChanged: true }, false],
+  ])("%s", (_name, before, after, sent, expected) => {
+    expect(hasChangesOfOthers(before, after, sent)).toBe(expected);
+  });
+});
 
 describe("data-sync-helpers", () => {
   it("formats file sizes consistently without .toFixed", () => {

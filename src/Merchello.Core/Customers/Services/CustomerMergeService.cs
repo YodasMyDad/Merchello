@@ -12,6 +12,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.DataSync.Models;
 using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.DraftOrders.Helpers;
@@ -46,6 +47,12 @@ public class CustomerMergeService(
     internal const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
     internal const string MergedFromEmailsExtendedDataKey = "MergedFromEmails";
     private const int MaxNotesLength = 2000;
+
+    /// <summary>
+    /// How many other customers were merged into the customer with this data.
+    /// </summary>
+    internal static int CountMergedCustomers(Dictionary<string, object> extendedData) =>
+        ExtractStringList(extendedData, MergedFromExtendedDataKey).Count;
 
     private Task<bool> IsRestrictedToSomeStoresAsync(CancellationToken ct) =>
         CrossStoreCustomerAccess.IsRefusedAsync(storeContext, permissionEvaluator, backOfficeSecurityAccessor, multiStoreService, ct);
@@ -809,9 +816,18 @@ public class CustomerMergeService(
             var syncRecords = await db.DataSyncRunRecords
                 .Where(r => r.EntityKind == "Customer" && r.EntityId == source.Id)
                 .ToListAsync(ct);
+            var runsThatCreatedTarget = await db.DataSyncRunRecords
+                .Where(r => r.EntityKind == "Customer" && r.EntityId == target.Id && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.RunId)
+                .ToListAsync(ct);
             foreach (var record in syncRecords)
             {
                 record.EntityId = target.Id;
+                if (record.Action == DataSyncRecordAction.Created && !runsThatCreatedTarget.Contains(record.RunId))
+                {
+                    // Reverting an import deletes what it created. The customer that stays was there before this import.
+                    record.Action = DataSyncRecordAction.Updated;
+                }
             }
 
             var outboundDeliveries = await db.OutboundDeliveries

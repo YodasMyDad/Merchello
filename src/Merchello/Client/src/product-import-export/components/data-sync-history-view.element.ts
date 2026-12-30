@@ -532,7 +532,7 @@ export class MerchelloDataSyncHistoryViewElement extends UmbElementMixin(LitElem
           ? html`<p class="revert-hint" role="status">${localizeTerm(
                 this,
                 "merchelloImportExport_revertScopeHint",
-                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored.",
+                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored. Products and customers that were used since then, for example in an order, stay.",
               )}</p>`
           : nothing}
         ${isExpanded ? this._renderRunDetails(run) : nothing}

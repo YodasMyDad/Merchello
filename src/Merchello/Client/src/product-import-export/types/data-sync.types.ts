@@ -268,6 +268,8 @@ export interface CommitDataSyncSessionDto {
   clearBlankValues: boolean;
   /** The fingerprint of the preview that was on the screen when the person confirmed it. */
   clearFingerprint: string | null;
+  /** The fingerprint of the session on the screen. The import does not start when someone changed the session since then. */
+  sessionFingerprint: string | null;
 }
 
 export interface DataSyncSessionDto {
@@ -288,6 +290,8 @@ export interface DataSyncSessionDto {
   fileHealth: DataSyncFileHealthDto;
   validation: DataSyncValidationResultDto | null;
   dryRunPreview: DataSyncDryRunPreviewDto | null;
+  /** Changes when someone changes what the import will do. */
+  fingerprint: string;
   dateCreatedUtc: string;
   dateUpdatedUtc: string;
 }

@@ -22,6 +22,13 @@ public class DataSyncSessionDto
     public DataSyncFileHealthDto FileHealth { get; set; } = new();
     public DataSyncValidationResultDto? Validation { get; set; }
     public DataSyncDryRunPreviewDto? DryRunPreview { get; set; }
+
+    /// <summary>
+    /// Changes when someone changes what the import will do: the kind of data, the source, the column mapping, the options or a cell. Send it back as
+    /// <see cref="CommitDataSyncSessionDto.SessionFingerprint"/> to import only what was checked.
+    /// </summary>
+    public string Fingerprint { get; set; } = string.Empty;
+
     public DateTime DateCreatedUtc { get; set; }
     public DateTime DateUpdatedUtc { get; set; }
 }

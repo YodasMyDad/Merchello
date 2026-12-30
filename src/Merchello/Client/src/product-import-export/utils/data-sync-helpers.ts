@@ -1,8 +1,10 @@
 import {
   DataSyncDirection,
   DataSyncEntityType,
+  type DataSyncCellOverrideDto,
   type DataSyncColumnMappingDto,
   type DataSyncMigrationOverviewDto,
+  type DataSyncSessionDto,
   type DataSyncTargetFieldDto,
 } from "@product-import-export/types/data-sync.types.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -59,6 +61,24 @@ export function formatFileSize(bytes: number): string {
 }
 
 export { triggerBlobDownload } from "@shared/utils/file-download.js";
+
+/**
+ * True when the server returns a session with other cells or another mapping than the page had and sent: then someone
+ * else, such as an AI assistant, works on the same session.
+ */
+export function hasChangesOfOthers(
+  before: DataSyncSessionDto,
+  after: DataSyncSessionDto,
+  sent: { cells?: DataSyncCellOverrideDto[]; isMappingChanged?: boolean } = {},
+): boolean {
+  const cellKey = (cell: DataSyncCellOverrideDto): string => `${cell.rowNumber}::${cell.columnName.trim().toLowerCase()}`;
+  const known = new Map([...before.cellOverrides, ...(sent.cells ?? [])].map((cell) => [cellKey(cell), cell.value]));
+  if (after.cellOverrides.some((cell) => !known.has(cellKey(cell)) || known.get(cellKey(cell)) !== cell.value)) return true;
+
+  const describeMapping = (session: DataSyncSessionDto): string =>
+    JSON.stringify(session.columnMappings.map((mapping) => [mapping.sourceHeader, mapping.targetField ?? null]));
+  return !sent.isMappingChanged && describeMapping(before) !== describeMapping(after);
+}
 
 export const DATA_SYNC_ENTITY_ORDER: readonly DataSyncEntityType[] = [
   DataSyncEntityType.Products,
