@@ -17,5 +17,7 @@ internal record BreakdownData(
     decimal GrossProfit,
     decimal GrossProfitMargin)
 {
+    public decimal GiftCardsSold { get; init; }
+
     public static readonly BreakdownData Empty = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }

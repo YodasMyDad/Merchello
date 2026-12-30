@@ -12,6 +12,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Microsoft.EntityFrameworkCore;
@@ -291,6 +292,12 @@ public class DefaultOrderExportRenderer(
                                 new XElement("LineTotal", prices.TotalAmount(li)),
                                 new XElement("TaxRate", li.TaxRate)))));
             }));
+
+        // One character that XML cannot hold would make the export of all orders fail
+        foreach (var text in root.DescendantNodes().OfType<XText>())
+        {
+            text.Value = XmlTextHelper.RemoveInvalidCharacters(text.Value);
+        }
 
         var doc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         return new RenderedDocumentResult

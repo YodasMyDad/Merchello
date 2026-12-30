@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Tax status",
     "filterWarehouse": "Warehouse",
     "firstTimeCustomers": "First-time customers",
+    "giftCardsRedeemed": "Gift cards redeemed",
+    "giftCardsSold": "Gift cards sold",
     "granularity": "Granularity",
     "granularityAuto": "Auto",
     "granularityDaily": "Daily",

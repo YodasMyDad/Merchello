@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "과세 상태",
     "filterWarehouse": "창고",
     "firstTimeCustomers": "신규 고객",
+    "giftCardsRedeemed": "사용된 기프트 카드",
+    "giftCardsSold": "판매된 기프트 카드",
     "granularity": "집계 단위",
     "granularityAuto": "자동",
     "granularityDaily": "일별",

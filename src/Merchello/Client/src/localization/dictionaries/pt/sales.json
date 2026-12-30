@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Estado fiscal",
     "filterWarehouse": "Armazém",
     "firstTimeCustomers": "Novos clientes",
+    "giftCardsRedeemed": "Cartões oferta utilizados",
+    "giftCardsSold": "Cartões oferta vendidos",
     "granularity": "Granularidade",
     "granularityAuto": "Automática",
     "granularityDaily": "Diária",

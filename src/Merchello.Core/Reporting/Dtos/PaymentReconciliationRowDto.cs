@@ -19,7 +19,16 @@ public class PaymentReconciliationRowDto
     public decimal ChargedBackAmount { get; set; }
     public int OpenDisputeCount { get; set; }
     public decimal OpenDisputeAmount { get; set; }
+
+    /// <summary>
+    /// What was collected, less refunds and chargebacks. It is 0 for gift cards.
+    /// </summary>
     public decimal NetCollectedAmount { get; set; }
+
+    /// <summary>
+    /// What customers paid with gift cards, less what was put back on them. It is 0 for all other payments.
+    /// </summary>
+    public decimal GiftCardsRedeemedAmount { get; set; }
     public int SettledPaymentCount { get; set; }
     public decimal ExpectedStoreAmount { get; set; }
     public decimal GrossSettledAmount { get; set; }

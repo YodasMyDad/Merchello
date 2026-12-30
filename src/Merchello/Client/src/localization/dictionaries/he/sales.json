@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "סטטוס מס",
     "filterWarehouse": "מחסן",
     "firstTimeCustomers": "לקוחות חדשים",
+    "giftCardsRedeemed": "כרטיסי מתנה שמומשו",
+    "giftCardsSold": "כרטיסי מתנה שנמכרו",
     "granularity": "רזולוציה",
     "granularityAuto": "אוטומטי",
     "granularityDaily": "יומי",

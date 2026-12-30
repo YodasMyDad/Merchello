@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Trạng thái thuế",
     "filterWarehouse": "Kho hàng",
     "firstTimeCustomers": "Khách hàng lần đầu",
+    "giftCardsRedeemed": "Thẻ quà tặng đã sử dụng",
+    "giftCardsSold": "Thẻ quà tặng đã bán",
     "granularity": "Độ chi tiết",
     "granularityAuto": "Tự động",
     "granularityDaily": "Theo ngày",

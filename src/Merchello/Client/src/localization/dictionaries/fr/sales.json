@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Statut fiscal",
     "filterWarehouse": "Entrepôt",
     "firstTimeCustomers": "Nouveaux clients",
+    "giftCardsRedeemed": "Cartes cadeaux utilisées",
+    "giftCardsSold": "Cartes cadeaux vendues",
     "granularity": "Granularité",
     "granularityAuto": "Automatique",
     "granularityDaily": "Quotidienne",

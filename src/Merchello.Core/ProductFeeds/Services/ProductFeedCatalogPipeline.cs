@@ -797,6 +797,9 @@ internal sealed class ProductFeedCatalogPipeline(
             regularPriceConverted = currentConverted;
         }
 
+        var embeddedTaxRate = run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate;
+        var netUnitPrice = NormalizeCatalogAmountToNet(unitPriceInStoreCurrency, feedPrice.PricesIncludeTax, embeddedTaxRate);
+
         // Google Automatic Discounts (COGS + min price)
         string? cogsFormatted = null;
         string? autoPricingMinPriceFormatted = null;
@@ -805,8 +808,6 @@ internal sealed class ProductFeedCatalogPipeline(
             product.CostOfGoods > 0m &&
             unitPriceInStoreCurrency > 0m)
         {
-            var embeddedTaxRate = run.EnableCrossBorderDynamicVat ? homeProductTaxRate : productTaxRate;
-            var netUnitPrice = NormalizeCatalogAmountToNet(unitPriceInStoreCurrency, feedPrice.PricesIncludeTax, embeddedTaxRate);
             var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
@@ -879,6 +880,7 @@ internal sealed class ProductFeedCatalogPipeline(
                 UnitPrice = feedPrice.Unit * feedPrice.GetConversionRate(run),
                 CompareAtPrice = feedPrice.CompareAt > feedPrice.Unit ? feedPrice.CompareAt * feedPrice.GetConversionRate(run) : null,
                 UnitPriceInStoreCurrency = unitPriceInStoreCurrency,
+                NetUnitPriceInStoreCurrency = netUnitPrice,
                 PricesIncludeTax = feedPrice.PricesIncludeTax,
                 PriceListId = feedPrice.PriceListId
             }

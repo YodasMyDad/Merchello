@@ -35,7 +35,7 @@ flowchart LR
 
 ## Tax, Currency & Security Rules
 
-- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods.
+- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods. The reports work the same way: a sold card is no sale, and is shown on its own as [Gift cards sold](../reporting/reporting-overview.md#kpi-summary-sales-breakdown).
 - **Issued when the order is paid:** Purchased gift cards are issued as soon as the invoice is fully paid. See [When a bought card is issued](#when-a-bought-card-is-issued) for orders on hold, refunds and disputes.
 - **Currency enforcement:** Gift cards are issued in a specific ISO 4217 currency (`CurrencyCode`) and can only be redeemed against orders in the matching currency.
 - **PIN hashing & brute-force protection:** Optional PINs are stored hashed (never plaintext). Both `/checkout/gift-cards/apply` and `/check-balance` share a per-IP rate limit (`10 req/min/IP`) plus `GiftCardPinFailureTracker`, locking out a card after **5 failed PIN attempts within 15 minutes**.

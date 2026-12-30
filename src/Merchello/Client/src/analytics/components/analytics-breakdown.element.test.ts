@@ -36,6 +36,8 @@ describe("merchello-analytics-breakdown", () => {
       grossProfitChange: 18.4,
       grossProfitMargin: 60.0,
       grossProfitMarginChange: 3.5,
+      giftCardsSold: 75,
+      giftCardsSoldChange: 50,
       currencyCode: "GBP",
     };
 
@@ -64,6 +66,14 @@ describe("merchello-analytics-breakdown", () => {
     const rows = Array.from(el.shadowRoot?.querySelectorAll("uui-table-row") ?? []);
     const cogsRow = rows.find((r) => r.textContent?.includes("Cost of goods sold (COGS)"));
     expect(cogsRow?.querySelector(".change.positive")).not.toBeNull();
+
+    // Sold gift cards are no part of the figures above them, so they come last. Without gift cards there is no such row
+    const lastRow = rows[rows.length - 1];
+    expect(lastRow.textContent).toContain("Gift cards sold");
+    expect(lastRow.textContent).toContain("£75.00");
+    el.data = { ...data, giftCardsSold: 0, giftCardsSoldChange: 0 };
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).not.toContain("Gift cards sold");
 
     el.remove();
   });
