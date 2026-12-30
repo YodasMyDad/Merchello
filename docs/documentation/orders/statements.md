@@ -39,6 +39,10 @@ var pdfBytes = await statementService.GenerateStatementPdfAsync(parameters, ct);
 - **Admin API:** `GET /umbraco/api/v1/customers/{id}/statement?periodStart=...&periodEnd=...` downloads the PDF.
 - **Orders of somebody else:** An order that was placed without signing in, with an email address that was not exactly the customer's at that time (`jo@straße.example` is not `jo@strasse.example`), is not on the statement, because it may be another person's. A later change of the customer's address has no effect. Staff see how many invoices were left out after the download; the PDF does not mention them. In code the number is `statement.OmittedInvoiceCount` (also returned by `GenerateStatementAsync()`), and the admin API sends it in the `X-Merchello-Statement-Omitted-Invoices` header. The outstanding balance, the credit limit and `GetOutstandingInvoicesForCustomerAsync()` leave out the same invoices. The list of all outstanding invoices still shows them, so that staff can collect them.
 
+## Credit Limit
+
+The credit limit of an account customer is compared with what the customer owes **in one store**. In a shop with several stores, each store counts only its own unpaid invoices, so the customer can use the full limit once in every store. The statement works the same way: it has the invoices of the store you are in. When the limit is meant for the whole company, set a lower one that fits the number of stores the customer buys from.
+
 ## `CustomerStatementDto` & Balance Math
 
 | Property | Description |
