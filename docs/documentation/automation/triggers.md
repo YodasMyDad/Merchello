@@ -42,6 +42,8 @@ All triggers share the following guarantees:
 | `merchello.paymentDisputeOpened` | **Payment Dispute Opened** | `PaymentDisputeOpenedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `MinAmountInStoreCurrency` | `invoiceId`, `invoiceNumber`, `paymentId`, `disputeId`, `paymentProviderAlias`, `reason`, `amount`, `currencyCode`, `amountInStoreCurrency`, `storeCurrencyCode`, `customerId`, `customerEmail` |
 | `merchello.paymentDisputeResolved` | **Payment Dispute Resolved** | `PaymentDisputeResolvedNotification` | `Merchello.Orders.Read` | `PaymentProviderAlias`, `Outcome` *(e.g. `won`, `lost`)* | `invoiceId`, `invoiceNumber`, `paymentId`, `paymentProviderAlias`, `disputeId`, `outcome`, `amount`, `currencyCode`, `customerId`, `customerEmail`, `resolvedAtUtc` |
 
+**Disputed amounts:** `amount` is what the shopper disputes, which can be a part of the payment, and `currencyCode` is the currency that the gateway reported it in. `amountInStoreCurrency` is that part at the rate of the payment, and **Minimum Disputed Amount** compares with it. When the gateway names no amount, or a currency without a known rate, it is the whole payment.
+
 ## Shipments & Fulfilment (3 Triggers)
 
 | Alias | Display Name | Source Notification | Required Permission | Key Filter Settings | Key `${trigger.*}` Output Fields |

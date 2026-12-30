@@ -54,7 +54,7 @@ See [architecture.md](../architecture.md), [services-and-apis.md](../services-an
 
 - **Contract (`IMerchelloAction`, `ActionResolver` Scoped):** Exposes `ActionMetadata` (`Key`, `DisplayName`, `Category`, `Behavior`, `Icon`, `Description`, `SortOrder = 1000`, `RequiredPermission?`, `SidebarJsModule`, `SidebarElementTag`, `SidebarSize = "medium"`) and `ExecuteAsync(ActionContext, ct)` → `ActionResult` (`Ok`, `Fail`, or `FileBytes`/`FileName`/`ContentType`). Case-insensitive `Key` dedup (first wins + warning), sorted by `SortOrder` asc.
 - **`ActionCategory` → `ActionContext` IDs:** `Invoice` (`InvoiceId`), `Order` (`InvoiceId`, `OrderId`), `ProductRoot` (`ProductRootId`), `Product` (`ProductRootId`, `ProductId`), `Customer` (`CustomerId`), `Warehouse` (`WarehouseId`), `Supplier` (`SupplierId`), plus free-form `Data`.
-- **Behaviors & API (`ActionsApiController`, dynamic per-action RBAC):**
+- **Behaviors & API (`ActionsApiController`, dynamic per-action RBAC; `ActionMetadata.GetRequiredPermission()` is the only place that decides the permission, also for Automate):**
   - `GET actions?category=...&behavior=...`: `Category` PascalCase, `Behavior` camelCase (`serverSide`, `download`, `sidebar`).
   - `POST actions/execute` (`ServerSide` only), `POST actions/download` (`Download` only).
   - `Sidebar`: `merchello-actions-dropdown` dynamically `import()`s `SidebarJsModule` and mounts `SidebarElementTag` inside `merchello-action-sidebar-modal` with entity IDs + `actionKey` + `closeModal`.

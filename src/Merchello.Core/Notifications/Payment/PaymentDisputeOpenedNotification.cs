@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Merchello.Core.Notifications.Base;
 
 namespace Merchello.Core.Notifications.Payment;
@@ -30,4 +31,14 @@ public class PaymentDisputeOpenedNotification(
     /// Gets the disputed amount if reported.
     /// </summary>
     public decimal? Amount { get; } = amount;
+
+    /// <summary>
+    /// Gets the currency of <see cref="Amount"/>: the one that the gateway reported, or else that of the payment.
+    /// </summary>
+    [AllowNull]
+    public string CurrencyCode
+    {
+        get => Amount.HasValue && !string.IsNullOrWhiteSpace(field) ? field : Payment.CurrencyCode;
+        init => field = value?.Trim().ToUpperInvariant();
+    }
 }

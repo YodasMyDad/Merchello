@@ -3360,6 +3360,12 @@ public class InvoiceService(
         UpdateOrderStatusParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        if (parameters.NewStatus == OrderStatus.Cancelled)
+        {
+            // Not only a status: the invoice closes with its last order
+            return await CancelOrderAsync(parameters, cancellationToken);
+        }
+
         var result = new CrudResult<bool>();
 
         // Resolve owning invoice ID in a short read-only scope so we can serialize via per-invoice lock.
@@ -3421,13 +3427,9 @@ public class InvoiceService(
                 return;
             }
 
-            if (parameters.ExpectedCurrentStatus.HasValue && precheckOrder.Status != parameters.ExpectedCurrentStatus.Value)
+            if (GetUnexpectedStatusMessage(precheckOrder, parameters) is { } changed)
             {
-                result.Messages.Add(new ResultMessage
-                {
-                    Message = $"Order status changed concurrently (expected {parameters.ExpectedCurrentStatus.Value}, actual {precheckOrder.Status})",
-                    ResultMessageType = ResultMessageType.Warning
-                });
+                result.AddWarningMessage(changed);
                 return;
             }
 
@@ -3460,27 +3462,22 @@ public class InvoiceService(
             }
 
             // An order only goes on with items that are reserved for it.
-            var needsOwnStock = parameters.NewStatus is not (OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Cancelled);
+            var needsOwnStock = parameters.NewStatus is not (OrderStatus.OnHold or OrderStatus.AwaitingStock);
             if (needsOwnStock && UnreservedStock.Has(precheckOrder))
             {
                 await new OrderStockReserver(efCoreScopeProvider, notificationPublisher, logger)
                     .TryReserveAsync(parameters.OrderId, cancellationToken);
             }
 
-            List<StockReleaseItem> pendingStockReleases = [];
-            List<StockReversalItem> pendingStockReversals = [];
-
             IReadOnlyList<OrderGood> leaving = [];
 
-            // Phase 2: Short write scope with atomic conditional SQL claim for cancellation transitions.
+            // Phase 2: Short write scope.
             await TransientDatabaseRetry.ExecuteAsync(
                 SaveAsync, logger, $"Changing the status of order {parameters.OrderId}", cancellationToken, retriesSqliteLocks: false);
 
             async Task SaveAsync()
             {
                 // A deadlock has undone everything that the try before it did
-                pendingStockReleases.Clear();
-                pendingStockReversals.Clear();
                 leaving = [];
                 saved = false;
                 updatedOrder = null;
@@ -3489,8 +3486,7 @@ public class InvoiceService(
                 using var scope = efCoreScopeProvider.CreateScope();
                 saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                 {
-                    await OrderRowLock.AcquireAsync(
-                        db, parameters.OrderId, cancellationToken, changesOrderFirst: parameters.NewStatus == OrderStatus.Cancelled);
+                    await OrderRowLock.AcquireAsync(db, parameters.OrderId, cancellationToken);
 
                     var order = await OwnOrderRows.LoadOrderAsync(db, parameters.OrderId, cancellationToken);
 
@@ -3504,13 +3500,9 @@ public class InvoiceService(
                         return false;
                     }
 
-                    if (parameters.ExpectedCurrentStatus.HasValue && order.Status != parameters.ExpectedCurrentStatus.Value)
+                    if (await FindStatusRefusalAsync(db, order, parameters, cancellationToken) is { } refusal)
                     {
-                        result.Messages.Add(new ResultMessage
-                        {
-                            Message = $"Order status changed concurrently (expected {parameters.ExpectedCurrentStatus.Value}, actual {order.Status})",
-                            ResultMessageType = ResultMessageType.Warning
-                        });
+                        result.AddWarningMessage(refusal);
                         return false;
                     }
 
@@ -3526,27 +3518,6 @@ public class InvoiceService(
                     }
 
                     var oldStatus = order.Status;
-
-                    if (oldStatus == OrderStatus.OnHold &&
-                        !await OrderHoldState.CanReleaseAsync(db, order, parameters.RequestedBy, cancellationToken))
-                    {
-                        result.Messages.Add(new ResultMessage
-                        {
-                            Message = "The order is on hold for another reason",
-                            ResultMessageType = ResultMessageType.Warning
-                        });
-                        return false;
-                    }
-
-                    if (parameters.IsStillWanted is { } isStillWanted && !await isStillWanted(db, order, cancellationToken))
-                    {
-                        result.Messages.Add(new ResultMessage
-                        {
-                            Message = "The hold on this order changed",
-                            ResultMessageType = ResultMessageType.Warning
-                        });
-                        return false;
-                    }
 
                     if (needsOwnStock && UnreservedStock.Has(order))
                     {
@@ -3573,35 +3544,6 @@ public class InvoiceService(
                         }
                     }
 
-                    if (parameters.NewStatus == OrderStatus.Cancelled && oldStatus != OrderStatus.Cancelled)
-                    {
-                        var nowUtc = DateTime.UtcNow;
-                        var claimedRows = await db.Orders
-                            .Where(o => o.Id == order.Id &&
-                                        o.Status == oldStatus &&
-                                        o.Status != OrderStatus.Cancelled &&
-                                        o.Status != OrderStatus.Shipped &&
-                                        o.Status != OrderStatus.Completed)
-                            .ExecuteUpdateAsync(setters => setters
-                                .SetProperty(o => o.Status, OrderStatus.Cancelled)
-                                .SetProperty(o => o.CancelledDate, nowUtc)
-                                .SetProperty(o => o.DateUpdated, nowUtc),
-                                cancellationToken);
-
-                        if (claimedRows == 0)
-                        {
-                            result.Messages.Add(new ResultMessage
-                            {
-                                Message = "Order status was modified concurrently and could not be cancelled",
-                                ResultMessageType = ResultMessageType.Warning
-                            });
-                            return false;
-                        }
-
-                        pendingStockReleases.AddRange(await CollectOrderStockReleasesAsync(db, order, cancellationToken));
-                        await CancelPreparingShipmentsAndCollectReversalsAsync(db, order, pendingStockReversals, cancellationToken);
-                    }
-
                     await statusHandler.OnStatusChangingAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 
                     await OrderHoldState.SetStatusAsync(
@@ -3615,10 +3557,6 @@ public class InvoiceService(
                     {
                         order.Invoice!.Notes.Add(staffNote);
                         order.Invoice.DateUpdated = DateTime.UtcNow;
-                    }
-                    if (!string.IsNullOrWhiteSpace(parameters.Reason) && parameters.NewStatus == OrderStatus.Cancelled)
-                    {
-                        order.CancellationReason = parameters.Reason;
                     }
                     if (!string.IsNullOrWhiteSpace(parameters.Reason))
                     {
@@ -3647,8 +3585,6 @@ public class InvoiceService(
 
             if (saved)
             {
-                await ReleaseStockItemsOutsideScopeAsync(pendingStockReleases, "order status cancellation", CancellationToken.None);
-                await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "order status cancellation", CancellationToken.None);
                 if (leaving.Count > 0 &&
                     !await new StatusStock(efCoreScopeProvider, inventoryService, logger).TakeAsync(updatedOrder!, leaving, parameters.NewStatus))
                 {
@@ -3686,11 +3622,51 @@ public class InvoiceService(
         return result;
     }
 
-    public async Task<CrudResult<bool>> CancelOrderAsync(
+    /// <summary>
+    /// Why the order, as it is now, may not get the status that was asked for, or null. Call it in the write scope, after
+    /// the locks.
+    /// </summary>
+    private static async Task<string?> FindStatusRefusalAsync(
+        MerchelloDbContext db,
+        Order order,
+        UpdateOrderStatusParameters parameters,
+        CancellationToken cancellationToken)
+    {
+        if (GetUnexpectedStatusMessage(order, parameters) is { } changed)
+        {
+            return changed;
+        }
+
+        if (order.Status == OrderStatus.OnHold &&
+            !await OrderHoldState.CanReleaseAsync(db, order, parameters.RequestedBy, cancellationToken))
+        {
+            return "The order is on hold for another reason";
+        }
+
+        return parameters.IsStillWanted is { } isStillWanted && !await isStillWanted(db, order, cancellationToken)
+            ? "The hold on this order changed"
+            : null;
+    }
+
+    private static string? GetUnexpectedStatusMessage(Order order, UpdateOrderStatusParameters parameters) =>
+        parameters.ExpectedCurrentStatus is { } expected && order.Status != expected
+            ? $"Order status changed concurrently (expected {expected}, actual {order.Status})"
+            : null;
+
+    public Task<CrudResult<bool>> CancelOrderAsync(
         Guid orderId,
         string reason,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CancelOrderAsync(
+            new UpdateOrderStatusParameters { OrderId = orderId, NewStatus = OrderStatus.Cancelled, Reason = reason },
+            cancellationToken);
+
+    /// <summary>
+    /// Cancels one order: its stock and prepared shipments are released, and the invoice closes with its last order.
+    /// </summary>
+    private async Task<CrudResult<bool>> CancelOrderAsync(UpdateOrderStatusParameters parameters, CancellationToken cancellationToken)
     {
+        var (orderId, reason) = (parameters.OrderId, string.IsNullOrWhiteSpace(parameters.Reason) ? null : parameters.Reason);
         var result = new CrudResult<bool>();
 
         // Resolve owning invoice ID in a short read-only scope so concurrent order/invoice cancellations
@@ -3717,7 +3693,6 @@ public class InvoiceService(
         Order? cancelledOrder = null;
         OrderStatus? previousStatus = null;
         Invoice? autoCancelledInvoice = null;
-        string? autoCancelReason = null;
         var autoCancelledCount = 0;
         var saved = false;
 
@@ -3753,6 +3728,12 @@ public class InvoiceService(
                     Message = $"Order {orderId} not found",
                     ResultMessageType = ResultMessageType.Error
                 });
+                return;
+            }
+
+            if (GetUnexpectedStatusMessage(precheckOrder, parameters) is { } changed)
+            {
+                result.AddWarningMessage(changed);
                 return;
             }
 
@@ -3835,6 +3816,12 @@ public class InvoiceService(
                         return false;
                     }
 
+                    if (await FindStatusRefusalAsync(db, order, parameters, cancellationToken) is { } refusal)
+                    {
+                        result.AddWarningMessage(refusal);
+                        return false;
+                    }
+
                     if (order.Status == OrderStatus.Shipped || order.Status == OrderStatus.Completed)
                     {
                         result.Messages.Add(new ResultMessage
@@ -3906,6 +3893,11 @@ public class InvoiceService(
                     OrderHoldState.SetStatus(order, OrderStatus.Cancelled);
                     order.CancellationReason = reason;
                     order.DateUpdated = nowUtc;
+                    if (parameters.GetStaffNote() is { } staffNote)
+                    {
+                        order.Invoice!.Notes.Add(staffNote);
+                    }
+
                     await statusHandler.OnStatusChangedAsync(order, oldStatus, OrderStatus.Cancelled, cancellationToken);
 
                     await db.SaveChangesAsync(cancellationToken);
@@ -3947,7 +3939,9 @@ public class InvoiceService(
                             {
                                 invoice.IsCancelled = true;
                                 invoice.DateCancelled = nowUtc;
-                                invoice.CancellationReason = $"All orders cancelled. Last reason: {reason}";
+                                invoice.CancellationReason = reason == null
+                                    ? "All orders cancelled"
+                                    : $"All orders cancelled. Last reason: {reason}";
                                 invoice.CancelledBy = "System";
                                 invoice.DateUpdated = nowUtc;
 
@@ -3963,7 +3957,6 @@ public class InvoiceService(
                                 await ReleaseBulkCouponCodesForInvoicesAsync(db, [invoice.Id], cancellationToken);
 
                                 autoCancelledInvoice = invoice;
-                                autoCancelReason = invoice.CancellationReason;
                                 autoCancelledCount = (invoice.Orders ?? []).Count;
 
                                 logger.LogInformation("Invoice {InvoiceId} auto-cancelled - all orders cancelled", invoice.Id);
@@ -4015,7 +4008,7 @@ public class InvoiceService(
                 if (autoCancelledInvoice != null)
                 {
                     await notificationPublisher.PublishAsync(
-                        new InvoiceCancelledNotification(autoCancelledInvoice, autoCancelReason ?? reason, autoCancelledCount),
+                        new InvoiceCancelledNotification(autoCancelledInvoice, autoCancelledInvoice.CancellationReason ?? string.Empty, autoCancelledCount),
                         cancellationToken);
                 }
             }

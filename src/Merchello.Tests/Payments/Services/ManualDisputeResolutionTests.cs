@@ -5,6 +5,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Returns.Models;
@@ -240,6 +241,79 @@ public class ManualDisputeResolutionTests(SiteHandlersFixture fixture) : IClassF
                 n.Description != null &&
                 n.Description.Contains("store credit", StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    /// <summary>
+    /// The first dispute took 40 of the 100. Staff settle the second one, so the chargeback of the first stays as it is.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "won", null)]
+    [InlineData(null, "lost", 60)]
+    [InlineData("resolved_unknown", "won", null)]
+    [InlineData("resolved_unknown", "lost", 60)]
+    public async Task ResolvePaymentDisputeManuallyAsync_SecondDisputeOfAPayment_LeavesTheFirstOneAlone(
+        string? webhookOutcome,
+        string staffOutcome,
+        int? expectedChargeback)
+    {
+        fixture.ResetDatabase();
+        fixture.ResetMocks();
+        var (invoice, payment) = await SeedDisputedPaymentAsync("dp_first");
+        await RecordDisputeAsync(payment, "dp_first", "lost", 40m);
+        await RecordDisputeAsync(payment, "dp_second", null, 60m);
+        if (webhookOutcome != null)
+        {
+            await RecordDisputeAsync(payment, "dp_second", webhookOutcome, 60m);
+        }
+
+        PaymentDisputeResolvedNotification? published = null;
+        fixture.Handlers.On<PaymentDisputeResolvedNotification>(n =>
+        {
+            published = n;
+            return Task.CompletedTask;
+        });
+
+        var resolved = await fixture.GetService<IPaymentService>().ResolvePaymentDisputeManuallyAsync(new ResolvePaymentDisputeParameters
+        {
+            PaymentId = payment.Id,
+            Outcome = staffOutcome,
+            ResolvedBy = "Staff"
+        });
+
+        resolved.Success.ShouldBeTrue(string.Join("; ", resolved.Messages.Select(m => m.Message)));
+        published.ShouldNotBeNull();
+        published.DisputeId.ShouldBe("dp_second");
+        published.ReversedChargeback.ShouldBeNull();
+
+        await using var db = fixture.CreateDbContext();
+        var chargebacks = await db.Payments.AsNoTracking()
+            .Where(p => p.InvoiceId == invoice.Id && p.PaymentType == PaymentType.Chargeback)
+            .OrderBy(p => p.TransactionId)
+            .Select(p => new { p.TransactionId, p.Amount, p.PaymentSuccess })
+            .ToListAsync();
+        chargebacks[0].ShouldBe(new { TransactionId = (string?)"CHB-dp_first", Amount = -40m, PaymentSuccess = true });
+        chargebacks.Skip(1).ShouldBe(expectedChargeback is { } amount
+            ? [new { TransactionId = (string?)"CHB-dp_second", Amount = (decimal)-amount, PaymentSuccess = true }]
+            : []);
+
+        var extendedData = (await db.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id)).ExtendedData;
+        DisputeHistory.Read(extendedData, payment.Id, "dp_first").IsLast("lost").ShouldBeTrue();
+        DisputeHistory.Read(extendedData, payment.Id, "dp_second").IsLast(staffOutcome).ShouldBeTrue();
+    }
+
+    private async Task RecordDisputeAsync(Payment payment, string disputeId, string? outcome, decimal amount)
+    {
+        (await fixture.GetService<IPaymentService>().RecordPaymentDisputeAsync(new RecordPaymentDisputeParameters
+        {
+            ProviderAlias = "quickpay",
+            OriginalTransactionId = payment.TransactionId!,
+            DisputeId = disputeId,
+            IsResolved = outcome != null,
+            Outcome = outcome,
+            Amount = amount,
+            CurrencyCode = "USD",
+            WebhookEventId = $"{disputeId}_{outcome ?? "open"}"
+        })).Success.ShouldBeTrue();
     }
 
     private async Task<(Invoice Invoice, Payment Payment)> SeedDisputedPaymentAsync(string disputeId, decimal paymentAmount = 100m)
