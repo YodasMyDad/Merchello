@@ -129,6 +129,12 @@ public class FulfilmentProviderManager(
                         followsGlobalSwitch: true,
                         cancellationToken,
                         isBuiltIn: ProviderCredentialResolver.IsBuiltIn(provider));
+                    if (configuration is { StoreId: not null })
+                    {
+                        configuration.SharedConfigurationId = configurations.Find(c =>
+                            c.StoreId == null &&
+                            string.Equals(c.ProviderKey, metadata.Key, StringComparison.OrdinalIgnoreCase))?.Id;
+                    }
 
                     try
                     {
@@ -564,7 +570,11 @@ public class FulfilmentProviderManager(
     {
         var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var rowWriter = await CreateRowWriterAsync(targetStoreId, cancellationToken);
-        var metadata = (await GetConfiguredProviderAsync(configurationId, cancellationToken))?.Metadata;
+        var registered = await GetConfiguredProviderAsync(configurationId, cancellationToken);
+        var metadata = registered?.Metadata;
+        var needsCredentials = registered == null ||
+            await ProviderCredentialResolver.TryGetFieldsAsync(registered.Provider.GetConfigurationFieldsAsync, cancellationToken) is not { } fields ||
+            ProviderCredentialResolver.NeedsCredentials(fields);
         bool success;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -597,6 +607,7 @@ public class FulfilmentProviderManager(
                     await StopUnfinishedOrdersAsync(db, config, cancellationToken);
                 }
 
+                await MoveLinksAsync(db, config, row => !needsCredentials || rowWriter.HasOwnAccount(row), cancellationToken);
                 db.ProviderConfigurations.Remove(config);
                 await db.SaveChangesAsync(cancellationToken);
                 return true;
@@ -816,6 +827,49 @@ public class FulfilmentProviderManager(
         else
         {
             await StopUnfinishedOrdersAsync(db, storeRow, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Warehouses and suppliers are shared, so the other stores still need the provider when this row is gone. The links go
+    /// to the global row, or to the row of a store that can send without it. When a store's row is the last one, staff must
+    /// first choose another provider. Removing the global row without another one is the choice to send by hand.
+    /// </summary>
+    private static async Task MoveLinksAsync(
+        MerchelloDbContext db,
+        FulfilmentProviderConfiguration removed,
+        Predicate<FulfilmentProviderConfiguration> canSendWithoutGlobalRow,
+        CancellationToken cancellationToken)
+    {
+        var warehouses = db.Warehouses.Where(w => w.FulfilmentProviderConfigurationId == removed.Id);
+        var suppliers = db.Suppliers.Where(s => s.DefaultFulfilmentProviderConfigurationId == removed.Id);
+        var providerKey = removed.ProviderKey.ToLowerInvariant();
+        var others = await db.ProviderConfigurations
+            .OfType<FulfilmentProviderConfiguration>()
+            .AsNoTracking()
+            .Where(c => c.Id != removed.Id && c.ProviderKey.ToLower() == providerKey)
+            .OrderBy(c => c.CreateDate)
+            .ToListAsync(cancellationToken);
+        var next = others.Find(c => c.StoreId == null) ?? others.Find(canSendWithoutGlobalRow);
+        if (next != null)
+        {
+            await warehouses.ExecuteUpdateAsync(
+                s => s.SetProperty(w => w.FulfilmentProviderConfigurationId, (Guid?)next.Id), cancellationToken);
+            await suppliers.ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.DefaultFulfilmentProviderConfigurationId, (Guid?)next.Id), cancellationToken);
+            return;
+        }
+
+        if (removed.StoreId.HasValue)
+        {
+            var users = (await warehouses.Select(w => w.Name ?? w.Code ?? string.Empty).ToListAsync(cancellationToken))
+                .Concat(await suppliers.Select(s => s.Name).ToListAsync(cancellationToken))
+                .Order()
+                .ToList();
+            if (users.Count > 0)
+            {
+                throw FulfilmentAccountInUseException.ForWarehousesAndSuppliers(removed.DisplayName ?? removed.ProviderKey, users);
+            }
         }
     }
 

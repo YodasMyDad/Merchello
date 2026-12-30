@@ -1,5 +1,6 @@
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Notifications;
@@ -37,12 +38,20 @@ public class SupplierService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Suppliers
+        {
+            var suppliers = await db.Suppliers
                 .AsNoTracking()
                 .Include(s => s.Warehouses)
                 .Include(s => s.DefaultFulfilmentProviderConfiguration)
                 .OrderBy(s => s.Name)
-                .ToListAsync(cancellationToken));
+                .ToListAsync(cancellationToken);
+            foreach (var supplier in suppliers)
+            {
+                await UseSharedProviderAsync(db, supplier, cancellationToken);
+            }
+
+            return suppliers;
+        });
         scope.Complete();
         return result;
     }
@@ -54,11 +63,19 @@ public class SupplierService(
     {
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
-            await db.Suppliers
+        {
+            var supplier = await db.Suppliers
                 .AsNoTracking()
                 .Include(s => s.Warehouses)
                 .Include(s => s.DefaultFulfilmentProviderConfiguration)
-                .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken));
+                .FirstOrDefaultAsync(s => s.Id == supplierId, cancellationToken);
+            if (supplier != null)
+            {
+                await UseSharedProviderAsync(db, supplier, cancellationToken);
+            }
+
+            return supplier;
+        });
         scope.Complete();
         return result;
     }
@@ -104,6 +121,8 @@ public class SupplierService(
         {
             saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                supplier.DefaultFulfilmentProviderConfigurationId = await FulfilmentProviderLink.GetSharedIdAsync(
+                    db, supplier.DefaultFulfilmentProviderConfigurationId, cancellationToken);
                 db.Suppliers.Add(supplier);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                 return result.Success;
@@ -228,7 +247,8 @@ public class SupplierService(
                 toUpdate.ContactEmail = supplier.ContactEmail;
                 toUpdate.ContactPhone = supplier.ContactPhone;
                 toUpdate.ExtendedData = supplier.ExtendedData;
-                toUpdate.DefaultFulfilmentProviderConfigurationId = supplier.DefaultFulfilmentProviderConfigurationId;
+                toUpdate.DefaultFulfilmentProviderConfigurationId = await FulfilmentProviderLink.GetSharedIdAsync(
+                    db, supplier.DefaultFulfilmentProviderConfigurationId, cancellationToken);
                 toUpdate.DateUpdated = supplier.DateUpdated;
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -386,6 +406,14 @@ public class SupplierService(
         }
 
         return result;
+    }
+
+    // A supplier saved by an older version can name the provider through the row of one store.
+    private static async Task UseSharedProviderAsync(MerchelloDbContext db, Supplier supplier, CancellationToken ct)
+    {
+        supplier.DefaultFulfilmentProviderConfiguration = await FulfilmentProviderLink.GetSharedAsync(
+            db, supplier.DefaultFulfilmentProviderConfiguration, ct);
+        supplier.DefaultFulfilmentProviderConfigurationId = supplier.DefaultFulfilmentProviderConfiguration?.Id;
     }
 
     private void ProtectSensitiveExtendedData(Dictionary<string, object>? extendedData)

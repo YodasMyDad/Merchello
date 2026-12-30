@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Interfaces;
@@ -536,6 +537,9 @@ public class WarehouseService(
         {
             saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
+                warehouse.FulfilmentProviderConfigurationId = await FulfilmentProviderLink.GetSharedIdAsync(
+                    db, warehouse.FulfilmentProviderConfigurationId, cancellationToken);
+
                 // Explicitly add all entities - don't rely on cascade
                 db.Warehouses.Add(warehouse);
                 if (shippingOptions.Count > 0)
@@ -664,7 +668,8 @@ public class WarehouseService(
                 warehouse.Address = candidateWarehouse.Address;
                 warehouse.AutomationMethod = candidateWarehouse.AutomationMethod;
                 warehouse.ExtendedData = candidateWarehouse.ExtendedData;
-                warehouse.FulfilmentProviderConfigurationId = candidateWarehouse.FulfilmentProviderConfigurationId;
+                warehouse.FulfilmentProviderConfigurationId = await FulfilmentProviderLink.GetSharedIdAsync(
+                    db, candidateWarehouse.FulfilmentProviderConfigurationId, cancellationToken);
                 warehouse.AllowLocalPickup = candidateWarehouse.AllowLocalPickup;
                 warehouse.PickupInstructions = candidateWarehouse.PickupInstructions;
                 warehouse.ExpectedReadyTimeLabel = candidateWarehouse.ExpectedReadyTimeLabel;
@@ -2735,6 +2740,8 @@ public class WarehouseService(
             if (warehouse == null)
                 return null;
 
+            var fulfilmentProvider = await FulfilmentProviderLink.GetSharedAsync(
+                db, warehouse.FulfilmentProviderConfiguration, cancellationToken);
             return new WarehouseDetailDto
             {
                 Id = warehouse.Id,
@@ -2742,8 +2749,8 @@ public class WarehouseService(
                 Code = warehouse.Code,
                 SupplierId = warehouse.SupplierId,
                 SupplierName = warehouse.Supplier?.Name,
-                FulfilmentProviderConfigurationId = warehouse.FulfilmentProviderConfigurationId,
-                FulfilmentProviderName = warehouse.FulfilmentProviderConfiguration?.DisplayName,
+                FulfilmentProviderConfigurationId = fulfilmentProvider?.Id,
+                FulfilmentProviderName = fulfilmentProvider?.DisplayName,
                 Address = MapAddress(warehouse.Address),
                 ServiceRegions = warehouse.ServiceRegions
                     .OrderBy(r => r.CountryCode)

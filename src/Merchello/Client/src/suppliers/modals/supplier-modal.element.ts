@@ -98,7 +98,7 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
     }
 
     const selectedProvider = this._fulfilmentProviderOptions.find(
-      (provider) => provider.configurationId === this._fulfilmentProviderConfigurationId
+      (provider) => provider.sharedConfigurationId === this._fulfilmentProviderConfigurationId
     );
 
     return selectedProvider?.providerKey === SUPPLIER_DIRECT_PROVIDER_KEY;
@@ -1552,11 +1552,11 @@ export class MerchelloSupplierModalElement extends UmbModalBaseElement<
                                 selected: !this._fulfilmentProviderConfigurationId,
                               },
                               ...this._fulfilmentProviderOptions
-                                .filter((p) => p.isEnabled)
+                                .filter((p) => p.isEnabled || p.sharedConfigurationId === this._fulfilmentProviderConfigurationId)
                                 .map((p) => ({
                                   name: p.displayName,
-                                  value: p.configurationId,
-                                  selected: p.configurationId === this._fulfilmentProviderConfigurationId,
+                                  value: p.sharedConfigurationId,
+                                  selected: p.sharedConfigurationId === this._fulfilmentProviderConfigurationId,
                                 })),
                             ]}
                             @change=${(e: Event) => {

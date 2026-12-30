@@ -36,4 +36,14 @@ public sealed class FulfilmentAccountInUseException : InvalidOperationException
             "Then change the account or remove the override.")
     {
     }
+
+    private FulfilmentAccountInUseException(string message)
+        : base(message)
+    {
+    }
+
+    /// <param name="users">The names of the warehouses and suppliers whose orders this provider sends.</param>
+    internal static FulfilmentAccountInUseException ForWarehousesAndSuppliers(string providerName, IReadOnlyCollection<string> users) =>
+        new($"{providerName} still sends the orders of: {string.Join(", ", users)}. " +
+            "Choose another fulfilment provider there, or none, before you remove it from this store.");
 }

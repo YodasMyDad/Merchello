@@ -57,7 +57,8 @@ describe("supplier modal - Supplier Direct email CSV and formatting options", ()
     apiMocks.getFulfilmentProviderOptions.mockResolvedValue({
       data: [
         {
-          configurationId: "cfg-sd",
+          configurationId: "cfg-sd-of-this-store",
+          sharedConfigurationId: "cfg-sd", // The one that suppliers use, because all stores share them
           providerKey: "supplier-direct",
           displayName: "Supplier Direct",
           isEnabled: true,
