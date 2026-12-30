@@ -357,6 +357,7 @@ export class MerchelloShippingSectionElement extends LightDomElement {
       <label class="checkout-choice ${isSelected ? "checkout-choice--selected" : ""} ${edgeClasses}">
         <input
           type="radio"
+          autocomplete="off"
           name="shipping-${groupId}"
           .value=${option.selectionKey}
           .checked=${isSelected}
