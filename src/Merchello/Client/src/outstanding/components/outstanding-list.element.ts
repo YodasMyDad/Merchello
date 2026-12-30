@@ -11,7 +11,12 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
 import { formatCalendarDay, formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
-import { MERCHELLO_MARK_AS_PAID_MODAL } from "@outstanding/modals/mark-as-paid-modal.token.js";
+import {
+  MERCHELLO_MARK_AS_PAID_MODAL,
+  type MarkAsPaidModalValue,
+  type MarkAsPaidResponse,
+} from "@outstanding/modals/mark-as-paid-modal.token.js";
+import { MerchelloFollowedModalController } from "@orders/utils/followed-modal.controller.js";
 import { getOrderDetailHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -50,6 +55,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
   @state() private _searchTerm = "";
   @state() private _pendingSearchTerm = "";
 
+  #dialog = new MerchelloFollowedModalController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
@@ -485,21 +491,36 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
     const selectedInvoices = this._getSelectedInvoices();
     const totalInfo = this._getSelectedTotalInfo();
 
-    const result = await this.#modalManager
-      ?.open(this, MERCHELLO_MARK_AS_PAID_MODAL, {
-        data: {
-          invoices: selectedInvoices,
-          currencyCode: totalInfo.currencyCode,
-          storeCurrencyCode: this._currencyCode,
-          totalBalanceDue: totalInfo.amount,
-          isApproximate: totalInfo.isApproximate,
-          hasUnconvertedMultiCurrency: totalInfo.hasUnconvertedMultiCurrency,
-        },
-      })
-      ?.onSubmit()
-      .catch(() => undefined);
+    const followed = await this.#dialog.open<MarkAsPaidModalValue, MarkAsPaidResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_MARK_AS_PAID_MODAL, {
+          data: {
+            invoices: selectedInvoices,
+            currencyCode: totalInfo.currencyCode,
+            storeCurrencyCode: this._currencyCode,
+            totalBalanceDue: totalInfo.amount,
+            isApproximate: totalInfo.isApproximate,
+            hasUnconvertedMultiCurrency: totalInfo.hasUnconvertedMultiCurrency,
+            onRequest,
+          },
+        })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !followed?.response) return;
 
-    if (!this.#isConnected || !result?.changed) return;
+    const { value: result, errorMessage } = followed.response;
+    if (!result) {
+      if (followed.isAnswerUnseen) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message: errorMessage ?? localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."),
+          },
+        });
+      }
+      this._loadInvoices();
+      return;
+    }
 
     const formattedSuccessCount = formatNumber(result.successCount);
     if (result.warnings && result.warnings.length > 0) {
@@ -707,6 +728,7 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
           look="primary"
           color="positive"
           label=${localizeTerm(this, "merchelloOutstanding_markSelectedAsPaidLabel", "Mark selected invoices as paid")}
+          ?disabled=${this.#dialog.isOpen}
           @click=${this._handleMarkAsPaid}
         >
           ${localizeTerm(this, "merchelloOutstanding_markAsPaid", "Mark as paid")}

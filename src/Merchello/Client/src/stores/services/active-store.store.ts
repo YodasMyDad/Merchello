@@ -7,6 +7,8 @@ export const ACTIVE_STORE_STORAGE_KEY = "merchello.activeStoreId";
 /** The user who chose the stored store. Another user who signs in on the same tab starts without it. */
 export const ACTIVE_STORE_USER_STORAGE_KEY = "merchello.activeStoreUserId";
 export const MERCHELLO_STORE_CHANGED_EVENT = "merchello:store-changed";
+/** Follows every switch, also one that failed. Until then a page may be left without asking about unsaved edits. */
+export const MERCHELLO_STORE_SWITCH_FINISHED_EVENT = "merchello:store-switch-finished";
 export const ALL_STORES_TOKEN = "all";
 
 export interface ActiveStoreState {
@@ -209,8 +211,12 @@ export function areAccessibleStoresLoaded(): boolean {
 /**
  * Switches the active Backoffice store for the current browser tab, refreshes store settings
  * and effective permissions (currency, store mode, refund caps), and broadcasts a window event.
+ * `leavePage` runs before the switch counts as finished, to go away from a page of the previous store.
  */
-export async function setActiveStore(storeId: string | undefined): Promise<ActiveStoreState> {
+export async function setActiveStore(
+  storeId: string | undefined,
+  leavePage?: () => void,
+): Promise<ActiveStoreState> {
   if (cachedResponse) {
     const resolved = resolveEffectiveStoreId(cachedResponse, storeId);
     activeStoreId = resolved;
@@ -221,7 +227,19 @@ export async function setActiveStore(storeId: string | undefined): Promise<Activ
   }
 
   notifyListeners();
-  return refreshAndAnnounceStore();
+  try {
+    const state = await refreshAndAnnounceStore();
+    leavePage?.();
+    return state;
+  } finally {
+    announceSwitchFinished();
+  }
+}
+
+function announceSwitchFinished(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(MERCHELLO_STORE_SWITCH_FINISHED_EVENT));
+  }
 }
 
 async function refreshAndAnnounceStore(): Promise<ActiveStoreState> {
@@ -294,7 +312,7 @@ export function setActiveStoreUserId(userId: string | null | undefined): void {
   void getAccessibleStores(true).then((state) => {
     // What was loaded so far, such as the currency, may be of the other user's store
     if (currentUserUnique === normalized && state.activeStoreId !== storeOfOtherUser) {
-      return refreshAndAnnounceStore();
+      return refreshAndAnnounceStore().finally(announceSwitchFinished);
     }
     return state;
   });

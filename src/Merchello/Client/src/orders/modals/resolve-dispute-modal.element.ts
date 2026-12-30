@@ -5,6 +5,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import type {
   ResolveDisputeModalData,
   ResolveDisputeModalValue,
+  ResolveDisputeResponse,
 } from "@orders/modals/resolve-dispute-modal.token.js";
 import { formatDisputeReason, formatDisputeStatus } from "@orders/utils/dispute-labels.utils.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
@@ -74,11 +75,13 @@ export class MerchelloResolveDisputeModalElement extends UmbModalBaseElement<
     this._isSaving = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.resolvePaymentDispute(payment.id, {
+    const request = MerchelloApi.resolvePaymentDispute(payment.id, {
       outcome,
       amount: outcome === "lost" ? parsedAmount : null,
       reason: this._reason.trim() || null,
-    });
+    }).then(({ data, error }): ResolveDisputeResponse => ({ data, error, outcome }));
+    this.data?.onRequest?.(request);
+    const { data, error } = await request;
 
     if (!this.isConnected) return;
     this._isSaving = false;

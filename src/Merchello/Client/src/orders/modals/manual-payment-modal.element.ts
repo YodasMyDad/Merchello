@@ -166,7 +166,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
     }
     this.#lastAttemptFingerprint = payloadFingerprint;
 
-    const { error } = await MerchelloApi.recordManualPayment(invoiceId, {
+    const request = MerchelloApi.recordManualPayment(invoiceId, {
       amount: this._amount,
       paymentMethod: this._paymentMethod,
       reference: this._reference.trim() || null,
@@ -174,6 +174,8 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
       description: this._description.trim() || undefined,
       idempotencyKey: this.#idempotencyKey,
     });
+    this.data?.onRequest?.(request);
+    const { error } = await request;
 
     if (!this.isConnected) return;
 

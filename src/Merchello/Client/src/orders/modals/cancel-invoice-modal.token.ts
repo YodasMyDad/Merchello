@@ -5,6 +5,15 @@ export interface CancelInvoiceModalData {
   invoiceId: string;
   /** The invoice number for display */
   invoiceNumber: string;
+  /** Gets every request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<CancelInvoiceResponse>) => void;
+}
+
+export interface CancelInvoiceResponse {
+  /** Number of orders that were cancelled */
+  cancelledOrderCount?: number;
+  /** Why the invoice was not cancelled */
+  errorMessage?: string;
 }
 
 export interface CancelInvoiceModalValue {

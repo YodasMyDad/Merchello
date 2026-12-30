@@ -14,6 +14,14 @@ export interface MarkAsPaidModalData {
   isApproximate?: boolean;
   /** True when mixed-currency invoices lack store-currency conversion amounts */
   hasUnconvertedMultiCurrency?: boolean;
+  /** Gets every request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<MarkAsPaidResponse>) => void;
+}
+
+export interface MarkAsPaidResponse {
+  value?: MarkAsPaidModalValue;
+  /** Why none of the invoices was marked as paid */
+  errorMessage?: string;
 }
 
 export interface MarkAsPaidModalValue {

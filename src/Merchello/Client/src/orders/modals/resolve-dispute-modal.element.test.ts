@@ -101,7 +101,7 @@ describe("merchello-resolve-dispute-modal", () => {
       });
     });
 
-    expect(mocks.submit).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(1));
     expect(modal.value).toEqual({ payment: updated, outcome: "won" });
   });
 
@@ -159,6 +159,6 @@ describe("merchello-resolve-dispute-modal", () => {
       });
     });
 
-    expect(mocks.submit).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(1));
   });
 });
