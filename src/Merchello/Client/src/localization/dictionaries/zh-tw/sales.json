@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "稅務狀態",
     "filterWarehouse": "倉庫",
     "firstTimeCustomers": "首次購買客戶",
+    "giftCardsRedeemed": "已兌換禮物卡",
+    "giftCardsSold": "已售禮物卡",
     "granularity": "時間粒度",
     "granularityAuto": "自動",
     "granularityDaily": "按日",

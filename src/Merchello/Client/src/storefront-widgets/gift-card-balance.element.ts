@@ -197,7 +197,7 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
                   </strong>
                 </div>
                 ${this._result.expirationDate
-                  ? html`<div class="expiry">${this._t("widget.expiresOn", "Expires {0}", new Date(this._result.expirationDate).toLocaleDateString(locale))}</div>`
+                  ? html`<div class="expiry">${this._t("widget.expiresOn", "Expires {0}", new Date(this._result.expirationDate).toLocaleDateString(locale, { timeZone: "UTC" }))}</div>`
                   : nothing}
               </div>
             `

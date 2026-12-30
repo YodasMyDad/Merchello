@@ -223,6 +223,24 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
     ];
   }
 
+  private _getSecretPlaceholder(field: ShippingProviderFieldDto, hasSavedSecret: boolean): string {
+    return hasSavedSecret
+      ? localizeTerm(this, "merchelloShipping_leaveBlankToKeepSecret", "Leave blank to keep existing secret")
+      : (field.placeholder ?? "");
+  }
+
+  private _getSecretDescription(field: ShippingProviderFieldDto, value: string, hasSavedSecret: boolean): string {
+    const secretHint =
+      hasSavedSecret && !value
+        ? localizeTerm(
+            this,
+            "merchelloShipping_secretSavedHint",
+            "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+          )
+        : "";
+    return [field.description, secretHint].filter(Boolean).join(" ");
+  }
+
   private _renderField(field: ShippingProviderFieldDto): unknown {
     const value = this._values[field.key] ?? "";
 
@@ -250,28 +268,17 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
         const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
-        const secretHint =
-          hasSavedSecret && !value
-            ? localizeTerm(
-                this,
-                "merchelloShipping_secretSavedHint",
-                "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-              )
-            : "";
-        const descriptionText = [field.description, secretHint].filter(Boolean).join(" ");
         return html`
           <umb-property-layout
             label="${field.label}"
-            description="${descriptionText}"
+            description="${this._getSecretDescription(field, value, hasSavedSecret)}"
             ?mandatory=${field.isRequired && !hasSavedSecret}>
             <div slot="editor" class="password-field-wrapper">
               <uui-input
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder=${hasSavedSecret
-                  ? localizeTerm(this, "merchelloShipping_leaveBlankToKeepSecret", "Leave blank to keep existing secret")
-                  : (field.placeholder ?? "")}
+                placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -292,23 +299,25 @@ export class MerchelloShippingProviderConfigModalElement extends UmbModalBaseEle
         `;
       }
 
-      case "Textarea":
+      case "Textarea": {
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         return html`
           <umb-property-layout
             label="${field.label}"
-            description="${field.description ?? ""}"
-            ?mandatory=${field.isRequired}>
+            description="${this._getSecretDescription(field, value, hasSavedSecret)}"
+            ?mandatory=${field.isRequired && !hasSavedSecret}>
             <uui-textarea
               slot="editor"
               label="${field.label}"
               .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
+              placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
+              ?required=${field.isRequired && !hasSavedSecret}
               @input=${(e: Event) =>
                 this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
             ></uui-textarea>
           </umb-property-layout>
         `;
+      }
 
       case "Checkbox":
         return html`

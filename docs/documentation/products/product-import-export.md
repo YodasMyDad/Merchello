@@ -55,7 +55,9 @@ Need to ingest WooCommerce, Magento, BigCommerce, or a custom ERP feed? See **[C
 3. **Map & validate:** DataSync auto-detects source format and entity type, proposes column mappings, and lets you save reusable **`DataSyncMappingPreset`** profiles (`Save Mapping Preset`) for recurring supplier feeds.
 4. **Inspect & repair inline:** Browse the paginated dry-run grid (`All`, `Errors`, `Warnings`), edit individual cells directly in the browser, or apply 1-click **Auto-Fixes** before committing a single row to the database.
 5. **Commit with real-time progress:** Committing queues an asynchronous `DataSyncRun` (`Queued` → `Running` → `Completed` / `CompletedWithErrors` / `Failed` / `Cancelled` / `Reverted`) with live progress streamed over SignalR (`MerchelloDataSyncHub`).
-6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to undo a committed import. This removes the records that the import created and restores stock figures. It does **not** restore existing products, customers, reviews or rates that the import changed.
+6. **Download artifacts or revert:** Under **Run History**, inspect per-row `DataSyncIssue` logs, download error/export artifacts, or click **Revert Run** (`POST /data-sync/runs/{runId}/revert`) to undo a committed import. This removes the records that the import created and restores stock figures. It does **not** restore existing products, customers, reviews or rates that the import changed. What has been used since then stays, and the result says how many records and why:
+    - products that are on an order or a draft order, have a review, or have customers who wait for stock. Set them to **Draft** or **Archived** to stop selling them.
+    - customers with orders, an account or other history, and customers who were merged with one that the import did not create.
 
 The preview (step 4) runs the same code as the import. Under **Check before you import** it says which rates will not be used and what else needs your attention. Read it before you commit.
 
@@ -64,6 +66,7 @@ The preview (step 4) runs the same code as the import. Under **Check before you 
 - **If you do not tick the box**, the import runs and leaves all of this as it is. The result says how many were left.
 - **If you tick it**, the result and **Run History** say how many values were cleared, in which columns, and what was removed. **Revert cannot restore them.**
 - **Your confirmation is only for the list you saw.** If something in that list changed in the meantime, for example because someone edited the product, the import does not start and step 4 shows the new list.
+- **Only what you checked is imported.** If a colleague or an AI assistant changes the columns, options or cells while you have the import open, it does not start. The page then shows the import as it is now, so that you can check it again.
 - **You confirm each import separately.** Imports that are started by the API or were staged before an upgrade clear and remove nothing unless they send the confirmation.
 
 ### What an Import Changes
@@ -247,6 +250,10 @@ Controller: [`DataSyncApiController`](https://github.com/YodasMyDad/Merchello/bl
 ```
 
 `clearBlankValues` without the fingerprint is refused with `400`. When the list has changed since the preview, the commit is also refused, and the session has a new preview to show.
+
+**Importing only what was checked.** Every session has a `fingerprint`, which changes when someone changes the kind of data, the source, the column mapping, the options or a cell. Send it as `sessionFingerprint` in the body of the commit. When the session has changed since then, the answer is `409` and nothing is imported: read the session again and show it. Without it, the session is imported as it is now.
+
+**Changing a session.** `PUT /data-sync/sessions/{sessionId}` changes only what you send. Without `columnMappings` the present mapping stays, unless you change `entityType` or `sourceAdapterAlias`: then the columns are mapped again.
 
 **Options for tax.** `taxPriceMode` (products) and `orderTaxMode` (orders) take the same values. `2` is the default: product prices are stored as they are, and the tax of each order is worked out. `1` says that the prices in the file include tax, and `0` that they exclude it. In `samplePricePreviews`, `storedNetPrice` is the price that the store will have; it includes tax when `storePricesIncludeTax` is `true`.
 

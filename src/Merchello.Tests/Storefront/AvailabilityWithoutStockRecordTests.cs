@@ -4,6 +4,7 @@ using Merchello.Core.ProductFeeds.Services;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Storefront.Services;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
@@ -59,6 +60,26 @@ public class AvailabilityWithoutStockRecordTests : IClassFixture<ServiceTestFixt
         ProductFeedValueHelpers.ResolveAvailability(variant, variant.ProductRoot, "US", scopeToTargetCountry: true)
             .ShouldBe(isSellable ? "in_stock" : "out_of_stock");
         ProductFeedValueHelpers.ResolveSellableStock(variant, variant.ProductRoot, "US", scopeToTargetCountry: false).ShouldBe(stock ?? 0);
+    }
+
+    [Fact]
+    public async Task LowStockThreshold_IsTheOneOfTheStoreSettings()
+    {
+        var variant = await CreateVariantAsync(hasWarehouse: true, stock: 8);
+        var settings = (await _fixture.GetService<IMerchelloStoreSettingsService>().GetRuntimeSettingsAsync()).Merchello;
+        var before = settings.LowStockThreshold;
+        settings.LowStockThreshold = 10;
+        try
+        {
+            (await GetAvailabilityAsync(variant)).LowStockThreshold.ShouldBe(10);
+            (await CreateStorefront().GetProductsAvailabilityAsync([variant]))[variant.Id].LowStockThreshold.ShouldBe(10);
+            (await CreateStorefront().GetProductAvailabilityForLocationAsync(new ProductAvailabilityParameters { Product = variant, CountryCode = "FR", Quantity = 1 }))
+                .LowStockThreshold.ShouldBe(10);
+        }
+        finally
+        {
+            settings.LowStockThreshold = before;
+        }
     }
 
     [Fact]

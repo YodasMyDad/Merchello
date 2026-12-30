@@ -3,7 +3,11 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type { CancelInvoiceModalData, CancelInvoiceModalValue } from "@orders/modals/cancel-invoice-modal.token.js";
+import type {
+  CancelInvoiceModalData,
+  CancelInvoiceModalValue,
+  CancelInvoiceResponse,
+} from "@orders/modals/cancel-invoice-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -39,29 +43,36 @@ export class MerchelloCancelInvoiceModalElement extends UmbModalBaseElement<
     this._isSaving = true;
     this._errorMessage = null;
 
-    const { data, error } = await MerchelloApi.cancelInvoice(invoiceId, trimmedReason);
+    const request = this._cancelInvoice(invoiceId, trimmedReason);
+    this.data?.onRequest?.(request);
+    const { cancelledOrderCount, errorMessage } = await request;
 
     if (!this.isConnected) return;
-
-    if (error) {
-      this._errorMessage = error.message;
-      this._isSaving = false;
-      return;
-    }
-
-    if (data && !data.success) {
-      this._errorMessage =
-        data.errorMessage ?? localizeTerm(this, "merchelloOrders_failedToCancelInvoice", "Failed to cancel invoice");
-      this._isSaving = false;
-      return;
-    }
-
     this._isSaving = false;
+
+    if (errorMessage !== undefined) {
+      this._errorMessage = errorMessage;
+      return;
+    }
+
     this.value = {
       cancelled: true,
-      cancelledOrderCount: data?.cancelledOrderCount,
+      cancelledOrderCount,
     };
     this.modalContext?.submit();
+  }
+
+  private async _cancelInvoice(invoiceId: string, reason: string): Promise<CancelInvoiceResponse> {
+    const { data, error } = await MerchelloApi.cancelInvoice(invoiceId, reason);
+    if (error) return { errorMessage: error.message };
+    if (data && !data.success) {
+      return {
+        errorMessage:
+          data.errorMessage ?? localizeTerm(this, "merchelloOrders_failedToCancelInvoice", "Failed to cancel invoice"),
+      };
+    }
+
+    return { cancelledOrderCount: data?.cancelledOrderCount };
   }
 
   private _handleCancel(): void {

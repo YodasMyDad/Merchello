@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
@@ -33,23 +34,14 @@ internal sealed class ReturnRestocker(
         IReadOnlyList<(ReturnLineItem Item, int Quantity, Guid WarehouseId)> restocks,
         CancellationToken cancellationToken)
     {
-        List<(Guid ProductId, Guid WarehouseId)> stockKeys = [];
+        Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>> parts;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            await readScope.ExecuteWithContextAsync(async db =>
-            {
-                foreach (var (item, _, warehouseId) in restocks)
-                {
-                    var components = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, item.ProductId!.Value, cancellationToken);
-                    stockKeys.AddRange(components.Count > 0
-                        ? components.Select(c => (c.ComponentProductId, warehouseId))
-                        : [(item.ProductId.Value, warehouseId)]);
-                }
-
-                return true;
-            });
+            parts = await readScope.ExecuteWithContextAsync(db => LoadPartsAsync(db, restocks.Select(restock => restock.Item).ToList(), cancellationToken));
             readScope.Complete();
         }
+
+        var stockKeys = restocks.SelectMany(restock => parts[restock.Item.Id].Select(part => (part.ProductId, restock.WarehouseId)));
 
         List<ReturnLineItem>? skipped = null;
         List<StockAdjustedNotification> adjustments = [];
@@ -70,7 +62,7 @@ internal sealed class ReturnRestocker(
                 {
                     using var scope = efCoreScopeProvider.CreateScope();
                     skipped = await scope.ExecuteWriteWithContextAsync(db =>
-                        RestockInScopeAsync(db, ret, restocks, adjustments, cancellationToken));
+                        RestockInScopeAsync(db, ret, restocks, parts, adjustments, cancellationToken));
                     scope.Complete();
                     break;
                 }
@@ -103,10 +95,35 @@ internal sealed class ReturnRestocker(
         return skipped;
     }
 
+    /// <summary>
+    /// What one unit of each item puts back into stock. A bundle comes back with the parts it was sold with, which its order
+    /// remembers. For an older order that is what is in the bundle now.
+    /// </summary>
+    private static async Task<Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>>> LoadPartsAsync(
+        MerchelloDbContext db,
+        List<ReturnLineItem> items,
+        CancellationToken cancellationToken)
+    {
+        var orderLineIds = items.Select(item => item.OriginalLineItemId).ToList();
+        var orders = await db.LineItems
+            .AsNoTracking()
+            .Where(line => orderLineIds.Contains(line.Id) && line.Order != null)
+            .Select(line => new { line.Id, line.Order!.ExtendedData })
+            .ToDictionaryAsync(line => line.Id, line => OrderBundles.Read(line.ExtendedData), cancellationToken);
+        var current = await OrderBundles.LoadCurrentAsync(db, items.Select(item => item.ProductId!.Value).ToHashSet(), cancellationToken);
+        return items.ToDictionary(item => item.Id, item =>
+        {
+            var productId = item.ProductId!.Value;
+            var sold = orders.GetValueOrDefault(item.OriginalLineItemId);
+            return OrderBundles.GetParts(sold?.ContainsKey(productId) == true ? sold : current, productId);
+        });
+    }
+
     private async Task<List<ReturnLineItem>?> RestockInScopeAsync(
         MerchelloDbContext db,
         Return ret,
         IReadOnlyList<(ReturnLineItem Item, int Quantity, Guid WarehouseId)> restocks,
+        Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>> parts,
         List<StockAdjustedNotification> adjustments,
         CancellationToken cancellationToken)
     {
@@ -129,7 +146,7 @@ internal sealed class ReturnRestocker(
             }
 
             var changes = await InventoryService.ReverseAllocationInScopeAsync(
-                db, _movementFactory, item.ProductId!.Value, warehouseId, quantity, cancellationToken);
+                db, _movementFactory, item.ProductId!.Value, warehouseId, quantity, cancellationToken, parts[item.Id]);
             if (changes == null)
             {
                 skipped.Add(item);

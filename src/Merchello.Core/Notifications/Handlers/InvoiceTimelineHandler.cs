@@ -317,7 +317,7 @@ public class InvoiceTimelineHandler(
             var description = $"Dispute opened ({notification.DisputeId})";
             if (notification.Amount.HasValue)
             {
-                description += $" for {currencyService.FormatAmount(notification.Amount.Value, payment.CurrencyCode)}";
+                description += $" for {currencyService.FormatAmount(notification.Amount.Value, notification.CurrencyCode)}";
             }
 
             if (!string.IsNullOrWhiteSpace(notification.Reason))

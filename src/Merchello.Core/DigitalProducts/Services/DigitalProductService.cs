@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
@@ -146,6 +147,11 @@ public class DigitalProductService(
         }
 
         var newLinks = buildResult.ResultObject;
+        if (parameters.LineItemIds is { } lineItemIds)
+        {
+            newLinks.RemoveAll(link => !lineItemIds.Contains(link.LineItemId));
+        }
+
         if (newLinks.Count == 0)
         {
             if (existingLinks.Count > 0)
@@ -211,6 +217,44 @@ public class DigitalProductService(
         });
 
         return result;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> DeleteLinksOfRemovedLinesAsync(Guid invoiceId, CancellationToken ct = default)
+    {
+        using var invoiceLock = await AcquireInvoiceLockAsync(invoiceId, ct);
+
+        // Most changes to an order remove no download, and then nothing is locked for writing
+        List<Guid> linkIds;
+        using (var readScope = efCoreScopeProvider.CreateScope())
+        {
+            linkIds = await readScope.ExecuteWithContextAsync(async db => await db.DownloadLinks
+                .Where(l => l.InvoiceId == invoiceId &&
+                            !db.Orders.Any(o => o.InvoiceId == invoiceId && o.LineItems!.Any(li => li.Id == l.LineItemId)))
+                .Select(l => l.Id)
+                .ToListAsync(ct));
+            readScope.Complete();
+        }
+
+        if (linkIds.Count == 0)
+        {
+            return 0;
+        }
+
+        using (var writeScope = efCoreScopeProvider.CreateScope())
+        {
+            await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                db.DownloadLinks.RemoveRange(await db.DownloadLinks.Where(l => linkIds.Contains(l.Id)).ToListAsync(ct));
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            writeScope.Complete();
+        }
+
+        logger.LogInformation(
+            "Deleted {Count} download link(s) of invoice {InvoiceId}, because their lines were removed", linkIds.Count, invoiceId);
+        return linkIds.Count;
     }
 
     /// <inheritdoc />
@@ -532,7 +576,7 @@ public class DigitalProductService(
             .Distinct()
             .ToList();
 
-        if (productIds.Count == 0)
+        if (productIds.Count == 0 || lineItems.Any(MayHaveToBeSent))
             return false;
 
         // Load products (variants) with their ProductRoot sequentially - EFCore scopes are not thread-safe
@@ -546,7 +590,18 @@ public class DigitalProductService(
 
         // Fail closed: missing/deleted products must NOT be assumed digital-only
         return productRoots.All(p => p != null && p.IsDigitalProduct);
+
+        // A typed-in item has no product to ask. An add-on is a part of the line it belongs to.
+        bool MayHaveToBeSent(LineItem line) =>
+            !line.ProductId.HasValue &&
+            line.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+            !IsMarkedAsNotPhysical(line) &&
+            !lineItems.Any(line.IsAddonLinkedToParent);
     }
+
+    private static bool IsMarkedAsNotPhysical(LineItem line) =>
+        line.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var value) &&
+        value.UnwrapJsonElement() is false or "false" or "False";
 
     /// <inheritdoc />
     public async Task<CrudResult<List<DownloadLink>>> RegenerateDownloadLinksAsync(

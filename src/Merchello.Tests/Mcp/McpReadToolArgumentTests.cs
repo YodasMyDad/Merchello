@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -137,6 +138,34 @@ public class McpReadToolArgumentTests
 
         (McpToolArgumentValidator.Validate(tool, arguments) is null).ShouldBe(expected.HasValue);
         McpToolJsonHelper.GetInt(arguments, "pageSize", 20, 1, 100).ShouldBe(expected ?? 20);
+    }
+
+    /// <summary>
+    /// Numbers and dates mean the same on every server. In German, "12.50" would be 1250, and a day without a time zone would
+    /// start at midnight of the server.
+    /// </summary>
+    [Fact]
+    public void TextNumbersAndDates_DoNotDependOnTheServer()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        var arguments = JsonDocument.Parse("""{"amount":"12.50","day":"2026-07-01","local":"2026-07-01T09:00:00","offset":"2026-07-01T09:00:00+02:00","text":"soon"}""").RootElement;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+
+            McpToolJsonHelper.GetOptionalDecimal(arguments, "amount").ShouldBe(12.5m);
+            ReadDate("day").ShouldBe("2026-07-01T00:00:00Z");
+            ReadDate("local").ShouldBe("2026-07-01T09:00:00Z");
+            ReadDate("offset").ShouldBe("2026-07-01T07:00:00Z");
+            ReadDate("text").ShouldBeNull();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        string? ReadDate(string name) =>
+            McpToolJsonHelper.GetOptionalDateTimeUtc(arguments, name)?.ToString("yyyy-MM-ddTHH:mm:ssK", CultureInfo.InvariantCulture);
     }
 
     [Theory]

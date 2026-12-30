@@ -35,7 +35,7 @@ flowchart LR
 
 ## Tax, Currency & Security Rules
 
-- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods.
+- **Non-taxable at purchase (`LineItemType.GiftCard = 5`):** Purchasing a gift card is treated as a cash-equivalent store-credit exchange (`0%` tax at purchase); standard product/shipping VAT or sales tax applies when the recipient redeems the balance toward goods. The reports work the same way: a sold card is no sale, and is shown on its own as [Gift cards sold](../reporting/reporting-overview.md#kpi-summary-sales-breakdown).
 - **Issued when the order is paid:** Purchased gift cards are issued as soon as the invoice is fully paid. See [When a bought card is issued](#when-a-bought-card-is-issued) for orders on hold, refunds and disputes.
 - **Currency enforcement:** Gift cards are issued in a specific ISO 4217 currency (`CurrencyCode`) and can only be redeemed against orders in the matching currency.
 - **PIN hashing & brute-force protection:** Optional PINs are stored hashed (never plaintext). Both `/checkout/gift-cards/apply` and `/check-balance` share a per-IP rate limit (`10 req/min/IP`) plus `GiftCardPinFailureTracker`, locking out a card after **5 failed PIN attempts within 15 minutes**.
@@ -91,6 +91,7 @@ A customer can use a bought card only while you have the money for it: what was 
 - When exactly the price of a usable card was refunded, a note reminds you that the card still works.
 - An invoice that was refunded in full and is paid again gets no new card by itself. A note asks you to issue one.
 - A card that staff suspended, or that another open dispute suspended too, stays suspended when a dispute is won.
+- When the site stops just after the refund, or a card cannot be saved at that moment, Merchello looks at the cards again after about 15 minutes. If it fails three more times, a note asks you to check them.
 
 ## Who Can See a Full Code
 
@@ -101,6 +102,7 @@ Whoever knows a code can spend the card, so Merchello shows `****-1234` in lists
 - **The number on a physical card** is hidden in the same way when it is the code, also when it is printed in groups or without `GC-`.
 - **Search** finds a card by its whole code or by the last four characters, not by any other part. The last four do not work for codes that are too short to show them.
 - **To change a card** you need the **Manage Gift Cards** permission. See [Permissions & RBAC](../store-configuration/permissions-and-rbac.md).
+- **Who a card is for** (name, e-mail address and message) is shown to staff with the **View Customers** permission.
 
 ## Merchant Setup (Backoffice First)
 

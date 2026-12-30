@@ -4,9 +4,9 @@ using Merchello.Core.Shared.Extensions;
 namespace Merchello.Core.Accounting.Services;
 
 /// <summary>
-/// The mark on a paid invoice that the work after its payment was started. It goes when that work is done, so a mark that
-/// stays means that the site stopped in between. Only orders from versions that write the mark can have one: an imported
-/// order or an order from before the upgrade never does.
+/// The mark on an invoice that the work after its payment, or after a later change, was started. It goes when that work is
+/// done, so a mark that stays means that the site stopped in between or that the work failed. Only orders from versions
+/// that write the mark can have one: an imported order or an order from before the upgrade never does.
 /// </summary>
 internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtUtc, int Repeats, string? Detail = null)
 {
@@ -25,10 +25,13 @@ internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtU
     /// <summary>A UCP order lifecycle webhook whose event was not stored before the site stopped.</summary>
     public const string UcpOrderEventKey = "Merchello:Unfinished:UcpOrderEvent";
 
+    /// <summary>Looking at the gift cards bought on an invoice, after a refund, dispute or cancellation.</summary>
+    public const string GiftCardsKey = "Merchello:Unfinished:GiftCards";
+
     /// <summary>What the keys start with, to find them all at once.</summary>
     public const string KeyPrefix = "Merchello:Unfinished:";
 
-    public static readonly IReadOnlyList<string> Keys = [AnnouncementsKey, RenewalKey, SubmissionKey, PaymentKey, UcpOrderEventKey];
+    public static readonly IReadOnlyList<string> Keys = [AnnouncementsKey, RenewalKey, SubmissionKey, PaymentKey, UcpOrderEventKey, GiftCardsKey];
 
     private const int MaxRepeats = 3;
 
@@ -42,6 +45,10 @@ internal sealed record UnfinishedWork(DateTime StartedAtUtc, DateTime LastTryAtU
     public bool IsGivenUp => Repeats >= MaxRepeats;
 
     public static UnfinishedWork Start(DateTime nowUtc, string? detail = null) => new(nowUtc, nowUtc, 0, detail);
+
+    /// <summary>What <see cref="Detail"/> lists, when the work has several parts.</summary>
+    public List<string> GetEntries() =>
+        [.. (Detail ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
     public UnfinishedWork Repeat(DateTime nowUtc) => this with { LastTryAtUtc = nowUtc, Repeats = Repeats + 1 };
 

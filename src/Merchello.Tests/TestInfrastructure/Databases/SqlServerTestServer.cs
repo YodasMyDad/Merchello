@@ -229,9 +229,10 @@ internal static class SqlServerTestServer
                 command.ExecuteNonQuery();
                 return;
             }
-            catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < 5)
+            catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < 12)
             {
-                Thread.Sleep(TimeSpan.FromMilliseconds(200 * attempt));
+                // Not the same pause for everybody, or two test runs meet again.
+                Thread.Sleep(Random.Shared.Next(100, 200 + 300 * attempt));
             }
         }
     }

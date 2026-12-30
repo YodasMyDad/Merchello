@@ -152,7 +152,8 @@ public class ProductBundleService(
                 FulfilmentMode = product.BundleFulfilmentMode,
                 ComputedComponentCogs = cogs,
                 ComputedAvailableStock = computedStock,
-                Components = components
+                Components = components,
+                HiddenComponentCount = product.BundleComponents.Count - components.Count
             };
         }
 
@@ -333,10 +334,10 @@ public class ProductBundleService(
                 product.IsBundle = dto.IsBundle;
                 product.BundleFulfilmentMode = dto.FulfilmentMode;
 
-                if (product.BundleComponents.Count > 0)
-                {
-                    db.ProductBundleComponents.RemoveRange(product.BundleComponents);
-                }
+                // All stores share the bundle. Whoever saves it in this store has not seen the parts it does not list.
+                var hiddenIds = await FindPartsOutsideStoreAsync(db, product, allowedProductRootIds, ct);
+                db.ProductBundleComponents.RemoveRange(
+                    product.BundleComponents.Where(c => !hiddenIds.Contains(c.ComponentProductId)).ToList());
 
                 foreach (var comp in normalizedInputs)
                 {
@@ -391,6 +392,25 @@ public class ProductBundleService(
                 savedProductRoot = productRoot;
             }
         }
+    }
+
+    private static async Task<HashSet<Guid>> FindPartsOutsideStoreAsync(
+        MerchelloDbContext db,
+        Product bundle,
+        HashSet<Guid>? allowedProductRootIds,
+        CancellationToken ct)
+    {
+        if (allowedProductRootIds == null || bundle.BundleComponents.Count == 0)
+        {
+            return [];
+        }
+
+        var partIds = bundle.BundleComponents.Select(c => c.ComponentProductId).ToList();
+        var parts = await db.Products
+            .Where(p => partIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.ProductRootId })
+            .ToListAsync(ct);
+        return parts.Where(part => !allowedProductRootIds.Contains(part.ProductRootId)).Select(part => part.Id).ToHashSet();
     }
 
     public Task<int> CalculateBundleAvailableStockAsync(

@@ -1592,7 +1592,7 @@ public partial class InvoiceEditService(
                         CustomerEmail = invoice.BillingAddress?.Email,
                         IsTaxExempt = effectiveIsTaxExempt,
                         TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
-                        TransactionDate = DateTime.UtcNow,
+                        TransactionDate = invoice.DateCreated,
                         ReferenceNumber = invoice.InvoiceNumber,
                         AllowEstimate = true,
                         PricesIncludeTax = previewPricesIncludeTax && !previewStripHomeVatForExternalProvider,
@@ -1965,6 +1965,7 @@ public partial class InvoiceEditService(
             ?? (storeContext?.CurrentStoreId is { } activeStoreId && activeStoreId != Guid.Empty ? activeStoreId : null);
 
         Invoice? updatedInvoiceForNotification = null;
+        List<Guid> addedLineItemIds = [];
         var canBePaidByEdit = false;
         List<(Order Order, OrderStatus OldStatus, OrderStatus NewStatus)> orderStatusTransitions = [];
 
@@ -1997,6 +1998,7 @@ public partial class InvoiceEditService(
             OrderGroupingResult? precomputedGroupingResult = null;
             Dictionary<Guid, AddProductToOrderDto>? precomputedProductLineItemMap = null;
             Dictionary<Guid, Product> preloadedProductsById = [];
+            Dictionary<Guid, List<BundlePart>> addedBundles = [];
             Dictionary<Guid, TaxGroup> preloadedTaxGroupsById = [];
             Dictionary<(Guid WarehouseId, Guid ShippingOptionId), ShippingOption> preloadedShippingOptionsByKey = [];
             Guid fallbackDigitalWarehouseId = Guid.Empty;
@@ -2030,11 +2032,22 @@ public partial class InvoiceEditService(
                 }
             }
 
-            void AddPlannedStockDelta(Guid productId, Guid warehouseId, int delta, string productName) =>
-                AccumulateStockDelta(plannedStockDeltas, productId, warehouseId, delta, productName);
+            // A bundle counts as the parts that this order gets of it
+            void AddPlannedStockDelta(Dictionary<Guid, List<BundlePart>> bundles, Guid productId, Guid warehouseId, int delta, string productName)
+            {
+                foreach (var (partId, perUnit) in OrderBundles.GetParts(bundles, productId))
+                {
+                    AccumulateStockDelta(plannedStockDeltas, partId, warehouseId, delta * perUnit, productName);
+                }
+            }
 
-            void AddActualStockDelta(Guid productId, Guid warehouseId, int delta, string productName) =>
-                AccumulateStockDelta(actualStockDeltas, productId, warehouseId, delta, productName);
+            void AddActualStockDelta(Dictionary<Guid, List<BundlePart>> bundles, Guid productId, Guid warehouseId, int delta, string productName)
+            {
+                foreach (var (partId, perUnit) in OrderBundles.GetParts(bundles, productId))
+                {
+                    AccumulateStockDelta(actualStockDeltas, partId, warehouseId, delta * perUnit, productName);
+                }
+            }
 
             // Phase 1: Short read-only scope to load the invoice graph, products, tax groups, store-scoped
             // fallback warehouses, and discount metadata so Phase 2 (external tax HTTP I/O, discount engine,
@@ -2107,7 +2120,8 @@ public partial class InvoiceEditService(
                                 var reservedDiff = qtyDiff > 0 ? qtyDiff : -UnreservedStock.Take(order, lineItem.Id, -qtyDiff);
                                 if (reservedDiff > 0 || editItem.ShouldReturnToStock)
                                 {
-                                    AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, reservedDiff, lineItem.Name ?? "Product");
+                                    AddPlannedStockDelta(
+                                        OrderBundles.Read(order.ExtendedData), lineItem.ProductId.Value, order.WarehouseId, reservedDiff, lineItem.Name ?? "Product");
                                 }
                             }
 
@@ -2133,14 +2147,28 @@ public partial class InvoiceEditService(
                             var reservedQty = UnreservedStock.Take(order, lineItem.Id, removeQty);
                             if (removal.ShouldReturnToStock)
                             {
-                                AddPlannedStockDelta(lineItem.ProductId.Value, order.WarehouseId, -reservedQty, lineItem.Name ?? "Product");
+                                AddPlannedStockDelta(
+                                    OrderBundles.Read(order.ExtendedData), lineItem.ProductId.Value, order.WarehouseId, -reservedQty, lineItem.Name ?? "Product");
                             }
                         }
+                    }
+
+                    var removedLineIds = deduplicatedRemovedLineItems.Select(removal => removal.Id).ToHashSet();
+                    foreach (var order in loadedOrders)
+                    {
+                        OrderBundles.Forget(order, removedLineIds);
                     }
 
                     if (request.ProductsToAdd.Any())
                     {
                         var requestedProductIds = request.ProductsToAdd.Select(p => p.ProductId).Distinct().ToList();
+                        addedBundles = await OrderBundles.LoadCurrentAsync(db, requestedProductIds, cancellationToken);
+                        foreach (var (productId, parts) in loadedOrders.SelectMany(order => OrderBundles.Read(order.ExtendedData)))
+                        {
+                            // The order has this bundle already, with these parts
+                            addedBundles[productId] = parts;
+                        }
+
                         preloadedProductsById = await db.Products
                             .AsNoTracking()
                             .Include(p => p.ProductRoot!)
@@ -2200,7 +2228,7 @@ public partial class InvoiceEditService(
                                         var allocatedWarehouseId = warehouseId != Guid.Empty ? warehouseId : productDto.WarehouseId;
                                         var allocatedQuantity = groupLineItem.Quantity > 0 ? groupLineItem.Quantity : productDto.Quantity;
                                         var prodName = prodInfo.Name ?? prodInfo.ProductRoot?.RootName ?? "Product";
-                                        AddPlannedStockDelta(productDto.ProductId, allocatedWarehouseId, allocatedQuantity, prodName);
+                                        AddPlannedStockDelta(addedBundles, productDto.ProductId, allocatedWarehouseId, allocatedQuantity, prodName);
                                     }
                                 }
                             }
@@ -3119,6 +3147,9 @@ public partial class InvoiceEditService(
                             foreach (var trackedOrder in orders)
                             {
                                 var unreservedBefore = UnreservedStock.Get(trackedOrder);
+                                var bundles = OrderBundles.Read(trackedOrder.ExtendedData);
+                                bool IsTracked(Guid productId) => OrderBundles.GetParts(bundles, productId)
+                                    .Any(part => trackedStockKeys.Contains((part.ProductId, trackedOrder.WarehouseId)));
                                 if (finalPlanOrdersById.TryGetValue(trackedOrder.Id, out var planOrder))
                                 {
                                     trackedOrder.ShippingCost = planOrder.ShippingCost;
@@ -3142,8 +3173,8 @@ public partial class InvoiceEditService(
                                             reservedQty > 0 &&
                                             removeReturnToStockById.GetValueOrDefault(trackedLine.Id, false))
                                         {
-                                            AddActualStockDelta(trackedLine.ProductId.Value, trackedOrder.WarehouseId, -reservedQty, trackedLine.Name ?? "Product");
-                                            if (trackedStockKeys.Contains((trackedLine.ProductId.Value, trackedOrder.WarehouseId)))
+                                            AddActualStockDelta(bundles, trackedLine.ProductId.Value, trackedOrder.WarehouseId, -reservedQty, trackedLine.Name ?? "Product");
+                                            if (IsTracked(trackedLine.ProductId.Value))
                                             {
                                                 changes.Add($"Returned {reservedQty} units of {trackedLine.Name} to available stock");
                                             }
@@ -3161,16 +3192,16 @@ public partial class InvoiceEditService(
                                         {
                                             if (qtyDiff > 0)
                                             {
-                                                AddActualStockDelta(trackedLine.ProductId.Value, trackedOrder.WarehouseId, qtyDiff, trackedLine.Name ?? "Product");
-                                                if (trackedStockKeys.Contains((trackedLine.ProductId.Value, trackedOrder.WarehouseId)))
+                                                AddActualStockDelta(bundles, trackedLine.ProductId.Value, trackedOrder.WarehouseId, qtyDiff, trackedLine.Name ?? "Product");
+                                                if (IsTracked(trackedLine.ProductId.Value))
                                                 {
                                                     changes.Add($"Reserved {qtyDiff} additional units of {trackedLine.Name}");
                                                 }
                                             }
                                             else if (qtyDiff < 0 && editReturnToStockById.GetValueOrDefault(trackedLine.Id, false))
                                             {
-                                                AddActualStockDelta(trackedLine.ProductId.Value, trackedOrder.WarehouseId, qtyDiff, trackedLine.Name ?? "Product");
-                                                if (trackedStockKeys.Contains((trackedLine.ProductId.Value, trackedOrder.WarehouseId)))
+                                                AddActualStockDelta(bundles, trackedLine.ProductId.Value, trackedOrder.WarehouseId, qtyDiff, trackedLine.Name ?? "Product");
+                                                if (IsTracked(trackedLine.ProductId.Value))
                                                 {
                                                     changes.Add($"Returned {Math.Abs(qtyDiff)} units of {trackedLine.Name} to available stock");
                                                 }
@@ -3216,9 +3247,12 @@ public partial class InvoiceEditService(
                                             newLine.ProductId.HasValue &&
                                             !IsDigitalLineItem(newLine))
                                         {
-                                            AddActualStockDelta(newLine.ProductId.Value, planOrder.WarehouseId, newLine.Quantity, newLine.Name ?? "Product");
+                                            AddActualStockDelta(
+                                                addedBundles, newLine.ProductId.Value, planOrder.WarehouseId, newLine.Quantity, newLine.Name ?? "Product");
                                         }
                                     }
+
+                                    OrderBundles.Add(planOrder, addedBundles);
 
                                     db.Orders.Add(planOrder);
                                     orders.Add(planOrder);
@@ -3253,9 +3287,12 @@ public partial class InvoiceEditService(
                                         planLine.ProductId.HasValue &&
                                         !IsDigitalLineItem(planLine))
                                     {
-                                        AddActualStockDelta(planLine.ProductId.Value, trackedOrder.WarehouseId, planLine.Quantity, planLine.Name ?? "Product");
+                                        AddActualStockDelta(
+                                            addedBundles, planLine.ProductId.Value, trackedOrder.WarehouseId, planLine.Quantity, planLine.Name ?? "Product");
                                     }
                                 }
+
+                                OrderBundles.Add(trackedOrder, addedBundles);
                             }
 
                             // Guard against concurrent modifications requiring more stock than was pre-reserved
@@ -3442,6 +3479,11 @@ public partial class InvoiceEditService(
                             canBePaidByEdit = await PaidByEdit.CheckAsync(db, invoice, totalBefore, paymentService, cancellationToken);
                             await db.SaveChangesAsync(cancellationToken);
                             updatedInvoiceForNotification = invoice;
+                            addedLineItemIds = orders
+                                .SelectMany(o => o.LineItems ?? [])
+                                .Select(li => li.Id)
+                                .Where(id => !initialLineItemIds.Contains(id))
+                                .ToList();
 
                             logger.LogInformation("Invoice {InvoiceId} edited: {Changes}", invoiceId, string.Join("; ", changes));
 
@@ -3559,7 +3601,10 @@ public partial class InvoiceEditService(
                     updatedInvoiceForNotification,
                     AggregateChangeType.Updated,
                     AggregateChangeSource.Invoice,
-                    updatedInvoiceForNotification),
+                    updatedInvoiceForNotification)
+                {
+                    AddedLineItemIds = addedLineItemIds
+                },
                 cancellationToken);
 
             if (canBePaidByEdit)
@@ -3656,7 +3701,7 @@ public partial class InvoiceEditService(
         // Goods that left with a "shipped" status of the provider, without a parcel, are gone as well.
         if (order.ExtendedData.ContainsKey(FulfilmentService.StatusAllocatedQuantitiesExtendedDataKey))
         {
-            var goods = OrderGoods.Create(order, FulfilmentService.ReadBundleContents(order));
+            var goods = OrderGoods.Create(order, OrderBundles.Read(order.ExtendedData));
             foreach (var line in goods.All.Values.GroupBy(good => good.LineId))
             {
                 var units = line.Max(good => (good.Taken + good.PerUnit - 1) / good.PerUnit);
@@ -5271,7 +5316,8 @@ public partial class InvoiceEditService(
                     CustomerEmail = invoice.BillingAddress.Email,
                     IsTaxExempt = isTaxExempt,
                     TaxExemptionNumber = GetInvoiceTaxExemptionNumber(invoice),
-                    TransactionDate = DateTime.UtcNow,
+                    // The provider picks the rates and the period of its tax return by the date of the sale, not of the edit
+                    TransactionDate = invoice.DateCreated,
                     ReferenceNumber = invoice.InvoiceNumber,
                     AllowEstimate = false,
                     PricesIncludeTax = pricesIncludeTax && !stripHomeVatForExternalProvider,

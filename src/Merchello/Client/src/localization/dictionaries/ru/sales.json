@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Налоговый статус",
     "filterWarehouse": "Склад",
     "firstTimeCustomers": "Новые клиенты",
+    "giftCardsRedeemed": "Использованные подарочные карты",
+    "giftCardsSold": "Проданные подарочные карты",
     "granularity": "Детализация",
     "granularityAuto": "Авто",
     "granularityDaily": "По дням",

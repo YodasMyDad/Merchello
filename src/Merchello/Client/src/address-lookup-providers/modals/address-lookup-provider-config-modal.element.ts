@@ -188,6 +188,32 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     ];
   }
 
+  private _getSecretPlaceholder(field: AddressLookupProviderFieldDto, hasSavedSecret: boolean): string {
+    return hasSavedSecret
+      ? localizeTerm(this, "merchelloProviders_leaveBlankKeepSecret", "Leave blank to keep existing secret")
+      : (field.placeholder ?? "");
+  }
+
+  private _renderSecretNote(field: AddressLookupProviderFieldDto, value: string, hasSavedSecret: boolean): unknown {
+    return hasSavedSecret && !value
+      ? html`<small class="sensitive-note">
+          ${localizeTerm(
+            this,
+            "merchelloProviders_savedSecurelyNote",
+            "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+          )}
+        </small>`
+      : field.isSensitive && value
+        ? html`<small class="sensitive-note">
+            ${localizeTerm(
+              this,
+              "merchelloProviders_newValueEncryptedNote",
+              "New value will be encrypted when saved.",
+            )}
+          </small>`
+        : nothing;
+  }
+
   private _renderField(field: AddressLookupProviderFieldDto): unknown {
     const value = this._values[field.key] ?? "";
 
@@ -233,13 +259,7 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                   label="${field.label}"
                   type="${isVisible ? "text" : "password"}"
                   .value=${value}
-                  placeholder=${hasSavedSecret
-                    ? localizeTerm(
-                        this,
-                        "merchelloProviders_leaveBlankKeepSecret",
-                        "Leave blank to keep existing secret",
-                      )
-                    : (field.placeholder ?? "")}
+                  placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
                   ?required=${field.isRequired && !hasSavedSecret}
                   @input=${(e: Event) =>
                     this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -256,49 +276,36 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                   <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
                 </uui-button>
               </div>
-              ${hasSavedSecret && !value
-                ? html`<small class="sensitive-note">
-                    ${localizeTerm(
-                      this,
-                      "merchelloProviders_savedSecurelyNote",
-                      "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-                    )}
-                  </small>`
-                : field.isSensitive && value
-                  ? html`<small class="sensitive-note">
-                      ${localizeTerm(
-                        this,
-                        "merchelloProviders_newValueEncryptedNote",
-                        "New value will be encrypted when saved.",
-                      )}
-                    </small>`
-                  : nothing}
+              ${this._renderSecretNote(field, value, hasSavedSecret)}
             </div>
           </umb-property-layout>
         `;
       }
 
-      case "Textarea":
+      case "Textarea": {
+        const hasSavedSecret = this._savedSecretKeys.has(field.key);
         return html`
           <umb-property-layout
             orientation="vertical"
             label=${field.label}
             description=${field.description ?? ""}
-            ?mandatory=${field.isRequired}
+            ?mandatory=${field.isRequired && !hasSavedSecret}
           >
             <div slot="editor">
               <uui-textarea
                 id="${field.key}"
                 label="${field.label}"
                 .value=${value}
-                placeholder="${field.placeholder ?? ""}"
-                ?required=${field.isRequired}
+                placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
+                ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
               ></uui-textarea>
+              ${this._renderSecretNote(field, value, hasSavedSecret)}
             </div>
           </umb-property-layout>
         `;
+      }
 
       case "Checkbox":
         return html`

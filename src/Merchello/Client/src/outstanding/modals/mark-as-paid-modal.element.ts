@@ -1,9 +1,13 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
-import type { MarkAsPaidModalData, MarkAsPaidModalValue } from "@outstanding/modals/mark-as-paid-modal.token.js";
+import type {
+  MarkAsPaidModalData,
+  MarkAsPaidModalValue,
+  MarkAsPaidResponse,
+} from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, toReceivedMoment } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -130,30 +134,42 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     this._isSaving = true;
     this._error = null;
 
-    const { data, error } = await MerchelloApi.batchMarkAsPaid({
-      invoiceIds: this.data.invoices.map((invoice) => invoice.id),
-      paymentMethod: this._paymentMethod,
-      reference: this._reference.trim() || null,
-      dateReceived: this._dateReceived || null,
-    });
+    const request = this._markAsPaid(this.data.invoices.map((invoice) => invoice.id));
+    this.data.onRequest?.(request);
+    const { value, errorMessage } = await request;
 
     if (!this.isConnected) return;
     this._isSaving = false;
 
-    if (error) {
-      this._error = error.message;
+    if (!value) {
+      this._error = errorMessage ?? null;
       return;
     }
+
+    this.value = value;
+    this.modalContext?.submit();
+  }
+
+  private async _markAsPaid(invoiceIds: string[]): Promise<MarkAsPaidResponse> {
+    const { data, error } = await MerchelloApi.batchMarkAsPaid({
+      invoiceIds,
+      paymentMethod: this._paymentMethod,
+      reference: this._reference.trim() || null,
+      dateReceived: toReceivedMoment(this._dateReceived),
+    });
+
+    if (error) return { errorMessage: error.message };
 
     const successCount = data?.successCount ?? 0;
     if (successCount <= 0) {
-      this._error =
-        data?.messages?.[0] ??
-        localizeTerm(this, "merchelloOutstanding_noInvoicesMarkedPaid", "No invoices were marked as paid.");
-      return;
+      return {
+        errorMessage:
+          data?.messages?.[0] ??
+          localizeTerm(this, "merchelloOutstanding_noInvoicesMarkedPaid", "No invoices were marked as paid."),
+      };
     }
 
-    const totalRequested = this.data.invoices.length;
+    const totalRequested = invoiceIds.length;
     const warnings: string[] = [];
     if (successCount < totalRequested) {
       const rawMessages = (data?.messages ?? [])
@@ -184,12 +200,13 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       }
     }
 
-    this.value = {
-      successCount,
-      changed: true,
-      warnings: warnings.length > 0 ? warnings : undefined,
+    return {
+      value: {
+        successCount,
+        changed: true,
+        warnings: warnings.length > 0 ? warnings : undefined,
+      },
     };
-    this.modalContext?.submit();
   }
 
   private async _handleSubmit(e: SubmitEvent): Promise<void> {

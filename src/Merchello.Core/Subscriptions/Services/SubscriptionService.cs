@@ -4051,6 +4051,7 @@ public class SubscriptionService(
                                 _renewalFollowUp.Start(inv, now);
                             }
 
+                            await OrderBundles.RememberAsync(db, [.. inv.Orders ?? []], ct);
                             db.Invoices.Add(inv);
 
                             var subInv = subscriptionFactory.CreateSubscriptionInvoice(

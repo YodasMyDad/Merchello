@@ -23,6 +23,8 @@ public abstract class PurchasedGiftCardTestBase
         Fixture.ResetMocks();
     }
 
+    private int _customers;
+
     protected ServiceTestFixture Fixture { get; }
 
     /// <summary>
@@ -44,7 +46,7 @@ public abstract class PurchasedGiftCardTestBase
         var goods = giftCards * 50m + jacketPrice;
         var discount = goods * discountPercentage / 100m;
         var tax = (jacketPrice * (1m - (discountPercentage / 100m)) + shipping) * taxRate / 100m;
-        var invoice = builder.CreateInvoice(total: goods - discount + shipping + tax, customer: builder.CreateCustomer("gift@example.com"));
+        var invoice = builder.CreateInvoice(total: goods - discount + shipping + tax, customer: builder.CreateCustomer(_customers++ == 0 ? "gift@example.com" : $"gift{_customers}@example.com"));
         invoice.SubTotal = goods;
         invoice.Discount = discount;
         invoice.AdjustedSubTotal = goods - discount;

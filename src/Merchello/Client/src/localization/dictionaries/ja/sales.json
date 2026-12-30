@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "課税ステータス",
     "filterWarehouse": "倉庫",
     "firstTimeCustomers": "新規顧客",
+    "giftCardsRedeemed": "利用されたギフトカード",
+    "giftCardsSold": "販売したギフトカード",
     "granularity": "集計単位",
     "granularityAuto": "自動",
     "granularityDaily": "日次",

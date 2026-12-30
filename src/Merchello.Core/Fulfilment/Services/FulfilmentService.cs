@@ -492,6 +492,7 @@ public class FulfilmentService(
                                 await OrderHoldState.SetStatusAsync(db, trackedOrder, OrderStatus.Processing);
                             }
 
+                            RememberSentSkus(trackedOrder, request!);
                             await RememberOrderAsync(db, trackedOrder, CancellationToken.None);
                             trackedOrder.FulfilmentErrorMessage = isCancelled
                                 ? "Order was cancelled while fulfilment submission was in flight; compensating 3PL cancellation triggered."
@@ -1976,7 +1977,8 @@ public class FulfilmentService(
             .ToList();
 
         // Preload ExplodeComponents bundles so 3PL fulfilment payloads contain exact pickable component SKUs
-        var explodedBundles = await LoadExplodedBundlesAsync(db, shippableProductIds, cancellationToken);
+        var explodedBundles = await LoadExplodedBundlesAsync(
+            db, shippableProductIds, cancellationToken, OrderBundles.Read(order.ExtendedData));
 
         var fulfilmentLineItems = new List<FulfilmentLineItem>();
         foreach (var li in shippableLines)
@@ -2036,7 +2038,7 @@ public class FulfilmentService(
                         ["ParentBundleLineItemId"] = li.Id.ToString(),
                         ["ParentBundleSku"] = li.Sku ?? "",
                         ["ParentBundleName"] = li.Name ?? "",
-                        ["BundleComponentProductId"] = comp.ComponentId.ToString()
+                        [BundleComponentProductIdKey] = comp.ComponentId.ToString()
                     };
 
                     fulfilmentLineItems.Add(new FulfilmentLineItem
@@ -2316,10 +2318,14 @@ public class FulfilmentService(
         return null;
     }
 
+    /// <param name="remembered">
+    /// What the bundles held when the order was placed. The order gets those parts when the bundle has other ones now.
+    /// </param>
     private static async Task<Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>>> LoadExplodedBundlesAsync(
         MerchelloDbContext db,
         IReadOnlyCollection<Guid> productIds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Dictionary<Guid, List<BundlePart>>? remembered = null)
     {
         Dictionary<Guid, List<(Guid ComponentId, string Sku, string Name, int QtyPerBundle, decimal ComponentRetailPrice, bool IsDigital)>> explodedBundles = [];
         if (productIds.Count == 0)
@@ -2335,7 +2341,10 @@ public class FulfilmentService(
             .Select(p => p.Id)
             .ToListAsync(cancellationToken);
 
-        foreach (var bundleId in bundleProducts)
+        var bundleIds = productIds
+            .Where(id => remembered?.GetValueOrDefault(id) is { } parts ? parts.Count > 0 : bundleProducts.Contains(id))
+            .Distinct();
+        foreach (var bundleId in bundleIds)
         {
             var leafQuantities = new Dictionary<Guid, int>();
             var queue = new Queue<(Guid ProdId, int Mult, HashSet<Guid> Path)>();
@@ -2367,14 +2376,23 @@ public class FulfilmentService(
                 }
             }
 
-            if (leafQuantities.Count > 0)
+            var soldParts = remembered?.GetValueOrDefault(bundleId) ?? [];
+            if (leafQuantities.Count > 0 || soldParts.Count > 0)
             {
-                var leafIds = leafQuantities.Keys.ToList();
+                var leafIds = leafQuantities.Keys.Union(soldParts.Select(part => part.ProductId)).ToList();
                 var leafMeta = await db.Products
                     .AsNoTracking()
                     .Where(p => leafIds.Contains(p.Id))
                     .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, p.ProductRoot.IsDigitalProduct })
                     .ToDictionaryAsync(p => p.Id, cancellationToken);
+
+                // Digital parts are not remembered, so an unchanged bundle is read from the catalogue
+                if (soldParts.Count > 0 &&
+                    !soldParts.ToDictionary(part => part.ProductId, part => part.Quantity).OrderBy(part => part.Key).SequenceEqual(
+                        leafQuantities.Where(part => leafMeta.GetValueOrDefault(part.Key)?.IsDigitalProduct == false).OrderBy(part => part.Key)))
+                {
+                    leafQuantities = soldParts.ToDictionary(part => part.ProductId, part => part.Quantity);
+                }
 
                 var nowUtc = DateTime.UtcNow;
                 explodedBundles[bundleId] = leafQuantities
@@ -2386,6 +2404,9 @@ public class FulfilmentService(
                             meta.Price, meta.OnSale, meta.PreviousPrice, meta.SaleStartUtc, meta.SaleEndUtc, nowUtc).EffectivePrice;
                         return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice, meta.IsDigitalProduct);
                     })
+                    .Concat(soldParts
+                        .Where(part => !leafMeta.ContainsKey(part.ProductId))
+                        .Select(part => (part.ProductId, part.Sku, part.Sku, part.Quantity, 0m, false)))
                     .ToList();
             }
         }
@@ -2638,38 +2659,16 @@ public class FulfilmentService(
     }
 
     /// <summary>
-    /// What each product on the order consisted of when this version first handled it. The provider sends, and stock was
-    /// reserved for, those goods: a bundle or SKU that is edited later changes nothing for this order.
+    /// What each product on the order consisted of when its stock was reserved, or when this version first handled the
+    /// order. The provider sends those goods: a bundle or SKU that is edited later changes nothing for this order.
     /// </summary>
-    private const string BundleContentsExtendedDataKey = "Fulfilment:BundleContents";
-
-    /// <summary>
-    /// The remembered contents. An unreadable record is empty, and replaced by what the catalogue says now.
-    /// </summary>
-    internal static Dictionary<Guid, List<BundlePart>> ReadBundleContents(Order order)
-    {
-        if (order.ExtendedData.GetValueOrDefault(BundleContentsExtendedDataKey)?.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
-        {
-            return [];
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<Dictionary<Guid, List<BundlePart>>>(json) ?? [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
     private static async Task<Dictionary<Guid, List<BundlePart>>> LoadBundlesAsync(
         MerchelloDbContext db,
         Order order,
         IEnumerable<Guid> productIds,
         CancellationToken cancellationToken)
     {
-        var bundles = ReadBundleContents(order);
+        var bundles = OrderBundles.Read(order.ExtendedData);
         var unknown = productIds.Distinct().Where(id => !bundles.ContainsKey(id)).ToList();
         if (unknown.Count == 0)
         {
@@ -2685,7 +2684,7 @@ public class FulfilmentService(
                 .ToList();
         }
 
-        order.ExtendedData[BundleContentsExtendedDataKey] = JsonSerializer.Serialize(bundles);
+        OrderBundles.Save(order.ExtendedData, bundles);
         return bundles;
     }
 
@@ -2707,16 +2706,36 @@ public class FulfilmentService(
     private static async Task RememberOrderAsync(MerchelloDbContext db, Order order, CancellationToken cancellationToken)
     {
         OrderSeenBeforeSent.Mark(order, order.Status, order.ShippedDate);
-        if (order.ExtendedData.ContainsKey(BundleContentsExtendedDataKey))
-        {
-            return;
-        }
-
         var productIds = await db.LineItems.AsNoTracking()
             .Where(li => li.OrderId == order.Id && li.ProductId != null)
             .Select(li => li.ProductId!.Value)
             .ToListAsync(cancellationToken);
         await LoadBundlesAsync(db, order, productIds, cancellationToken);
+    }
+
+    private const string BundleComponentProductIdKey = "BundleComponentProductId";
+
+    /// <summary>
+    /// The provider names the parts of a bundle in its reports by the SKU that it was sent, which can be newer than the one
+    /// from when the order was placed.
+    /// </summary>
+    private static void RememberSentSkus(Order order, FulfilmentOrderRequest request)
+    {
+        var sentSkus = request.LineItems
+            .Where(line => line.ExtendedData.ContainsKey(BundleComponentProductIdKey))
+            .GroupBy(line => line.ExtendedData[BundleComponentProductIdKey].UnwrapJsonElement()?.ToString() ?? string.Empty)
+            .ToDictionary(lines => lines.Key, lines => lines.First().Sku.Trim());
+        var bundles = OrderBundles.Read(order.ExtendedData);
+        if (bundles.Count == 0 || sentSkus.Count == 0)
+        {
+            return;
+        }
+
+        OrderBundles.Save(order.ExtendedData, bundles.ToDictionary(
+            bundle => bundle.Key,
+            bundle => bundle.Value
+                .Select(part => sentSkus.TryGetValue(part.ProductId.ToString(), out var sku) ? part with { Sku = sku } : part)
+                .ToList()));
     }
 
     /// <summary>

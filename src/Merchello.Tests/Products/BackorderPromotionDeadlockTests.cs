@@ -19,7 +19,7 @@ namespace Merchello.Tests.Products;
 public class BackorderPromotionDeadlockTests(ServiceTestFixture fixture) : IClassFixture<ServiceTestFixture>
 {
     [Theory]
-    [InlineData("DISTINCT")] // Which products do the waiting orders need?
+    [InlineData("merchelloLineItems")] // Which products do the waiting orders need?
     [InlineData("merchelloPayments")] // Which order is next?
     public async Task AnOrderThatIsInStock_GoesOn_WhenReadingItLosesADeadlock(string text)
     {

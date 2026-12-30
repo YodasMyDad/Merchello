@@ -124,6 +124,23 @@ public class ProductFeedBuiltInResolversTests : IClassFixture<ServiceTestFixture
             .ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(100, "40%", "medium_margin")]
+    [InlineData(null, "50%", "high_margin")]
+    public async Task MarginTierResolver_UsesThePriceWithoutTaxWhenTheFeedKnowsIt(int? netPrice, string percent, string tier)
+    {
+        var root = new ProductRoot { Id = Guid.NewGuid(), RootName = "Kettle" };
+        var context = CreateContext(new Product { Id = Guid.NewGuid(), ProductRoot = root, Price = 120m, CostOfGoods = 60m }, root);
+        context.Price = new ProductFeedResolvedPrice
+        {
+            UnitPrice = 120m, UnitPriceInStoreCurrency = 120m, NetUnitPriceInStoreCurrency = netPrice, PricesIncludeTax = true
+        };
+
+        var resolver = new ProductFeedMarginTierResolver();
+        (await resolver.ResolveAsync(context, new Dictionary<string, string> { ["mode"] = "percent" })).ShouldBe(percent);
+        (await resolver.ResolveAsync(context, new Dictionary<string, string>())).ShouldBe(tier);
+    }
+
     [Fact]
     public async Task MarginTierPriceTierAndDiscountPercentResolvers_ComputeAccurateBuckets()
     {

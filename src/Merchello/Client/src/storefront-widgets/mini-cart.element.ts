@@ -1025,28 +1025,7 @@ export class MerchelloMiniCartElement extends LitElement {
                                 class="feedback ${this._messageType === "error" ? "feedback-error" : this._messageType === "success" ? "feedback-success" : "muted"}"
                                 role=${this._messageType === "error" ? "alert" : "status"}
                               >
-                                ${visiblePendingDiscountCode
-                          ? html`
-                              <div class="pending-discount-banner" part="pending-discount" role="status">
-                                <span>
-                                  ${this._t(
-                                    "checkout.pendingDiscountCodeNotice",
-                                    'Discount code "{0}" will apply automatically once eligibility requirements are met.',
-                                    visiblePendingDiscountCode,
-                                  )}
-                                </span>
-                                <button
-                                  type="button"
-                                  class="pending-discount-dismiss"
-                                  aria-label=${this._t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
-                                  @click=${() => {
-                                    this._dismissedPendingDiscountCode = visiblePendingDiscountCode;
-                                  }}
-                                >×</button>
-                              </div>
-                            `
-                          : nothing}
-                        ${this._message}
+                                ${this._message}
                               </p>
                             `
                           : nothing}

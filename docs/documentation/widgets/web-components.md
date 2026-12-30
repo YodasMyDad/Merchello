@@ -240,8 +240,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 ```html
 <merchello-product-availability
   product-id="00000000-0000-0000-0000-000000000000"
-  quantity="1"
-  low-stock-threshold="5">
+  quantity="1">
 </merchello-product-availability>
 ```
 
@@ -250,7 +249,7 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 | `product-id` | *(required)* | Variant `Product.Id` GUID |
 | `quantity` | `1` | Requested quantity to verify stock against |
 | `show-stock-count` | `true` | Display exact stock count when Store Settings has `ShowStockLevels` enabled |
-| `low-stock-threshold` | `5` | Fallback low-stock threshold used when Store Settings does not return a `lowStockThreshold` value |
+| `low-stock-threshold` | *(Store Settings)* | Overrides the store's `LowStockThreshold` for this badge. Leave it out to follow Store Settings |
 
 **Methods:** `refresh()`.  
 **CSS Parts:** `badge`, `dot`, `text`.

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using Merchello.Core.Shared.Helpers;
 
 namespace Merchello.Core.Reporting.Export;
 
@@ -513,36 +514,7 @@ internal static class OpenXmlWorkbookWriter
             return string.Empty;
         }
 
-        var sb = new StringBuilder(value.Length + 1);
-        for (var i = 0; i < value.Length; i++)
-        {
-            var ch = value[i];
-            if (char.IsHighSurrogate(ch))
-            {
-                // Preserve valid UTF-16 surrogate pairs (XML 1.0 supplementary chars U+10000..U+10FFFF)
-                if (i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
-                {
-                    sb.Append(ch);
-                    sb.Append(value[i + 1]);
-                    i++;
-                }
-                continue;
-            }
-
-            if (char.IsLowSurrogate(ch))
-            {
-                // Drop malformed lone low surrogates
-                continue;
-            }
-
-            // Strip illegal XML 1.0 control characters
-            if (ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch <= 0xD7FF) || (ch >= 0xE000 && ch <= 0xFFFD))
-            {
-                sb.Append(ch);
-            }
-        }
-
-        var cleaned = sb.ToString();
+        var cleaned = XmlTextHelper.RemoveInvalidCharacters(value);
         if (cleaned.Length > 0)
         {
             var trimmedStart = cleaned.AsSpan().TrimStart();

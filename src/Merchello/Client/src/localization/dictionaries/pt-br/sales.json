@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Status fiscal",
     "filterWarehouse": "Depósito",
     "firstTimeCustomers": "Novos clientes",
+    "giftCardsRedeemed": "Vales-presente resgatados",
+    "giftCardsSold": "Vales-presente vendidos",
     "granularity": "Granularidade",
     "granularityAuto": "Automática",
     "granularityDaily": "Diária",

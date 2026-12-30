@@ -19,6 +19,7 @@ import {
   DataSyncPaymentReconciliationMode,
   DataSyncRemovalKind,
   DataSyncRunStatus,
+  DataSyncSessionStatus,
   DataSyncTaxPriceMode,
   DataSyncUpdateMode,
   DataSyncUrlMode,
@@ -41,6 +42,7 @@ import {
   getEntityLabel,
   getFirstPermittedImportEntity,
   getNextPermittedMigrationEntity,
+  hasChangesOfOthers,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -335,7 +337,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._showSession(data, { isOptionsChanged: true });
     this._notify(
       "positive",
       localizeTerm(this, "merchelloImportExport_autoFixAppliedHeadline", "Auto-fix applied"),
@@ -366,7 +368,11 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._showSession(data, {
+      isMappingChanged: patch.columnMappings !== undefined,
+      isOptionsChanged: patch.options !== undefined,
+      isSourceChanged: patch.entityType !== undefined || patch.sourceAdapterAlias !== undefined,
+    });
     this._entityType = data.entityType;
     this._adapterAlias = data.sourceAdapterAlias;
     if (patch.entityType !== undefined) {
@@ -375,6 +381,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     if (this._step === 3) {
       await this._loadGrid();
     }
+  }
+
+  /** Shows the session that the server returned after an action, and says so when someone else changed it as well. */
+  private _showSession(session: DataSyncSessionDto, sent: Parameters<typeof hasChangesOfOthers>[2] = {}): void {
+    if (this._session?.id === session.id && hasChangesOfOthers(this._session, session, sent)) {
+      this._errorMessage = this._getChangedByOthersMessage();
+    }
+    this._session = session;
+  }
+
+  private _getChangedByOthersMessage(): string {
+    return localizeTerm(
+      this,
+      "merchelloImportExport_importChangedByOthers",
+      "Someone else changed this import, for example a colleague or an AI assistant. Check the values again before you start it.",
+    );
   }
 
   private _handleMappingChange(sourceHeader: string, targetField: string): void {
@@ -490,7 +512,8 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
       return;
     }
 
-    this._session = data;
+    this._errorMessage = null;
+    this._showSession(data, { cells: overrides });
     this._pendingCellEdits = new Map();
     this._notify(
       "positive",
@@ -510,15 +533,24 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     const sessionId = this._session.id;
     const clearBlankValues = this._isClearConfirmed(this._session);
     const clearFingerprint = clearBlankValues ? this._session.dryRunPreview?.clearFingerprint ?? null : null;
-    const { data, error } = await MerchelloApi.commitDataSyncSession(sessionId, { clearBlankValues, clearFingerprint });
+    const { data, error, statusCode } = await MerchelloApi.commitDataSyncSession(sessionId, {
+      clearBlankValues,
+      clearFingerprint,
+      sessionFingerprint: this._session.fingerprint || null,
+    });
     if (!this.#isConnected) return;
 
     if (error || !data) {
       this._errorMessage = error?.message ?? localizeTerm(this, "merchelloImportExport_couldNotStartImport", "Could not start import run.");
-      if (clearBlankValues) {
-        // The import is refused when the preview on this screen is out of date: show the new one, to be confirmed again
+      if (clearBlankValues || statusCode === 409) {
+        // The import is refused when this screen is out of date: show the session as it is now, to be checked again
         const { data: session } = await MerchelloApi.getDataSyncSession(sessionId);
-        if (session && this.#isConnected && this._session?.id === sessionId) this._session = session;
+        if (session && this.#isConnected && this._session?.id === sessionId) {
+          if (statusCode === 409 && session.status !== DataSyncSessionStatus.Committed) {
+            this._errorMessage = this._getChangedByOthersMessage();
+          }
+          this._session = session;
+        }
       }
       this._isCommitting = false;
       // The message is at the start of the page, and the button that was clicked at its end
@@ -2322,7 +2354,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ? html`<p class="revert-hint" role="status">${localizeTerm(
                 this,
                 "merchelloImportExport_revertScopeHint",
-                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored.",
+                "Reverting removes what this import created and puts stock levels back. Records that the import only updated keep their imported values, because their old values were not stored. Products and customers that were used since then, for example in an order, stay.",
               )}</p>`
           : nothing}
 

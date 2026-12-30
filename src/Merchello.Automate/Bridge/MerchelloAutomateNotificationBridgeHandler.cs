@@ -24,6 +24,7 @@ using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
+using Merchello.Core.Payments.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Extensions;
@@ -606,7 +607,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             using var scope = serviceScopeFactory.CreateScope();
             var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, payment.Invoice, payment.InvoiceId, cancellationToken);
             var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
-            var amount = notification.Amount ?? payment.Amount;
+            var currencyService = scope.ServiceProvider.GetRequiredService<ICurrencyService>();
 
             await PublishBridgedAsync(
                 new MerchelloAutomatePaymentDisputeOpenedNotification
@@ -617,9 +618,10 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     DisputeId = notification.DisputeId,
                     PaymentProviderAlias = payment.PaymentProviderAlias ?? string.Empty,
                     Reason = notification.Reason,
-                    Amount = amount,
-                    CurrencyCode = payment.CurrencyCode,
-                    AmountInStoreCurrency = payment.AmountInStoreCurrency ?? amount,
+                    Amount = notification.Amount ?? payment.Amount,
+                    CurrencyCode = notification.CurrencyCode,
+                    AmountInStoreCurrency = payment.GetDisputedAmountInStoreCurrency(
+                        notification.Amount, notification.CurrencyCode, invoice, currencyService),
                     StoreCurrencyCode = invoice?.StoreCurrencyCode ?? payment.CurrencyCode,
                     CustomerId = invoice is not null && invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
                     CustomerEmail = customerEmail,
@@ -1455,7 +1457,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     DisputeId = notification.DisputeId,
                     Outcome = notification.Outcome,
                     Amount = notification.Amount ?? Math.Abs(payment.Amount),
-                    CurrencyCode = payment.CurrencyCode ?? invoice?.CurrencyCode ?? string.Empty,
+                    CurrencyCode = notification.CurrencyCode,
                     CustomerId = invoice is not null && invoice.CustomerId != Guid.Empty ? invoice.CustomerId : null,
                     CustomerEmail = customerEmail,
                     ResolvedAtUtc = DateTime.UtcNow,

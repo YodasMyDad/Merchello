@@ -198,8 +198,7 @@ export class MerchelloStoreSwitcherSidebarElement extends UmbElementMixin(LitEle
 
     this._isSwitching = true;
     try {
-      await this.#storeController.switchStore(storeId);
-      this._navigateOutOfDetailRouteIfNeeded();
+      await this.#storeController.switchStore(storeId, () => this._navigateOutOfDetailRouteIfNeeded());
     } finally {
       this._isSwitching = false;
     }

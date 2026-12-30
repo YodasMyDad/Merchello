@@ -18,7 +18,7 @@ Merchello implements UCP **`v2026-08-25`** via [`UCPProtocolAdapter`](https://gi
 | Capability | `Checkout` | `dev.ucp.shopping.checkout` | `true` | Implemented |
 | Capability | `Order` | `dev.ucp.shopping.order` | `true` | Implemented |
 | Capability | `Cart` | `dev.ucp.shopping.cart` | `false` | Implemented (including idempotent `cart_id` conversion) |
-| Capability | `IdentityLinking` | `dev.ucp.common.identity_linking` | `false` | OAuth 2.0 metadata: `GET /.well-known/oauth-authorization-server` (RFC 8414) & `/.well-known/oauth-protected-resource` (RFC 9728) — scopes `ucp:scopes:checkout_session`, `ucp:scopes:order`; grants `authorization_code`, `refresh_token`; PKCE `S256` |
+| Capability | `IdentityLinking` | `dev.ucp.common.identity_linking` | `false` | Not available: Merchello has no sign-in where a shopper connects an account to an agent. The setting has no effect |
 | Capability | `CatalogSearch` | `dev.ucp.shopping.catalog.search` | `false` | `POST /api/v1/catalog/search` |
 | Capability | `CatalogLookup` | `dev.ucp.shopping.catalog.lookup` | `false` | `POST /api/v1/catalog/lookup`, `POST /api/v1/catalog/product` |
 | Extension | `Discount` | `dev.ucp.shopping.discount` | `true` | Auto & code discounts, positional JSONPath allocations |
@@ -29,6 +29,8 @@ Merchello implements UCP **`v2026-08-25`** via [`UCPProtocolAdapter`](https://gi
 ## Protocol Endpoints
 
 All discovery and transactional routes enforce the `"ucp"` rate-limit policy (**120 req/min per remote IP** `ucp-ip:{ip}`, queue `10`, never partitioned by `UCP-Agent`) and return structured `{ code, content, continue_url? }` errors.
+
+A request body can be up to 256 KB. A checkout or cart request can have up to 50 line items, and `buyer`, `context`, `signals` and `attribution` up to 8,192 characters each. A larger request is refused with `400 request_too_large`, and nothing is changed.
 
 | Controller | Method & Route | Description |
 | --- | --- | --- |

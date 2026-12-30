@@ -337,6 +337,20 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
             : html`
                 ${this._renderDeliveryInfo()}
                 ${this._renderErrorSection()}
+                ${this._delivery?.isCustomerDataHidden
+                  ? html`
+                      <div class="hidden-notice">
+                        <uui-icon name="icon-lock"></uui-icon>
+                        <span>
+                          ${localizeTerm(
+                            this,
+                            "merchelloCommon_customerDataHidden",
+                            "Customer data is hidden. To see it, you need permission to view customers.",
+                          )}
+                        </span>
+                      </div>
+                    `
+                  : nothing}
                 ${this._renderRequestSection()}
                 ${this._renderResponseSection()}
               `}
@@ -397,6 +411,14 @@ export class MerchelloDeliveryDetailModalElement extends UmbModalBaseElement<
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
+    }
+
+    .hidden-notice {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
     }
 
     .info-section,

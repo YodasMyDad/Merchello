@@ -193,6 +193,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
 
         var builder = _fixture.CreateDataBuilder();
         var existingGroup = builder.CreateTaxGroup("Standard", 20m);
+        var unusedGroup = builder.CreateTaxGroup("Unused", 5m);
         var existingOverride = new ShippingTaxOverride
         {
             Id = Guid.NewGuid(),
@@ -210,7 +211,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         tgSave.Success.ShouldBeFalse();
         tgSave.Messages.Select(m => m.Message).ShouldContain("Custom tax group save block");
 
-        var tgDelete = await taxService.DeleteTaxGroup(existingGroup.Id);
+        var tgDelete = await taxService.DeleteTaxGroup(unusedGroup.Id);
         tgDelete.Success.ShouldBeFalse();
         tgDelete.Messages.Select(m => m.Message).ShouldContain("Custom tax group delete block");
 
@@ -234,7 +235,7 @@ public class NotificationAuditIntegrationTests : IClassFixture<ServiceTestFixtur
         ovDelete.Messages.Select(m => m.Message).ShouldContain("Custom override delete block");
 
         using var verifyDb = _fixture.CreateDbContext();
-        (await verifyDb.TaxGroups.AnyAsync(tg => tg.Id == existingGroup.Id)).ShouldBeTrue();
+        (await verifyDb.TaxGroups.CountAsync(tg => tg.Id == existingGroup.Id || tg.Id == unusedGroup.Id)).ShouldBe(2);
         (await verifyDb.ShippingTaxOverrides.AnyAsync(o => o.Id == existingOverride.Id)).ShouldBeTrue();
     }
 

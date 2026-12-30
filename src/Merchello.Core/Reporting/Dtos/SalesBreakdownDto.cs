@@ -30,5 +30,12 @@ public record SalesBreakdownDto(
 {
     public decimal PaymentFees { get; init; }
     public decimal PaymentFeesChange { get; init; }
+
+    /// <summary>
+    /// What customers paid for gift cards, less the cards that were refunded. It is no part of the sales: an order that is
+    /// paid with the card is the sale.
+    /// </summary>
+    public decimal GiftCardsSold { get; init; }
+    public decimal GiftCardsSoldChange { get; init; }
     public string CurrencyCode { get; init; } = string.Empty;
 }

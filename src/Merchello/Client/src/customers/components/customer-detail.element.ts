@@ -24,6 +24,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import {
   formatCurrency,
+  formatCalendarDay,
   formatDateTime,
   formatNumber,
   formatShortDate,
@@ -2180,7 +2181,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(gc.currentBalance, gc.currencyCode)}</uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(gc.initialBalance, gc.currencyCode)}</uui-table-cell>
-                      <uui-table-cell>${gc.expirationDate ? formatShortDate(gc.expirationDate) : "—"}</uui-table-cell>
+                      <uui-table-cell>${gc.expirationDate ? formatCalendarDay(gc.expirationDate) : "—"}</uui-table-cell>
                     </uui-table-row>
                   `)}
                 </uui-table>
@@ -2217,7 +2218,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(sub.amount, sub.currencyCode)}</uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatNumber(sub.quantity, 0)}</uui-table-cell>
-                      <uui-table-cell>${sub.nextBillingDate ? formatShortDate(sub.nextBillingDate) : "—"}</uui-table-cell>
+                      <uui-table-cell>${sub.nextBillingDate ? formatCalendarDay(sub.nextBillingDate) : "—"}</uui-table-cell>
                       <uui-table-cell>${this._formatProviderAlias(sub.paymentProviderAlias)}</uui-table-cell>
                     </uui-table-row>
                   `)}

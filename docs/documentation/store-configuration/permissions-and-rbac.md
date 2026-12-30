@@ -38,7 +38,7 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 | **Catalog** | `Merchello.Catalog.Write` | Edit Catalog | Create and edit products, variants, collections, types, filters, feeds, and product CSV imports |
 | **Catalog** | `Merchello.Catalog.Delete` | Delete Catalog Items | Permanently delete products, collections, types, filters, and feeds |
 | **Orders & Fulfilment** | `Merchello.Orders.Read` | View Orders | View orders, invoices, payments, shipments, outstanding balances, and abandoned checkouts |
-| **Orders & Fulfilment** | `Merchello.Orders.Write` | Edit Orders & Payments | Create manual orders, edit invoices, record/capture/void payments, manage payment links, resend recovery emails |
+| **Orders & Fulfilment** | `Merchello.Orders.Write` | Edit Orders & Payments | Create manual orders, edit invoices, record/capture/void payments, manage payment links, resend recovery emails. Choosing products also needs `Merchello.Catalog.Read` |
 | **Orders & Fulfilment** | `Merchello.Orders.Fulfil` | Fulfil Orders & Shipments | Create, update, release (`ExplicitRelease`), and delete shipments and 3PL fulfilment submissions |
 | **Orders & Fulfilment** | `Merchello.Orders.Delete` | Cancel & Delete Orders | Cancel invoices and delete draft or test orders |
 | **Refunds** | `Merchello.Payments.Refund` | Process Refunds | Preview and issue provider or manual refunds (subject to any configured `MerchelloRefundCap`) |
@@ -46,12 +46,12 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 | **Discounts & Merchandising** | `Merchello.Discounts.Write` | Manage Discounts & Upsells | Create, edit, activate, and delete discounts and upsell rules |
 | **Discounts & Merchandising** | `Merchello.GiftCards.Manage` | Manage Gift Cards | Issue, bulk generate, activate, suspend, cancel, reload, and adjust gift cards. Needs `Merchello.Discounts.Read` to open the page |
 | **Discounts & Merchandising** | `Merchello.GiftCards.ViewCodes` | Reveal Gift Card Codes | Show the full code of a gift card. Each time is recorded in the [audit trail](audit-trail.md) |
-| **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries |
+| **Customers & Privacy** | `Merchello.Customers.Read` | View Customers | View customer profiles, saved addresses, segments, and GDPR privacy summaries, and [customer data on other pages](#customer-data-on-other-pages) |
 | **Customers & Privacy** | `Merchello.Customers.Write` | Manage Customers & Merge | Create, edit, segment, merge customers, and send account activation invites |
 | **Customers & Privacy** | `Merchello.Customers.Export` | Export Customer PII & DSAR | Download GDPR DSAR packages, customer PDF statements, customer CSV exports, order CSV exports (`OrdersExport`), and audit trail exports (`AuditExport`) |
 | **Customers & Privacy** | `Merchello.Customers.Erase` | Delete & Anonymize Customers | Permanently delete zero-history customers, execute GDPR Right-to-Erasure PII anonymization, and revoke/delete vaulted saved payment methods (`DELETE /customers/{id}/payment-methods/{paymentMethodId}`) |
 | **Reports & Analytics** | `Merchello.Reports.Read` | View Analytics & Reports | View sales analytics, revenue dashboards, and reporting breakdowns |
-| **Settings & Providers** | `Merchello.Settings.Read` | View Store & Provider Settings | View store configuration, warehouses, shipping, tax, providers, emails, webhooks, audit trail, notifications, and health checks |
+| **Settings & Providers** | `Merchello.Settings.Read` | View Store & Provider Settings | View store configuration, warehouses, shipping, tax, providers, emails, webhooks, audit trail, notifications, and health checks. [Customer data](#customer-data-on-other-pages) in the logs also needs `Merchello.Customers.Read` |
 | **Settings & Providers** | `Merchello.Settings.Write` | Edit Store Settings | Edit store settings, warehouses, suppliers, shipping options, tax groups, emails, webhooks, and seed data |
 | **Settings & Providers** | `Merchello.Providers.Manage` | Manage Providers & Credentials | Configure payment, shipping, tax, fulfilment, exchange rate, address lookup, and search providers, manage credentials, and invoke all provider `*/test/*` endpoints, webhook simulation, and `ucp-test/*` flow-tester routes |
 | **Reviews** | `Merchello.Reviews.Read` | View Reviews | View customer product reviews, ratings, and review moderation queues |
@@ -60,6 +60,21 @@ Configure permissions under **Users → User Groups → [Group] → Merchello pe
 !!! info "Composite cross-domain export policies (`OrdersExport` & `AuditExport`)"
     - **`OrdersExport` (`POST /umbraco/api/v1/orders/export`):** Requires **both** `Merchello.Orders.Read` **AND** `Merchello.Customers.Export` because order exports include customer billing names and addresses.
     - **`AuditExport` (`POST /umbraco/api/v1/audit/export`):** Requires **both** `Merchello.Settings.Read` **AND** `Merchello.Customers.Export` because compliance audit trail exports can contain customer emails and actor IP addresses.
+
+### Customer data on other pages
+
+Some pages open with another permission but hold customer data. Without `Merchello.Customers.Read` that part is hidden, for staff and for API keys, and a search does not look at it:
+
+| Page | Permission to open it | Hidden without `Merchello.Customers.Read` |
+| --- | --- | --- |
+| E-mail deliveries | `Merchello.Settings.Read` | Recipients, reply address, subject and body |
+| Webhook deliveries | `Merchello.Settings.Read` | The request and response bodies |
+| Audit trail | `Merchello.Settings.Read` | E-mail addresses |
+| Back-in-stock waiting list | `Merchello.Catalog.Read` | E-mail addresses |
+| Gift cards | `Merchello.Discounts.Read` | Name, e-mail address and message of the recipient |
+| Reviews | `Merchello.Reviews.Read` | E-mail address of the author |
+
+Hidden values show as `[redacted]` or `[redacted-email]`. Pages about orders show their customer with `Merchello.Orders.Read`.
 
 !!! info "Config Sync imports"
     A Config Sync import needs `Merchello.Settings.Write`. When it changes markets, it needs `Merchello.Catalog.Write` as well. See [Config Sync permissions](../extending/config-sync-and-devops.md#permissions), also for uSync and Umbraco Deploy.

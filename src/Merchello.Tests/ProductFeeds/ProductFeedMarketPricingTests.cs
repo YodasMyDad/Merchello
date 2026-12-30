@@ -274,6 +274,23 @@ public class ProductFeedMarketPricingTests : IClassFixture<ServiceTestFixture>, 
         }
     }
 
+    /// <summary>
+    /// A kettle of 120 costs the shop 60 without tax. When the price includes 20% tax, 40 of the 100 is profit.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, "high_margin")]
+    [InlineData(true, false, "medium_margin")]
+    [InlineData(true, true, "medium_margin")]
+    public async Task MarginLabel_ComparesTheCostWithThePriceWithoutTax(bool pricesIncludeTax, bool crossBorder, string expected)
+    {
+        SetTaxMode(pricesIncludeTax, crossBorder);
+        await AddProductAsync(price: 120m, p => p.CostOfGoods = 60m);
+
+        var item = await GenerateItemAsync(f => f.CustomLabelsJson = Labels("margin-tier"));
+
+        Value(item, "custom_label_0").ShouldBe(expected);
+    }
+
     [Fact]
     public async Task AutomatedDiscountMinimumAndLabels_FollowTheMarketPrice()
     {

@@ -43,6 +43,7 @@ vi.mock("@umbraco-cms/backoffice/notification", () => ({
 const apiMocks = vi.hoisted(() => ({
   commitDataSyncSession: vi.fn(),
   getDataSyncSession: vi.fn(),
+  updateDataSyncSession: vi.fn(),
   getDataSyncRun: vi.fn().mockResolvedValue({}),
   getWarehousesList: vi.fn().mockResolvedValue({ data: [] }),
   getTaxGroups: vi.fn().mockResolvedValue({ data: [] }),
@@ -80,6 +81,7 @@ import {
   DataSyncEntityType,
   DataSyncMissingEmailPolicy,
   DataSyncRemovalKind,
+  DataSyncSessionStatus,
   DataSyncTaxPriceMode,
   DataSyncUpdateMode,
   type DataSyncDryRunPreviewDto,
@@ -93,6 +95,7 @@ interface WorkbenchRenderAccess {
   connectedCallback(): void;
   disconnectedCallback(): void;
   _commitImport(): Promise<void>;
+  _updateSession(patch: unknown): Promise<void>;
   _renderStep4DryRun(): unknown;
   _renderEntityOptionsBox(session: unknown): unknown;
 }
@@ -155,6 +158,8 @@ function createSession(entityType: DataSyncEntityType, updateMode: DataSyncUpdat
     id: "session-1",
     entityType,
     columnMappings: [],
+    cellOverrides: [],
+    fingerprint: "session-as-seen",
     options: { updateMode },
     validation: { errorCount: 0, warningCount: 0, issues: [] },
     dryRunPreview: createPreview(entityType, warnings),
@@ -416,14 +421,14 @@ describe("confirmation to clear existing values", () => {
     apiMocks.commitDataSyncSession.mockResolvedValue({ data: { id: "run-1" } });
 
     await open(VALUES)._commitImport();
-    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: false, clearFingerprint: null });
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: false, clearFingerprint: null, sessionFingerprint: "session-as-seen" });
     element?.disconnectedCallback();
 
     const workbench = open(VALUES);
     checkbox(workbench).toggle(true);
     expect(checkbox(workbench).checked).toBe(true);
     await workbench._commitImport();
-    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "seen" });
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "seen", sessionFingerprint: "session-as-seen" });
   });
 
   it("has to be ticked again when the preview changes", () => {
@@ -455,6 +460,43 @@ describe("confirmation to clear existing values", () => {
 
     checkbox(workbench).toggle(true);
     await workbench._commitImport();
-    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "renewed" });
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", { clearBlankValues: true, clearFingerprint: "renewed", sessionFingerprint: "session-as-seen" });
+  });
+
+  it("shows the session as it is now, and starts nothing, when someone changed it since it was opened", async () => {
+    const changed = sessionWith([]) as Record<string, unknown>;
+    changed.fingerprint = "changed";
+    changed.status = DataSyncSessionStatus.Validated;
+    apiMocks.commitDataSyncSession.mockResolvedValue({ error: new Error("Refused"), statusCode: 409 });
+    apiMocks.getDataSyncSession.mockResolvedValue({ data: changed });
+    const workbench = open([]);
+    (workbench as unknown as HTMLElement).attachShadow({ mode: "open" });
+
+    await workbench._commitImport();
+
+    expect(workbench._errorMessage).toContain("Someone else changed this import");
+    expect(workbench._session).toBe(changed);
+
+    await workbench._commitImport();
+    expect(apiMocks.commitDataSyncSession).toHaveBeenLastCalledWith("session-1", {
+      clearBlankValues: false,
+      clearFingerprint: null,
+      sessionFingerprint: "changed",
+    });
+  });
+
+  it("says so when an own change brings changes of someone else to the screen", async () => {
+    const workbench = open([]);
+    const returned = sessionWith([]) as Record<string, unknown>;
+    apiMocks.updateDataSyncSession.mockResolvedValue({ data: returned });
+    await workbench._updateSession({ options: {} });
+    expect(workbench._errorMessage).toBeNull();
+
+    returned.cellOverrides = [];
+    apiMocks.updateDataSyncSession.mockResolvedValue({
+      data: { ...returned, cellOverrides: [{ rowNumber: 2, columnName: "Variant Price", value: "1" }] },
+    });
+    await workbench._updateSession({ options: {} });
+    expect(workbench._errorMessage).toContain("Someone else changed this import");
   });
 });

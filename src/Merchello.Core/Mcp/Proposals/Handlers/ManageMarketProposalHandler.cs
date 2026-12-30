@@ -16,7 +16,7 @@ public class ManageMarketProposalHandler(IMarketService marketService) : IMcpPro
 
     public McpProposalMode Mode => McpProposalMode.DirectExecute;
 
-    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Write];
+    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Settings.Write, MerchelloPermissions.Catalog.Write];
 
     public bool RequiresTypedConfirm => false;
 

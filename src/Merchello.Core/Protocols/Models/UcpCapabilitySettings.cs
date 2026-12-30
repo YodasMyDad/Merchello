@@ -16,7 +16,7 @@ public class UcpCapabilitySettings
     public bool Order { get; set; } = true;
 
     /// <summary>
-    /// Enable Identity Linking capability.
+    /// Has no effect. Merchello has no sign-in where a shopper can connect an account to an agent.
     /// </summary>
     public bool IdentityLinking { get; set; } = false;
 

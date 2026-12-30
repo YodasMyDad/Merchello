@@ -7,6 +7,7 @@ using Merchello.Core.DigitalProducts.Services;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Notifications;
+using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
@@ -25,7 +26,7 @@ namespace Merchello.Core.DigitalProducts.Handlers;
 
 /// <summary>
 /// Creates download links and auto-completes digital-only orders once the invoice is paid. An order on hold is left
-/// alone and handled when its hold ends.
+/// alone and handled when its hold ends. When staff change the lines of an order, its links change with them.
 /// Runs after payment is recorded but before external sync handlers.
 /// </summary>
 [NotificationHandlerPriority(1500)]
@@ -41,6 +42,7 @@ public class DigitalProductPaymentHandler(
     : INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<InvoicePaidByEditNotification>,
+      INotificationAsyncHandler<InvoiceAggregateChangedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken ct)
@@ -54,6 +56,19 @@ public class DigitalProductPaymentHandler(
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken ct)
         => HandleHoldEndedAsync(notification, ct);
+
+    public async Task HandleAsync(InvoiceAggregateChangedNotification notification, CancellationToken ct)
+    {
+        if (notification is
+            {
+                ChangeType: AggregateChangeType.Updated,
+                Source: AggregateChangeSource.Invoice,
+                Invoice: { IsCancelled: false, IsDeleted: false } invoice
+            })
+        {
+            await HandlePaidInvoiceAsync(invoice.Id, invoice.StoreId, ct, notification.AddedLineItemIds);
+        }
+    }
 
     private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken ct)
     {
@@ -73,8 +88,18 @@ public class DigitalProductPaymentHandler(
         }
     }
 
-    private async Task HandlePaidInvoiceAsync(Guid invoiceId, Guid? invoiceStoreId, CancellationToken ct)
+    /// <param name="addedLineItemIds">
+    /// The lines that staff added when they changed the order, or null when it was not changed but paid. Only these lines get
+    /// links, because the customer can have the rest from elsewhere: an imported order was paid and delivered by another
+    /// shop. The order is not completed either: it could not be edited any more.
+    /// </param>
+    private async Task HandlePaidInvoiceAsync(
+        Guid invoiceId,
+        Guid? invoiceStoreId,
+        CancellationToken ct,
+        IReadOnlyCollection<Guid>? addedLineItemIds = null)
     {
+        var isEdit = addedLineItemIds != null;
         try
         {
             if (!invoiceStoreId.HasValue && invoiceId != Guid.Empty)
@@ -86,6 +111,16 @@ public class DigitalProductPaymentHandler(
             var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(invoiceStoreId, multiStoreService, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+            if (isEdit)
+            {
+                // Also when the order is not paid in full any more
+                await digitalProductService.DeleteLinksOfRemovedLinesAsync(invoiceId, ct);
+                if (addedLineItemIds is { Count: 0 })
+                {
+                    return;
+                }
+            }
+
             // Only process when invoice is fully paid
             var paymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct);
             if (paymentStatus != InvoicePaymentStatus.Paid)
@@ -95,7 +130,7 @@ public class DigitalProductPaymentHandler(
 
             // Create download links for digital products and distinguish new vs existing links
             var result = await digitalProductService.CreateDownloadLinksWithStatusAsync(
-                new CreateDownloadLinksParameters { InvoiceId = invoiceId },
+                new CreateDownloadLinksParameters { InvoiceId = invoiceId, LineItemIds = addedLineItemIds },
                 ct);
 
             if (!result.Success || result.ResultObject == null)
@@ -115,6 +150,11 @@ public class DigitalProductPaymentHandler(
             }
 
             var createdNewLinks = result.ResultObject.CreatedNewLinks;
+            if (isEdit && !createdNewLinks)
+            {
+                return;
+            }
+
             if (createdNewLinks)
             {
                 logger.LogInformation(
@@ -131,7 +171,7 @@ public class DigitalProductPaymentHandler(
             }
 
             // Check if this is a digital-only invoice
-            var isDigitalOnly = await digitalProductService.IsDigitalOnlyInvoiceAsync(invoiceId, ct);
+            var isDigitalOnly = !isEdit && await digitalProductService.IsDigitalOnlyInvoiceAsync(invoiceId, ct);
 
             if (isDigitalOnly)
             {

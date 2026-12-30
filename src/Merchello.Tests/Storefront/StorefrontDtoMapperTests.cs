@@ -71,6 +71,24 @@ public class StorefrontDtoMapperTests
         dto.AvailableStock.ShouldBe(3);
     }
 
+    [Theory]
+    [InlineData(true, 10)]
+    [InlineData(false, null)]
+    public void MapProductAvailability_SendsTheLowStockThreshold_OnlyWithStockLevels(bool showStockLevels, int? expected)
+    {
+        var dto = CreateMapper("$").MapProductAvailability(new ProductLocationAvailability(
+            CanShipToLocation: true,
+            HasStock: true,
+            AvailableStock: 8,
+            StatusMessage: "In Stock",
+            ShowStockLevels: showStockLevels)
+        {
+            LowStockThreshold = 10
+        });
+
+        dto.LowStockThreshold.ShouldBe(expected);
+    }
+
     [Fact]
     public void MapBasketAvailability_MapsCanShipToLocation()
     {

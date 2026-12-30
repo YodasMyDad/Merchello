@@ -213,6 +213,7 @@ public class AuditBatchB08WebhooksAndEmailTests : IClassFixture<ServiceTestFixtu
     public async Task S10_03_EmailService_DoesNotReclaimRecentSendingDelivery_ButReclaimsAfter10Minutes()
     {
         var emailSenderMock = new Mock<IEmailSender>();
+        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         emailSenderMock
             .Setup(s => s.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<TimeSpan?>()))
             .Returns(Task.CompletedTask);

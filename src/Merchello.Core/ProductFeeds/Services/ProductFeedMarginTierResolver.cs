@@ -10,7 +10,7 @@ public class ProductFeedMarginTierResolver : IProductFeedValueResolver, IProduct
     public string Alias => "margin-tier";
     public string Description => "Segments products by gross profit margin (high/medium/low) or outputs margin %.";
     public string DisplayName => "Profit Margin Tier";
-    public string? HelpText => "Calculates gross profit margin from Price and CostOfGoods for smart bidding labels or OpenAI ads_metadata. Omits products without CostOfGoods.";
+    public string? HelpText => "Calculates gross profit margin from the price without tax and CostOfGoods for smart bidding labels or OpenAI ads_metadata. Omits products without CostOfGoods.";
     public bool SupportsArgs => true;
     public string? ArgsHelpText => "Optional: 'mode' ('tier'|'percent'), 'highMin' (default 50), 'mediumMin' (default 25), 'highLabel', 'mediumLabel', 'lowLabel'.";
     public string? ArgsExampleJson => """{"highMin": "50", "mediumMin": "25", "highLabel": "high_margin"}""";
@@ -20,7 +20,10 @@ public class ProductFeedMarginTierResolver : IProductFeedValueResolver, IProduct
         IReadOnlyDictionary<string, string> args,
         CancellationToken cancellationToken = default)
     {
-        var price = context.Price?.UnitPriceInStoreCurrency ?? context.Product.GetEffectiveSalePricing().EffectivePrice;
+        // A cost never includes tax, so neither can the price
+        var price = context.Price?.NetUnitPriceInStoreCurrency
+            ?? context.Price?.UnitPriceInStoreCurrency
+            ?? context.Product.GetEffectiveSalePricing().EffectivePrice;
         var cogs = context.Product.CostOfGoods;
         if (price <= 0m || cogs <= 0m)
         {

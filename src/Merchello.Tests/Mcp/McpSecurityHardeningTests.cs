@@ -862,7 +862,7 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
 
         ucpRoutes.Intersect(mcpRoutes, StringComparer.OrdinalIgnoreCase).ShouldBeEmpty();
 
-        // 7b. Simultaneous runtime execution returns 200 OK from BOTH controllers with distinct issuers/resources
+        // 7b. The metadata of the sign-in for staff is only at its own address. There is no sign-in for shoppers.
         var protocolManagerMock = new Mock<ICommerceProtocolManager>();
         protocolManagerMock.Setup(m => m.GetAdaptersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
@@ -906,25 +906,20 @@ public class McpSecurityHardeningTests : IClassFixture<ServiceTestFixture>
             ControllerContext = new ControllerContext { HttpContext = CreateHttpsContext("shop.example.com") }
         };
 
-        // UCP endpoints all return 200
         var ucpManifest = await ucpController.GetManifest("ucp", CancellationToken.None);
         ucpManifest.ShouldBeOfType<ContentResult>().StatusCode.ShouldBeNull(); // default 200 ContentResult
 
-        var ucpOAuth = (await ucpController.GetOAuthMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
-        var ucpProtected = (await ucpController.GetOAuthProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
+        (await ucpController.GetOAuthMetadata(CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
+        (await ucpController.GetOAuthProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<NotFoundObjectResult>();
 
-        // MCP endpoints simultaneously return 200 with path-scoped URLs
+        // MCP endpoints return 200 with path-scoped URLs
         var mcpProtected = (await mcpController.GetProtectedResourceMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
         var mcpOAuth = (await mcpController.GetAuthorizationServerMetadata(CancellationToken.None)).ShouldBeOfType<OkObjectResult>();
 
-        var ucpResourceJson = JsonSerializer.Serialize(ucpProtected.Value);
         var mcpResourceJson = JsonSerializer.Serialize(mcpProtected.Value);
-        ucpResourceJson.ShouldContain("https://shop.example.com/api/v1");
         mcpResourceJson.ShouldContain("https://shop.example.com/merchello/mcp");
 
-        var ucpAuthJson = JsonSerializer.Serialize(ucpOAuth.Value);
         var mcpAuthJson = JsonSerializer.Serialize(mcpOAuth.Value);
-        ucpAuthJson.ShouldContain("https://shop.example.com/oauth/authorize");
         mcpAuthJson.ShouldContain("https://shop.example.com/merchello/oauth/authorize");
 
         // 7c. UCP AgentAuthenticationMiddleware MUST bypass path-scoped MCP .well-known routes (even over local HTTP)

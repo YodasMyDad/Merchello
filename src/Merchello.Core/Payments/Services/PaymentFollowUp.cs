@@ -29,6 +29,9 @@ internal sealed class PaymentFollowUp(
 {
     private const int MaxEntries = 20;
 
+    private const string LeftAloneNote =
+        "The site stopped while Merchello processed a payment of this order. What comes after a payment was not repeated, because the order was refunded, changed or cancelled in part after that. Check whether the customer got what belongs to it: the payment e-mail, downloads, gift cards, or the start of a subscription.";
+
     private const string GivenUpNote =
         "The site stopped while Merchello processed the follow-up work for this payment (emails, downloads, gift cards, or subscriptions). It tried several times; check deliveries and fulfilment.";
 
@@ -59,7 +62,7 @@ internal sealed class PaymentFollowUp(
 
             var data = new Dictionary<string, object>(invoice.ExtendedData);
             var existing = UnfinishedWork.Get(data, UnfinishedWork.PaymentKey);
-            var entries = ParseEntries(existing?.Detail);
+            var entries = existing?.GetEntries() ?? [];
             foreach (var item in group)
             {
                 if (!string.IsNullOrWhiteSpace(item.Entry) &&
@@ -81,6 +84,9 @@ internal sealed class PaymentFollowUp(
                 : UnfinishedWork.Start(now, detail);
             next.Set(data, UnfinishedWork.PaymentKey);
             invoice.ExtendedData = data;
+
+            // The job only looks at invoices that changed lately, and this one can have waited for its payment for months
+            invoice.DateUpdated = now;
         }
     }
 
@@ -113,18 +119,26 @@ internal sealed class PaymentFollowUp(
             return;
         }
 
+        bool isCancelled;
         bool isLeftAlone;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            isLeftAlone = await scope.ExecuteWithContextAsync(async db =>
-                await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == invoiceId, CancellationToken.None) is not { } inv ||
-                await UnfinishedWorkStore.IsLeftAloneAsync(db, inv, mine.StartedAtUtc, CancellationToken.None));
+            (isCancelled, isLeftAlone) = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices.AsNoTracking().FirstOrDefaultAsync(i => i.Id == invoiceId, CancellationToken.None)
+                    is { IsCancelled: false, IsDeleted: false } inv
+                    ? (false, await UnfinishedWorkStore.IsLeftAloneAsync(
+                        db, inv, mine.StartedAtUtc, CancellationToken.None, ignoresEarlierRefunds: true))
+                    : (true, true));
             scope.Complete();
         }
 
         if (isLeftAlone)
         {
-            await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.PaymentKey, logger, mine);
+            // The customer gets nothing any more for an order that was cancelled as a whole, so staff have nothing to check
+            await (isCancelled
+                ? UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.PaymentKey, logger, mine)
+                : UnfinishedWorkStore.StopAsync(
+                    efCoreScopeProvider, invoiceId, UnfinishedWork.PaymentKey, mine, LeftAloneNote, CancellationToken.None));
             logger.LogWarning(
                 "Skipped repeating interrupted payment follow-up for invoice {InvoiceId} because the invoice was cancelled, refunded, or edited afterwards.",
                 invoiceId);
@@ -142,7 +156,7 @@ internal sealed class PaymentFollowUp(
             return;
         }
 
-        var entries = ParseEntries(mine.Detail);
+        var entries = mine.GetEntries();
         if (entries.Count == 0)
         {
             await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.PaymentKey, logger, mine);
@@ -223,9 +237,4 @@ internal sealed class PaymentFollowUp(
                 CancellationToken.None);
         }
     }
-
-    private static List<string> ParseEntries(string? detail) =>
-        string.IsNullOrWhiteSpace(detail)
-            ? []
-            : detail.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 }

@@ -103,7 +103,8 @@ public class ProductBundleProposalHandler(
             return McpProposalResult.Rejected("This product is not a bundle yet. Send isBundle true together with the components.");
         }
 
-        if (isBundle && (args.Has("components") ? components.Count : existing.Components.Count) == 0)
+        var partCount = (args.Has("components") ? components.Count : existing.Components.Count) + existing.HiddenComponentCount;
+        if (isBundle && partCount == 0)
         {
             return McpProposalResult.Rejected("At least one bundle component is required when isBundle is true.");
         }
@@ -124,7 +125,14 @@ public class ProductBundleProposalHandler(
                     ? $"Configure product as {payload.FulfilmentMode ?? existing.FulfilmentMode} bundle."
                     : "Disable bundle configuration on product.",
                 PayloadJson = payloadJson,
-                Preview = new McpProposalPreview { Skipped = args.Ignored, AffectedCount = 1 },
+                Preview = new McpProposalPreview
+                {
+                    Skipped = args.Ignored,
+                    Warnings = existing.HiddenComponentCount > 0
+                        ? [$"This bundle has {existing.HiddenComponentCount} part(s) that this store does not list. They stay in the bundle."]
+                        : [],
+                    AffectedCount = 1
+                },
                 TargetIds = targetIds,
                 SnapshotHash = await ComputeSnapshotHashAsync(payloadDoc.RootElement, targetIds, ct),
                 RequiresTypedConfirm = false,
@@ -147,7 +155,7 @@ public class ProductBundleProposalHandler(
         var hasCalculatedCost = (change.IsBundle ?? existing.IsBundle) &&
             (change.FulfilmentMode ?? existing.FulfilmentMode) == BundleFulfilmentMode.ExplodeComponents;
         var costChange = hasCalculatedCost
-            ? await ReadCostChangeAsync(label, change.ProductId, change.Components ?? current.Components ?? [], ct)
+            ? await ReadCostChangeAsync(label, existing, change.Components ?? current.Components ?? [], current.Components ?? [], ct)
             : null;
 
         return McpProposalState.ForExisting(
@@ -161,41 +169,35 @@ public class ProductBundleProposalHandler(
     /// </summary>
     private async Task<McpProposalChangeItem?> ReadCostChangeAsync(
         string label,
-        Guid productId,
+        ProductBundleConfigDto bundle,
         IReadOnlyCollection<ProductBundleComponentInputDto> components,
+        IReadOnlyCollection<ProductBundleComponentInputDto> currentComponents,
         CancellationToken ct)
     {
+        var productId = bundle.ProductId;
         const string note = "The cost of this kind of bundle is always calculated from its components.";
         if (productService == null)
         {
-            return new McpProposalChangeItem
-            {
-                Entity = label,
-                Field = "CostOfGoods",
-                NewValue = "sum of the component costs",
-                Note = note
-            };
+            return Unknown();
         }
 
         var products = (await productService.GetVariantsByIds(
-                components.Select(c => c.ComponentProductId).Append(productId).Distinct().ToList(), ct))
+                components.Concat(currentComponents).Select(c => c.ComponentProductId).Append(productId).Distinct().ToList(), ct))
             .ToDictionary(p => p.Id);
 
-        var newCost = 0m;
-        foreach (var component in components.Where(c => !c.IsOptional))
+        var oldCost = products.GetValueOrDefault(productId)?.CostOfGoods ?? 0m;
+        var newCost = await SumAsync(components);
+        if (bundle.HiddenComponentCount > 0)
         {
-            if (!products.TryGetValue(component.ComponentProductId, out var product))
+            if (!bundle.IsBundle || bundle.FulfilmentMode != BundleFulfilmentMode.ExplodeComponents)
             {
-                continue;
+                return Unknown();
             }
 
-            var unitCost = product is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents }
-                ? await bundleService.CalculateBundleCogsAsync(product.Id, ct)
-                : product.CostOfGoods;
-            newCost += unitCost * component.Quantity;
+            // The cost now is the sum of all parts, so what is left of it is for the parts this store does not list.
+            newCost += oldCost - await SumAsync(currentComponents);
         }
 
-        var oldCost = products.GetValueOrDefault(productId)?.CostOfGoods ?? 0m;
         return newCost == oldCost
             ? null
             : new McpProposalChangeItem
@@ -206,6 +208,33 @@ public class ProductBundleProposalHandler(
                 NewValue = FormatCost(newCost),
                 Note = note
             };
+
+        McpProposalChangeItem Unknown() => new()
+        {
+            Entity = label,
+            Field = "CostOfGoods",
+            NewValue = "sum of the component costs",
+            Note = note
+        };
+
+        async Task<decimal> SumAsync(IEnumerable<ProductBundleComponentInputDto> parts)
+        {
+            var sum = 0m;
+            foreach (var part in parts.Where(c => !c.IsOptional))
+            {
+                if (!products.TryGetValue(part.ComponentProductId, out var product))
+                {
+                    continue;
+                }
+
+                var unitCost = product is { IsBundle: true, BundleFulfilmentMode: BundleFulfilmentMode.ExplodeComponents }
+                    ? await bundleService.CalculateBundleCogsAsync(product.Id, ct)
+                    : product.CostOfGoods;
+                sum += unitCost * part.Quantity;
+            }
+
+            return sum;
+        }
     }
 
     private static string FormatCost(decimal cost) => cost.ToString("0.############################", CultureInfo.InvariantCulture);
@@ -235,7 +264,7 @@ public class ProductBundleProposalHandler(
             return McpProposalResult.NotApplied($"Product '{productId}' was not found.");
         }
 
-        // The service replaces the whole configuration, so everything the payload does not name goes back unchanged.
+        // The service replaces every part this store lists, so everything the payload does not name goes back unchanged.
         var payload = McpProposalJson.Overlay(ToPayload(existing), change);
         var components = payload.Components ?? [];
         var storeError = await ValidateStoreCatalogScopeAsync(productId, components, ct);

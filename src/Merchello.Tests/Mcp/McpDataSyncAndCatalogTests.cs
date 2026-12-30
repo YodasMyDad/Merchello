@@ -8,8 +8,10 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
+using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.DataSync.Services.Interfaces;
+using Merchello.Core.DataSync.Services.Parameters;
 using Merchello.Core.Email;
 using Merchello.Core.Fulfilment;
 using Merchello.Core.Fulfilment.Services.Interfaces;
@@ -267,6 +269,41 @@ public class McpDataSyncAndCatalogTests : IClassFixture<ServiceTestFixture>
 
         // Live catalog MUST still remain completely untouched until human commits!
         (await productService.GetProductCountAsync()).ShouldBe(0);
+    }
+
+    /// <summary>
+    /// A merchant uploaded a file, mapped a column by hand and looks at the preview while the assistant works on the session.
+    /// </summary>
+    [Fact]
+    public async Task PatchingASession_KeepsTheMappingOfTheMerchant_AndIsNotImportedBeforeTheMerchantSeesIt()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("Main Warehouse", "US");
+        await dataBuilder.SaveChangesAsync();
+        var dataSyncService = _fixture.GetService<IDataSyncService>();
+        using var file = new MemoryStream("Handle,Title,Variant SKU,Variant Price,Made by\nmug,Mug,MUG,12,Acme\n"u8.ToArray());
+        var uploaded = (await dataSyncService.CreateSessionFromUploadAsync(
+            new CreateDataSyncUploadSessionParameters { Content = file, FileName = "products.csv" })).ResultObject!;
+        uploaded.ColumnMappings.Single(m => m.SourceHeader == "Made by").TargetField = "Vendor";
+        var seen = (await dataSyncService.UpdateSessionAsync(
+            uploaded.Id, new UpdateDataSyncSessionDto { ColumnMappings = uploaded.ColumnMappings })).ResultObject!;
+
+        var patchTool = new PatchDataSyncSessionMcpTool(dataSyncService, _storeSettingsService, _auditService, _mcpOptions);
+        var patched = await patchTool.ExecuteAsync(CreateToolContext(CreateAdminUser()), ParseJson(JsonSerializer.Serialize(new
+        {
+            sessionId = seen.Id,
+            defaultWarehouseId = warehouse.Id,
+            overrides = new[] { new { rowNumber = 2, columnName = "Variant Price", value = "1" } }
+        }, CamelCaseJson)));
+
+        patched.IsError.ShouldBeFalse();
+        var now = (await dataSyncService.GetSessionAsync(seen.Id))!;
+        now.Options.DefaultWarehouseId.ShouldBe(warehouse.Id);
+        now.ColumnMappings.Single(m => m.SourceHeader == "Made by").TargetField.ShouldBe("Vendor");
+        (await dataSyncService.CommitSessionAsync(
+            new CommitDataSyncSessionParameters { SessionId = seen.Id, SessionFingerprint = seen.Fingerprint })).Success.ShouldBeFalse();
+        (await dataSyncService.CommitSessionAsync(
+            new CommitDataSyncSessionParameters { SessionId = seen.Id, SessionFingerprint = now.Fingerprint })).Success.ShouldBeTrue();
     }
 
     [Fact]

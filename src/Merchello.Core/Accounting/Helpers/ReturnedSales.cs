@@ -22,6 +22,11 @@ namespace Merchello.Core.Accounting.Helpers;
 /// <item>lost disputes.</item>
 /// </list>
 /// Every refund keeps its own date, so it still counts in the period in which it was made.
+/// <para>
+/// A report that does not count sold gift cards as sales asks for them on their own. Refunds do not say what they were for:
+/// a return is always for goods, a refund of exactly what was paid for cards is for these cards, and any other one is for
+/// the goods first.
+/// </para>
 /// </summary>
 internal sealed class ReturnedSales
 {
@@ -32,6 +37,7 @@ internal sealed class ReturnedSales
 
     private readonly Dictionary<Guid, Part> _parts = [];
     private readonly Dictionary<Guid, Part> _partsByReturn = [];
+    private readonly Dictionary<Guid, decimal> _giftCardsByInvoice = [];
 
     /// <param name="Id">The refund payment, or the return when it was settled with store credit.</param>
     /// <param name="ReturnId">The return that this refund belongs to.</param>
@@ -39,12 +45,24 @@ internal sealed class ReturnedSales
 
     /// <param name="Refunded">What was refunded, in the currency of the invoice.</param>
     /// <param name="Returned">The part of it that takes back a sale.</param>
-    private readonly record struct Part(decimal Refunded, decimal Returned);
+    /// <param name="GiftCards">The part of it that takes back sold gift cards.</param>
+    private readonly record struct Part(decimal Refunded, decimal Returned, decimal GiftCards = 0m);
 
     /// <summary>
     /// Works out the refunds of these invoices, from all payments that they have, also those outside the period of a report.
     /// </summary>
-    public static async Task<ReturnedSales> LoadAsync(MerchelloDbContext db, IEnumerable<Guid> invoiceIds, CancellationToken ct)
+    /// <param name="db">The database.</param>
+    /// <param name="invoiceIds">The invoices.</param>
+    /// <param name="ct">Cancels the work.</param>
+    /// <param name="separateGiftCards">
+    /// True when sold gift cards are not in the sales of the report. Refunds of them are then not in <see cref="Get"/> but in
+    /// <see cref="GetGiftCards"/>.
+    /// </param>
+    public static async Task<ReturnedSales> LoadAsync(
+        MerchelloDbContext db,
+        IEnumerable<Guid> invoiceIds,
+        CancellationToken ct,
+        bool separateGiftCards = false)
     {
         var result = new ReturnedSales();
         foreach (var chunk in invoiceIds.Distinct().Chunk(SqlInClauseChunkSize))
@@ -56,30 +74,35 @@ internal sealed class ReturnedSales
                 .Select(p => new { p.Id, p.InvoiceId, p.PaymentType, p.CaptureStatus, p.Amount, p.DateCreated, p.IdempotencyKey, InvoiceTotal = p.Invoice.Total })
                 .ToListAsync(ct);
 
-            // Without money above the total there is nothing to work out
-            var overpaid = payments
+            var giftCards = separateGiftCards
+                ? await SoldGiftCards.LoadAsync(db, db.Invoices.Where(i => ids.Contains(i.Id)), ct)
+                : SoldGiftCards.None;
+
+            // Without money above the total and without gift cards there is nothing to work out
+            var changed = payments
                 .GroupBy(p => p.InvoiceId)
                 .Select(g => new
                 {
                     InvoiceId = g.Key,
+                    g.First().InvoiceTotal,
                     Excess = g.Where(p => p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured).Sum(p => p.Amount) - g.First().InvoiceTotal,
                     Refunds = g.Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback).ToList()
                 })
-                .Where(i => i.Excess > 0m)
+                .Where(i => i.Excess > 0m || giftCards.GetTotal(i.InvoiceId) > 0m)
                 .ToList();
-            if (overpaid.Count == 0)
+            if (changed.Count == 0)
             {
                 continue;
             }
 
-            var overpaidIds = overpaid.Select(i => i.InvoiceId).ToList();
+            var changedIds = changed.Select(i => i.InvoiceId).ToList();
             var returns = (await db.Returns
                     .AsNoTracking()
-                    .Where(r => overpaidIds.Contains(r.InvoiceId))
+                    .Where(r => changedIds.Contains(r.InvoiceId))
                     .Select(r => new { r.Id, r.InvoiceId, r.Status, r.RefundPaymentId, r.GiftCardId, r.RefundAmount, r.DateCompleted })
                     .ToListAsync(ct))
                 .ToLookup(r => r.InvoiceId);
-            foreach (var invoice in overpaid)
+            foreach (var invoice in changed)
             {
                 var refunds = invoice.Refunds.Select(p =>
                 {
@@ -91,7 +114,7 @@ internal sealed class ReturnedSales
                 var storeCredits = returns[invoice.InvoiceId]
                     .Where(r => r is { Status: ReturnStatus.Completed, GiftCardId: not null, RefundPaymentId: null, DateCompleted: not null, RefundAmount: > 0m })
                     .Select(r => new Refund(r.Id, r.RefundAmount, r.DateCompleted!.Value, r.Id));
-                result.Add(invoice.Excess, refunds.Concat(storeCredits));
+                result.Add(invoice.InvoiceId, invoice.InvoiceTotal, Math.Max(0m, invoice.Excess), refunds.Concat(storeCredits), giftCards);
             }
         }
 
@@ -118,6 +141,28 @@ internal sealed class ReturnedSales
     }
 
     /// <summary>
+    /// The part of a refund that takes back sold gift cards, with the sign of the refund.
+    /// </summary>
+    public (decimal Amount, decimal? AmountInStoreCurrency) GetGiftCards(Guid refundId, decimal amount, decimal? amountInStoreCurrency, string? storeCurrencyCode)
+    {
+        if (!_parts.TryGetValue(refundId, out var part) || part.GiftCards == 0m)
+        {
+            return (0m, 0m);
+        }
+
+        // What is not for a sale and not above the total. Rounded this way, both parts add up to the refund.
+        var withoutGiftCards = part with { Returned = part.Refunded - part.GiftCards };
+        return (
+            Math.Sign(amount) * part.GiftCards,
+            amountInStoreCurrency is { } stored ? stored - Scale(stored, withoutGiftCards, storeCurrencyCode) : null);
+    }
+
+    /// <summary>
+    /// The part of the total of an invoice that is for gift cards, before refunds.
+    /// </summary>
+    public decimal GetGiftCardsOfInvoice(Guid invoiceId) => _giftCardsByInvoice.GetValueOrDefault(invoiceId);
+
+    /// <summary>
     /// The part of an amount of a return that takes back a sale, for example what one of its lines refunded.
     /// </summary>
     public decimal GetForReturn(Guid returnId, decimal amount, string? currencyCode) =>
@@ -128,26 +173,59 @@ internal sealed class ReturnedSales
     private static decimal Scale(decimal amount, Part part, string? currencyCode) =>
         Currencies.Round(amount * part.Returned / part.Refunded, currencyCode ?? string.Empty);
 
+    /// <param name="invoiceId">The invoice.</param>
+    /// <param name="total">The invoice total, with the gift cards.</param>
     /// <param name="excess">What was paid above the invoice total, before refunds.</param>
     /// <param name="refunds">All refunds of the invoice.</param>
-    private void Add(decimal excess, IEnumerable<Refund> refunds)
+    /// <param name="giftCards">The gift cards that count on their own.</param>
+    private void Add(Guid invoiceId, decimal total, decimal excess, IEnumerable<Refund> refunds, SoldGiftCards giftCards)
     {
+        var sorted = refunds
+            .Where(r => r.Amount > 0m)
+            .OrderBy(r => r.IsDispute ? 2 : r.ReturnId.HasValue ? 1 : 0)
+            .ThenBy(r => r.Date)
+            .ThenBy(r => r.Id)
+            .ToList();
         var left = excess;
-        foreach (var refund in refunds
-                     .Where(r => r.Amount > 0m)
-                     .OrderBy(r => r.IsDispute ? 2 : r.ReturnId.HasValue ? 1 : 0)
-                     .ThenBy(r => r.Date)
-                     .ThenBy(r => r.Id))
+        foreach (var refund in sorted)
         {
             var aboveTotal = Math.Min(left, refund.Amount);
             left -= aboveTotal;
-            var part = new Part(refund.Amount, refund.Amount - aboveTotal);
-            _parts[refund.Id] = part;
+            _parts[refund.Id] = new Part(refund.Amount, refund.Amount - aboveTotal);
+        }
+
+        SplitOffGiftCards(invoiceId, total, sorted, giftCards);
+        foreach (var refund in sorted)
+        {
             if (refund.ReturnId is { } returnId)
             {
+                var part = _parts[refund.Id];
                 var sum = _partsByReturn.GetValueOrDefault(returnId);
                 _partsByReturn[returnId] = new Part(sum.Refunded + part.Refunded, sum.Returned + part.Returned);
             }
+        }
+    }
+
+    private void SplitOffGiftCards(Guid invoiceId, decimal total, List<Refund> refunds, SoldGiftCards giftCards)
+    {
+        var cardsLeft = Math.Min(giftCards.GetTotal(invoiceId), Math.Max(0m, total));
+        if (cardsLeft == 0m)
+        {
+            return;
+        }
+
+        _giftCardsByInvoice[invoiceId] = cardsLeft;
+
+        // A return can only be for goods, so it comes first
+        var goodsLeft = total - cardsLeft;
+        foreach (var refund in refunds.OrderBy(r => r.ReturnId.HasValue ? 0 : 1).ThenBy(r => r.Date).ThenBy(r => r.Id))
+        {
+            var part = _parts[refund.Id];
+            var isForCards = !refund.ReturnId.HasValue && part.Returned != goodsLeft && giftCards.IsPriceOfCards(invoiceId, part.Returned);
+            var cards = Math.Min(cardsLeft, isForCards ? part.Returned : Math.Max(0m, part.Returned - goodsLeft));
+            cardsLeft -= cards;
+            goodsLeft = Math.Max(0m, goodsLeft - (part.Returned - cards));
+            _parts[refund.Id] = part with { Returned = part.Returned - cards, GiftCards = cards };
         }
     }
 }

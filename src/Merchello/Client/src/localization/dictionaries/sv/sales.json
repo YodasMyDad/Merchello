@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Skattestatus",
     "filterWarehouse": "Lager",
     "firstTimeCustomers": "Förstagångskunder",
+    "giftCardsRedeemed": "Inlösta presentkort",
+    "giftCardsSold": "Sålda presentkort",
     "granularity": "Intervall",
     "granularityAuto": "Automatiskt",
     "granularityDaily": "Daglig",

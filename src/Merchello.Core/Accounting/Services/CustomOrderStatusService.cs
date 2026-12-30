@@ -7,6 +7,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Settings.Extensions;
@@ -446,6 +447,7 @@ public partial class CustomOrderStatusService(
                     }
 
                     coreStatusChangedLocally = true;
+                    await PaidOrderSubmission.StartAfterWaitAsync(db, order, oldCoreStatus, ct);
                 }
 
                 order.DateUpdated = DateTime.UtcNow;

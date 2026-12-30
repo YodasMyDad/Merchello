@@ -577,6 +577,7 @@ public class StorefrontDtoMapper(
             AvailableStock = availability.AvailableStock,
             Message = availability.StatusMessage,
             ShowStockLevels = availability.ShowStockLevels,
+            LowStockThreshold = availability.ShowStockLevels ? availability.LowStockThreshold : null,
             IsBackorder = availability.IsBackorder,
             IsPreOrder = availability.IsPreOrder,
             ExpectedReleaseDateUtc = availability.ExpectedReleaseDateUtc,

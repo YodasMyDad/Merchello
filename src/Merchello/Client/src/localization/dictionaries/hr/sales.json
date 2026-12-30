@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Porezni status",
     "filterWarehouse": "Skladište",
     "firstTimeCustomers": "Novi kupci",
+    "giftCardsRedeemed": "Iskorišteni poklon bonovi",
+    "giftCardsSold": "Prodani poklon bonovi",
     "granularity": "Granularnost",
     "granularityAuto": "Automatski",
     "granularityDaily": "Dnevno",

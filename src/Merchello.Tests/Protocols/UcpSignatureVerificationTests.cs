@@ -75,6 +75,34 @@ public class UcpSignatureVerificationTests
         result.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
     }
 
+    /// <summary>The whole body is read into memory and checked before anything is known about the agent.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthenticateAsync_WithAVeryLargeBody_IsRefused(bool saysItsLength)
+    {
+        using var signingKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (profileKey, signer, profileUri) = CreateSigningMaterial(signingKey, "key-size");
+        var context = await CreateSignedTransactionalContextAsync(
+            signer, "key-size", profileUri, "{\"note\":\"" + new string('x', 300 * 1024) + "\"}");
+        if (!saysItsLength)
+        {
+            context.Request.ContentLength = null;
+        }
+
+        var profileService = new Mock<IUcpAgentProfileService>();
+        profileService
+            .Setup(x => x.FetchProfileAsync(profileUri, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UcpAgentProfileFetchResult.Ok(CreateAgentProfile(profileKey)));
+
+        var result = await new UcpAgentAuthenticator(profileService.Object, signer, Mock.Of<ILogger<UcpAgentAuthenticator>>())
+            .AuthenticateAsync(context.Request);
+
+        result.IsAuthenticated.ShouldBeFalse();
+        result.ErrorCode.ShouldBe(ProtocolErrorCodes.RequestTooLarge);
+        result.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+    }
+
     [Fact]
     public async Task AuthenticateAsync_WithUnknownKeyIdInProfile_RetriesForceRefreshThenFails()
     {

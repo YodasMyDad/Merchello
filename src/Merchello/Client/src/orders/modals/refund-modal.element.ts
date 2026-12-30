@@ -7,7 +7,7 @@ import { getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatShortDate, getCurrencyStep } from "@shared/utils/formatting.js";
 import { PaymentType, type RefundPreviewDto, type UnconfirmedRefundDto } from "@orders/types/order.types.js";
 import { UnconfirmedRefundAction } from "@returns/types/return.types.js";
-import type { RefundModalData, RefundModalValue } from "@orders/modals/refund-modal.token.js";
+import type { RefundModalData, RefundModalValue, RefundResponse } from "@orders/modals/refund-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -280,12 +280,14 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
     }
     this.#lastAttemptFingerprint = payloadFingerprint;
 
-    const { error, statusCode } = await MerchelloApi.processRefund(payment.id, {
+    const request = MerchelloApi.processRefund(payment.id, {
       amount: this._amount,
       reason: this._reason.trim(),
       isManualRefund: this._isManualRefund,
       idempotencyKey: this.#idempotencyKey,
-    });
+    }).then(({ error, statusCode }): RefundResponse => ({ error, statusCode, isRefunded: !error }));
+    this.data?.onRequest?.(request);
+    const { error, statusCode } = await request;
 
     if (!this.isConnected) return;
 
@@ -323,10 +325,17 @@ export class MerchelloRefundModalElement extends UmbModalBaseElement<
 
     this._isSaving = true;
     this._errorMessage = null;
-    const { error } = await MerchelloApi.resolveUnconfirmedRefund(refund.paymentId, refund.id, action);
+    const request = MerchelloApi.resolveUnconfirmedRefund(refund.paymentId, refund.id, action).then(
+      ({ error }): RefundResponse => ({
+        error,
+        isRefunded: !error && action !== UnconfirmedRefundAction.TreatAsNotRefunded,
+      }),
+    );
+    this.data?.onRequest?.(request);
+    const { error, isRefunded } = await request;
     if (!this.isConnected) return;
 
-    if (!error && action !== UnconfirmedRefundAction.TreatAsNotRefunded) {
+    if (isRefunded) {
       this._isSaving = false;
       this.value = { refunded: true };
       this.modalContext?.submit();

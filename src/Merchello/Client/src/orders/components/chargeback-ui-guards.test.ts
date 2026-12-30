@@ -251,6 +251,29 @@ describe("Phase 1 Chargeback & Dispute UI Guards (P1-01, P2-02, P2-06)", () => {
     expect(text).not.toContain("Balance Due");
   });
 
+  it.each([
+    ["lost", false, true],
+    ["won", false, true], // A later dispute was won. The first one still has its chargeback.
+    ["resolved_unknown", false, false],
+    ["open", true, false],
+  ])("payment panel offers to win a lost dispute while its chargeback counts (%s)", async (disputeStatus, isDisputed, isOffered) => {
+    apiMocks.getInvoicePayments.mockResolvedValue({
+      data: [{
+        id: "pay-1", paymentType: PaymentType.Payment, isPaymentSuccessful: true, amount: 100, chargedBackAmount: 40, refundableAmount: 0,
+        currencyCode: "USD", dateCreated: "2026-01-01T12:00:00Z", isDisputed, disputeStatus, refunds: [],
+      }],
+    });
+    apiMocks.getPaymentStatus.mockResolvedValue({ data: { status: InvoicePaymentStatus.Paid, statusDisplay: "Paid", currencyCode: "USD" } });
+
+    const panel = new MerchelloPaymentPanelElement();
+    panel.invoiceId = "inv-two-disputes";
+    document.body.appendChild(panel);
+    await new Promise((r) => setTimeout(r, 0));
+    await panel.updateComplete;
+
+    expect(panel.shadowRoot?.querySelector('uui-button[label="Mark Dispute Won"]') !== null).toBe(isOffered);
+  });
+
   it.each([true, false])("payment panel offers Record Payment only when the server allows it (%s)", async (canRecordPayment) => {
     apiMocks.getInvoicePayments.mockResolvedValue({ data: [] });
     apiMocks.getPaymentStatus.mockResolvedValue({

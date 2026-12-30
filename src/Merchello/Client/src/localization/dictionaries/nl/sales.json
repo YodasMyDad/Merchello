@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Belastingstatus",
     "filterWarehouse": "Magazijn",
     "firstTimeCustomers": "Nieuwe klanten",
+    "giftCardsRedeemed": "Ingewisselde cadeaubonnen",
+    "giftCardsSold": "Verkochte cadeaubonnen",
     "granularity": "Granulariteit",
     "granularityAuto": "Automatisch",
     "granularityDaily": "Dagelijks",

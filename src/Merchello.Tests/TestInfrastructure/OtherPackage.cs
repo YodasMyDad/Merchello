@@ -4,7 +4,8 @@ using Merchello.Core.Shared.Reflection;
 namespace Merchello.Tests.TestInfrastructure;
 
 /// <summary>
-/// A package of somebody else with providers in it. Its providers are found as long as it is not disposed. Use it in the
+/// A package of somebody else with providers in it. Its providers are found as long as it is not disposed. Keep them
+/// internal: some tests add this whole test assembly, and its public providers are found from then on. Use it in the
 /// "Integration Tests" collection only, which never runs next to other tests.
 /// </summary>
 internal sealed class OtherPackage : Assembly, IDisposable

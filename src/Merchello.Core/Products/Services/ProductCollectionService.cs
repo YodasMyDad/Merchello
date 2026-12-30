@@ -14,6 +14,7 @@ using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -1121,7 +1122,7 @@ public class ProductCollectionService(
         };
 
         var totalItems = ordered.Count;
-        var skip = (page - 1) * pageSize;
+        var skip = PagingHelper.GetSkip(page, pageSize);
         var pageSlice = skip < totalItems
             ? ordered.GetRange(skip, Math.Min(pageSize, totalItems - skip))
             : [];

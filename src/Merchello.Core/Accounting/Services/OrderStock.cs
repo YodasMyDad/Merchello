@@ -60,35 +60,15 @@ internal static class OrderStock
 
     /// <summary>
     /// Whether more is reserved of this line's product than the warehouse has, so that its newest reservation has to wait.
+    /// Needs the line items and shipments of the order.
     /// </summary>
-    public static async Task<bool> IsBackorderedAsync(MerchelloDbContext db, Guid warehouseId, LineItem line, CancellationToken ct)
+    public static async Task<bool> IsBackorderedAsync(MerchelloDbContext db, Order order, LineItem line, CancellationToken ct)
     {
-        Dictionary<Guid, int> needed = [];
-        await AddAsync(db, needed, line.ProductId!.Value, line.Quantity, ct);
-        var productIds = needed.Keys.ToList();
+        var goods = await OrderGoods.LoadAsync(db, order, ct);
+        var productIds = goods.All.Values.Where(good => good.LineId == line.Id).Select(good => good.ProductId).ToList();
         return await db.ProductWarehouses.AnyAsync(
-            pw => pw.WarehouseId == warehouseId && productIds.Contains(pw.ProductId) && pw.TrackStock && pw.ReservedStock > pw.Stock,
+            pw => pw.WarehouseId == order.WarehouseId && productIds.Contains(pw.ProductId) && pw.TrackStock && pw.ReservedStock > pw.Stock,
             ct);
-    }
-
-    private static async Task AddAsync(
-        MerchelloDbContext db,
-        Dictionary<Guid, int> target,
-        Guid productId,
-        int quantity,
-        CancellationToken ct)
-    {
-        var components = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, productId, ct);
-        if (components.Count == 0)
-        {
-            target[productId] = target.GetValueOrDefault(productId) + quantity;
-        }
-
-        foreach (var component in components)
-        {
-            target[component.ComponentProductId] =
-                target.GetValueOrDefault(component.ComponentProductId) + component.Quantity * quantity;
-        }
     }
 
     /// <summary>
@@ -238,8 +218,12 @@ internal static class OrderStock
                 added = bundles.Where(sellableIds.Add).ToList();
             }
 
+            // The order's own record also names parts that staff have taken out of the bundle since.
             var ids = sellableIds.ToList();
-            candidates = candidates.Where(o => o.LineItems!.Any(li => li.ProductId.HasValue && ids.Contains(li.ProductId.Value)));
+            var parts = productIds.Select(id => id.ToString()).ToList();
+            candidates = candidates.Where(o =>
+                o.LineItems!.Any(li => li.ProductId.HasValue && ids.Contains(li.ProductId.Value)) ||
+                parts.Any(part => ((string)(object)o.ExtendedData).Contains(part)));
         }
 
         var orders = await candidates

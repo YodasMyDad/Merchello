@@ -696,7 +696,6 @@ public class UcpFlowTestService(
         if (effectiveUcp.Capabilities.Checkout) AddCap(UcpCapabilityNames.Checkout);
         if (effectiveUcp.Capabilities.Order) AddCap(UcpCapabilityNames.Order);
         if (effectiveUcp.Capabilities.Cart) AddCap(UcpCapabilityNames.Cart);
-        if (effectiveUcp.Capabilities.IdentityLinking) AddCap(UcpCapabilityNames.IdentityLinking);
         if (effectiveUcp.Capabilities.CatalogSearch) AddCap(UcpCapabilityNames.CatalogSearch);
         if (effectiveUcp.Capabilities.CatalogLookup) AddCap(UcpCapabilityNames.CatalogLookup);
         if (effectiveUcp.Extensions.Discount) AddCap(UcpExtensionNames.Discount);
@@ -1019,7 +1018,6 @@ public class UcpFlowTestService(
             {
                 Checkout = db.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup
@@ -1051,11 +1049,6 @@ public class UcpFlowTestService(
         if (ucpSettings.Capabilities.Cart)
         {
             capabilities.Add(UcpCapabilityNames.Cart);
-        }
-
-        if (ucpSettings.Capabilities.IdentityLinking)
-        {
-            capabilities.Add(UcpCapabilityNames.IdentityLinking);
         }
 
         if (ucpSettings.Capabilities.CatalogSearch)

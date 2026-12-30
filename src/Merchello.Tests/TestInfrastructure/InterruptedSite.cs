@@ -1,12 +1,14 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.Email.Handlers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Fulfilment.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Invoice;
@@ -77,6 +79,9 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
     public Type? StopsAfter { get; set; }
 
     public Func<INotification, Task>? OnPublishing { get; set; }
+
+    /// <summary>What the job logged for whoever looks after the site, in all its runs.</summary>
+    public List<string> Warnings { get; } = [];
 
     public Exception Stop()
     {
@@ -201,6 +206,7 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
         IInventoryService? inventory = null,
         IFulfilmentSubmissionService? fulfilment = null,
         IDigitalProductService? downloads = null,
+        IGiftCardService? giftCards = null,
         int expectedErrors = 0)
     {
         await using var services = new ServiceCollection()
@@ -212,37 +218,45 @@ internal sealed class InterruptedSite : IMerchelloNotificationPublisher
             .AddSingleton(_fixture.GetService<IFulfilmentService>())
             .AddSingleton(_fixture.GetService<IPaymentService>())
             .AddSingleton(downloads ?? Mock.Of<IDigitalProductService>())
+            .AddSingleton(giftCards ?? _fixture.GetService<IGiftCardService>())
+            .AddSingleton(_fixture.GetService<IPurchasedGiftCardService>())
+            .AddSingleton(_fixture.GetService<ICurrencyService>())
+            .AddSingleton(_fixture.GetService<IAuditTrailService>())
+            .AddSingleton(_fixture.GetService<IMerchelloMultiStoreService>())
             .AddSingleton(_fixture.GetService<IStoreContext>())
             .AddSingleton(_fixture.GetService<IUcpOrderMapper>())
             .AddSingleton(_fixture.GetService<IUcpWebhookDeliveryService>())
             .AddSingleton(_fixture.GetService<IOptions<ProtocolSettings>>())
             .AddSingleton(_fixture.GetService<IOptions<MerchelloSettings>>())
             .AddSingleton(_fixture.GetService<IMerchelloStoreSettingsService>())
-            .AddSingleton<ILogger<UcpOrderWebhookHandler>>(NullLogger<UcpOrderWebhookHandler>.Instance)
+            .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
             .BuildServiceProvider();
-        var errors = new ErrorLogger();
+        var log = new JobLogger();
         await new UnfinishedOrderJob(
             services.GetRequiredService<IServiceScopeFactory>(),
             Mock.Of<ISeedDataInstallationState>(),
             Mock.Of<IRuntimeState>(),
-            errors).FinishInterruptedWorkAsync(CancellationToken.None);
+            log).FinishInterruptedWorkAsync(CancellationToken.None);
         _fixture.DbContext.ChangeTracker.Clear();
-        errors.Lines.Count.ShouldBe(expectedErrors);
+        Warnings.AddRange(log.Warnings);
+        log.Errors.Count.ShouldBe(expectedErrors);
     }
 
-    private sealed class ErrorLogger : ILogger<UnfinishedOrderJob>
+    private sealed class JobLogger : ILogger<UnfinishedOrderJob>
     {
-        public List<string> Lines { get; } = [];
+        public List<string> Errors { get; } = [];
+
+        public List<string> Warnings { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (IsEnabled(logLevel))
             {
-                Lines.Add($"{formatter(state, exception)} {exception}");
+                (logLevel >= LogLevel.Error ? Errors : Warnings).Add($"{formatter(state, exception)} {exception}");
             }
         }
     }

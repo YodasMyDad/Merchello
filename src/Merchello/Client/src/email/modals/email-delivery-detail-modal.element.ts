@@ -279,11 +279,17 @@ export class MerchelloEmailDeliveryDetailModalElement extends UmbModalBaseElemen
                             <div class="redacted-notice">
                               <uui-icon name="icon-lock"></uui-icon>
                               <span>
-                                ${localizeTerm(
-                                  this,
-                                  "merchelloEmail_bodyRedactedNotice",
-                                  "Email body was redacted after delivery for security (sensitive token/link topic).",
-                                )}
+                                ${this._detail.isCustomerDataHidden
+                                  ? localizeTerm(
+                                      this,
+                                      "merchelloCommon_customerDataHidden",
+                                      "Customer data is hidden. To see it, you need permission to view customers.",
+                                    )
+                                  : localizeTerm(
+                                      this,
+                                      "merchelloEmail_bodyRedactedNotice",
+                                      "Email body was redacted after delivery for security (sensitive token/link topic).",
+                                    )}
                               </span>
                             </div>
                           `

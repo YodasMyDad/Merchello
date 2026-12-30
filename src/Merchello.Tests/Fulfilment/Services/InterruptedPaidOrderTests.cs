@@ -13,12 +13,14 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Tests.Fulfilment.Providers;
@@ -251,6 +253,72 @@ public class InterruptedPaidOrderTests
         (await StaffNotesAsync(order)).ShouldBeEmpty();
     }
 
+    /// <summary>The order was paid before, and the site stops just when it no longer has to wait.</summary>
+    [Theory]
+    [InlineData(Waiting.OnHold, 1)]
+    [InlineData(Waiting.OnHold, 60)]
+    [InlineData(Waiting.ForStock, 1)]
+    public async Task TheSiteStopsWhenTheWaitEnds_TheJobSendsTheOrder_Once(Waiting waiting, int daysOld)
+    {
+        var order = await CreateOrderAsync();
+        var productId = await AddProductInStockAsync(order);
+        await (waiting == Waiting.OnHold ? HoldAsync(order) : ChangeAsync(order, waiting));
+        await PayAsync(order, PaidBy.Gateway, isInterrupted: false);
+        (await HasMarkAsync(order)).ShouldBeFalse("an order that waits is not sent yet");
+        var then = DateTime.UtcNow.AddDays(-daysOld);
+        await _fixture.DbContext.Invoices.ExecuteUpdateAsync(s => s.SetProperty(i => i.DateUpdated, then));
+
+        _site.StopsBefore = typeof(OrderStatusChangedNotification);
+        await EndWaitAsync(order, waiting, productId, _site.Invoices);
+        _site.Start();
+        (await ReadAsync(order)).Status.ShouldBe(OrderStatus.ReadyToFulfill);
+        await RunJobAsync();
+        _provider.SubmittedOrders.ShouldBeEmpty("the site that ended the wait can still be busy with it");
+
+        await RunJobLaterAsync();
+        await RunJobLaterAsync();
+        await RunRetryJobLaterAsync();
+
+        _provider.SubmittedOrders.Count.ShouldBe(1);
+        (await HasMarkAsync(order)).ShouldBeFalse();
+        (await StaffNotesAsync(order)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(Waiting.OnHold, true)]
+    [InlineData(Waiting.OnHold, false)]
+    [InlineData(Waiting.ForStock, true)] // An unpaid order goes on waiting
+    public async Task TheWaitEndsAndNothingStops_ThereIsNoMarkLeft(Waiting waiting, bool isPaid)
+    {
+        var order = await CreateOrderAsync();
+        var productId = await AddProductInStockAsync(order);
+        await (waiting == Waiting.OnHold ? HoldAsync(order) : ChangeAsync(order, waiting));
+        if (isPaid)
+        {
+            await PayAsync(order, PaidBy.Gateway, isInterrupted: false);
+        }
+
+        await EndWaitAsync(order, waiting, productId, _fixture.GetService<IInvoiceService>());
+
+        _provider.SubmittedOrders.Count.ShouldBe(isPaid ? 1 : 0);
+        (await HasMarkAsync(order)).ShouldBeFalse();
+    }
+
+    private async Task EndWaitAsync(Order order, Waiting waiting, Guid productId, IInvoiceService invoices)
+    {
+        if (waiting == Waiting.OnHold)
+        {
+            await EndHoldAsync(order, invoices);
+        }
+        else
+        {
+            (await ActivatorUtilities.CreateInstance<BackorderPromotionService>(_fixture.ServiceProvider, invoices)
+                .PromoteAwaitingStockOrdersAsync(productId, order.WarehouseId)).ShouldBe(1);
+        }
+
+        _fixture.DbContext.ChangeTracker.Clear();
+    }
+
     /// <summary>
     /// 45 of 50 paid and 5 paid back, and then an edit leaves 40. An edit starts nothing after a refund, so staff decide.
     /// When only 40 was paid, 5 is still due, so ending a hold does not send it.
@@ -438,9 +506,11 @@ public class InterruptedPaidOrderTests
         (await _fixture.GetService<IOrderHoldService>().PlaceAsync(
             new PlaceOrderHoldParameters { OrderId = order.Id, Reason = "Staff look at it" })).Success.ShouldBeTrue();
 
-    private async Task EndHoldAsync(Order order)
+    private async Task EndHoldAsync(Order order, IInvoiceService? invoices = null)
     {
-        var holds = _fixture.GetService<IOrderHoldService>();
+        var holds = invoices == null
+            ? _fixture.GetService<IOrderHoldService>()
+            : ActivatorUtilities.CreateInstance<OrderHoldService>(_fixture.ServiceProvider, invoices);
         var hold = (await holds.GetHoldsAsync(order.InvoiceId)).Single();
         (await holds.ReleaseAsync(new ReleaseOrderHoldParameters
         {
@@ -639,7 +709,7 @@ public class InterruptedPaidOrderTests
 
     private async Task<List<string>> StaffNotesAsync(Order order) =>
         (await ReadInvoiceAsync(order)).Notes
-            .Where(n => n.Description?.StartsWith("The site stopped", StringComparison.Ordinal) == true)
+            .Where(n => n.Description?.Contains("to its fulfilment provider", StringComparison.Ordinal) == true)
             .Select(n => n.Description!)
             .ToList();
 

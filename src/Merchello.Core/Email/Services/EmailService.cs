@@ -79,6 +79,12 @@ public class EmailService(
     private const int MaxSubjectLength = 500;
     private const int MaxFromLength = 500;
 
+    private const string NotConfiguredMessage = "Umbraco SMTP is not configured (Umbraco:CMS:Global:Smtp).";
+
+    /// <summary>How long an email waits for a mail server. After that it fails like any other email.</summary>
+    private static readonly TimeSpan MaxWaitForMailServer = TimeSpan.FromDays(7);
+    private static readonly TimeSpan MailServerCheckInterval = TimeSpan.FromMinutes(5);
+
     /// <summary>
     /// How long a caller waits for a send, unless its request already has a limit.
     /// </summary>
@@ -546,7 +552,7 @@ public class EmailService(
                 : null;
             using (MerchelloEmailHeadersContext.BeginScope(BuildUnsubscribeHeaders(unsubscribeUrl)))
             {
-                await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+                await SendAsync(message, "MerchelloEmail");
             }
 
             await configurationService.IncrementSentCountAsync(config.Id, ct);
@@ -569,8 +575,47 @@ public class EmailService(
         }
     }
 
+    /// <summary>Umbraco drops an email without an error when it cannot send any.</summary>
+    private Task SendAsync(EmailMessage message, string emailType) =>
+        emailSender.CanSendRequiredEmail()
+            ? emailSender.SendAsync(message, emailType, enableNotification: true, expires: null)
+            : throw new InvalidOperationException(NotConfiguredMessage);
+
+    /// <summary>
+    /// Puts an email off while there is no mail server. That uses up no attempt, so the codes and links in the email are
+    /// still there when the settings are repaired. False when the email is not due or has waited too long.
+    /// </summary>
+    private async Task<bool> TryWaitForMailServerAsync(Guid deliveryId)
+    {
+        var now = DateTime.UtcNow;
+        var createdAfter = now - MaxWaitForMailServer;
+        var isWaiting = await UpdateDeliveryAsync(
+            deliveryId,
+            query => query.Where(x =>
+                x.DeliveryType == OutboundDeliveryType.Email &&
+                x.DateCreated > createdAfter &&
+                (x.Status == OutboundDeliveryStatus.Pending ||
+                 (x.Status == OutboundDeliveryStatus.Retrying && (!x.NextRetryUtc.HasValue || x.NextRetryUtc <= now)))),
+            s => s
+                .SetProperty(x => x.Status, OutboundDeliveryStatus.Retrying)
+                .SetProperty(x => x.NextRetryUtc, now + MailServerCheckInterval)
+                .SetProperty(x => x.ErrorMessage, NotConfiguredMessage),
+            removeBody: false);
+        if (isWaiting)
+        {
+            logger.LogDebug("Email delivery {DeliveryId} waits: {Reason}", deliveryId, NotConfiguredMessage);
+        }
+
+        return isWaiting;
+    }
+
     public async Task<bool> DeliverAsync(Guid deliveryId, CancellationToken ct = default)
     {
+        if (!emailSender.CanSendRequiredEmail() && await TryWaitForMailServerAsync(deliveryId))
+        {
+            return false;
+        }
+
         // Step 1: Atomically claim eligible delivery (Pending or due Retrying -> Sending) in a short DB scope
         var claimTime = DateTime.UtcNow;
         OutboundDelivery? delivery = null;
@@ -758,7 +803,7 @@ public class EmailService(
             var startTime = DateTime.UtcNow;
             using (MerchelloEmailHeadersContext.BeginScope(BuildUnsubscribeHeaders(unsubscribeUrl)))
             {
-                await emailSender.SendAsync(message, "MerchelloEmail", enableNotification: true, expires: null);
+                await SendAsync(message, "MerchelloEmail");
             }
             durationMs = (int)(DateTime.UtcNow - startTime).TotalMilliseconds;
             succeeded = true;
@@ -986,7 +1031,7 @@ public class EmailService(
                 true,
                 emailAttachments);
 
-            await emailSender.SendAsync(message, "MerchelloEmailTest", enableNotification: true, expires: null);
+            await SendAsync(message, "MerchelloEmailTest");
 
             result.Success = true;
             logger.LogInformation("Sent test email for configuration {ConfigurationId} to {Recipient}",
@@ -1484,27 +1529,31 @@ public class EmailService(
         {
             return new EmailSmtpStatusDto
             {
-                IsConfigured = false,
+                IsConfigured = emailSender.CanSendRequiredEmail(),
                 Message = "SMTP status unavailable."
             };
         }
 
         var smtp = global.Smtp;
         var isSmtpConfigured = global.IsSmtpServerConfigured || global.IsPickupDirectoryLocationConfigured;
+        var canSend = emailSender.CanSendRequiredEmail();
         var deliveryMethod = smtp?.DeliveryMethod.ToString();
 
         return new EmailSmtpStatusDto
         {
-            IsConfigured = isSmtpConfigured,
+            IsConfigured = canSend,
             Host = smtp?.Host,
             Port = smtp?.Port,
             FromAddress = smtp?.From,
             DeliveryMethod = deliveryMethod,
-            Message = isSmtpConfigured
-                ? global.IsPickupDirectoryLocationConfigured && !global.IsSmtpServerConfigured
-                    ? "Emails are configured to write to a local pickup directory."
-                    : $"SMTP configured ({smtp?.Host}:{smtp?.Port})."
-                : "Umbraco SMTP is not configured (Umbraco:CMS:Global:Smtp). Queued emails will fail until SMTP or a pickup directory is configured in appsettings.json."
+            Message = (canSend, isSmtpConfigured) switch
+            {
+                (false, _) => $"{NotConfiguredMessage} Emails wait up to {MaxWaitForMailServer.Days} days until SMTP or a pickup directory is configured in appsettings.json.",
+                (true, false) => "This site sends emails its own way, without Umbraco SMTP settings.",
+                _ when global.IsPickupDirectoryLocationConfigured && !global.IsSmtpServerConfigured =>
+                    "Emails are configured to write to a local pickup directory.",
+                _ => $"SMTP configured ({smtp?.Host}:{smtp?.Port})."
+            }
         };
     }
 

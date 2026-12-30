@@ -252,6 +252,7 @@ public class FinancialReportingService(
                             && (li.LineItemType == LineItemType.Product
                                 || li.LineItemType == LineItemType.Addon
                                 || li.LineItemType == LineItemType.Custom
+                                || li.LineItemType == LineItemType.GiftCard
                                 || li.LineItemType == LineItemType.Discount
                                 || li.LineItemType == LineItemType.PaymentFee))
                         .Select(li => new TaxLineItemProjection(
@@ -865,6 +866,13 @@ public class FinancialReportingService(
                         i.UtmCampaign,
                         i.ReferringSite))
                     .ToListAsync(cancellationToken);
+                var giftCards = await SoldGiftCards.LoadAsync(
+                    db,
+                    db.Invoices
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Where(i => !i.IsDeleted && !i.IsCancelled && i.DateCreated >= start && i.DateCreated <= end),
+                    cancellationToken);
+                invoices = invoices.ConvertAll(i => i.Without(giftCards));
 
                 // Refunds/chargebacks attributed to the period by Payment.DateCreated (matches ReportingService.GetSalesBreakdownAsync)
                 var refunds = await db.Payments
@@ -961,7 +969,8 @@ public class FinancialReportingService(
                             i.UtmCampaign,
                             i.ReferringSite))
                         .ToListAsync(cancellationToken);
-                    priorRefundedInvoices.AddRange(prior);
+                    var priorGiftCards = await SoldGiftCards.LoadAsync(db, db.Invoices.Where(i => chunkIds.Contains(i.Id)), cancellationToken);
+                    priorRefundedInvoices.AddRange(prior.Select(i => i.Without(priorGiftCards)));
                 }
 
                 var orders = invoices.Count == 0
@@ -1330,6 +1339,7 @@ public class FinancialReportingService(
             TotalChargedBack = RoundCurrency(rows.Sum(r => r.ChargedBackAmount), reportingCurrency),
             TotalOpenDisputes = RoundCurrency(rows.Sum(r => r.OpenDisputeAmount), reportingCurrency),
             TotalNetCollected = RoundCurrency(rows.Sum(r => r.NetCollectedAmount), reportingCurrency),
+            TotalGiftCardsRedeemed = RoundCurrency(rows.Sum(r => r.GiftCardsRedeemedAmount), reportingCurrency),
             TotalExpectedStoreAmount = RoundCurrency(rows.Sum(r => r.ExpectedStoreAmount), reportingCurrency),
             TotalGrossSettledAmount = RoundCurrency(rows.Sum(r => r.GrossSettledAmount), reportingCurrency),
             TotalSettledAmount = RoundCurrency(rows.Sum(r => r.SettledAmount), reportingCurrency),
@@ -1772,7 +1782,8 @@ public class FinancialReportingService(
         var returnedSales = await ReturnedSales.LoadAsync(
             db,
             refunds.Select(r => r.InvoiceId).Concat(returns.Where(r => r.IsStoreCreditWithoutPayment).Select(r => r.InvoiceId)),
-            cancellationToken);
+            cancellationToken,
+            separateGiftCards: true);
         return (
             refunds.ConvertAll(r =>
             {
@@ -1878,6 +1889,7 @@ public class FinancialReportingService(
             var effectiveOrderShipping = Math.Max(0m, orderShipping - shippingDiscount);
 
             var invoiceBucketContributions = new List<(TaxBucketKey Key, decimal Net, decimal Taxable, decimal Exempt, decimal Tax)>();
+            var giftCards = 0m;
 
             if (productLines.Count > 0)
             {
@@ -1905,6 +1917,12 @@ public class FinancialReportingService(
                 {
                     var (line, lineGross) = lineGrossList[idx];
                     var postDiscount = Math.Max(0m, (lineGross - allocatedDiscounts[idx]) * vatStripRatios[idx]);
+                    if (line.LineItemType == LineItemType.GiftCard)
+                    {
+                        // A sold card takes its share of the discounts, but it is no sale
+                        giftCards += postDiscount;
+                        continue;
+                    }
 
                     var taxGroupId = line.TaxGroupId is Guid tgId && tgId != Guid.Empty
                         ? tgId
@@ -1961,7 +1979,7 @@ public class FinancialReportingService(
             }
             else
             {
-                // Fallback for legacy/synthetic invoices without LineItems
+                // Fallback for legacy/synthetic invoices without LineItems. An invoice with only gift cards has lines.
                 var grossNetBase = Math.Max(0m, invSubTotal - productDiscount);
                 var status = isReverseCharge ? "ReverseCharge"
                     : isTaxExempt ? "TaxExempt"
@@ -2195,7 +2213,7 @@ public class FinancialReportingService(
 
             if (IsForeignCurrency(inv.CurrencyCode, invStoreCurrency) || IsForeignCurrency(invStoreCurrency, reportingCurrency))
             {
-                ReconcileConvertedNetSales(invoiceBucketContributions, invTotal - invTax, reportingCurrency);
+                ReconcileConvertedNetSales(invoiceBucketContributions, invTotal - giftCards - invTax, reportingCurrency);
             }
 
             // Add positive sales contributions only for invoices created within [start, end]
@@ -2249,7 +2267,7 @@ public class FinancialReportingService(
             if (periodRefundTotal > 0m && invoiceBucketContributions.Count > 0)
             {
                 var contribGrossSum = invoiceBucketContributions.Sum(c => c.Net + c.Tax);
-                var denom = Math.Max(contribGrossSum, invTotal);
+                var denom = Math.Max(contribGrossSum, invTotal - giftCards);
                 var refundRatio = denom > 0m ? Math.Min(1m, periodRefundTotal / denom) : 0m;
 
                 if (refundRatio > 0m)
@@ -3085,6 +3103,14 @@ public class FinancialReportingService(
             return entries;
         }
 
+        void CountGiftCardOrder(DimInvoiceProjection inv, IEnumerable<string> keys)
+        {
+            foreach (var key in inv.HasOnlyGiftCards ? keys.Distinct(StringComparer.OrdinalIgnoreCase) : [])
+            {
+                buckets[key].GiftCardOrderCount++;
+            }
+        }
+
         // 1. Invoices created within [start, end]
         foreach (var inv in raw.Invoices)
         {
@@ -3183,6 +3209,7 @@ public class FinancialReportingService(
                     exVatShipping,
                     effectiveTax,
                     attributedTotalSales);
+                CountGiftCardOrder(inv, scaledEntries.Select(e => e.Key));
 
                 continue;
             }
@@ -3201,6 +3228,7 @@ public class FinancialReportingService(
             AddToDimBucket(buckets, dimKey, dimLabel, dimSecondary,
                 orderCountDelta: 1, invUnits, exVatGross, exVatDiscount, invReturns, exVatShipping, effectiveTax, invTotalSales,
                 effectiveNative, nativeCurr);
+            CountGiftCardOrder(inv, [dimKey]);
         }
 
         // 2. Cross-period refunds, lost chargebacks, store-credit RMAs & restocking fees for prior-period invoices
@@ -3274,7 +3302,8 @@ public class FinancialReportingService(
             var ship = RoundCurrency(b.Shipping, reportingCurrency);
             var tax = RoundCurrency(b.Taxes, reportingCurrency);
             var tot = RoundCurrency(b.TotalSales, reportingCurrency);
-            var aov = b.OrderCount > 0 ? RoundCurrency(tot / b.OrderCount, reportingCurrency) : 0m;
+            var ordersWithSales = b.OrderCount - b.GiftCardOrderCount;
+            var aov = ordersWithSales > 0 ? RoundCurrency(tot / ordersWithSales, reportingCurrency) : 0m;
             var share = totalSalesDenominator > 0m ? Math.Round(b.TotalSales / totalSalesDenominator * 100m, 2) : 0m;
 
             return new DimensionalSalesRowDto
@@ -3832,6 +3861,10 @@ public class FinancialReportingService(
             var settled = RoundCurrency(acc.SettledAmount, reportingCurrency);
             var providerFees = RoundCurrency(grossSettled - settled, reportingCurrency);
             var fxVariance = RoundCurrency(grossSettled - expected, reportingCurrency);
+
+            // The shop got the money of a gift card when it sold the card
+            var isGiftCard = string.Equals(acc.Provider, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase);
+            var kept = RoundCurrency(captured - refunded - chargedBack, reportingCurrency);
             var settlementCurrencyLabel = acc.SettlementCurrencies.Count == 0
                 ? null
                 : string.Join(", ", acc.SettlementCurrencies.OrderBy(c => c, StringComparer.OrdinalIgnoreCase));
@@ -3852,7 +3885,8 @@ public class FinancialReportingService(
                 ChargedBackAmount = chargedBack,
                 OpenDisputeCount = acc.OpenDisputeCount,
                 OpenDisputeAmount = RoundCurrency(acc.OpenDisputeAmount, reportingCurrency),
-                NetCollectedAmount = RoundCurrency(captured - refunded - chargedBack, reportingCurrency),
+                NetCollectedAmount = isGiftCard ? 0m : kept,
+                GiftCardsRedeemedAmount = isGiftCard ? kept : 0m,
                 SettledPaymentCount = acc.SettledPaymentCount,
                 ExpectedStoreAmount = expected,
                 GrossSettledAmount = grossSettled,
@@ -4717,7 +4751,9 @@ public class FinancialReportingService(
             decimal taxRate,
             bool invoicePricesIncludeTax)
         {
-            var pricesIncludeTax = LineItemTaxBasisExtensions.ReadPricesIncludeTax(extendedData) ?? invoicePricesIncludeTax;
+            // A gift card has no tax, so there is none to take out of its price
+            var pricesIncludeTax = lineItemType != LineItemType.GiftCard &&
+                (LineItemTaxBasisExtensions.ReadPricesIncludeTax(extendedData) ?? invoicePricesIncludeTax);
             return new LineTaxBasis(
                 pricesIncludeTax,
                 invoicePricesIncludeTax && !pricesIncludeTax
@@ -4882,7 +4918,29 @@ public class FinancialReportingService(
         string? UtmSource = null,
         string? UtmMedium = null,
         string? UtmCampaign = null,
-        string? ReferringSite = null);
+        string? ReferringSite = null)
+    {
+        /// <summary>
+        /// True when the order had nothing but gift cards. It then does not count for the average order value.
+        /// </summary>
+        public bool HasOnlyGiftCards { get; init; }
+
+        public DimInvoiceProjection Without(SoldGiftCards giftCards)
+        {
+            var cards = giftCards.Get(Id, SubTotal, SubTotalInStoreCurrency, StoreCurrencyCode);
+            return this with
+            {
+                SubTotal = SubTotal - cards.Price,
+                SubTotalInStoreCurrency = SubTotalInStoreCurrency - cards.PriceInStoreCurrency,
+                Discount = Discount - cards.Discount,
+                DiscountInStoreCurrency = DiscountInStoreCurrency - cards.DiscountInStoreCurrency,
+                AdjustedSubTotal = AdjustedSubTotal - cards.Paid,
+                Total = Total - cards.Paid,
+                TotalInStoreCurrency = TotalInStoreCurrency - cards.PaidInStoreCurrency,
+                HasOnlyGiftCards = giftCards.IsOnlyCards(Id, SubTotal)
+            };
+        }
+    }
 
     private sealed record DimRefundProjection(
         Guid Id,
@@ -4946,6 +5004,11 @@ public class FinancialReportingService(
         public string? SecondaryLabel { get; } = secondaryLabel;
         public string? NativeCurrencyCode { get; } = nativeCurrencyCode;
         public int OrderCount { get; set; }
+
+        /// <summary>
+        /// The orders that have nothing but gift cards.
+        /// </summary>
+        public int GiftCardOrderCount { get; set; }
         public int UnitsSold { get; set; }
         public decimal GrossSales { get; set; }
         public decimal Discounts { get; set; }

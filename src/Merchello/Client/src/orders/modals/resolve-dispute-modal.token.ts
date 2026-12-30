@@ -6,6 +6,15 @@ export interface ResolveDisputeModalData {
   payment: PaymentDto;
   /** When true, only allows marking an already-lost chargeback as won (appeal/reversal). */
   isReversingLostChargeback: boolean;
+  /** Gets every request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<ResolveDisputeResponse>) => void;
+}
+
+export interface ResolveDisputeResponse {
+  data?: PaymentDto;
+  error?: Error;
+  /** The outcome that staff chose. */
+  outcome: "won" | "lost";
 }
 
 export interface ResolveDisputeModalValue {

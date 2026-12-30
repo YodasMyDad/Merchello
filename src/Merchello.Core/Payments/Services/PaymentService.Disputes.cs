@@ -40,9 +40,29 @@ public partial class PaymentService
         (await db.Payments
             .Where(p => p.ParentPaymentId == paymentId && p.PaymentType == PaymentType.Chargeback)
             .ToListAsync(cancellationToken))
-        .Where(p => p.TransactionId == chargebackTransactionId ||
-                    p.TransactionId?.StartsWith($"{chargebackTransactionId}{RepeatedChargebackSeparator}", StringComparison.Ordinal) == true)
+        .Where(p => IsChargeback(p, chargebackTransactionId))
         .ToList();
+
+    /// <summary>Whether this is the chargeback with that reference, or a later one of the same dispute.</summary>
+    private static bool IsChargeback(Payment payment, string chargebackTransactionId) =>
+        payment.TransactionId == chargebackTransactionId ||
+        payment.TransactionId?.StartsWith($"{chargebackTransactionId}{RepeatedChargebackSeparator}", StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// The dispute that staff settle. A payment can have more than one, and an earlier one can have a chargeback of its own.
+    /// So an open dispute comes first, then the one whose outcome nobody knows, and only then the lost one.
+    /// </summary>
+    private static string? FindDisputeToResolve(Payment payment, Invoice? invoice, Payment? activeChargeback, bool isLost)
+    {
+        if (payment.IsDisputed)
+        {
+            return invoice != null ? DisputeHistory.FindOpenDisputeId(invoice.ExtendedData, payment.Id) : null;
+        }
+
+        var latest = invoice != null ? DisputeHistory.FindLatestDisputeId(invoice.ExtendedData, payment.Id) : null;
+        var lost = ExtractDisputeIdFromChargeback(activeChargeback);
+        return isLost || IsLostDisputeOutcome(payment.DisputeStatus) ? lost ?? latest : latest ?? lost;
+    }
 
     /// <summary>
     /// Takes a chargeback back, because the dispute was won after all. The row stays, but as one that did not go through, so
@@ -168,9 +188,9 @@ public partial class PaymentService
 
                 var activeChargeback = allChargebacks.FirstOrDefault(p => p.PaymentSuccess);
                 var isResolvedUnknown = string.Equals(payment.DisputeStatus, "resolved_unknown", StringComparison.OrdinalIgnoreCase);
-                var isLostWithActiveChargeback = !payment.IsDisputed &&
-                                                 string.Equals(payment.DisputeStatus, "lost", StringComparison.OrdinalIgnoreCase) &&
-                                                 activeChargeback != null;
+
+                // Whatever a later dispute did to the status of the payment: this one was lost, and can still be won.
+                var isLostWithActiveChargeback = !payment.IsDisputed && !isResolvedUnknown && activeChargeback != null;
 
                 if (isWon)
                 {
@@ -190,16 +210,15 @@ public partial class PaymentService
                 }
 
                 var nowUtc = DateTime.UtcNow;
-                previousStatus = payment.IsDisputed
-                    ? "open"
-                    : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
+                previousStatus = isLostWithActiveChargeback
+                    ? "lost"
+                    : payment.IsDisputed ? "open" : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
 
-                var disputeId = ExtractDisputeIdFromChargeback(activeChargeback)
-                    ?? (owningInvoice != null ? DisputeHistory.FindLatestDisputeId(owningInvoice.ExtendedData, payment.Id) : null)
-                    ?? $"manual-{payment.Id:N}";
+                var disputeId = FindDisputeToResolve(payment, owningInvoice, activeChargeback, isLostWithActiveChargeback) ?? $"manual-{payment.Id:N}";
                 resolvedDisputeId = disputeId;
 
                 var chargebackTxId = GetChargebackTransactionId(payment, disputeId);
+                var chargebacksOfDispute = allChargebacks.Where(p => IsChargeback(p, chargebackTxId)).ToList();
                 var history = owningInvoice != null
                     ? DisputeHistory.Read(owningInvoice.ExtendedData, payment.Id, disputeId)
                     : null;
@@ -211,11 +230,14 @@ public partial class PaymentService
                 Payment? pendingChargebackPayment = null;
                 if (isWon)
                 {
-                    if (activeChargeback != null)
+                    var chargebackToReverse = isLostWithActiveChargeback
+                        ? activeChargeback
+                        : chargebacksOfDispute.FirstOrDefault(p => p.PaymentSuccess);
+                    if (chargebackToReverse != null)
                     {
-                        ReverseChargeback(activeChargeback, owningInvoice, disputeId, staffAuthor);
-                        reversedChargeback = activeChargeback;
-                        resolvedAmount = Math.Abs(activeChargeback.Amount);
+                        ReverseChargeback(chargebackToReverse, owningInvoice, disputeId, staffAuthor);
+                        reversedChargeback = chargebackToReverse;
+                        resolvedAmount = Math.Abs(chargebackToReverse.Amount);
                     }
                 }
                 else if (payment.PaymentSuccess &&
@@ -228,17 +250,12 @@ public partial class PaymentService
                         ? owningInvoice.StoreCurrencyCode
                         : _settings.StoreCurrencyCode;
 
-                    var matchingChargebacks = allChargebacks
-                        .Where(p => p.TransactionId == chargebackTxId ||
-                                    p.TransactionId?.StartsWith($"{chargebackTxId}{RepeatedChargebackSeparator}", StringComparison.Ordinal) == true)
-                        .ToList();
-
                     var rawIdempotencyKey = $"chargeback:{payment.Id:N}:{disputeId}";
                     var chargebackIdempotencyKey = rawIdempotencyKey.Length > 256
                         ? rawIdempotencyKey[..256]
                         : rawIdempotencyKey;
 
-                    var reversedCount = matchingChargebacks.Count(p => !p.PaymentSuccess);
+                    var reversedCount = chargebacksOfDispute.Count(p => !p.PaymentSuccess);
                     if (reversedCount > 0)
                     {
                         chargebackTxId += $"{RepeatedChargebackSeparator}{reversedCount + 1}";

@@ -6,7 +6,7 @@ using Merchello.Core.Shipping.Providers;
 namespace Merchello.Tests.Fulfilment.Providers;
 
 /// <summary>A 3PL whose answer depends on the account that an order is sent to.</summary>
-public class OtherPackageFulfilmentProvider : FulfilmentProviderBase
+internal class OtherPackageFulfilmentProvider : FulfilmentProviderBase
 {
     public const string Alias = "other-package-3pl";
 

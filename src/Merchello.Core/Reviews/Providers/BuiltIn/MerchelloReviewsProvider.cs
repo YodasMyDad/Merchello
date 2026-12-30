@@ -10,6 +10,7 @@ using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -174,7 +175,7 @@ public class MerchelloReviewsProvider(
             };
 
             var entities = await ordered
-                .Skip((page - 1) * pageSize)
+                .Skip(PagingHelper.GetSkip(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync(cancellationToken);
 

@@ -26,6 +26,12 @@ public interface IDigitalProductService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Deletes the download links of lines that are no longer on the invoice.
+    /// </summary>
+    /// <returns>The number of deleted links.</returns>
+    Task<int> DeleteLinksOfRemovedLinesAsync(Guid invoiceId, CancellationToken ct = default) => Task.FromResult(0);
+
+    /// <summary>
     /// Validates a download token and returns the download link if valid.
     /// </summary>
     Task<CrudResult<DownloadLink>> ValidateDownloadTokenAsync(
@@ -50,7 +56,8 @@ public interface IDigitalProductService
     Task<List<DownloadLink>> GetInvoiceDownloadsAsync(Guid invoiceId, CancellationToken ct = default);
 
     /// <summary>
-    /// Checks if an invoice contains only digital products (no physical items).
+    /// Checks if an invoice contains only digital products (no physical items). A line without a product counts as physical,
+    /// unless its <c>IsPhysicalProduct</c> is false or it is an add-on of another line.
     /// </summary>
     Task<bool> IsDigitalOnlyInvoiceAsync(Guid invoiceId, CancellationToken ct = default);
 

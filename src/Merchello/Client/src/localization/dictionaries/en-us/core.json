@@ -12,6 +12,7 @@
     "catalogReadLabel": "View Catalog",
     "catalogWriteLabel": "Edit Catalog",
     "catalogDeleteLabel": "Delete Catalog Items",
+    "ordersWriteDescription": "Create manual orders, edit order items, record/capture/void payments, and manage payment links. Choosing products also needs “View Catalog”.",
     "ordersFulfilLabel": "Fulfill Orders & Shipments",
     "ordersFulfilDescription": "Create, update, release, and delete shipments and 3PL fulfillment submissions.",
     "customersEraseLabel": "Delete & Anonymize Customers",

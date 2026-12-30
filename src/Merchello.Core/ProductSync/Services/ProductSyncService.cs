@@ -1241,6 +1241,7 @@ public partial class ProductSyncService(
             !string.Equals(ProductExportCells.Handle(root).Trim(), handle, StringComparison.OrdinalIgnoreCase))
         {
             update.Edit().RootUrl = handle;
+            update.Edit().KeepUrlWhenRefused = true;
             if (root.ExtendedData.ContainsKey(ProductExportCells.ShopifyHandleKey))
             {
                 update.ExtendedData[ProductExportCells.ShopifyHandleKey] = handle;
@@ -1304,6 +1305,8 @@ public partial class ProductSyncService(
             {
                 return AddFailure(state, handle, "update_product_root_failed", updateRootResult.Messages, "Unknown update product error.");
             }
+
+            AddUrlWarnings(state, handle, updateRootResult);
         }
 
         if (update.Options != null)
@@ -1458,6 +1461,7 @@ public partial class ProductSyncService(
             {
                 RootName = title,
                 RootUrl = handle,
+                KeepUrlWhenRefused = true,
                 Description = ProductDataSyncProcessor.ReplaceTipTapMarkup(null, SanitizeBodyHtml(firstRow.Get("BodyHtml"))),
                 RootImages = rootImages.Count > 0 ? rootImages : null,
                 Vendor = vendor,
@@ -1471,6 +1475,8 @@ public partial class ProductSyncService(
         {
             return AddFailure(state, handle, "update_product_root_failed", updateRootResult.Messages, "Unknown update product error.");
         }
+
+        AddUrlWarnings(state, handle, updateRootResult);
 
         var saveOptionsResult = await productService.SaveProductOptions(productRootId, optionsToSave, cancellationToken);
         if (!saveOptionsResult.Success)
@@ -1732,6 +1738,14 @@ public partial class ProductSyncService(
         var message = messages.FirstOrDefault(m => m.ResultMessageType == Shared.Models.Enums.ResultMessageType.Error)?.Message ?? fallbackMessage;
         AddIssue(state, handle, ProductSyncIssueSeverity.Error, ProductSyncStage.Import, code, message, rowNumber, field, sku);
         return false;
+    }
+
+    private void AddUrlWarnings(ImportState state, string handle, CrudResult<ProductRoot> saved)
+    {
+        foreach (var message in saved.Messages)
+        {
+            AddIssue(state, handle, ProductSyncIssueSeverity.Warning, ProductSyncStage.Import, "product_url_kept", message.Message ?? string.Empty);
+        }
     }
 
     private void AddIssue(

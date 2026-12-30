@@ -17,9 +17,14 @@ public sealed record ProductFeedResolvedPrice
     public decimal? CompareAtPrice { get; init; }
 
     /// <summary>
-    /// <see cref="UnitPrice"/> in the store currency, to compare it with costs and other store amounts.
+    /// <see cref="UnitPrice"/> in the store currency, to compare it with other store amounts.
     /// </summary>
     public required decimal UnitPriceInStoreCurrency { get; init; }
+
+    /// <summary>
+    /// <see cref="UnitPriceInStoreCurrency"/> without tax, to work out a margin: a cost never includes tax.
+    /// </summary>
+    public decimal? NetUnitPriceInStoreCurrency { get; init; }
 
     /// <summary>
     /// True when the amounts include tax. A Market or price list can differ from the store here.

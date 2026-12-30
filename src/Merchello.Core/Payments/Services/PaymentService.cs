@@ -10,6 +10,7 @@ using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Payments.Extensions;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Helpers;
 using Merchello.Core.Payments.Models;
@@ -3706,14 +3707,9 @@ public partial class PaymentService(
             : DateTime.SpecifyKind(dateReceived, DateTimeKind.Utc);
 
         // Date-only values (midnight) should not sort ahead of same-day invoices on statements.
-        if (utc.TimeOfDay == TimeSpan.Zero)
-        {
-            var now = DateTime.UtcNow;
-            var withTime = utc.Date.Add(now.TimeOfDay);
-            return withTime > now ? now : withTime;
-        }
-
-        return utc;
+        var now = DateTime.UtcNow;
+        var received = utc.TimeOfDay == TimeSpan.Zero ? utc.Date.Add(now.TimeOfDay) : utc;
+        return received > now ? now : received;
     }
 
     private static bool BackfillSettlementAndRisk(Payment existingPayment, RecordPaymentParameters parameters)
@@ -5089,32 +5085,15 @@ public partial class PaymentService(
                                 decimal requestedAmount;
                                 if (parameters.Amount is > 0m)
                                 {
-                                    var disputeCurrency = parameters.CurrencyCode?.Trim();
-                                    if (string.IsNullOrWhiteSpace(disputeCurrency) ||
-                                        string.Equals(disputeCurrency, invoiceCurrency, StringComparison.OrdinalIgnoreCase))
+                                    if (payment.ConvertDisputedAmount(parameters.Amount.Value, parameters.CurrencyCode, owningInvoice) is { } disputedAmount)
                                     {
-                                        requestedAmount = parameters.Amount.Value;
-                                    }
-                                    else if (!string.IsNullOrWhiteSpace(payment.SettlementCurrencyCode) &&
-                                             string.Equals(disputeCurrency, payment.SettlementCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                                             payment.SettlementAmount is > 0m)
-                                    {
-                                        requestedAmount = payment.Amount * (parameters.Amount.Value / payment.SettlementAmount.Value);
-                                    }
-                                    else if (owningInvoice != null &&
-                                             !string.IsNullOrWhiteSpace(owningInvoice.StoreCurrencyCode) &&
-                                             string.Equals(disputeCurrency, owningInvoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                                             owningInvoice.PricingExchangeRate is > 0m)
-                                    {
-                                        requestedAmount = Math.Min(
-                                            _currencyService.Round(parameters.Amount.Value / owningInvoice.PricingExchangeRate.Value, invoiceCurrency),
-                                            remainingReversible);
+                                        requestedAmount = disputedAmount;
                                     }
                                     else
                                     {
                                         logger.LogWarning(
                                             "Lost dispute currency {DisputeCurrency} differs from payment currency {PaymentCurrency} for payment {PaymentId} (DisputeId={DisputeId}); defaulting chargeback debit to remaining reversible payment amount {RemainingAmount}.",
-                                            disputeCurrency,
+                                            parameters.CurrencyCode,
                                             invoiceCurrency,
                                             payment.Id,
                                             parameters.DisputeId,
@@ -5252,7 +5231,10 @@ public partial class PaymentService(
                             updatedPayment,
                             parameters.DisputeId,
                             parameters.Reason,
-                            parameters.Amount),
+                            parameters.Amount)
+                        {
+                            CurrencyCode = parameters.CurrencyCode
+                        },
                         CancellationToken.None);
                 }
 
@@ -5265,6 +5247,7 @@ public partial class PaymentService(
                             updatedPayment.DisputeStatus,
                             parameters.Amount)
                         {
+                            CurrencyCode = parameters.CurrencyCode,
                             ReversedChargeback = reversedChargeback,
                             PreviousStatus = previousDisputeStatus
                         },
@@ -5919,7 +5902,7 @@ public partial class PaymentService(
             var shortages = new Dictionary<Guid, string>();
             foreach (var line in neededStock.GroupBy(item => item.LineItemId))
             {
-                // A bundle that was partly sent asks for its parts. It is recorded as one line, so it gets all or nothing.
+                // A bundle asks for its parts. It is recorded as one line, so it gets all or nothing.
                 List<InvoiceService.StockReleaseItem> reserved = [];
                 foreach (var item in line)
                 {

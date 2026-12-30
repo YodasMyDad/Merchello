@@ -41,6 +41,11 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
   private _getRows(): BreakdownRow[] {
     if (!this.data) return [];
 
+    // Sold gift cards are no sales, so they are not in the figures above them. Shops without gift cards do not see the row.
+    const giftCards: BreakdownRow[] = this.data.giftCardsSold || this.data.giftCardsSoldChange
+      ? [{ label: localizeTerm(this, "merchelloAnalytics_giftCardsSold", "Gift cards sold"), value: this.data.giftCardsSold ?? 0, change: this.data.giftCardsSoldChange ?? 0, isSectionStart: true }]
+      : [];
+
     return [
       { label: localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales"), value: this.data.grossSales, change: this.data.grossSalesChange },
       { label: localizeTerm(this, "merchello_discounts", "Discounts"), value: this.data.discounts, change: this.data.discountsChange, isNegative: true },
@@ -54,6 +59,7 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
       { label: localizeTerm(this, "merchelloAnalytics_totalCost", "Cost of goods sold (COGS)"), value: this.data.totalCost ?? 0, change: this.data.totalCostChange ?? 0, isNegative: true, isSectionStart: true },
       { label: localizeTerm(this, "merchelloAnalytics_grossProfit", "Gross profit"), value: this.data.grossProfit ?? 0, change: this.data.grossProfitChange ?? 0, isBold: true },
       { label: localizeTerm(this, "merchelloAnalytics_grossProfitMargin", "Gross profit margin"), value: this.data.grossProfitMargin ?? 0, change: this.data.grossProfitMarginChange ?? 0, isPercent: true, isBold: true },
+      ...giftCards,
     ];
   }
 

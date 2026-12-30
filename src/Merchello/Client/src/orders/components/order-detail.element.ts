@@ -28,7 +28,11 @@ import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-wo
 import { MERCHELLO_FULFILLMENT_MODAL } from "@orders/modals/fulfillment-modal.token.js";
 import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
-import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-modal.token.js";
+import {
+  MERCHELLO_CANCEL_INVOICE_MODAL,
+  type CancelInvoiceModalValue,
+  type CancelInvoiceResponse,
+} from "@orders/modals/cancel-invoice-modal.token.js";
 import {
   MERCHELLO_ORDER_HOLD_MODAL,
   type OrderHoldModalValue,
@@ -42,10 +46,15 @@ import {
 import { followModal } from "@orders/utils/follow-modal.js";
 import { describeRefusals } from "@orders/utils/delete-refusals.utils.js";
 import { getShippingWarningState } from "@orders/utils/shipping-warning.utils.js";
-import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
+import { MerchelloFollowedModalController } from "@orders/utils/followed-modal.controller.js";
+import {
+  MERCHELLO_MANUAL_PAYMENT_MODAL,
+  type ManualPaymentModalValue,
+  type ManualPaymentResponse,
+} from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
-import { formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import {
@@ -148,6 +157,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   @state() private _pickupCollectedByInput: string = "";
 
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
+  #paymentDialog = new MerchelloFollowedModalController(this);
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
@@ -1016,45 +1026,46 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openCancelInvoiceModal(): Promise<void> {
-    if (!this._order || !this.#modalManager) return;
+    if (!this._order) return;
 
-    const modal = this.#modalManager.open(this, MERCHELLO_CANCEL_INVOICE_MODAL, {
-      data: {
-        invoiceId: this._order.id,
-        invoiceNumber: this._order.invoiceNumber,
-      },
-    });
-
-    const result = await modal.onSubmit().catch(() => undefined);
+    const { id: invoiceId, invoiceNumber } = this._order;
+    const followed = await this.#paymentDialog.open<CancelInvoiceModalValue, CancelInvoiceResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_CANCEL_INVOICE_MODAL, { data: { invoiceId, invoiceNumber, onRequest } })
+        .onSubmit(),
+    );
 
     // Prevent state updates if component was disconnected during async operation
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || !followed?.response) return;
 
-    if (result?.cancelled) {
+    const { cancelledOrderCount, errorMessage } = followed.response;
+    if (errorMessage !== undefined) {
+      if (followed.isAnswerUnseen) this._notifyError(errorMessage);
+    } else {
       // Show success notification
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloOrders_invoiceCancelledHeadline", "Invoice Cancelled"),
-          message: result.cancelledOrderCount
-            ? result.cancelledOrderCount === 1
+          message: cancelledOrderCount
+            ? cancelledOrderCount === 1
               ? localizeTerm(
                   this,
                   "merchelloOrders_cancelledOrdersCountSingular",
                   "%0% order cancelled and stock released.",
-                  result.cancelledOrderCount,
+                  cancelledOrderCount,
                 )
               : localizeTerm(
                   this,
                   "merchelloOrders_cancelledOrdersCountPlural",
                   "%0% orders cancelled and stock released.",
-                  result.cancelledOrderCount,
+                  cancelledOrderCount,
                 )
             : localizeTerm(this, "merchelloOrders_invoiceHasBeenCancelledPeriod", "Invoice has been cancelled."),
         },
       });
-
-      await this._reloadOrderAndPanels(this._order.id);
     }
+
+    await this._reloadOrderAndPanels(invoiceId);
   }
 
   private async _handleDeleteInvoice(): Promise<void> {
@@ -1768,34 +1779,41 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openQuickManualPaymentModal(): Promise<void> {
-    if (!this.#modalManager || !this._order || this._order.isCancelled) return;
+    if (!this._order || this._order.isCancelled) return;
 
     const order = this._order;
-    const modal = this.#modalManager.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
-      data: {
-        invoiceId: order.id,
-        balanceDue: order.balanceDue,
-        currencyCode: order.currencyCode,
-        currencySymbol: order.currencySymbol,
-        storeCurrencyCode: order.storeCurrencyCode,
-        storeCurrencySymbol: order.storeCurrencySymbol,
-        balanceDueInStoreCurrency: order.balanceDueInStoreCurrency,
-      },
-    });
+    const followed = await this.#paymentDialog.open<ManualPaymentModalValue, ManualPaymentResponse>((onRequest) =>
+      this.#modalManager
+        ?.open(this, MERCHELLO_MANUAL_PAYMENT_MODAL, {
+          data: {
+            invoiceId: order.id,
+            balanceDue: order.balanceDue,
+            currencyCode: order.currencyCode,
+            currencySymbol: order.currencySymbol,
+            storeCurrencyCode: order.storeCurrencyCode,
+            storeCurrencySymbol: order.storeCurrencySymbol,
+            balanceDueInStoreCurrency: order.balanceDueInStoreCurrency,
+            onRequest,
+          },
+        })
+        .onSubmit(),
+    );
+    if (!this.#isConnected || !followed?.response) return;
 
-    const result = await modal.onSubmit().catch(() => undefined);
-    if (!this.#isConnected || !result?.recorded) return;
-
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
-        message: localizeTerm(
-          this,
-          "merchelloOrders_manualPaymentRecordedMessage",
-          "Manual payment recorded successfully.",
-        ),
-      },
-    });
+    if (followed.response.error) {
+      if (followed.isAnswerUnseen) this._notifyError(followed.response.error.message);
+    } else {
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_paymentRecorded", "Payment Recorded"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_manualPaymentRecordedMessage",
+            "Manual payment recorded successfully.",
+          ),
+        },
+      });
+    }
     this._handlePaymentChange();
   }
 
@@ -2774,7 +2792,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <div>
               <strong>${localizeTerm(this, "merchelloOrders_invoiceOverdueHeadline", "Invoice Overdue")}</strong>
               <p>
-                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatShortDate(order.dueDate))}${order.daysUntilDue != null
+                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatCalendarDay(order.dueDate))}${order.daysUntilDue != null
                   ? ` (${Math.abs(order.daysUntilDue) === 1
                       ? localizeTerm(this, "merchelloOrders_dayOverdueSingular", "%0% day overdue", Math.abs(order.daysUntilDue))
                       : localizeTerm(this, "merchelloOrders_daysOverduePlural", "%0% days overdue", Math.abs(order.daysUntilDue))})`
@@ -2793,7 +2811,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-calendar"></uui-icon>
             <div>
               <strong>
-                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatShortDate(order.dueDate))}
+                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatCalendarDay(order.dueDate))}
               </strong>
               <p>
                 ${order.daysUntilDue === 0
@@ -2849,6 +2867,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                           color="positive"
                           compact
                           label=${recordPaymentLabel}
+                          ?disabled=${this.#paymentDialog.isOpen}
                           @click=${this._openQuickManualPaymentModal}
                         >
                           ${recordPaymentLabel}
@@ -4009,6 +4028,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                                   <uui-menu-item
                                     class="menu-item-danger"
                                     label=${cancelInvoiceLabel}
+                                    ?disabled=${this.#paymentDialog.isOpen}
                                     @click=${() => {
                                       this._closeFooterMorePopover();
                                       void this._openCancelInvoiceModal();
