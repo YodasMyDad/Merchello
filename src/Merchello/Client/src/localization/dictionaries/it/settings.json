@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Il timeout deve essere compreso tra 1 e 300 secondi",
     "headerNameRequiredWhenValue": "Il nome dell'header è obbligatorio quando viene inserito un valore",
     "duplicateHeaderName": "Nome header personalizzato duplicato: %0%",
+    "headerValueRequiredAfterRename": "Inserisci di nuovo il valore dell’intestazione %0%",
     "enterUrlFirst": "Inserisci prima un URL",
     "connectedSuccessfully": "Connessione riuscita (%0%ms)",
     "httpStatusCode": "HTTP %0%",

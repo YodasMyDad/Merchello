@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "逾時時間必須介於 1 到 300 秒之間",
     "headerNameRequiredWhenValue": "輸入標頭值時必須填寫標頭名稱",
     "duplicateHeaderName": "重複的自訂標頭名稱：%0%",
+    "headerValueRequiredAfterRename": "請重新輸入標頭 %0% 的值",
     "enterUrlFirst": "請先輸入 URL",
     "connectedSuccessfully": "連線成功（%0% 毫秒）",
     "httpStatusCode": "HTTP %0%",

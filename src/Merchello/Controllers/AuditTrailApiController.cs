@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
@@ -10,7 +9,6 @@ using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
-using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -22,7 +20,7 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
-public partial class AuditTrailApiController(
+public class AuditTrailApiController(
     IAuditTrailService auditTrailService,
     IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
@@ -180,22 +178,10 @@ public partial class AuditTrailApiController(
         return File(stream, contentType, $"audit-trail-{dateStamp}.{extension}");
     }
 
-    private bool CanViewCustomerPii() =>
-        currentUserPermissionService != null &&
-        currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Read);
+    private bool CanViewCustomerPii() => currentUserPermissionService.CanViewCustomers();
 
-    private static string? RedactEmailsIfNeeded(string? text, bool canViewCustomerPii)
-    {
-        if (canViewCustomerPii || string.IsNullOrWhiteSpace(text))
-        {
-            return text;
-        }
-
-        return EmailPattern().Replace(text, "[redacted-email]");
-    }
-
-    [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", RegexOptions.CultureInvariant)]
-    private static partial Regex EmailPattern();
+    private static string? RedactEmailsIfNeeded(string? text, bool canViewCustomerPii) =>
+        canViewCustomerPii ? text : CustomerDataMask.EmailsIn(text);
 
     private static AuditTrailEntryListItemDto MapToListItemDto(AuditTrailEntry entry, bool canViewCustomerPii)
     {

@@ -929,6 +929,9 @@ public class TestDataBuilder
 
     #endregion
 
+    /// <summary>Adds a row for which this builder has no method.</summary>
+    public void Add(object row) => _dbContext.Add(row);
+
     /// <summary>
     /// Persists all pending changes to the database
     /// </summary>

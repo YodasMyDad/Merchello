@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Tidsavbrudd må være mellom 1 og 300 sekunder",
     "headerNameRequiredWhenValue": "Header-navn er påkrevd når en header-verdi er oppgitt",
     "duplicateHeaderName": "Duplisert egendefinert header-navn: %0%",
+    "headerValueRequiredAfterRename": "Skriv inn verdien for headeren %0% på nytt",
     "enterUrlFirst": "Skriv inn en URL først",
     "connectedSuccessfully": "Tilkoblet (%0%ms)",
     "httpStatusCode": "HTTP %0%",

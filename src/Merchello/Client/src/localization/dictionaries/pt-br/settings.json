@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "O tempo limite deve estar entre 1 e 300 segundos",
     "headerNameRequiredWhenValue": "O nome do cabeçalho é obrigatório quando um valor de cabeçalho é informado",
     "duplicateHeaderName": "Nome de cabeçalho personalizado duplicado: %0%",
+    "headerValueRequiredAfterRename": "Digite novamente o valor do cabeçalho %0%",
     "enterUrlFirst": "Informe uma URL primeiro",
     "connectedSuccessfully": "Conectado com sucesso (%0%ms)",
     "httpStatusCode": "HTTP %0%",

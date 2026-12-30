@@ -518,6 +518,7 @@ public class ServiceTestFixture : IDisposable
 
         // Mock IEmailSender for email delivery (using non-obsolete overload with expires parameter)
         var emailSenderMock = new Mock<Umbraco.Cms.Core.Mail.IEmailSender>();
+        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         emailSenderMock.Setup(x => x.SendAsync(
                 It.IsAny<Umbraco.Cms.Core.Models.Email.EmailMessage>(),
                 It.IsAny<string>(),

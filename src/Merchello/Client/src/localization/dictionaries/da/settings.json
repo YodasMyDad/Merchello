@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Timeout skal være mellem 1 og 300 sekunder",
     "headerNameRequiredWhenValue": "Headernavn er påkrævet, når der er indtastet en headerværdi",
     "duplicateHeaderName": "Duplikeret brugerdefineret headernavn: %0%",
+    "headerValueRequiredAfterRename": "Angiv værdien for headeren %0% igen",
     "enterUrlFirst": "Indtast en URL først",
     "connectedSuccessfully": "Forbundet (%0%ms)",
     "httpStatusCode": "HTTP %0%",

@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Time-out moet tussen 1 en 300 seconden liggen",
     "headerNameRequiredWhenValue": "Headernaam is verplicht wanneer een headerwaarde is ingevuld",
     "duplicateHeaderName": "Dubbele aangepaste headernaam: %0%",
+    "headerValueRequiredAfterRename": "Voer de waarde van header %0% opnieuw in",
     "enterUrlFirst": "Voer eerst een URL in",
     "connectedSuccessfully": "Verbinding geslaagd (%0%ms)",
     "httpStatusCode": "HTTP %0%",

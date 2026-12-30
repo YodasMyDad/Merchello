@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Timeout-ul trebuie să fie între 1 și 300 de secunde",
     "headerNameRequiredWhenValue": "Numele antetului este obligatoriu atunci când este introdusă o valoare de antet",
     "duplicateHeaderName": "Nume de antet personalizat duplicat: %0%",
+    "headerValueRequiredAfterRename": "Introduceți din nou valoarea antetului %0%",
     "enterUrlFirst": "Introduceți mai întâi un URL",
     "connectedSuccessfully": "Conectat cu succes (%0%ms)",
     "httpStatusCode": "HTTP %0%",

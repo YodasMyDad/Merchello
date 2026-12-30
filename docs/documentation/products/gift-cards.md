@@ -102,6 +102,7 @@ Whoever knows a code can spend the card, so Merchello shows `****-1234` in lists
 - **The number on a physical card** is hidden in the same way when it is the code, also when it is printed in groups or without `GC-`.
 - **Search** finds a card by its whole code or by the last four characters, not by any other part. The last four do not work for codes that are too short to show them.
 - **To change a card** you need the **Manage Gift Cards** permission. See [Permissions & RBAC](../store-configuration/permissions-and-rbac.md).
+- **Who a card is for** (name, e-mail address and message) is shown to staff with the **View Customers** permission.
 
 ## Merchant Setup (Backoffice First)
 

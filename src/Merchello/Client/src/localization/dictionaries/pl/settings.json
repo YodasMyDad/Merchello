@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Limit czasu musi wynosić od 1 do 300 sekund",
     "headerNameRequiredWhenValue": "Nazwa nagłówka jest wymagana po wpisaniu wartości nagłówka",
     "duplicateHeaderName": "Zduplikowana nazwa niestandardowego nagłówka: %0%",
+    "headerValueRequiredAfterRename": "Wprowadź ponownie wartość nagłówka %0%",
     "enterUrlFirst": "Najpierw wprowadź URL",
     "connectedSuccessfully": "Połączono pomyślnie (%0% ms)",
     "httpStatusCode": "HTTP %0%",

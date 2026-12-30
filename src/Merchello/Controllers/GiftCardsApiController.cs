@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
@@ -24,7 +25,8 @@ public class GiftCardsApiController(
     IGiftCardService giftCardService,
     IPurchasedGiftCardService? purchasedGiftCardService,
     IAuditTrailService? auditTrailService,
-    ILogger<GiftCardsApiController>? logger) : MerchelloApiControllerBase
+    ILogger<GiftCardsApiController>? logger,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Gets the other services from the request.
@@ -37,6 +39,9 @@ public class GiftCardsApiController(
     private IPurchasedGiftCardService PurchasedGiftCards => purchasedGiftCardService ?? GetService<IPurchasedGiftCardService>();
 
     private IAuditTrailService AuditTrail => auditTrailService ?? GetService<IAuditTrailService>();
+
+    // Who a card is for is customer data; a card itself is not.
+    private bool CanViewCustomers => currentUserPermissionService.CanViewCustomers();
 
     private ILogger Logger => logger ?? GetService<ILogger<GiftCardsApiController>>();
 
@@ -77,6 +82,7 @@ public class GiftCardsApiController(
             Status = query.Status,
             CardType = query.CardType,
             Search = query.Search,
+            CanSearchCustomerEmail = CanViewCustomers,
             BatchNumber = query.BatchNumber,
             CustomerId = query.CustomerId,
             Page = query.Page,
@@ -413,10 +419,13 @@ public class GiftCardsApiController(
             : Ok(MapDetail(result.ResultObject));
     }
 
-    // Whoever issues a card sees its code once, to print it or send it on.
+    // Whoever issues a card sees its code once, to print it or send it on, with the recipient they entered.
     private GiftCardDetailDto MapIssued(GiftCard card)
     {
         var detail = MapDetail(card);
+        detail.RecipientEmail = card.RecipientEmail;
+        detail.RecipientName = card.RecipientName;
+        detail.PersonalMessage = card.PersonalMessage;
         detail.Code = card.Code;
         detail.PhysicalCardNumber = card.PhysicalCardNumber;
         return detail;
@@ -435,8 +444,8 @@ public class GiftCardsApiController(
         StatusCssClass = card.Status.GetStatusCssClass(),
         IsReloadable = card.IsReloadable,
         HasPin = !string.IsNullOrWhiteSpace(card.PinHash) || !string.IsNullOrWhiteSpace(card.Pin),
-        RecipientEmail = card.RecipientEmail,
-        RecipientName = card.RecipientName,
+        RecipientEmail = CanViewCustomers ? card.RecipientEmail : CustomerDataMask.Email(card.RecipientEmail),
+        RecipientName = CanViewCustomers ? card.RecipientName : CustomerDataMask.Text(card.RecipientName),
         BatchNumber = card.BatchNumber,
         ActivationDate = card.ActivationDate,
         ExpirationDate = card.ExpirationDate,
@@ -456,15 +465,15 @@ public class GiftCardsApiController(
         StatusCssClass = card.Status.GetStatusCssClass(),
         IsReloadable = card.IsReloadable,
         HasPin = !string.IsNullOrWhiteSpace(card.PinHash) || !string.IsNullOrWhiteSpace(card.Pin),
-        RecipientEmail = card.RecipientEmail,
-        RecipientName = card.RecipientName,
+        RecipientEmail = CanViewCustomers ? card.RecipientEmail : CustomerDataMask.Email(card.RecipientEmail),
+        RecipientName = CanViewCustomers ? card.RecipientName : CustomerDataMask.Text(card.RecipientName),
         BatchNumber = card.BatchNumber,
         ActivationDate = card.ActivationDate,
         ExpirationDate = card.ExpirationDate,
         DateCreated = card.DateCreated,
         PurchasedByCustomerId = card.PurchasedByCustomerId,
         IssuedToCustomerId = card.IssuedToCustomerId,
-        PersonalMessage = card.PersonalMessage,
+        PersonalMessage = CanViewCustomers ? card.PersonalMessage : CustomerDataMask.Text(card.PersonalMessage),
         SourceInvoiceId = card.SourceInvoiceId,
         SourceLineItemId = card.SourceLineItemId,
         PhysicalCardNumber = GiftCardCodeMask.IsSameSecret(card.PhysicalCardNumber, card.Code)

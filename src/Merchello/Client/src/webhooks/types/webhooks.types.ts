@@ -118,6 +118,8 @@ export interface OutboundDeliveryDetailDto extends OutboundDeliveryDto {
   emailSubject: string | null;
   emailFrom: string | null;
   emailBody: string | null;
+  /** The request and response bodies are hidden because this user may not view customers. */
+  isCustomerDataHidden?: boolean;
 }
 
 // Webhook Topic DTOs

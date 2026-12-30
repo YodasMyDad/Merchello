@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Timeout must be between 1 and 300 seconds",
     "headerNameRequiredWhenValue": "Header name is required when a header value is entered",
     "duplicateHeaderName": "Duplicate custom header name: %0%",
+    "headerValueRequiredAfterRename": "Enter the value of header %0% again",
     "enterUrlFirst": "Enter a URL first",
     "connectedSuccessfully": "Connected successfully (%0%ms)",
     "httpStatusCode": "HTTP %0%",

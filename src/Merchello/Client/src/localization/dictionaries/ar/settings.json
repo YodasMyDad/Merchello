@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "يجب أن تتراوح مهلة الانتظار بين 1 و300 ثانية",
     "headerNameRequiredWhenValue": "اسم الترويسة مطلوب عند إدخال قيمة للترويسة",
     "duplicateHeaderName": "اسم ترويسة مخصصة مكرر: %0%",
+    "headerValueRequiredAfterRename": "أدخل قيمة الترويسة %0% مرة أخرى",
     "enterUrlFirst": "أدخل عنوان URL أولاً",
     "connectedSuccessfully": "تم الاتصال بنجاح (%0% مللي ثانية)",
     "httpStatusCode": "HTTP %0%",

@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "제한 시간은 1~300초 사이여야 합니다",
     "headerNameRequiredWhenValue": "헤더 값을 입력할 때는 헤더 이름도 입력해야 합니다",
     "duplicateHeaderName": "중복된 사용자 지정 헤더 이름: %0%",
+    "headerValueRequiredAfterRename": "헤더 %0%의 값을 다시 입력하세요",
     "enterUrlFirst": "먼저 URL을 입력하세요",
     "connectedSuccessfully": "연결 성공 (%0%ms)",
     "httpStatusCode": "HTTP %0%",

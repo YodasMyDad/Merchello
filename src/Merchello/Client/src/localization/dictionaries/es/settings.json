@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "El tiempo de espera debe estar entre 1 y 300 segundos",
     "headerNameRequiredWhenValue": "El nombre del encabezado es obligatorio cuando se introduce un valor de encabezado",
     "duplicateHeaderName": "Nombre de encabezado personalizado duplicado: %0%",
+    "headerValueRequiredAfterRename": "Introduzca de nuevo el valor de la cabecera %0%",
     "enterUrlFirst": "Introduce primero una URL",
     "connectedSuccessfully": "Conectado correctamente (%0%ms)",
     "httpStatusCode": "HTTP %0%",

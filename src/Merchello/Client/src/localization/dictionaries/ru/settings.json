@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Тайм-аут должен быть от 1 до 300 секунд",
     "headerNameRequiredWhenValue": "При указании значения заголовка необходимо указать его имя",
     "duplicateHeaderName": "Повторяющееся имя пользовательского заголовка: %0%",
+    "headerValueRequiredAfterRename": "Введите значение заголовка %0% ещё раз",
     "enterUrlFirst": "Сначала введите URL",
     "connectedSuccessfully": "Подключение успешно (%0% мс)",
     "httpStatusCode": "HTTP %0%",

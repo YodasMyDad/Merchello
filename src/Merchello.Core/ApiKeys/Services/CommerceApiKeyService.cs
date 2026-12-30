@@ -53,25 +53,25 @@ public class CommerceApiKeyService(
 
     private static readonly IReadOnlyList<CommerceApiKeyPermissionOptionDto> AllAssignablePermissions =
     [
-        new() { Verb = MerchelloPermissions.Catalog.Read, Group = "Catalog", Label = "View Catalog", Description = "Read products, variants, collections, types, filters, markets, and price lists." },
+        new() { Verb = MerchelloPermissions.Catalog.Read, Group = "Catalog", Label = "View Catalog", Description = "Read products, variants, collections, types, filters, markets, and price lists. E-mail addresses in the waiting list also need View Customers." },
         new() { Verb = MerchelloPermissions.Catalog.Write, Group = "Catalog", Label = "Edit Catalog", Description = "Create and update products, variants, inventory, collections, and price lists." },
         new() { Verb = MerchelloPermissions.Catalog.Delete, Group = "Catalog", Label = "Delete Catalog", Description = "Delete products, collections, types, and filters." },
         new() { Verb = MerchelloPermissions.Orders.Read, Group = "Orders", Label = "View Orders", Description = "Read orders, invoices, draft orders, returns, subscriptions, and shipments." },
         new() { Verb = MerchelloPermissions.Orders.Write, Group = "Orders", Label = "Edit Orders & Payments", Description = "Create/edit orders, draft orders, capture/void payments, and manage returns." },
         new() { Verb = MerchelloPermissions.Orders.Fulfil, Group = "Orders", Label = "Fulfil Orders & Shipments", Description = "Create shipments, update tracking, and confirm local pickup." },
         new() { Verb = MerchelloPermissions.Orders.Delete, Group = "Orders", Label = "Cancel & Delete Orders", Description = "Cancel invoices/orders and delete draft orders." },
-        new() { Verb = MerchelloPermissions.Discounts.Read, Group = "Discounts", Label = "View Discounts & Gift Cards", Description = "Read discounts, coupons, gift cards, and upsell rules." },
+        new() { Verb = MerchelloPermissions.Discounts.Read, Group = "Discounts", Label = "View Discounts & Gift Cards", Description = "Read discounts, coupons, gift cards, and upsell rules. The recipient of a gift card also needs View Customers." },
         new() { Verb = MerchelloPermissions.Discounts.Write, Group = "Discounts", Label = "Manage Discounts", Description = "Create/edit discounts and upsell rules." },
         new() { Verb = MerchelloPermissions.GiftCards.Manage, Group = "Discounts", Label = "Manage Gift Cards", Description = "Issue, reload, adjust, suspend, activate, and cancel gift cards." },
         new() { Verb = MerchelloPermissions.GiftCards.ViewCodes, Group = "Discounts", Label = "Reveal Gift Card Codes", Description = "Read the full code of an issued gift card. Whoever has the code can spend the card." },
-        new() { Verb = MerchelloPermissions.Customers.Read, Group = "Customers", Label = "View Customers", Description = "Read customer profiles, addresses, and segments." },
+        new() { Verb = MerchelloPermissions.Customers.Read, Group = "Customers", Label = "View Customers", Description = "Read customer profiles, addresses, and segments, and customer data in logs, waiting lists, and gift cards." },
         new() { Verb = MerchelloPermissions.Customers.Write, Group = "Customers", Label = "Manage Customers", Description = "Create/edit customers, addresses, tags, and segments." },
         new() { Verb = MerchelloPermissions.Customers.Export, Group = "Customers", Label = "Export Customer PII & Orders", Description = "Export customer lists, order CSVs, and DSAR packages." },
         new() { Verb = MerchelloPermissions.Customers.Erase, Group = "Customers", Label = "Erase Customers (GDPR)", Description = "Delete or GDPR-anonymize customer records." },
         new() { Verb = MerchelloPermissions.Reports.Read, Group = "Reports", Label = "View Analytics & Reports", Description = "Query financial, tax, SKU, inventory, and cohort analytics reports." },
         new() { Verb = MerchelloPermissions.Reviews.Read, Group = "Reviews", Label = "View Reviews", Description = "Read product reviews and moderation queues." },
         new() { Verb = MerchelloPermissions.Reviews.Write, Group = "Reviews", Label = "Moderate Reviews", Description = "Approve, reject, reply to, or delete product reviews." },
-        new() { Verb = MerchelloPermissions.Settings.Read, Group = "Settings", Label = "View Settings, Webhooks & Audit", Description = "Read store settings, webhooks, warehouses, tax, shipping, and audit trail logs." },
+        new() { Verb = MerchelloPermissions.Settings.Read, Group = "Settings", Label = "View Settings, Webhooks & Audit", Description = "Read store settings, webhooks, warehouses, tax, shipping, and audit trail logs. Customer data in the logs also needs View Customers." },
         new() { Verb = MerchelloPermissions.Settings.Write, Group = "Settings", Label = "Edit Store Settings & Webhooks", Description = "Modify store settings, webhooks, warehouses, tax, and shipping configuration." },
         new() { Verb = MerchelloPermissions.Providers.Manage, Group = "Settings", Label = "Manage Providers", Description = "Configure payment, shipping, tax, fulfilment, and search providers." }
     ];

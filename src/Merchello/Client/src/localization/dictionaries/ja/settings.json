@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "タイムアウトは 1〜300 秒の範囲で指定してください",
     "headerNameRequiredWhenValue": "ヘッダー値を入力する場合はヘッダー名が必須です",
     "duplicateHeaderName": "カスタムヘッダー名が重複しています: %0%",
+    "headerValueRequiredAfterRename": "ヘッダー %0% の値をもう一度入力してください",
     "enterUrlFirst": "先に URL を入力してください",
     "connectedSuccessfully": "接続に成功しました（%0%ms）",
     "httpStatusCode": "HTTP %0%",

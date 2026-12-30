@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Le délai d'expiration doit être compris entre 1 et 300 secondes",
     "headerNameRequiredWhenValue": "Le nom d'en-tête est requis lorsqu'une valeur d'en-tête est saisie",
     "duplicateHeaderName": "Nom d'en-tête personnalisé en double : %0%",
+    "headerValueRequiredAfterRename": "Saisissez à nouveau la valeur de l’en-tête %0%",
     "enterUrlFirst": "Saisissez d'abord une URL",
     "connectedSuccessfully": "Connexion réussie (%0% ms)",
     "httpStatusCode": "HTTP %0%",

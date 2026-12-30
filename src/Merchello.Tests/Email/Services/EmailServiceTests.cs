@@ -54,6 +54,7 @@ public class EmailServiceTests
         _attachmentStorageServiceMock = new Mock<IEmailAttachmentStorageService>();
         _templateRendererMock = new Mock<IEmailTemplateRenderer>();
         _emailSenderMock = new Mock<IEmailSender>();
+        _emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         _sampleNotificationFactoryMock = new Mock<ISampleNotificationFactory>();
 
         // Default token resolver behavior (resolves {{customer.email}} to a valid address by default)
@@ -306,6 +307,7 @@ public class EmailServiceTests
     [Fact]
     public void GetSmtpStatus_WhenUnconfigured_ReportsNotConfigured()
     {
+        _emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(false);
         var status = _service.GetSmtpStatus();
         status.IsConfigured.ShouldBeFalse();
     }

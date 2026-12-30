@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Тайм-аут має бути від 1 до 300 секунд",
     "headerNameRequiredWhenValue": "Якщо вказано значення заголовка, назва заголовка обов'язкова",
     "duplicateHeaderName": "Дублікат назви користувацького заголовка: %0%",
+    "headerValueRequiredAfterRename": "Введіть значення заголовка %0% ще раз",
     "enterUrlFirst": "Спочатку введіть URL",
     "connectedSuccessfully": "Підключення успішне (%0% мс)",
     "httpStatusCode": "HTTP %0%",

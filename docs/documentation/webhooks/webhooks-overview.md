@@ -84,6 +84,7 @@ Content-Type: application/json
 
 - `TimeoutSeconds` is clamped to `1–300` seconds (defaults to `DefaultTimeoutSeconds`).
 - Custom `headers` are validated against HTTP header token rules, CRLF control characters, and reserved headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Content-Type`, `X-Merchello-*`).
+- Saved header values are never shown: a `GET` returns `********` for each. Send `********` back under the same name to keep the value. Under a new name it is refused, so enter the value again when you rename a header.
 - `201 Created` (and the backoffice creation dialog) returns the generated HMAC `secret` **once**; subsequent `GET`/`PUT` responses return `null`. Rotate anytime via `POST /umbraco/api/v1/webhooks/{id}/regenerate-secret`.
 
 ## Payload Envelope, Headers & HMAC Verification
@@ -138,7 +139,7 @@ public static bool VerifyWebhook(byte[] rawBody, string? signature, string secre
 
 ## Backoffice API
 
-Requires `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus `Merchello.Settings.Read` (reads) or `Merchello.Settings.Write` (mutations/test/retry). Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
+Requires `MerchelloAuthorizationPolicies.SectionAccessMerchello` plus `Merchello.Settings.Read` (reads) or `Merchello.Settings.Write` (mutations/test/retry). The request and response bodies of a delivery also need `Merchello.Customers.Read`, because an order names its customer ([details](../store-configuration/permissions-and-rbac.md#customer-data-on-other-pages)). Source: [WebhooksApiController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/WebhooksApiController.cs).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |

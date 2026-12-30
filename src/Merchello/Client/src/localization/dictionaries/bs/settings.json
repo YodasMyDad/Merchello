@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Vremensko ograničenje mora biti između 1 i 300 sekundi",
     "headerNameRequiredWhenValue": "Naziv zaglavlja je obavezan kada je unesena vrijednost zaglavlja",
     "duplicateHeaderName": "Duplicirani naziv prilagođenog zaglavlja: %0%",
+    "headerValueRequiredAfterRename": "Ponovo unesite vrijednost zaglavlja %0%",
     "enterUrlFirst": "Prvo unesite URL",
     "connectedSuccessfully": "Uspješno povezano (%0%ms)",
     "httpStatusCode": "HTTP %0%",

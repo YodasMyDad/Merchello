@@ -376,9 +376,15 @@ public class WebhookService(
                 Dictionary<string, string>? protectedHeadersToSave = null;
                 if (parameters.Headers != null)
                 {
-                    var existingPlaintextHeaders = isTargetUrlChanged
-                        ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                        : UnprotectHeaders(subscription.Headers);
+                    var existingPlaintextHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (!isTargetUrlChanged)
+                    {
+                        foreach (var (savedKey, savedValue) in UnprotectHeaders(subscription.Headers))
+                        {
+                            existingPlaintextHeaders[savedKey] = savedValue;
+                        }
+                    }
+
                     var resolvedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var (headerKey, headerValue) in parameters.Headers)
                     {
@@ -1534,6 +1540,13 @@ public class WebhookService(
             }
 
             var value = kvp.Value ?? string.Empty;
+            if (string.Equals(value, MaskedHeaderValuePlaceholder, StringComparison.Ordinal))
+            {
+                // The mask stands for a saved value, and no value is saved under this name.
+                error = $"Enter the value of header '{key}' again.";
+                return false;
+            }
+
             if (WebhookDispatcher.ContainsUnsafeHeaderValueChars(value))
             {
                 error = $"Custom header '{key}' contains invalid control characters.";

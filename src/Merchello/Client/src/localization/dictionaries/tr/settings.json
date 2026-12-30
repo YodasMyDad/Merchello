@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Zaman aşımı 1 ile 300 saniye arasında olmalıdır",
     "headerNameRequiredWhenValue": "Bir başlık değeri girildiğinde başlık adı gereklidir",
     "duplicateHeaderName": "Yinelenen özel başlık adı: %0%",
+    "headerValueRequiredAfterRename": "%0% üst bilgisinin değerini yeniden girin",
     "enterUrlFirst": "Önce bir URL girin",
     "connectedSuccessfully": "Bağlantı başarılı (%0% ms)",
     "httpStatusCode": "HTTP %0%",

@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Thời gian chờ phải từ 1 đến 300 giây",
     "headerNameRequiredWhenValue": "Tên header là bắt buộc khi đã nhập giá trị header",
     "duplicateHeaderName": "Trùng tên header tùy chỉnh: %0%",
+    "headerValueRequiredAfterRename": "Nhập lại giá trị của header %0%",
     "enterUrlFirst": "Nhập URL trước",
     "connectedSuccessfully": "Kết nối thành công (%0%ms)",
     "httpStatusCode": "HTTP %0%",

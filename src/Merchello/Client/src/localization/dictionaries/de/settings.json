@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Die Zeitüberschreitung muss zwischen 1 und 300 Sekunden liegen",
     "headerNameRequiredWhenValue": "Ein Header-Name ist erforderlich, wenn ein Header-Wert eingegeben wurde",
     "duplicateHeaderName": "Doppelter benutzerdefinierter Header-Name: %0%",
+    "headerValueRequiredAfterRename": "Geben Sie den Wert des Headers %0% erneut ein",
     "enterUrlFirst": "Geben Sie zuerst eine URL ein",
     "connectedSuccessfully": "Verbindung erfolgreich (%0% ms)",
     "httpStatusCode": "HTTP %0%",

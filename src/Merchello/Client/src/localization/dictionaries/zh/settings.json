@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "超时时间必须在 1 到 300 秒之间",
     "headerNameRequiredWhenValue": "填写请求头值时必须填写请求头名称",
     "duplicateHeaderName": "自定义请求头名称重复：%0%",
+    "headerValueRequiredAfterRename": "请重新输入标头 %0% 的值",
     "enterUrlFirst": "请先输入 URL",
     "connectedSuccessfully": "连接成功（%0% 毫秒）",
     "httpStatusCode": "HTTP %0%",

@@ -1243,6 +1243,7 @@
     "timeoutRangeError": "Timeout måste vara mellan 1 och 300 sekunder",
     "headerNameRequiredWhenValue": "Rubriknamn krävs när ett rubrikvärde anges",
     "duplicateHeaderName": "Duplicerat namn på anpassad rubrik: %0%",
+    "headerValueRequiredAfterRename": "Ange värdet för headern %0% igen",
     "enterUrlFirst": "Ange en URL först",
     "connectedSuccessfully": "Ansluten (%0% ms)",
     "httpStatusCode": "HTTP %0%",

@@ -109,6 +109,7 @@ public class EnterpriseConfigFixesTests
         var attachmentStorageMock = new Mock<IEmailAttachmentStorageService>();
         var templateRendererMock = new Mock<IEmailTemplateRenderer>();
         var emailSenderMock = new Mock<IEmailSender>();
+        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
         var sampleFactoryMock = new Mock<ISampleNotificationFactory>();
 
         EmailModel<DummyEmailNotification>? capturedModel = null;
