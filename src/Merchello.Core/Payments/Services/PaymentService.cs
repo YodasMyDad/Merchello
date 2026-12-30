@@ -3706,14 +3706,9 @@ public partial class PaymentService(
             : DateTime.SpecifyKind(dateReceived, DateTimeKind.Utc);
 
         // Date-only values (midnight) should not sort ahead of same-day invoices on statements.
-        if (utc.TimeOfDay == TimeSpan.Zero)
-        {
-            var now = DateTime.UtcNow;
-            var withTime = utc.Date.Add(now.TimeOfDay);
-            return withTime > now ? now : withTime;
-        }
-
-        return utc;
+        var now = DateTime.UtcNow;
+        var received = utc.TimeOfDay == TimeSpan.Zero ? utc.Date.Add(now.TimeOfDay) : utc;
+        return received > now ? now : received;
     }
 
     private static bool BackfillSettlementAndRisk(Payment existingPayment, RecordPaymentParameters parameters)

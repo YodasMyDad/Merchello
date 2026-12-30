@@ -94,6 +94,8 @@ JSON payloads use an envelope (`camelCase` except `api_version`):
 { "id": "0194f2b0-0000-7000-8000-000000000001", "topic": "order.created", "timestamp": "2026-01-15T12:00:00Z", "api_version": "2024-01", "data": { } }
 ```
 
+All dates in `data` are in UTC and end in `Z`.
+
 Every delivery sends `X-Merchello-Topic` (topic key or `test.ping`), `X-Merchello-Delivery-Id` (`OutboundDelivery.Id` GUID for idempotency), `X-Merchello-Timestamp` (UTC Unix seconds), and `User-Agent: Merchello-Webhooks/1.0`. Sent request headers (`Authorization`, API key, and custom header values redacted as `[REDACTED]`) and full response headers persist on each delivery for inspection in **Delivery Details**.
 
 | `WebhookAuthType` | Value | Behavior |

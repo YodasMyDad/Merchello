@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep, toReceivedMoment } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import type {
   ManualPaymentModalData,
@@ -170,7 +170,7 @@ export class MerchelloManualPaymentModalElement extends UmbModalBaseElement<
       amount: this._amount,
       paymentMethod: this._paymentMethod,
       reference: this._reference.trim() || null,
-      dateReceived: this._dateReceived || null,
+      dateReceived: toReceivedMoment(this._dateReceived),
       description: this._description.trim() || undefined,
       idempotencyKey: this.#idempotencyKey,
     });

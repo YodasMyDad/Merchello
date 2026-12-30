@@ -56,7 +56,7 @@ public static class McpToolJsonHelper
             return val;
         }
 
-        if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), out var parsed))
+        if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
         }
@@ -86,26 +86,15 @@ public static class McpToolJsonHelper
         return Guid.TryParse(str, out var guid) ? guid : null;
     }
 
-    public static DateTime? GetOptionalDateTimeUtc(JsonElement args, string name)
-    {
-        var str = GetOptionalString(args, name);
-        if (string.IsNullOrWhiteSpace(str))
-        {
-            return null;
-        }
-
-        if (DateTimeOffset.TryParse(str, out var dto))
-        {
-            return dto.UtcDateTime;
-        }
-
-        if (DateTime.TryParse(str, out var dt))
-        {
-            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-        }
-
-        return null;
-    }
+    /// <summary>Reads a date. One without a time zone is in UTC, as the names of the arguments say.</summary>
+    public static DateTime? GetOptionalDateTimeUtc(JsonElement args, string name) =>
+        DateTimeOffset.TryParse(
+            GetOptionalString(args, name),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var date)
+            ? date.UtcDateTime
+            : null;
 
     public static List<string> GetStringList(JsonElement args, string name)
     {

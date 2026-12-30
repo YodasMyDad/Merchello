@@ -251,7 +251,11 @@ public class InterruptedGiftCardReviewTests : PurchasedGiftCardTestBase, IClassF
                 break;
         }
 
-        result?.Success.ShouldBeTrue(string.Join(" ", result.Messages.Select(m => m.Message)));
+        if (result is not null)
+        {
+            result.Success.ShouldBeTrue(string.Join(" ", result.Messages.Select(m => m.Message)));
+        }
+
         Fixture.DbContext.ChangeTracker.Clear();
     }
 

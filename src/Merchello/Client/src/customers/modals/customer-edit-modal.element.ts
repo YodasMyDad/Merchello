@@ -25,7 +25,7 @@ import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MerchelloMissingChoicesController } from "@shared/controllers/missing-choices.controller.js";
 import { getCurrencyCode } from "@api/store-settings.js";
-import { formatDateTime, getCurrencyStep } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatDateTime, getCurrencyStep } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
   getCurrentUserPermissions,
@@ -1941,7 +1941,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                                               this,
                                               "merchelloCustomers_nextBilling",
                                               "Next billing: %0%",
-                                              formatDateTime(sub.nextBillingDate),
+                                              formatCalendarDay(sub.nextBillingDate),
                                             )}
                                           </div>
                                         `

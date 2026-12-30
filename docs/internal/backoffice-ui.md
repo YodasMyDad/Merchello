@@ -45,6 +45,8 @@ Source of truth for native Umbraco v17/v18/v19 backoffice UI in `src/Merchello/C
 - **Collection toolbar (`shared/styles/collection-layout.styles.ts`):** Always keep `.search-box` (`flex: 1 1 auto`) and `.header-actions` (`margin-left: auto; flex-shrink: 0`) inside `.filters > .filters-top` (even when search is conditional).
 - **`UmbSorterController` & Draggable Settings Lists:** Use `UmbSorterController` with grab handles, position badges, keyboard **Move up / Move down** buttons, inline `<uui-toggle>` for Active, and sidebar modals for create/edit (never manual numeric `SortOrder` inputs) on ordered configuration lists (`return-reasons-tab`, `custom-order-statuses-tab`). Keep `containerSelector` mounted while enabled; disable in non-sortable/`readonly` modes and reset on return. Simple Mode Shipping mounts `<merchello-local-pickup-editor>` for Click & Collect.
 
+- **Moments and days:** Every date from the server ends in `Z`. Show a moment (created, paid, shipped) in local time with `formatRelativeDate`, `formatDateTime` or `formatShortDate`. Show a day (due date, expiry date, trial end, billing date and period) with `formatCalendarDay`, which counts in UTC like the server, the PDFs and the emails; local time would show the day before in America. Send the day of a received payment with `toReceivedMoment`. The storefront widgets have the same split (`_formatDate`, `_formatDay`).
+
 ## 7. Grouped RBAC Sidebar, Multi-Store Switcher & Trees
 
 - **Grouped Sidebar (`src/section/manifest.ts`):** 4 native `sectionSidebarApp` (`kind: "menu"`) groups (**Sales**, **Catalog & Marketing**, **Logistics** [reactive `Merchello.Condition.StoreMode`], **Configuration**) with 16 top-level items and 6 native Umbraco expandable `kind: "tree"` subtrees:

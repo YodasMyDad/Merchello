@@ -44,6 +44,7 @@ using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Configuration.Models;
@@ -229,6 +230,25 @@ public class MerchelloDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(Assembly.GetExecutingAssembly());
+        ReadDatesAsUtc(modelBuilder);
+    }
+
+    /// <summary>
+    /// All dates are UTC, but the database does not keep that mark. Without it, JSON has no "Z", and code that converts a date
+    /// to UTC moves it by the offset of the server. A mapping can still set a converter of its own.
+    /// </summary>
+    private static void ReadDatesAsUtc(ModelBuilder modelBuilder)
+    {
+        var converter = new ValueConverter<DateTime, DateTime>(
+            value => value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value,
+            value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+        foreach (var date in modelBuilder.Model.GetEntityTypes()
+                     .SelectMany(type => type.GetProperties())
+                     .Where(property => property.GetValueConverter() == null &&
+                                        (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) == typeof(DateTime)))
+        {
+            date.SetValueConverter(converter);
+        }
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)

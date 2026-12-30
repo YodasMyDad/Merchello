@@ -161,9 +161,9 @@ public class StoreConfigurationHealthCheckTests : IDisposable
 
         var page = await check.GetDetailPageAsync(1, 10);
 
-        var item = page.Items.SingleOrDefault(i => i.Id == "several-default-stores");
-        (item != null).ShouldBe(isSecondDefault);
-        item?.Description!.ShouldContain("Main shop, UK shop");
+        var items = page.Items.Where(i => i.Id == "several-default-stores").ToList();
+        items.Count.ShouldBe(isSecondDefault ? 1 : 0);
+        items.ShouldAllBe(i => i.Description!.Contains("Main shop, UK shop"));
     }
 
     [Fact]

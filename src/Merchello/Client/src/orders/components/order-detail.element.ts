@@ -45,7 +45,7 @@ import { getShippingWarningState } from "@orders/utils/shipping-warning.utils.js
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
-import { formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import {
@@ -2774,7 +2774,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <div>
               <strong>${localizeTerm(this, "merchelloOrders_invoiceOverdueHeadline", "Invoice Overdue")}</strong>
               <p>
-                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatShortDate(order.dueDate))}${order.daysUntilDue != null
+                ${localizeTerm(this, "merchelloOrders_paymentWasDueOn", "Payment was due on %0%", formatCalendarDay(order.dueDate))}${order.daysUntilDue != null
                   ? ` (${Math.abs(order.daysUntilDue) === 1
                       ? localizeTerm(this, "merchelloOrders_dayOverdueSingular", "%0% day overdue", Math.abs(order.daysUntilDue))
                       : localizeTerm(this, "merchelloOrders_daysOverduePlural", "%0% days overdue", Math.abs(order.daysUntilDue))})`
@@ -2793,7 +2793,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-calendar"></uui-icon>
             <div>
               <strong>
-                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatShortDate(order.dueDate))}
+                ${localizeTerm(this, "merchelloOrders_paymentDueHeadline", "Payment Due %0%", formatCalendarDay(order.dueDate))}
               </strong>
               <p>
                 ${order.daysUntilDue === 0

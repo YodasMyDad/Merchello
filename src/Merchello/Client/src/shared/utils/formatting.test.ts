@@ -14,6 +14,8 @@ import {
   getSafeHttpUrl,
   getSafeHttpOrRelativeUrl,
   formatLocalDateInput,
+  formatCalendarDay,
+  toReceivedMoment,
 } from "@shared/utils/formatting.js";
 
 describe("formatting utilities", () => {
@@ -238,26 +240,52 @@ describe("formatting utilities", () => {
     });
   });
 
-  describe("formatRelativeDate (UTC-aware inputs)", () => {
+  describe("dates in the time zone of the reader", () => {
+    const timeZone = process.env.TZ;
+
     beforeEach(() => {
+      process.env.TZ = "America/New_York";
       vi.useFakeTimers();
-      vi.setSystemTime(new Date("2024-06-15T07:53:00Z"));
+      vi.setSystemTime(new Date("2026-12-31T02:00:00Z")); // 21:00 on 30 December
     });
 
     afterEach(() => {
       vi.useRealTimers();
+      if (timeZone === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = timeZone;
+      }
     });
 
-    it("formats prior UTC calendar day as yesterday", () => {
-      const result = formatRelativeDate("2024-06-14T15:00:00Z");
-      expect(result).toContain("Yesterday at ");
-      expect(result).toMatch(/03:00\s?PM/);
+    it("shows a moment in local time, like the full date beside it", () => {
+      expect(formatRelativeDate("2026-12-31T01:00:00Z")).toMatch(/^Today at 08:00\s?PM$/);
+      expect(formatRelativeDate("2026-12-30T01:00:00Z")).toMatch(/^Yesterday at 08:00\s?PM$/);
+      expect(formatRelativeDate("2026-12-28T01:00:00Z")).toMatch(/^Sunday at 08:00\s?PM$/);
+      expect(formatDateTime("2026-12-31T01:00:00Z")).toMatch(/December 30, 2026 at 08:00\s?PM/);
     });
 
-    it("formats same UTC calendar day as today", () => {
-      const result = formatRelativeDate("2024-06-15T03:00:00Z");
-      expect(result).toContain("Today at ");
-      expect(result).toMatch(/03:00\s?AM/);
+    it("shows a day as the server means it, whatever the time zone", () => {
+      expect(formatCalendarDay("2026-12-31T00:00:00Z")).toBe("Dec 31, 2026");
+      expect(formatCalendarDay("2026-12-31T23:59:59Z")).toBe("Dec 31, 2026");
+      expect(formatCalendarDay("2026-12-31T01:00:00Z", "en-GB")).toBe("31 Dec 2026");
+      expect(formatShortDate("2026-12-31T00:00:00Z")).toBe("Dec 30, 2026");
+    });
+
+    it("reads and sends days of a date input", () => {
+      expect(formatLocalDateInput(new Date())).toBe("2026-12-30");
+      expect(formatLocalDateInput(new Date("2026-12-31T06:00:00Z"))).toBe("2026-12-31");
+      expect(toReceivedMoment("2026-12-30")).toBeNull();
+      expect(toReceivedMoment("2026-12-29")).toBe("2026-12-29T12:00:00Z");
+      expect(toReceivedMoment("")).toBeNull();
+    });
+
+    it("sends yesterday as yesterday when it is still yesterday in UTC", () => {
+      process.env.TZ = "Australia/Sydney";
+      vi.setSystemTime(new Date("2026-12-30T22:00:00Z")); // 09:00 on 31 December
+
+      expect(toReceivedMoment("2026-12-31")).toBeNull();
+      expect(formatLocalDateInput(new Date(toReceivedMoment("2026-12-30")!))).toBe("2026-12-30");
     });
   });
 

@@ -8,7 +8,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency, formatDateTime, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatDateTime, formatShortDate } from "@shared/utils/formatting.js";
 import {
   getCustomerDetailHref,
   getOrderDetailHref,
@@ -1330,7 +1330,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
               `
             : nothing}
           ${card.expirationDate
-            ? html`<div><strong>${localizeTerm(this, "merchelloCommon_expires", "Expires")}:</strong> ${formatShortDate(card.expirationDate)}</div>`
+            ? html`<div><strong>${localizeTerm(this, "merchelloCommon_expires", "Expires")}:</strong> ${formatCalendarDay(card.expirationDate)}</div>`
             : nothing}
         </div>
 

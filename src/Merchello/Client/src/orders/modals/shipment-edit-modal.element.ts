@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatItemCount, formatLocalDateInput, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import type { ShipmentEditModalData, ShipmentEditModalValue } from "@orders/modals/shipment-edit-modal.token.js";
 import { ShipmentStatus, type UpdateShipmentDto } from "@orders/types/order.types.js";
 
@@ -36,7 +36,7 @@ export class MerchelloShipmentEditModalElement extends UmbModalBaseElement<
       this._trackingNumber = shipment.trackingNumber || "";
       this._trackingUrl = shipment.trackingUrl || "";
       this._actualDeliveryDate = shipment.actualDeliveryDate
-        ? shipment.actualDeliveryDate.split("T")[0]
+        ? formatLocalDateInput(new Date(shipment.actualDeliveryDate))
         : "";
       this.#initialDeliveryDateInput = this._actualDeliveryDate;
     }

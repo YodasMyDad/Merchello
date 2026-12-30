@@ -9,7 +9,7 @@ import type { OrderListItemDto } from "@orders/types/order.types.js";
 import type { OutstandingInvoicesQueryParams } from "@outstanding/types/outstanding.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatDateTime, formatNumber, formatRelativeDate } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MERCHELLO_MARK_AS_PAID_MODAL } from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { getOrderDetailHref, navigateToOrderDetail } from "@shared/utils/navigation.js";
@@ -884,12 +884,12 @@ export class MerchelloOutstandingListElement extends UmbElementMixin(LitElement)
               </div>`
             : nothing}
         </uui-table-cell>
-        <uui-table-cell title=${invoice.dueDate ? formatDateTime(invoice.dueDate) : ""}>
+        <uui-table-cell>
           ${invoice.dueDate
             ? html`
                 <div class="due-date-cell">
                   <span class=${invoice.isOverdue ? "due-date overdue" : "due-date"}>
-                    ${formatRelativeDate(invoice.dueDate)}
+                    ${formatCalendarDay(invoice.dueDate)}
                   </span>
                   ${dueCountdown
                     ? html`<span class="due-countdown ${invoice.isOverdue ? "overdue" : ""}">${dueCountdown}</span>`

@@ -810,13 +810,18 @@ export class MerchelloAccountPortalElement extends LitElement {
     return formatWidgetString(this._strings, key, fallback, ...args);
   }
 
-  private _formatDate(iso: string): string {
+  private _formatDate(iso: string, timeZone?: string): string {
     const locale = this._resolveCulture() || undefined;
     try {
-      return new Date(iso).toLocaleDateString(locale);
+      return new Date(iso).toLocaleDateString(locale, { timeZone });
     } catch {
-      return new Date(iso).toLocaleDateString();
+      return new Date(iso).toLocaleDateString(undefined, { timeZone });
     }
+  }
+
+  /** A date that means a day and not a moment, such as an expiry date. The shop counts such days in UTC. */
+  private _formatDay(iso: string): string {
+    return this._formatDate(iso, "UTC");
   }
 
   private _formatSubscriptionStatus(statusName: string, statusLabel?: string): string {
@@ -5593,7 +5598,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                   </div>
                   <p class="muted">
                     ${this._t("account.statusLabel", "Status: {0}", this._formatGiftCardStatus(gc.status))}
-                    ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDate(gc.expirationDate))}` : ""}
+                    ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDay(gc.expirationDate))}` : ""}
                   </p>
                 </article>
               `;
@@ -5975,10 +5980,10 @@ export class MerchelloAccountPortalElement extends LitElement {
                     : sub.hasFreeRenewalShipping
                       ? ` • ${this._t("checkout.renewalFreeShipping", "Free shipping on renewals")}`
                       : ""}
-                  ${sub.trialEndsAt ? ` • ${this._t("account.trialEnds", "Trial ends {0}", this._formatDate(sub.trialEndsAt))}` : ""}
-                  ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDate(sub.nextBillingDate))}` : ""}
+                  ${sub.trialEndsAt ? ` • ${this._t("account.trialEnds", "Trial ends {0}", this._formatDay(sub.trialEndsAt))}` : ""}
+                  ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDay(sub.nextBillingDate))}` : ""}
                   ${sub.nextDeliverySkippedUntilUtc
-                    ? ` • ${this._t("account.deliverySkippedUntil", "Skipped until {0}", this._formatDate(sub.nextDeliverySkippedUntilUtc))}`
+                    ? ` • ${this._t("account.deliverySkippedUntil", "Skipped until {0}", this._formatDay(sub.nextDeliverySkippedUntilUtc))}`
                     : ""}
                   ${sub.cancelAtPeriodEnd ? ` • ${this._t("account.cancelsAtPeriodEnd", "Cancels at period end")}` : ""}
                 </p>
@@ -6594,7 +6599,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                                         <span>
                                           <strong>${inv.invoiceNumber || inv.invoiceId}</strong>
                                           <span class="muted">
-                                            (${this._formatDate(inv.periodStart)} – ${this._formatDate(inv.periodEnd)})
+                                            (${this._formatDay(inv.periodStart)} – ${this._formatDay(inv.periodEnd)})
                                           </span>
                                         </span>
                                         ${inv.total != null

@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { MarkAsPaidModalData, MarkAsPaidModalValue } from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, toReceivedMoment } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -134,7 +134,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       invoiceIds: this.data.invoices.map((invoice) => invoice.id),
       paymentMethod: this._paymentMethod,
       reference: this._reference.trim() || null,
-      dateReceived: this._dateReceived || null,
+      dateReceived: toReceivedMoment(this._dateReceived),
     });
 
     if (!this.isConnected) return;

@@ -8,7 +8,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
 import type { PageChangeEventDetail, PaginationState } from "@shared/types/pagination.types.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
@@ -742,7 +742,6 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   }
 
   override render() {
-    const locale = getActiveBackofficeLocale(this);
     const refreshLabel = localizeTerm(this, "merchelloCommon_refresh", "Refresh");
     const detailsLabel = localizeTerm(this, "merchelloSubscriptions_details", "Details");
     const pauseLabel = localizeTerm(this, "merchelloCommon_pause", "Pause");
@@ -983,7 +982,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                 <uui-table-cell class="nowrap-col shown-in-detail">${sub.paymentProviderAlias}</uui-table-cell>
                                 <uui-table-cell class="nowrap-col">
                                   ${sub.nextBillingDate
-                                    ? new Date(sub.nextBillingDate).toLocaleDateString(locale)
+                                    ? formatCalendarDay(sub.nextBillingDate)
                                     : "—"}
                                 </uui-table-cell>
                                 <uui-table-cell class="actions-col shown-in-detail" @click=${(e: Event) => e.stopPropagation()}>
@@ -1204,7 +1203,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                   <strong>${localizeTerm(this, "merchelloSubscriptions_skippedCyclesLabel", "Skipped Deliveries")}:</strong>
                   ${sub.skippedBillingCyclesCount}
                   ${sub.nextDeliverySkippedUntilUtc
-                    ? ` (${localizeTerm(this, "merchelloSubscriptions_skippedUntil", "next billing %0%", new Date(sub.nextDeliverySkippedUntilUtc).toLocaleDateString(locale))})`
+                    ? ` (${localizeTerm(this, "merchelloSubscriptions_skippedUntil", "next billing %0%", formatCalendarDay(sub.nextDeliverySkippedUntilUtc))})`
                     : ""}
                 </div>
               `
@@ -1213,7 +1212,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             ? html`
                 <div>
                   <strong>${localizeTerm(this, "merchelloSubscriptions_trialEnds", "Trial Ends")}:</strong>
-                  ${new Date(sub.trialEndsAt).toLocaleDateString(locale)}
+                  ${formatCalendarDay(sub.trialEndsAt)}
                 </div>
               `
             : nothing}
@@ -1221,7 +1220,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             ? html`
                 <div>
                   <strong>${localizeTerm(this, "merchelloSubscriptions_currentPeriod", "Current Period")}:</strong>
-                  ${new Date(sub.currentPeriodStart).toLocaleDateString(locale)} – ${new Date(sub.currentPeriodEnd).toLocaleDateString(locale)}
+                  ${formatCalendarDay(sub.currentPeriodStart)} – ${formatCalendarDay(sub.currentPeriodEnd)}
                 </div>
               `
             : nothing}
@@ -1578,7 +1577,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                         ${inv.total != null ? html` — ${formatCurrency(inv.total, inv.currencyCode || sub.currencyCode)}` : nothing}
                       </div>
                       <small class="subtext">
-                        ${new Date(inv.periodStart).toLocaleDateString(locale)} – ${new Date(inv.periodEnd).toLocaleDateString(locale)}
+                        ${formatCalendarDay(inv.periodStart)} – ${formatCalendarDay(inv.periodEnd)}
                         ${inv.providerInvoiceId ? ` • ${inv.providerInvoiceId}` : ""}
                       </small>
                     </li>

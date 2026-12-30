@@ -21,9 +21,9 @@ internal static class OrderBundles
     /// <summary>
     /// The remembered contents by product. A product without parts is not a bundle. An unreadable record is empty.
     /// </summary>
-    public static Dictionary<Guid, List<BundlePart>> Read(IReadOnlyDictionary<string, object> data)
+    public static Dictionary<Guid, List<BundlePart>> Read(IReadOnlyDictionary<string, object> extendedData)
     {
-        if (!data.TryGetValue(Key, out var raw) || raw.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
+        if (!extendedData.TryGetValue(Key, out var raw) || raw.UnwrapJsonElement()?.ToString() is not { Length: > 0 } json)
         {
             return [];
         }
@@ -38,19 +38,19 @@ internal static class OrderBundles
         }
     }
 
-    public static void Save(Dictionary<string, object> data, Dictionary<Guid, List<BundlePart>> bundles)
+    public static void Save(Dictionary<string, object> extendedData, Dictionary<Guid, List<BundlePart>> bundles)
     {
         if (bundles.Count > 0)
         {
-            data[Key] = JsonSerializer.Serialize(bundles);
+            extendedData[Key] = JsonSerializer.Serialize(bundles);
         }
         else
         {
-            data.Remove(Key);
+            extendedData.Remove(Key);
         }
     }
 
-    public static bool Has(IReadOnlyDictionary<string, object> data) => Read(data).Values.Any(parts => parts.Count > 0);
+    public static bool Has(IReadOnlyDictionary<string, object> extendedData) => Read(extendedData).Values.Any(parts => parts.Count > 0);
 
     /// <summary>
     /// What one unit of this product takes from stock: its remembered parts, or the product itself.

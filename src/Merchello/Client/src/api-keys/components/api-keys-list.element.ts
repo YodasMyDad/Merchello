@@ -13,7 +13,7 @@ import type {
 import { MERCHELLO_API_KEY_MODAL } from "@api-keys/modals/api-key-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
-import { formatRelativeDate, formatShortDate, formatNumber } from "@shared/utils/formatting.js";
+import { formatCalendarDay, formatRelativeDate, formatNumber } from "@shared/utils/formatting.js";
 import { getStoreSettingsTabHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -586,7 +586,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
         </uui-table-cell>
         <uui-table-cell class="date-col">
           ${key.expiresAtUtc
-            ? formatShortDate(key.expiresAtUtc)
+            ? formatCalendarDay(key.expiresAtUtc)
             : localizeTerm(this, "merchelloApiKeys_neverExpires", "Never")}
         </uui-table-cell>
         <uui-table-cell class="nowrap-col">
