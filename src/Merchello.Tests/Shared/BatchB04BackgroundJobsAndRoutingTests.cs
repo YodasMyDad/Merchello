@@ -118,7 +118,7 @@ public class BatchB04BackgroundJobsAndRoutingTests : IClassFixture<ServiceTestFi
         var interceptedScopeProvider = InterceptedScopeProviderFactory.Create(_fixture, faultInterceptor);
 
         var emailSenderMock = new Mock<IEmailSender>();
-        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        emailSenderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
         emailSenderMock
             .Setup(s => s.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<TimeSpan?>()))
             .Callback(() => sendCount++)
@@ -200,7 +200,7 @@ public class BatchB04BackgroundJobsAndRoutingTests : IClassFixture<ServiceTestFi
 
         var sentRecipients = new List<string>();
         var emailSenderMock = new Mock<IEmailSender>();
-        emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        emailSenderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
         emailSenderMock
             .Setup(s => s.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<TimeSpan?>()))
             .Returns((EmailMessage msg, string _, bool _, TimeSpan? _) =>

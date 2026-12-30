@@ -401,7 +401,7 @@ public class SupplierDirectSubmissionIntegrationTests
             byte[]? sentAttachmentBytes = null;
             string? sentAttachmentFileName = null;
             var emailSenderMock = new Mock<IEmailSender>();
-            emailSenderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+            emailSenderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
             emailSenderMock
                 .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
                 .Callback<EmailMessage, string, bool, TimeSpan?>((msg, _, _, _) =>

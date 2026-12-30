@@ -19,9 +19,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
-using Umbraco.Cms.Search.Core.Services;
+using Umbraco.Cms.Core.Search;
 using Xunit;
-using UmbracoSearchResult = Umbraco.Cms.Search.Core.Models.Searching.SearchResult;
+using UmbracoSearchResult = Umbraco.Cms.Core.Search.Querying.SearchResult;
 
 namespace Merchello.Tests.Storefront;
 

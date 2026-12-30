@@ -37,14 +37,14 @@ public class EmailWithoutMailServerTests : IClassFixture<ServiceTestFixture>, ID
         _fixture.ResetDatabase();
         _emails = _fixture.GetService<IEmailService>();
         _sender = Mock.Get(_fixture.GetService<IEmailSender>());
-        _sender.Setup(x => x.CanSendRequiredEmail()).Returns(() => _hasMailServer);
+        _sender.Setup(x => x.IsEmailConfigured()).Returns(() => _hasMailServer);
         _sender
             .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<TimeSpan?>()))
             .Callback((EmailMessage message, string _, bool _, TimeSpan? _) => _sent.Add(message))
             .Returns(Task.CompletedTask);
     }
 
-    public void Dispose() => _sender.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+    public void Dispose() => _sender.Setup(x => x.IsEmailConfigured()).Returns(true);
 
     [Fact]
     public async Task Email_Waits_AndIsSentWhenTheMailServerIsThere()

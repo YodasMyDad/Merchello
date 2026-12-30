@@ -577,7 +577,7 @@ public class EmailService(
 
     /// <summary>Umbraco drops an email without an error when it cannot send any.</summary>
     private Task SendAsync(EmailMessage message, string emailType) =>
-        emailSender.CanSendRequiredEmail()
+        emailSender.IsEmailConfigured()
             ? emailSender.SendAsync(message, emailType, enableNotification: true, expires: null)
             : throw new InvalidOperationException(NotConfiguredMessage);
 
@@ -611,7 +611,7 @@ public class EmailService(
 
     public async Task<bool> DeliverAsync(Guid deliveryId, CancellationToken ct = default)
     {
-        if (!emailSender.CanSendRequiredEmail() && await TryWaitForMailServerAsync(deliveryId))
+        if (!emailSender.IsEmailConfigured() && await TryWaitForMailServerAsync(deliveryId))
         {
             return false;
         }
@@ -1529,14 +1529,14 @@ public class EmailService(
         {
             return new EmailSmtpStatusDto
             {
-                IsConfigured = emailSender.CanSendRequiredEmail(),
+                IsConfigured = emailSender.IsEmailConfigured(),
                 Message = "SMTP status unavailable."
             };
         }
 
         var smtp = global.Smtp;
         var isSmtpConfigured = global.IsSmtpServerConfigured || global.IsPickupDirectoryLocationConfigured;
-        var canSend = emailSender.CanSendRequiredEmail();
+        var canSend = emailSender.IsEmailConfigured();
         var deliveryMethod = smtp?.DeliveryMethod.ToString();
 
         return new EmailSmtpStatusDto

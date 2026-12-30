@@ -93,7 +93,7 @@ public class AuditBatchB27EmailUnsubscribeAbandonedAndWebhookFilterTests
 
         EmailMessage? sentMessage = null;
         var senderMock = new Mock<IEmailSender>();
-        senderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        senderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
         senderMock
             .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
             .Callback<EmailMessage, string, bool, TimeSpan?>((msg, _, _, _) => sentMessage = msg)
@@ -179,7 +179,7 @@ public class AuditBatchB27EmailUnsubscribeAbandonedAndWebhookFilterTests
         var sampleFactory = _fixture.GetService<ISampleNotificationFactory>();
         var rendererMock = new Mock<IEmailTemplateRenderer>();
         var senderMock = new Mock<IEmailSender>();
-        senderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        senderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
 
         var emailService = new EmailService(
             scopeProvider,
@@ -334,7 +334,7 @@ public class AuditBatchB27EmailUnsubscribeAbandonedAndWebhookFilterTests
 
         var hangTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var senderMock = new Mock<IEmailSender>();
-        senderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        senderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
         senderMock
             .Setup(x => x.SendAsync(It.IsAny<EmailMessage>(), It.IsAny<string>(), true, null))
             .Returns(hangTcs.Task);
@@ -394,7 +394,7 @@ public class AuditBatchB27EmailUnsubscribeAbandonedAndWebhookFilterTests
         var sampleFactory = _fixture.GetService<ISampleNotificationFactory>();
         var rendererMock = new Mock<IEmailTemplateRenderer>();
         var senderMock = new Mock<IEmailSender>();
-        senderMock.Setup(x => x.CanSendRequiredEmail()).Returns(true);
+        senderMock.Setup(x => x.IsEmailConfigured()).Returns(true);
 
         var emailService = new EmailService(
             scopeProvider,
