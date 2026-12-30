@@ -21,7 +21,7 @@ public sealed class GetSalesAnalyticsTool(
     IServiceScopeFactory serviceScopeFactory) : AIToolBase<GetSalesAnalyticsArgs>
 {
     public override string Description =>
-        "Gets Merchello store sales analytics for a date range, including gross sales, net sales, discounts, returns, shipping charges, taxes, gross profit, order volume, fulfillment counts, returning customer rate, and period-over-period percentage changes.";
+        "Gets Merchello store sales analytics for a date range, including gross sales, net sales, discounts, returns, shipping charges, taxes, gross profit, gift cards sold (not part of the sales), order volume, fulfillment counts, returning customer rate, and period-over-period percentage changes.";
 
     protected override string? DescribeInvocation(GetSalesAnalyticsArgs args)
     {
@@ -130,7 +130,8 @@ public sealed class GetSalesAnalyticsTool(
                 totalSales = breakdown.TotalSales,
                 totalCost = breakdown.TotalCost,
                 grossProfit = breakdown.GrossProfit,
-                grossProfitMarginPercent = breakdown.GrossProfitMargin
+                grossProfitMarginPercent = breakdown.GrossProfitMargin,
+                giftCardsSold = breakdown.GiftCardsSold
             }
         };
     }

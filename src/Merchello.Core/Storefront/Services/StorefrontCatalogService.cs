@@ -25,6 +25,7 @@ using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Models;
@@ -271,7 +272,7 @@ public class StorefrontCatalogService(
                         }
 
                         var ids = await orderedQuery
-                            .Skip((page - 1) * pageSize)
+                            .Skip(PagingHelper.GetSkip(page, pageSize))
                             .Take(pageSize)
                             .Select(pr => pr.Id)
                             .ToListAsync(ct);
@@ -592,7 +593,7 @@ public class StorefrontCatalogService(
         };
 
         var totalCandidates = orderedCandidates.Count;
-        var skip = (page - 1) * pageSize;
+        var skip = PagingHelper.GetSkip(page, pageSize);
         if (skip >= totalCandidates)
         {
             return new CatalogProductPageDto([], totalCandidates, page, pageSize);

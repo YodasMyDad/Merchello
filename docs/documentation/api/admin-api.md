@@ -141,6 +141,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
   - `401 Unauthorized` / `403 Forbidden`: expired/missing Bearer token or missing `Merchello.Section` permission.
   - `404 Not Found`: target entity ID does not exist.
   - `409 Conflict`: the value was changed by somebody else, or the request targets another store than the active one.
+- **Dates:** All dates are in UTC and end in `Z`, for example `2026-07-01T12:00:00Z`. A date that you send without a time zone counts as UTC. Due dates, expiry dates and billing periods are days: show them in UTC, or readers in another time zone see the day before or after.
 - **Store currency reporting:** Financial metrics and exports return both presentment currency fields and `*InStoreCurrency` equivalents.
 
 ---

@@ -8,6 +8,15 @@ export interface RefundModalData {
   suggestedRefundAmount?: number;
   storeCurrencyCode?: string;
   storeCurrencySymbol?: string;
+  /** Gets every request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<RefundResponse>) => void;
+}
+
+export interface RefundResponse {
+  error?: Error;
+  statusCode?: number;
+  /** Whether money went back. Missing when staff only said that an earlier refund was never made. */
+  isRefunded?: boolean;
 }
 
 export interface RefundModalValue {

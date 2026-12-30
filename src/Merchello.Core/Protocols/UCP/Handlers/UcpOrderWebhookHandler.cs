@@ -211,6 +211,12 @@ public class UcpOrderWebhookHandler(
         Invoice? invoice = null;
         try
         {
+            if (source.DeliveredShipmentId is { } shipmentId && IsShipmentDeliveredAlreadyNotified(shipmentId))
+            {
+                await FinishKnownDeliveryAsync(source, ct);
+                return;
+            }
+
             invoice = await FindUcpOrderAsync(source, ct);
             if (invoice != null)
             {
@@ -245,6 +251,32 @@ public class UcpOrderWebhookHandler(
                     ? "UCP webhook for {Event} could not be stored. The delivery job on this server tries again, unless the application stops first."
                     : "UCP webhook for {Event} could not be stored and is lost",
                 source);
+        }
+    }
+
+    /// <summary>
+    /// The agent has heard of this delivery, so nothing is left to do for it.
+    /// </summary>
+    private async Task FinishKnownDeliveryAsync(UcpEventSource source, CancellationToken ct)
+    {
+        try
+        {
+            var invoiceId = source.InvoiceId ??
+                (source.OrderId is { } orderId ? (await invoiceService.GetOrderWithDetailsAsync(orderId, ct))?.InvoiceId : null);
+            if (efCoreScopeProvider != null && invoiceId is { } id)
+            {
+                await UnfinishedWorkStore.FinishEntryAsync(
+                    efCoreScopeProvider,
+                    id,
+                    UnfinishedWork.UcpOrderEventKey,
+                    UcpOrderEventFollowUp.Token(source.EventType, source.DeliveredShipmentId),
+                    logger);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // The job removes the mark later, because the event is stored
+            logger.LogDebug(ex, "Could not read the order of the UCP event {Event}, which is stored already", source);
         }
     }
 
@@ -497,7 +529,6 @@ public class UcpOrderWebhookHandler(
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup

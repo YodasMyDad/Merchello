@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
@@ -21,7 +22,8 @@ public class EmailConfigurationApiController(
     IEmailConfigurationService configurationService,
     IEmailService emailService,
     IEmailTopicRegistry topicRegistry,
-    IEmailStarterPresetsService? starterPresetsService = null) : MerchelloApiControllerBase
+    IEmailStarterPresetsService? starterPresetsService = null,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get all email configurations with optional filtering.
@@ -261,7 +263,8 @@ public class EmailConfigurationApiController(
     }
 
     /// <summary>
-    /// Gets paginated outbound delivery logs for a specific email configuration.
+    /// Gets paginated outbound delivery logs for a specific email configuration. Recipients and subjects need
+    /// <c>Merchello.Customers.Read</c>.
     /// </summary>
     [HttpGet("emails/{id:guid}/deliveries")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
@@ -290,11 +293,17 @@ public class EmailConfigurationApiController(
             PageSize = pageSize
         }, ct);
 
+        foreach (var delivery in deliveries.Items)
+        {
+            HideCustomerData(delivery);
+        }
+
         return Ok(deliveries);
     }
 
     /// <summary>
-    /// Gets detailed information for a single email delivery.
+    /// Gets detailed information for a single email delivery. Recipients, subject and body need
+    /// <c>Merchello.Customers.Read</c>.
     /// </summary>
     [HttpGet("emails/deliveries/{deliveryId:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
@@ -308,6 +317,7 @@ public class EmailConfigurationApiController(
             return NotFound();
         }
 
+        HideCustomerData(detail);
         return Ok(detail);
     }
 
@@ -337,6 +347,11 @@ public class EmailConfigurationApiController(
             }
 
             return BadRequest(message);
+        }
+
+        if (result.ResultObject != null)
+        {
+            HideCustomerData(result.ResultObject);
         }
 
         return Ok(result.ResultObject);
@@ -400,6 +415,28 @@ public class EmailConfigurationApiController(
         }
 
         return Ok(result);
+    }
+
+    /// <summary>Status, error and times stay, so the log still helps to find out why an email did not arrive.</summary>
+    private void HideCustomerData(EmailDeliveryDto delivery)
+    {
+        if (currentUserPermissionService.CanViewCustomers())
+        {
+            return;
+        }
+
+        delivery.EmailRecipients = CustomerDataMask.Email(delivery.EmailRecipients);
+        delivery.EmailSubject = CustomerDataMask.Text(delivery.EmailSubject);
+        delivery.ErrorMessage = CustomerDataMask.EmailsIn(delivery.ErrorMessage);
+        if (delivery is EmailDeliveryDetailDto detail)
+        {
+            detail.Cc = CustomerDataMask.Email(detail.Cc);
+            detail.Bcc = CustomerDataMask.Email(detail.Bcc);
+            detail.ReplyTo = CustomerDataMask.Email(detail.ReplyTo);
+            detail.EmailBody = CustomerDataMask.Text(detail.EmailBody);
+            detail.IsBodyRedacted = true;
+            detail.IsCustomerDataHidden = true;
+        }
     }
 
     private EmailConfigurationDto MapToDto(EmailConfiguration config)

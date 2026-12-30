@@ -56,7 +56,7 @@ description: Pre-launch production checklist for Merchello stores covering curre
 
 ## 5. Email, Feeds, Recovery & Reminders
 
-- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records.
+- [ ] **Configure production SMTP / `IEmailSender`:** Set `DefaultFromAddress` and `DefaultFromName` in **Store Settings → Email Branding** and verify SPF/DKIM/DMARC DNS records. Open **Merchello → Configuration → Emails**: a banner tells you when Umbraco has no mail server. Then send a test email.
 - [ ] **Send test emails** from **Merchello → Emails** across active topics (order confirmation, shipping, refunds, digital downloads, return updates, review requests, back-in-stock alerts) to an external inbox.
 - [ ] **Verify Product Feeds (if enabled):** Confirm live feed URLs, currency/tax settings, and `Merchello:ProductFeeds:AutoRefreshEnabled` across active channels (**Google Shopping**, **OpenAI**, **Meta**, **TikTok**, and **Pinterest**; see [Product Feeds](../product-feeds/product-feeds-overview.md)).
 - [ ] **Confirm background schedules:** Review Abandoned Cart delays, Invoice Reminder schedules, and `Merchello:Checkout:UnpaidInvoiceExpirationHours` (`24h` default).

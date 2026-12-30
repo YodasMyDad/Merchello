@@ -48,7 +48,7 @@ productRoot.SetMaxDownloadsPerLink(5);     // 0 = unlimited / use default
 
 ## `IDigitalProductService` & Download Endpoints
 
-Links persist in `merchelloDownloadLinks` (`DownloadUrl` computed dynamically from `WebsiteUrl`). Key `IDigitalProductService` methods: `CreateDownloadLinksAsync` (idempotent), `ValidateDownloadTokenAsync`, `RecordDownloadAsync` (increments `DownloadCount`, sets `LastDownloadUtc`), `GetCustomerDownloadsAsync` (`IncludeExpired` optional, newest first), `GetInvoiceDownloadsAsync` (includes expired, ordered by `FileName`), `IsDigitalOnlyInvoiceAsync`, `RegenerateDownloadLinksAsync` (deletes/invalidates old tokens, creates fresh links with optional `NewExpiryDays`; if the buyer ends up with fewer files than before, for example because you removed a file from the product, the result has a `Warning` message instead of a `Success` message).
+Links persist in `merchelloDownloadLinks` (`DownloadUrl` computed dynamically from `WebsiteUrl`). Key `IDigitalProductService` methods: `CreateDownloadLinksAsync` (idempotent), `ValidateDownloadTokenAsync`, `RecordDownloadAsync` (increments `DownloadCount`, sets `LastDownloadUtc`), `GetCustomerDownloadsAsync` (`IncludeExpired` optional, newest first), `GetInvoiceDownloadsAsync` (includes expired, ordered by `FileName`), `IsDigitalOnlyInvoiceAsync`, `DeleteLinksOfRemovedLinesAsync`, `RegenerateDownloadLinksAsync` (deletes/invalidates old tokens, creates fresh links with optional `NewExpiryDays`; if the buyer ends up with fewer files than before, for example because you removed a file from the product, the result has a `Warning` message instead of a `Success` message).
 
 `DownloadsController` (`merchello-storefront` OpenAPI; see [Storefront API](../api/storefront-api.md)):
 
@@ -70,6 +70,10 @@ Links persist in `merchelloDownloadLinks` (`DownloadUrl` computed dynamically fr
 ## Automatic Order Completion & Content Types
 
 `DigitalProductPaymentHandler` (`[NotificationHandlerPriority(1500)]`) handles `PaymentCreatedNotification`. When `PaymentSuccess == true` and invoice reaches `InvoicePaymentStatus.Paid`, it calls `CreateDownloadLinksAsync()`, auto-completes all orders (`OrderStatus.Completed`) when `IsDigitalOnlyInvoiceAsync()` is `true`, and publishes `DigitalProductDeliveredNotification` (for email/webhook delivery) whenever digital files exist.
+
+An item without a product, such as one that staff typed into a draft order, counts as something to send. The order then stays open for you, unless the item is marked as not physical (`IsPhysicalProduct = false`). An add-on follows the product it belongs to.
+
+When staff [edit a paid order](../orders/invoice-editing.md), its downloads follow: the links of removed lines stop working, and a new digital item gets its links and the delivery email. If the order costs more after the edit, the new links come when the rest is paid. An edit never completes the order.
 
 A digital product that is a component of a [bundle](bundles.md#digital-parts) is delivered in the same way. The bundle's own order is not completed, because its other parts still have to be sent.
 

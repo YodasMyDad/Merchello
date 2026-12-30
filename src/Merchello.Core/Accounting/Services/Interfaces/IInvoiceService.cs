@@ -167,6 +167,17 @@ public interface IInvoiceService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Works out what a manual order would cost and saves nothing: no customer, no order. A tax service is not asked.
+    /// </summary>
+    /// <param name="request">The manual order request</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    /// <returns>The totals, or why the order cannot be made</returns>
+    Task<OperationResult<ManualOrderTotalsDto>> PreviewManualOrderAsync(
+        CreateManualOrderDto request,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult<ManualOrderTotalsDto>.Fail("The total of a manual order cannot be worked out in advance."));
+
+    /// <summary>
     /// Get all invoices for a customer by their billing email address.
     /// Used for displaying customer order history in the backoffice.
     /// </summary>

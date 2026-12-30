@@ -16,4 +16,9 @@ public class CommitDataSyncSessionParameters
     /// The fingerprint of the preview that the person saw.
     /// </summary>
     public string? ClearFingerprint { get; init; }
+
+    /// <summary>
+    /// The fingerprint of the session that the person checked. The import only starts when the session is still the same.
+    /// </summary>
+    public string? SessionFingerprint { get; init; }
 }

@@ -24,6 +24,7 @@ using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
@@ -841,10 +842,7 @@ public class ProductDataSyncProcessor(
             }
         }
 
-        var finalUrl = context.Options.AllowUrlChangeOnUpdate && !run.Settings.IsOwnFile
-            ? DataSyncHelpers.BuildTargetProductUrl(handle, context.Options)
-            : root.RootUrl ?? DataSyncHelpers.BuildTargetProductUrl(handle, context.Options);
-        AddRedirect(run, handle, finalUrl);
+        AddRedirect(run, handle, root.RootUrl ?? DataSyncHelpers.BuildTargetProductUrl(handle, context.Options));
         return (localizedCount, syncedCount);
 
         async Task<int> SaveNewVariantsAsync()
@@ -883,6 +881,7 @@ public class ProductDataSyncProcessor(
             !string.Equals(targetUrl, root.RootUrl, StringComparison.OrdinalIgnoreCase))
         {
             update.Edit().RootUrl = targetUrl;
+            update.Edit().KeepUrlWhenRefused = true;
         }
 
         if (update.TypeName != null)
@@ -950,6 +949,11 @@ public class ProductDataSyncProcessor(
                 context.Plan.SetNotSaved(root.Id);
                 AddIssue(run, handle, new ProductImportProblem("update_product_root_warning",
                     $"Warnings updating product '{handle}': {string.Join("; ", updateRes.Messages.Select(m => m.Message))}", rowNumber));
+            }
+            else
+            {
+                AddUrlWarnings(run, handle, updateRes, rowNumber);
+                root.RootUrl = updateRes.ResultObject?.RootUrl;
             }
         }
 
@@ -1385,6 +1389,7 @@ public class ProductDataSyncProcessor(
         var updateRootRes = await productService.UpdateProductRoot(productRootId, new UpdateProductRootDto
         {
             RootUrl = rootUrl,
+            KeepUrlWhenRefused = true,
             Description = ToTipTapJson(sanitizedHtml),
             DefaultPackageConfigurations = defaultPackage != null ? [defaultPackage] : null,
             PageTitle = seoTitle,
@@ -1394,6 +1399,11 @@ public class ProductDataSyncProcessor(
         {
             AddIssue(run, handle, new ProductImportProblem("update_product_root_warning",
                 $"Warnings updating product '{handle}': {string.Join("; ", updateRootRes.Messages.Select(m => m.Message))}", primary.RowNumber));
+        }
+        else
+        {
+            AddUrlWarnings(run, handle, updateRootRes, primary.RowNumber);
+            rootUrl = updateRootRes.ResultObject?.RootUrl ?? rootUrl;
         }
 
         // Persist Shopify ExtendedData keys (vendor, tags, handle, category, metafields)
@@ -1607,6 +1617,14 @@ public class ProductDataSyncProcessor(
     /// <summary>
     /// Adds a 301 redirect from the Shopify URL of a product to its URL here. Our own files did not come from there.
     /// </summary>
+    private void AddUrlWarnings(ProductImportRun run, string handle, CrudResult<ProductRoot> saved, int rowNumber)
+    {
+        foreach (var message in saved.Messages)
+        {
+            AddIssue(run, handle, new ProductImportProblem("product_url_kept", $"Product '{handle}': {message.Message}", rowNumber, "Handle"));
+        }
+    }
+
     private static void AddRedirect(ProductImportRun run, string handle, string rootUrl)
     {
         var sourcePath = $"/products/{handle.Trim().Trim('/')}";

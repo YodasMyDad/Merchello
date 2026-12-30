@@ -229,6 +229,9 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_netCollected", "Net collected")}</span>
             <span class="summary-value">${showValues ? this._fmtCurrency(r.totalNetCollected) : "—"}</span>
+            ${showValues && (r.totalGiftCardsRedeemed ?? 0) !== 0
+              ? html`<span class="summary-sub">${localizeTerm(this, "merchelloAnalytics_giftCardsRedeemed", "Gift cards redeemed")}: ${this._fmtCurrency(r.totalGiftCardsRedeemed ?? 0)}</span>`
+              : ""}
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_settledAmount", "Settled")}</span>

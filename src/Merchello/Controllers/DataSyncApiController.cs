@@ -307,7 +307,8 @@ public class DataSyncApiController(
     }
 
     /// <summary>
-    /// Starts the import. The body is optional: without it, the import never clears values or removes records.
+    /// Starts the import. The body is optional: without it, the import never clears values or removes records. With the
+    /// fingerprint of the session that was checked, the answer is 409 when someone changed the session since then.
     /// </summary>
     [HttpPost("data-sync/sessions/{sessionId:guid}/commit")]
     [ProducesResponseType<DataSyncRunDto>(StatusCodes.Status200OK)]
@@ -339,11 +340,13 @@ public class DataSyncApiController(
                 RequestedByUserId = userId,
                 RequestedByUserName = userName,
                 ClearBlankValues = request?.ClearBlankValues == true,
-                ClearFingerprint = request?.ClearFingerprint
+                ClearFingerprint = request?.ClearFingerprint,
+                SessionFingerprint = request?.SessionFingerprint
             },
             cancellationToken);
         if (!result.Success &&
-            result.Messages.Any(m => m.Message?.Contains("already been committed", StringComparison.OrdinalIgnoreCase) == true))
+            result.Messages.Any(m => m.Message == DataSyncService.SessionChangedMessage ||
+                                     m.Message?.Contains("already been committed", StringComparison.OrdinalIgnoreCase) == true))
         {
             return Conflict(string.Join("; ", result.Messages.Select(m => m.Message)));
         }

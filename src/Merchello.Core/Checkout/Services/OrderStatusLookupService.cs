@@ -41,7 +41,8 @@ public class OrderStatusLookupService(
     ILogger<OrderStatusLookupService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IOrderStatusLookupService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IMediaUrlResolver? mediaUrlResolver = null) : IOrderStatusLookupService
 {
     private const string TokenVersion = "v1";
     private const int MinSecretLength = 32;
@@ -317,17 +318,19 @@ public class OrderStatusLookupService(
         {
             var img = row.Images?.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u))
                 ?? row.RootImages?.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u));
-            var safe = SanitizeImageUrl(img);
-            if (!string.IsNullOrEmpty(safe))
+            if (img != null)
             {
-                map[row.Id] = safe;
+                map[row.Id] = img;
             }
         }
 
         return map;
     }
 
-    private static string? SanitizeImageUrl(string? rawImage)
+    /// <summary>
+    /// Images chosen in the backoffice are stored as the key of the media item.
+    /// </summary>
+    private string? ResolveImageUrl(string? rawImage)
     {
         if (string.IsNullOrWhiteSpace(rawImage))
         {
@@ -352,7 +355,7 @@ public class OrderStatusLookupService(
             return uri.ToString();
         }
 
-        return null;
+        return mediaUrlResolver?.ResolveMediaUrl(trimmed);
     }
 
     private static async Task<Dictionary<Guid, Warehouse>> LoadOrderWarehousesAsync(
@@ -622,6 +625,7 @@ public class OrderStatusLookupService(
         var (paymentLabel, paymentCss) = ResolvePaymentStatusBadge(paymentDetails.Status, invoice.IsCancelled);
 
         var prices = ShownLinePrices.For(invoice, currencyService, currencyCode);
+        var imageUrlsById = productImagesById.ToDictionary(image => image.Key, image => ResolveImageUrl(image.Value));
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
@@ -632,7 +636,7 @@ public class OrderStatusLookupService(
                 string? imageUrl = null;
                 if (li.ProductId.HasValue)
                 {
-                    productImagesById.TryGetValue(li.ProductId.Value, out imageUrl);
+                    imageUrlsById.TryGetValue(li.ProductId.Value, out imageUrl);
                 }
 
                 return new CheckoutLineItemDto

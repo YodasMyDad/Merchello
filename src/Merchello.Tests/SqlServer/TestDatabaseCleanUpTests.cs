@@ -60,6 +60,9 @@ public class TestDatabaseCleanUpTests
             using (var owner = new SqlConnection(database.ConnectionString))
             {
                 owner.Open();
+
+                // Other test runs make their databases at the same time. Those can lose a deadlock and try again, however often.
+                SqlServerTestServer.Execute(owner, "SET DEADLOCK_PRIORITY HIGH;");
                 SqlServerTestServer.Execute(owner, $"ALTER DATABASE [{safeName}] MODIFY NAME = [{name}];");
                 TestDatabaseName.IsAbandoned(name, TimeSpan.Zero).ShouldBeTrue();
 

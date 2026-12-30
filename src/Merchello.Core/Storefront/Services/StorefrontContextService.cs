@@ -395,7 +395,7 @@ public class StorefrontContextService(
         var regionCode = location.RegionCode;
         var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
         var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
-        var showStockLevels = await GetShowStockLevelsAsync(ct);
+        var (showStockLevels, lowStockThreshold) = await GetStockLevelSettingsAsync(ct);
         var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
         string? cachedCountryName = null;
 
@@ -428,7 +428,10 @@ public class StorefrontContextService(
                         cachedCountryName),
                     ShowStockLevels: showStockLevels,
                     AllowBackorder: false,
-                    MaxOrderableQuantity: 0);
+                    MaxOrderableQuantity: 0)
+                {
+                    LowStockThreshold = lowStockThreshold
+                };
                 continue;
             }
 
@@ -492,7 +495,10 @@ public class StorefrontContextService(
                 IsPreOrder: isPreOrder,
                 ExpectedReleaseDateUtc: expectedReleaseUtc,
                 AllowBackorder: allowBackorder,
-                MaxOrderableQuantity: maxOrderableQuantity);
+                MaxOrderableQuantity: maxOrderableQuantity)
+            {
+                LowStockThreshold = lowStockThreshold
+            };
         }
 
         return results;
@@ -511,6 +517,7 @@ public class StorefrontContextService(
         var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
         var (culture, localizedStrings) = await GetLocalizationContextAsync(ct);
         var canShipToLocation = CanShipToLocation(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
+        var (showStockLevels, lowStockThreshold) = await GetStockLevelSettingsAsync(ct);
 
         if (!canShipToLocation)
         {
@@ -529,9 +536,12 @@ public class StorefrontContextService(
                     "widget.notAvailableInCountry",
                     "Not available in {0}",
                     countryName),
-                ShowStockLevels: await GetShowStockLevelsAsync(ct),
+                ShowStockLevels: showStockLevels,
                 AllowBackorder: false,
-                MaxOrderableQuantity: 0);
+                MaxOrderableQuantity: 0)
+            {
+                LowStockThreshold = lowStockThreshold
+            };
         }
 
         var availableStock = await GetAvailableStockForLocationInternalAsync(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds, ct);
@@ -583,12 +593,15 @@ public class StorefrontContextService(
             HasStock: hasStock,
             AvailableStock: hasUnlimitedStock ? 0 : availableStock, // Don't expose int.MaxValue
             StatusMessage: statusMessage,
-            ShowStockLevels: await GetShowStockLevelsAsync(ct),
+            ShowStockLevels: showStockLevels,
             IsBackorder: isBackorder,
             IsPreOrder: isPreOrder,
             ExpectedReleaseDateUtc: expectedReleaseUtc,
             AllowBackorder: allowBackorder,
-            MaxOrderableQuantity: maxOrderableQuantity);
+            MaxOrderableQuantity: maxOrderableQuantity)
+        {
+            LowStockThreshold = lowStockThreshold
+        };
     }
 
     private async Task<(IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider)>
@@ -1539,19 +1552,20 @@ public class StorefrontContextService(
         return new BasketLocationAvailability(AllItemsAvailable: allAvailable, Items: items);
     }
 
-    private async Task<bool> GetShowStockLevelsAsync(CancellationToken ct)
+    private async Task<(bool ShowStockLevels, int LowStockThreshold)> GetStockLevelSettingsAsync(CancellationToken ct)
     {
-        const string cacheKey = "merchello:ShowStockLevels";
+        const string cacheKey = "merchello:StockLevelSettings";
         var httpContext = httpContextAccessor.HttpContext;
-        if (httpContext?.Items.TryGetValue(cacheKey, out var cached) == true && cached is bool cachedValue)
+        if (httpContext?.Items.TryGetValue(cacheKey, out var cached) == true && cached is ValueTuple<bool, int> cachedValue)
         {
             return cachedValue;
         }
 
-        var showStockLevels = _storeSettingsService != null
-            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.ShowStockLevels
-            : _settings.ShowStockLevels;
-        httpContext?.Items[cacheKey] = showStockLevels;
-        return showStockLevels;
+        var settings = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello
+            : _settings;
+        var stockLevels = (settings.ShowStockLevels, settings.LowStockThreshold);
+        httpContext?.Items[cacheKey] = stockLevels;
+        return stockLevels;
     }
 }

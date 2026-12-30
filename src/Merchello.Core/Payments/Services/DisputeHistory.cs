@@ -42,73 +42,21 @@ internal sealed class DisputeHistory
     private IEnumerable<(string Outcome, DateTime? AtUtc)> Outcomes =>
         _entries.Where(e => e.StartsWith($"{_prefix}resolved:", StringComparison.OrdinalIgnoreCase)).Select(ReadOutcome);
 
-    public static DisputeHistory Read(Dictionary<string, object> extendedData, Guid paymentId, string disputeId)
-    {
-        List<string>? entries = null;
-        if (extendedData.TryGetValue(Key, out var raw) && raw.UnwrapJsonElement()?.ToString() is { Length: > 0 } text)
-        {
-            try
-            {
-                entries = JsonSerializer.Deserialize<List<string>>(text);
-            }
-            catch (JsonException)
-            {
-                // Unreadable, so nothing is known
-            }
-        }
-
-        return new DisputeHistory(extendedData, entries ?? [], $"{paymentId:N}:{disputeId}:");
-    }
+    public static DisputeHistory Read(Dictionary<string, object> extendedData, Guid paymentId, string disputeId) =>
+        new(extendedData, ReadEntries(extendedData), $"{paymentId:N}:{disputeId}:");
 
     /// <summary>
     /// Returns the most recent provider dispute ID recorded for <paramref name="paymentId"/>, or <c>null</c> when none is stored.
     /// </summary>
-    public static string? FindLatestDisputeId(Dictionary<string, object> extendedData, Guid paymentId)
-    {
-        if (!extendedData.TryGetValue(Key, out var raw) || raw.UnwrapJsonElement()?.ToString() is not { Length: > 0 } text)
-        {
-            return null;
-        }
+    public static string? FindLatestDisputeId(Dictionary<string, object> extendedData, Guid paymentId) =>
+        ReadDisputeIds(extendedData, paymentId).LastOrDefault();
 
-        List<string>? entries;
-        try
-        {
-            entries = JsonSerializer.Deserialize<List<string>>(text);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-
-        if (entries is not { Count: > 0 })
-        {
-            return null;
-        }
-
-        var paymentPrefix = $"{paymentId:N}:";
-        for (var i = entries.Count - 1; i >= 0; i--)
-        {
-            var entry = entries[i];
-            if (!entry.StartsWith(paymentPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var rest = entry[paymentPrefix.Length..];
-            var markerIdx = rest.IndexOf(":resolved:", StringComparison.OrdinalIgnoreCase);
-            if (markerIdx < 0)
-            {
-                markerIdx = rest.LastIndexOf(":opened", StringComparison.OrdinalIgnoreCase);
-            }
-
-            if (markerIdx > 0)
-            {
-                return rest[..markerIdx];
-            }
-        }
-
-        return null;
-    }
+    /// <summary>
+    /// Returns the dispute of <paramref name="paymentId"/> that was opened and has no outcome yet, the most recent one first,
+    /// or <c>null</c> when none is stored.
+    /// </summary>
+    public static string? FindOpenDisputeId(Dictionary<string, object> extendedData, Guid paymentId) =>
+        ReadDisputeIds(extendedData, paymentId).LastOrDefault(id => !Read(extendedData, paymentId, id).WasResolved);
 
     /// <summary>
     /// Whether a webhook with this outcome says nothing new: it is a repeat, or older than what is known.
@@ -172,6 +120,44 @@ internal sealed class DisputeHistory
         }
 
         _extendedData[Key] = JsonSerializer.Serialize(_entries);
+    }
+
+    private static List<string> ReadEntries(Dictionary<string, object> extendedData)
+    {
+        if (!extendedData.TryGetValue(Key, out var raw) || raw.UnwrapJsonElement()?.ToString() is not { Length: > 0 } text)
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(text) ?? [];
+        }
+        catch (JsonException)
+        {
+            // Unreadable, so nothing is known
+            return [];
+        }
+    }
+
+    /// <summary>The dispute of each entry about the payment, the newest entry last.</summary>
+    private static IEnumerable<string> ReadDisputeIds(Dictionary<string, object> extendedData, Guid paymentId)
+    {
+        var paymentPrefix = $"{paymentId:N}:";
+        foreach (var entry in ReadEntries(extendedData).Where(e => e.StartsWith(paymentPrefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            var rest = entry[paymentPrefix.Length..];
+            var end = rest.IndexOf(":resolved:", StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                end = rest.LastIndexOf(":opened", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (end > 0)
+            {
+                yield return rest[..end];
+            }
+        }
     }
 
     private (string Outcome, DateTime? AtUtc) ReadOutcome(string entry)

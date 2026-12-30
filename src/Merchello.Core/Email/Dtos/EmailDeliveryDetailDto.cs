@@ -11,4 +11,7 @@ public class EmailDeliveryDetailDto : EmailDeliveryDto
     public string? ReplyTo { get; set; }
     public List<string> AttachmentNames { get; set; } = [];
     public bool IsBodyRedacted { get; set; }
+
+    /// <summary>Recipients, subject and body are hidden because the reader may not read customers.</summary>
+    public bool IsCustomerDataHidden { get; set; }
 }

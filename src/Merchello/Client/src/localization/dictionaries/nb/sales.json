@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Avgiftsstatus",
     "filterWarehouse": "Lager",
     "firstTimeCustomers": "Førstegangskunder",
+    "giftCardsRedeemed": "Innløste gavekort",
+    "giftCardsSold": "Solgte gavekort",
     "granularity": "Intervall",
     "granularityAuto": "Automatisk",
     "granularityDaily": "Daglig",

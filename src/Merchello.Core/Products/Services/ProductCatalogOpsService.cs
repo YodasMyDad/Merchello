@@ -274,7 +274,7 @@ public class ProductCatalogOpsService(
                 {
                     baseRootSlug = $"{source.RootUrl ?? "product"}-copy";
                 }
-                uniqueRootSlug = await GenerateUniqueRootSlugAsync(db, baseRootSlug, cancellationToken);
+                uniqueRootSlug = await ProductPageUrl.FindFreeAsync(db, baseRootSlug, Guid.Empty, cancellationToken);
 
                 // Collections (copy only Manual collections; Automated collections materialize via ProductCreatedNotification)
                 collections = [];
@@ -1808,21 +1808,6 @@ public class ProductCatalogOpsService(
         }
 
         return true;
-    }
-
-    private static async Task<string> GenerateUniqueRootSlugAsync(
-        MerchelloDbContext db,
-        string baseSlug,
-        CancellationToken ct)
-    {
-        var candidate = baseSlug;
-        var counter = 2;
-        while (await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.RootUrl == candidate, ct))
-        {
-            candidate = $"{baseSlug}-{counter++}";
-        }
-
-        return candidate;
     }
 
     private static string GenerateUniqueLocalSlug(string baseSlug, HashSet<string> usedSlugs)

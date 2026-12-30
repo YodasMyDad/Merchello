@@ -105,10 +105,6 @@ internal sealed class UcpOrderEventFollowUp(
                         _ => null
                     };
                 }
-                else if (entry.Entity.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
-                {
-                    eventType = "order.delivered";
-                }
             }
 
             if (eventType == null)
@@ -280,6 +276,12 @@ internal sealed class UcpOrderEventFollowUp(
             return;
         }
 
+        var tokens = mine.GetEntries();
+        var deliveredEventIds = tokens
+            .Select(token => ParseSource(invoiceId, token))
+            .Where(source => source.DeliveredShipmentId != null)
+            .Select(source => source.CreateEventId())
+            .ToList();
         bool isDeletedOrAnonymized;
         HashSet<(string Topic, Guid Id)> existingDeliveries = [];
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -306,7 +308,8 @@ internal sealed class UcpOrderEventFollowUp(
                     .AsNoTracking()
                     .Where(d => d.DeliveryType == OutboundDeliveryType.UcpWebhook &&
                                 d.EntityId == invoiceId &&
-                                d.DateCreated >= mine.StartedAtUtc)
+                                // The event of a delivery has the same ID every time
+                                (d.DateCreated >= mine.StartedAtUtc || deliveredEventIds.Contains(d.Id)))
                     .Select(d => new { d.Topic, d.Id })
                     .ToListAsync(CancellationToken.None);
 
@@ -337,7 +340,6 @@ internal sealed class UcpOrderEventFollowUp(
             return;
         }
 
-        var tokens = ParseTokens(mine.Detail);
         if (tokens.Count == 0)
         {
             await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.UcpOrderEventKey, logger, mine);
@@ -345,6 +347,7 @@ internal sealed class UcpOrderEventFollowUp(
         }
 
         var handler = ActivatorUtilities.CreateInstance<UcpOrderWebhookHandler>(serviceProvider);
+        List<string> queued = [];
         foreach (var token in tokens)
         {
             var source = ParseSource(invoiceId, token);
@@ -360,13 +363,17 @@ internal sealed class UcpOrderEventFollowUp(
             }
 
             await handler.StoreAsync(source, eventId, CancellationToken.None, clearUnfinishedMark: false);
+            queued.Add(token);
         }
 
         await UnfinishedWorkStore.FinishAsync(efCoreScopeProvider, invoiceId, UnfinishedWork.UcpOrderEventKey, logger, mine);
-        logger.LogWarning(
-            "The site stopped before queuing UCP order webhook(s) ({Tokens}) for invoice {InvoiceId}. They were queued now.",
-            mine.Detail,
-            invoiceId);
+        if (queued.Count > 0)
+        {
+            logger.LogWarning(
+                "The site stopped before queuing UCP order webhook(s) ({Tokens}) for invoice {InvoiceId}. They were queued now.",
+                string.Join(',', queued),
+                invoiceId);
+        }
     }
 
     private static void StartOnTrackedInvoice(Invoice invoice, IEnumerable<string> newTokens)
@@ -374,7 +381,7 @@ internal sealed class UcpOrderEventFollowUp(
         var now = DateTime.UtcNow;
         var data = new Dictionary<string, object>(invoice.ExtendedData);
         var existing = UnfinishedWork.Get(data, UnfinishedWork.UcpOrderEventKey);
-        var tokens = ParseTokens(existing?.Detail);
+        var tokens = existing?.GetEntries() ?? [];
 
         foreach (var token in newTokens)
         {
@@ -397,6 +404,7 @@ internal sealed class UcpOrderEventFollowUp(
             : UnfinishedWork.Start(now, detail);
         next.Set(data, UnfinishedWork.UcpOrderEventKey);
         invoice.ExtendedData = data;
+        invoice.DateUpdated = now;
     }
 
     private static UcpEventSource ParseSource(Guid invoiceId, string token)
@@ -409,11 +417,6 @@ internal sealed class UcpOrderEventFollowUp(
 
         return new UcpEventSource(token, InvoiceId: invoiceId);
     }
-
-    private static List<string> ParseTokens(string? detail) =>
-        string.IsNullOrWhiteSpace(detail)
-            ? []
-            : detail.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
     private static bool IsUcpInvoiceWithWebhook(Invoice invoice) =>
         IsUcpSourceWithWebhook(invoice.Source);

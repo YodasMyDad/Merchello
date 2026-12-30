@@ -2,9 +2,9 @@ using Merchello.Automate.Actions.Base;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Security;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Actions.Extensions;
 using Merchello.Core.Actions.Interfaces;
 using Merchello.Core.Actions.Models;
-using Merchello.Core.Authorization;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,9 +90,7 @@ public sealed class InvokeMerchelloActionAction(
                 $"Merchello action '{actionKey}' has behavior '{merchelloAction.Metadata.Behavior}'; only ServerSide actions can be invoked from workflows.");
         }
 
-        var requiredPermission = !string.IsNullOrWhiteSpace(merchelloAction.Metadata.RequiredPermission)
-            ? merchelloAction.Metadata.RequiredPermission
-            : ResolveDefaultPermission(merchelloAction.Metadata.Category);
+        var requiredPermission = merchelloAction.Metadata.GetRequiredPermission();
 
         var auth = await authorizer.AuthorizeActionAsync(
             context,
@@ -220,15 +218,4 @@ public sealed class InvokeMerchelloActionAction(
             context,
             authorizer);
     }
-
-    private static string ResolveDefaultPermission(ActionCategory category) =>
-        category switch
-        {
-            ActionCategory.Customer => MerchelloPermissions.Customers.Write,
-            ActionCategory.Order => MerchelloPermissions.Orders.Write,
-            ActionCategory.Product => MerchelloPermissions.Catalog.Write,
-            ActionCategory.Warehouse => MerchelloPermissions.Settings.Write,
-            ActionCategory.Supplier => MerchelloPermissions.Settings.Write,
-            _ => MerchelloPermissions.Settings.Write
-        };
 }

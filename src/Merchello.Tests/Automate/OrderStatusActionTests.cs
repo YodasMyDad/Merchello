@@ -4,8 +4,12 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Discounts.Factories;
+using Merchello.Core.Discounts.Models;
+using Merchello.Core.Discounts.Services.Parameters;
 using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Extensions;
@@ -84,6 +88,81 @@ public class OrderStatusActionTests : IAsyncLifetime
         var note = order.Invoice!.Notes.Single(n => n.Author == $"Automate: {AutomationName}");
         note.VisibleToCustomer.ShouldBeFalse();
         note.Description!.ShouldContain(target == OrderStatus.Processing ? "Processing" : "Cancelled");
+    }
+
+    /// <summary>
+    /// As when staff cancel the last order. An invoice that stays open sends reminders, uses the customer's credit and
+    /// counts as a sale.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "All orders cancelled")]
+    [InlineData("The supplier has none left", "All orders cancelled. Last reason: The supplier has none left")]
+    public async Task UpdateStatus_CancelsTheLastOrder_ClosesTheInvoice(string? reason, string expected)
+    {
+        var codeId = Guid.NewGuid();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            await db.Payments.ExecuteDeleteAsync();
+            var discount = _fixture.GetService<DiscountFactory>().Create(new CreateDiscountParameters
+            {
+                Name = "Ten off", Category = DiscountCategory.AmountOffOrder, Method = DiscountMethod.Code, Code = "TEN", IsBulkCodePool = true
+            });
+            db.Discounts.Add(discount);
+            db.DiscountCouponCodes.Add(new DiscountCouponCode
+            {
+                Id = codeId, DiscountId = discount.Id, Code = "ONCE", MaxRedemptions = 1, RedemptionCount = 1,
+                RedeemedInvoiceId = _invoiceId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        (await UpdateStatusAsync(OrderStatus.Cancelled, reason)).Status.ShouldBe(ActionResultStatus.Success);
+
+        var order = await LoadOrderAsync();
+        order.Status.ShouldBe(OrderStatus.Cancelled);
+        order.CancellationReason.ShouldBe(reason);
+        order.Invoice!.IsCancelled.ShouldBeTrue();
+        order.Invoice.DateCancelled.ShouldNotBeNull();
+        order.Invoice.CancellationReason.ShouldBe(expected);
+        _publisher.Published.OfType<InvoiceCancelledNotification>().ShouldHaveSingleItem().Reason.ShouldBe(expected);
+        _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldHaveSingleItem().Reason.ShouldBe(reason);
+        await using var after = _fixture.CreateDbContext();
+        (await after.DiscountCouponCodes.AsNoTracking().SingleAsync(c => c.Id == codeId)).RedemptionCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task UpdateStatus_CancelsOneOfTwoOrders_KeepsTheInvoice()
+    {
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var first = await db.Orders.AsNoTracking().SingleAsync();
+            db.Orders.Add(new Order
+            {
+                InvoiceId = _invoiceId, WarehouseId = first.WarehouseId, ShippingOptionId = first.ShippingOptionId,
+                Status = OrderStatus.Processing
+            });
+            await db.SaveChangesAsync();
+        }
+
+        (await UpdateStatusAsync(OrderStatus.Cancelled, reason: null)).Status.ShouldBe(ActionResultStatus.Success);
+
+        (await LoadOrderAsync()).Invoice!.IsCancelled.ShouldBeFalse();
+        _publisher.Published.OfType<InvoiceCancelledNotification>().ShouldBeEmpty();
+    }
+
+    /// <summary>An automation decided to cancel an order as it was a moment ago.</summary>
+    [Fact]
+    public async Task Cancelling_AnOrderThatChangedInTheMeantime_ChangesNothing()
+    {
+        var result = await _invoices.UpdateOrderStatusAsync(new UpdateOrderStatusParameters
+        {
+            OrderId = _orderId, NewStatus = OrderStatus.Cancelled, ExpectedCurrentStatus = OrderStatus.Processing
+        });
+
+        result.ResultObject.ShouldBeFalse();
+        result.Messages.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain("changed concurrently");
+        (await LoadOrderAsync()).Status.ShouldBe(OrderStatus.ReadyToFulfill);
+        _publisher.Published.OfType<OrderStatusChangedNotification>().ShouldBeEmpty();
     }
 
     [Fact]

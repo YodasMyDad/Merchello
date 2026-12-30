@@ -14,8 +14,10 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Fulfilment.Services;
 
 /// <summary>
-/// Remembers with a payment, or an edit that made the order fully paid, that its orders still have to go to their fulfilment provider, and sends them later when the
-/// site stopped before that. <see cref="Handlers.FulfilmentOrderSubmissionHandler"/> normally sends them and removes the mark.
+/// Remembers with a payment, an edit that made the order fully paid, or the end of a hold or a wait for stock, that the
+/// orders still have to go to their fulfilment provider, and sends them later when the site stopped before that.
+/// <see cref="Handlers.FulfilmentOrderSubmissionHandler"/> and <see cref="Handlers.FulfilmentHoldReleaseHandler"/> normally
+/// send them and remove the mark.
 /// </summary>
 internal sealed class PaidOrderSubmission(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
@@ -25,7 +27,7 @@ internal sealed class PaidOrderSubmission(
     ILogger logger)
 {
     private const string NotSentNote =
-        "The site stopped right after this order was paid, before Merchello could send it to its fulfilment provider.";
+        "The site stopped before Merchello could send this paid order to its fulfilment provider.";
 
     private const string RefundedNote =
         "It was not sent later, because the order was refunded in full. You can still send it with Retry Fulfilment.";
@@ -42,7 +44,8 @@ internal sealed class PaidOrderSubmission(
             return;
         }
 
-        var work = UnfinishedWork.Start(DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        var work = UnfinishedWork.Start(now);
         foreach (var invoiceId in invoiceIds)
         {
             // Mostly loaded already, and then this is no query
@@ -51,7 +54,29 @@ internal sealed class PaidOrderSubmission(
                 var data = new Dictionary<string, object>(invoice.ExtendedData);
                 work.Set(data, UnfinishedWork.SubmissionKey);
                 invoice.ExtendedData = data;
+
+                // The job only looks at invoices that changed lately, and this one can have waited for its payment for months
+                invoice.DateUpdated = now;
             }
+        }
+    }
+
+    /// <summary>Whether this change ends the wait of an order, which is sent then if it is paid.</summary>
+    public static bool IsEndOfWait(OrderStatus before, OrderStatus after) =>
+        before is OrderStatus.OnHold or OrderStatus.AwaitingStock && after == OrderStatus.ReadyToFulfill;
+
+    /// <summary>
+    /// Sets the mark when an order that has a payment does not have to wait any longer. The payment itself removed its own
+    /// mark, because whoever ends the wait sends the order.
+    /// </summary>
+    public static async Task StartAfterWaitAsync(MerchelloDbContext db, Order order, OrderStatus before, CancellationToken ct)
+    {
+        if (IsEndOfWait(before, order.Status) &&
+            string.IsNullOrWhiteSpace(order.FulfilmentProviderReference) &&
+            await db.Payments.AnyAsync(
+                p => p.InvoiceId == order.InvoiceId && p.PaymentType == PaymentType.Payment && p.PaymentSuccess, ct))
+        {
+            await StartAsync(db, [order.InvoiceId], ct);
         }
     }
 

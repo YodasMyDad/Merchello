@@ -57,7 +57,7 @@ Settle multiple B2B invoices in one bank transfer via `POST /umbraco/api/v1/orde
 }
 ```
 
-`invoiceIds` and `paymentMethod` are required (`reference`, `dateReceived` optional). Each invoice receives a payment for its remaining balance from `IPaymentService.CalculatePaymentStatus()`.
+`invoiceIds` and `paymentMethod` are required (`reference`, `dateReceived` optional). `dateReceived` is in UTC, and a time that lies ahead counts as now. Each invoice receives a payment for its remaining balance from `IPaymentService.CalculatePaymentStatus()`.
 
 Record timeline notes via `IInvoiceService.AddNoteAsync()` or `POST /umbraco/api/v1/orders/{invoiceId}/notes` (never mutate `invoice.Notes`):
 

@@ -102,7 +102,8 @@ public class GetProductBundleMcpTool(
             fulfilmentMode = config.FulfilmentMode.ToString(),
             computedAvailableStock = config.ComputedAvailableStock,
             calculatedComponentCogs = cogs,
-            components = config.Components
+            components = config.Components,
+            hiddenComponentCount = config.HiddenComponentCount
         });
     }
 }

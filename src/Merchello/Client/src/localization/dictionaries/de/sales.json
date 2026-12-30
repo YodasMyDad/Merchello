@@ -1669,6 +1669,8 @@
     "filterTaxStatus": "Steuerstatus",
     "filterWarehouse": "Lager",
     "firstTimeCustomers": "Neukunden",
+    "giftCardsRedeemed": "Eingelöste Gutscheinkarten",
+    "giftCardsSold": "Verkaufte Gutscheinkarten",
     "granularity": "Intervall",
     "granularityAuto": "Automatisch",
     "granularityDaily": "Täglich",

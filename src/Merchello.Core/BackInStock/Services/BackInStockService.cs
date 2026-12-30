@@ -878,8 +878,9 @@ public class BackInStockService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
+                var searchEmail = parameters.CanSearchCustomerEmail;
                 query = query.Where(s =>
-                    s.NormalizedEmail.Contains(term) ||
+                    (searchEmail && s.NormalizedEmail.Contains(term)) ||
                     (s.Product.Sku != null && s.Product.Sku.ToLower().Contains(term)) ||
                     (s.Product.Name != null && s.Product.Name.ToLower().Contains(term)) ||
                     (s.ProductRoot.RootName != null && s.ProductRoot.RootName.ToLower().Contains(term)));

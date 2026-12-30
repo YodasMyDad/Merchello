@@ -62,7 +62,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2; rate-limited to **120 req/min/IP**) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
 | `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
 | `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
-| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels }` (`404` if missing) |
+| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `lowStockThreshold` is `null` unless the store shows its stock levels |
 
 ### JavaScript Basket Recipes
 

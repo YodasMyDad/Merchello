@@ -2395,8 +2395,10 @@ public partial class ProductService(
         const int maxTagRetryAttempts = 3;
         bool saved = false;
         var normalizedSku = request.DefaultVariant.Sku?.Trim();
+        var slug = slugHelper.GenerateSlug(request.RootName);
         for (var tagAttempt = 1; tagAttempt <= maxTagRetryAttempts; tagAttempt++)
         {
+            string? rootUrl = null;
             result = new CrudResult<ProductRoot>();
             productRoot = null;
             saved = false;
@@ -2454,9 +2456,16 @@ public partial class ProductService(
                 return false;
             }
 
+            (rootUrl, var urlProblem) = await ProductPageUrl.ResolveAsync(db, request.RootUrl, slug, Guid.Empty, current: null, cancellationToken);
+            if (rootUrl == null)
+            {
+                result.AddErrorMessage(urlProblem);
+                return false;
+            }
+
             productRoot = productRootFactory.Create(
                 name: request.RootName,
-                rootUrl: string.IsNullOrWhiteSpace(request.RootUrl) ? slugHelper.GenerateSlug(request.RootName) : request.RootUrl,
+                rootUrl: rootUrl,
                 taxGroup: taxGroup,
                 productType: productType,
                 collections: [],
@@ -2559,6 +2568,22 @@ public partial class ProductService(
             {
                 return false;
             }
+
+            // Again: a handler may have changed it, or somebody else may have taken it
+            var (finalUrl, urlProblem) = await ProductPageUrl.ResolveAsync(
+                db,
+                productRoot.RootUrl == rootUrl ? request.RootUrl : productRoot.RootUrl,
+                slug,
+                productRoot.Id,
+                current: null,
+                cancellationToken);
+            if (finalUrl == null)
+            {
+                result.AddErrorMessage(urlProblem);
+                return false;
+            }
+
+            productRoot.RootUrl = finalUrl;
 
             // These exist already, only the product is new
             db.AttachRange([taxGroup, productType, .. collections]);
@@ -3002,6 +3027,7 @@ public partial class ProductService(
                             return false;
                         }
 
+                        var chosenUrl = productRoot.RootUrl;
                         await ProductSavingGraphSync.ApplyToTrackedAsync(
                             db,
                             productRoot,
@@ -3009,6 +3035,12 @@ public partial class ProductService(
                             _collectionFactory,
                             _tagFactory,
                             cancellationToken);
+
+                        if (productRoot.RootUrl != chosenUrl &&
+                            !await TrySetRootUrlAsync(db, productRoot, productRoot.RootUrl, chosenUrl, keepWhenRefused: false, result, cancellationToken))
+                        {
+                            return false;
+                        }
 
                         await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                         return result.Success;
@@ -3059,6 +3091,37 @@ public partial class ProductService(
         return result;
     }
 
+    /// <summary>
+    /// Without a URL the product has no page, so a blank one is made from the name.
+    /// </summary>
+    private async Task<bool> TrySetRootUrlAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        string? wanted,
+        string? current,
+        bool keepWhenRefused,
+        CrudResult<ProductRoot> result,
+        CancellationToken ct)
+    {
+        var (url, problem) = await ProductPageUrl.ResolveAsync(
+            db, wanted, slugHelper.GenerateSlug(productRoot.RootName ?? ""), productRoot.Id, current, ct);
+        if (url != null)
+        {
+            productRoot.RootUrl = url;
+            return true;
+        }
+
+        // An earlier version saved URLs that are refused now. They must not stop a change of something else.
+        if (keepWhenRefused || wanted == current)
+        {
+            result.AddWarningMessage($"{problem} This product keeps '{productRoot.RootUrl}'.");
+            return true;
+        }
+
+        result.AddErrorMessage(problem);
+        return false;
+    }
+
     private async Task<bool> ApplyUpdateProductRootChangesAsync(
         MerchelloDbContext db,
         ProductRoot productRoot,
@@ -3091,12 +3154,10 @@ public partial class ProductService(
             }
         }
 
-        if (request.RootUrl != null)
+        if (request.RootUrl != null &&
+            !await TrySetRootUrlAsync(db, productRoot, request.RootUrl, productRoot.RootUrl, request.KeepUrlWhenRefused, result, cancellationToken))
         {
-            // Without a URL the product has no page, so a cleared URL is generated again
-            productRoot.RootUrl = string.IsNullOrWhiteSpace(request.RootUrl)
-                ? slugHelper.GenerateSlug(productRoot.RootName ?? "")
-                : request.RootUrl;
+            return false;
         }
 
         if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = NullIfWhiteSpace(request.GoogleShoppingFeedCategory);

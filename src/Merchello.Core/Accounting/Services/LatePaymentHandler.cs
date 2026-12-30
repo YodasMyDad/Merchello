@@ -348,6 +348,8 @@ internal static class LatePaymentHandler
         var invoice = await db.Invoices
             .Include(i => i.Orders!)
                 .ThenInclude(o => o.LineItems)
+            .Include(i => i.Orders!)
+                .ThenInclude(o => o.Shipments)
             .AsSplitQuery()
             .FirstAsync(i => i.Id == invoiceId, cancellationToken);
         HashSet<Guid> reservedForCancelledOrders = [];
@@ -363,7 +365,7 @@ internal static class LatePaymentHandler
             foreach (var line in (order.LineItems ?? []).Where(li => unreserved.ContainsKey(li.Id) && !shortages.ContainsKey(li.Id)))
             {
                 // A reservation from backorder capacity waits its turn, like at checkout.
-                if (await OrderStock.IsBackorderedAsync(db, order.WarehouseId, line, cancellationToken))
+                if (await OrderStock.IsBackorderedAsync(db, order, line, cancellationToken))
                 {
                     line.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
                 }

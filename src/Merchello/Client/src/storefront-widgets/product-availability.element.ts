@@ -31,8 +31,9 @@ export class MerchelloProductAvailabilityElement extends LitElement {
   @property({ type: Boolean, attribute: "show-stock-count", converter: booleanAttrConverter })
   public showStockCount = true;
 
+  /** Overrides the low stock threshold of the store settings for this badge. */
   @property({ type: Number, attribute: "low-stock-threshold" })
-  public lowStockThreshold = 5;
+  public lowStockThreshold?: number;
 
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront";
@@ -182,16 +183,8 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     }
 
     const isAvailable = avail.canShipToLocation && avail.hasStock;
-    const resolvedThreshold =
-      typeof avail.lowStockThreshold === "number" &&
-      Number.isFinite(avail.lowStockThreshold) &&
-      avail.lowStockThreshold > 0
-        ? avail.lowStockThreshold
-        : Number.isFinite(this.lowStockThreshold) && this.lowStockThreshold > 0
-          ? this.lowStockThreshold
-          : 5;
-    const isLow =
-      isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= resolvedThreshold;
+    const threshold = [this.lowStockThreshold, avail.lowStockThreshold].find((value) => Number(value) > 0) ?? 5;
+    const isLow = isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= threshold;
     const statusClass = !isAvailable ? "unavailable" : isLow ? "low" : "available";
 
     let text: string;

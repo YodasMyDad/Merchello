@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.BackInStock.Dtos;
 using Merchello.Core.BackInStock.Models;
 using Merchello.Core.BackInStock.Services.Interfaces;
@@ -16,8 +17,12 @@ namespace Merchello.Controllers;
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class BackInStockApiController(
-    IBackInStockService backInStockService) : MerchelloApiControllerBase
+    IBackInStockService backInStockService,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
+    /// <summary>
+    /// Lists who waits for a product. The e-mail addresses, and searching by them, need <c>Merchello.Customers.Read</c>.
+    /// </summary>
     [HttpGet("back-in-stock")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
     [ProducesResponseType<BackInStockSubscriptionPageDto>(StatusCodes.Status200OK)]
@@ -30,15 +35,28 @@ public class BackInStockApiController(
         [FromQuery] int pageSize = 50,
         CancellationToken ct = default)
     {
-        return await backInStockService.QuerySubscriptionsAsync(new BackInStockQueryParameters
+        var canViewCustomers = currentUserPermissionService.CanViewCustomers();
+        var result = await backInStockService.QuerySubscriptionsAsync(new BackInStockQueryParameters
         {
             Status = status,
             ProductId = productId,
             ProductRootId = productRootId,
             Search = search,
+            CanSearchCustomerEmail = canViewCustomers,
             Page = page,
             PageSize = pageSize
         }, ct);
+
+        if (!canViewCustomers)
+        {
+            foreach (var subscription in result.Items)
+            {
+                subscription.Email = CustomerDataMask.Email(subscription.Email) ?? string.Empty;
+                subscription.LastError = CustomerDataMask.EmailsIn(subscription.LastError);
+            }
+        }
+
+        return result;
     }
 
     [HttpGet("back-in-stock/summary")]

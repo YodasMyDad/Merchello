@@ -70,7 +70,7 @@ public class ReviewRatingResolver(IReviewStatsRepository reviews) : IProductFeed
 | `Product` | `Sku`, `Price`, `OnSale`, `PreviousPrice`, `CostOfGoods`, `CanPurchase`, `AvailableForPurchase`, `Gtin`, `HsCode`, `DateCreated`, `ProductWarehouses` (stock + `ReorderPoint`), `PackageConfigurations`, `Filters` (`ParentGroup`), `VariantOptionsKey`, `ShoppingFeed*` |
 | `ProductRoot` | `RootName`, `Description`, `TaxGroup`, `ProductType`, `Collections`, `RootImages`, `Products`, `ProductOptions`, `ProductRootWarehouses` (`Warehouse` & `Supplier`), `DefaultPackageConfigurations`, `ExtendedData`, `ElementPropertyData` |
 | `Feed` | `Name`, `Slug`, `Channel`, `Format`, `CountryCode`, `CurrencyCode`, `LanguageCode`, `IncludeTaxInPrice` |
-| `Price` | The price in the feed after Markets and price lists: `UnitPrice` and `CompareAtPrice` (feed currency), `UnitPriceInStoreCurrency` (to compare with `CostOfGoods`), `PricesIncludeTax`, `PriceListId`, `IsOnSale`. Use it instead of `Product.Price`. Null outside a feed run. |
+| `Price` | The price in the feed after Markets and price lists: `UnitPrice` and `CompareAtPrice` (feed currency), `UnitPriceInStoreCurrency`, `NetUnitPriceInStoreCurrency` (without tax, to compare with `CostOfGoods`), `PricesIncludeTax`, `PriceListId`, `IsOnSale`. Use it instead of `Product.Price`. Null outside a feed run. |
 | `RunContext` | `Options`, `ConversionRate`, `LowStockThreshold`, `GeneratedAtUtc`, `GetState<T>` / `SetState<T>` |
 
 - **Missing values:** return `null`/whitespace so the generator omits the tag/field.
@@ -85,7 +85,7 @@ public class ReviewRatingResolver(IReviewStatsRepository reviews) : IProductFeed
 | --- | --- | --- |
 | `best-sellers` | Yes | Flags top-selling variants from recent non-cancelled line items. Args: `days` (`30`), `metric` (`units`\|`revenue`), `topPercent` (`20`), `topCount`, `tiered` (`true` → `top_10`/`top_25`/`standard`/`no_sales`), `label` (`best_seller`), `otherLabel` |
 | `sales-rank` | Yes | Rolling-window `units` (default), `rank`, or `revenue` (store currency); shares snapshot with `best-sellers`. Args: `days` (`30`), `mode` (`units`\|`rank`\|`revenue`), `metric`, `zeroValue` |
-| `margin-tier` | No | Gross margin `(Price - COGS) / Price` → `high_margin`/`medium_margin`/`low_margin` or `percent`. Args: `mode` (`tier`\|`percent`), `highMin` (`50`), `mediumMin` (`25`), `highLabel`, `mediumLabel`, `lowLabel` |
+| `margin-tier` | No | Gross margin `(Price - COGS) / Price` with the price without tax → `high_margin`/`medium_margin`/`low_margin` or `percent`. Args: `mode` (`tier`\|`percent`), `highMin` (`50`), `mediumMin` (`25`), `highLabel`, `mediumLabel`, `lowLabel` |
 | `price-tier` | No | Feed-currency price buckets. Args: `lowMax` (`25`), `midMax` (`100`), `lowLabel` (`budget`), `midLabel` (`mid_range`), `highLabel` (`premium`) |
 | `discount-percent` | No | Sale % off (`PreviousPrice` → `Price`). Args: `mode` (`percent` `25%` \| `number` `25` \| `bucket` `25_to_50_off`), `minPercent` |
 | `stock-level` | No | Uses warehouse `ReorderPoint` (fallback store `LowStockThreshold`) → `in_stock`/`low_stock`/`out_of_stock` or sellable count (`mode: "quantity"`). Args: `mode`, `lowThreshold` |

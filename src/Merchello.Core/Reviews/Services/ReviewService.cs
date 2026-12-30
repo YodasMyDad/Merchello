@@ -933,9 +933,10 @@ public class ReviewService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLower();
+                var searchEmail = parameters.CanSearchCustomerEmail;
                 query = query.Where(r =>
                     r.AuthorName.ToLower().Contains(term) ||
-                    (r.AuthorEmail != null && r.AuthorEmail.ToLower().Contains(term)) ||
+                    (searchEmail && r.AuthorEmail != null && r.AuthorEmail.ToLower().Contains(term)) ||
                     (r.Title != null && r.Title.ToLower().Contains(term)) ||
                     r.Body.ToLower().Contains(term) ||
                     (r.ProductRoot != null && r.ProductRoot.RootName != null && r.ProductRoot.RootName.ToLower().Contains(term)));

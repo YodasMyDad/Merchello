@@ -200,7 +200,7 @@ public class BackorderPromotionService(
         using var discoverScope = efCoreScopeProvider.CreateScope();
         var candidates = await discoverScope.ExecuteWithContextAsync(async db =>
         {
-            var lineProductIds = await db.LineItems
+            var waitingLines = await db.LineItems
                 .AsNoTracking()
                 .Where(li =>
                     li.LineItemType == LineItemType.Product &&
@@ -209,25 +209,15 @@ public class BackorderPromotionService(
                     li.Order != null &&
                     li.Order.WarehouseId == warehouseId &&
                     li.Order.Status == OrderStatus.AwaitingStock)
-                .Select(li => li.ProductId!.Value)
-                .Distinct()
+                .Select(li => new { ProductId = li.ProductId!.Value, li.Order!.ExtendedData })
                 .ToListAsync(cancellationToken);
 
             var resolved = new HashSet<Guid>();
-            foreach (var pid in lineProductIds)
+            var currentParts = new Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>>();
+            foreach (var line in waitingLines)
             {
-                var comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
-                if (comps.Count > 0)
-                {
-                    foreach (var comp in comps)
-                    {
-                        resolved.Add(comp.ComponentProductId);
-                    }
-                }
-                else
-                {
-                    resolved.Add(pid);
-                }
+                var parts = await GetPartsAsync(db, currentParts, line.ExtendedData, line.ProductId, cancellationToken);
+                resolved.UnionWith(parts.Select(part => part.ProductId));
             }
 
             // Without a look at the invoice: a join of orders and invoices can deadlock with a cancellation
@@ -237,6 +227,32 @@ public class BackorderPromotionService(
         });
         discoverScope.Complete();
         return candidates;
+    }
+
+    /// <summary>
+    /// What one unit of this product takes from stock for this order: the parts it was sold with, or what is in it now when
+    /// the order does not say.
+    /// </summary>
+    private static async Task<IReadOnlyList<(Guid ProductId, int PerUnit)>> GetPartsAsync(
+        MerchelloDbContext db,
+        Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>> current,
+        IReadOnlyDictionary<string, object> orderData,
+        Guid productId,
+        CancellationToken cancellationToken)
+    {
+        var sold = OrderBundles.Read(orderData);
+        if (sold.ContainsKey(productId))
+        {
+            return OrderBundles.GetParts(sold, productId);
+        }
+
+        if (!current.TryGetValue(productId, out var parts))
+        {
+            parts = OrderBundles.GetParts(await OrderBundles.LoadCurrentAsync(db, [productId], cancellationToken), productId);
+            current[productId] = parts;
+        }
+
+        return parts;
     }
 
     private async Task<(Guid? NextOrderId, HashSet<Guid>? MissingProductIds)> EvaluateNextPromotableOrderLockedAsync(
@@ -275,7 +291,7 @@ public class BackorderPromotionService(
             }
 
             // Expand each order's product demands (resolving exploded bundles into leaf components)
-            var bundleComponentCache = new Dictionary<Guid, List<ProductBundleComponent>>();
+            var currentParts = new Dictionary<Guid, IReadOnlyList<(Guid ProductId, int PerUnit)>>();
             var orderDemands = new List<(Guid OrderId, bool IsEligibleForFulfilment, Dictionary<Guid, int> Demands, Dictionary<Guid, int> Unreserved)>(awaitingOrders.Count);
             var allDemandProductIds = new HashSet<Guid>();
 
@@ -299,26 +315,11 @@ public class BackorderPromotionService(
                         continue;
                     }
 
-                    var pid = li.ProductId!.Value;
-                    if (!bundleComponentCache.TryGetValue(pid, out var comps))
+                    foreach (var (partId, perUnit) in await GetPartsAsync(
+                                 db, currentParts, order.ExtendedData, li.ProductId!.Value, cancellationToken))
                     {
-                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
-                        bundleComponentCache[pid] = comps;
-                    }
-
-                    if (comps.Count > 0)
-                    {
-                        foreach (var comp in comps)
-                        {
-                            var qty = comp.Quantity * reservedQuantity;
-                            demands[comp.ComponentProductId] = demands.GetValueOrDefault(comp.ComponentProductId) + qty;
-                            allDemandProductIds.Add(comp.ComponentProductId);
-                        }
-                    }
-                    else
-                    {
-                        demands[pid] = demands.GetValueOrDefault(pid) + reservedQuantity;
-                        allDemandProductIds.Add(pid);
+                        demands[partId] = demands.GetValueOrDefault(partId) + (perUnit * reservedQuantity);
+                        allDemandProductIds.Add(partId);
                     }
                 }
 
@@ -391,32 +392,18 @@ public class BackorderPromotionService(
 
                 foreach (var line in nonAwaitingLines.Where(l => openInvoiceIds.Contains(l.InvoiceId)))
                 {
-                    if (!bundleComponentCache.TryGetValue(line.ProductId, out var comps))
-                    {
-                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
-                        bundleComponentCache[line.ProductId] = comps;
-                    }
-
                     var targetMap = line.Status is OrderStatus.ReadyToFulfill or OrderStatus.Processing
                         ? committedNonAwaitingDemand
                         : pendingHoldNonAwaitingDemand;
 
                     var reservedQuantity = line.Quantity - UnreservedStock.Get(line.ExtendedData).GetValueOrDefault(line.Id);
-                    if (comps.Count > 0)
+                    foreach (var (partId, perUnit) in await GetPartsAsync(
+                                 db, currentParts, line.ExtendedData, line.ProductId, cancellationToken))
                     {
-                        foreach (var comp in comps)
+                        if (totalAwaitingDemand.ContainsKey(partId))
                         {
-                            if (totalAwaitingDemand.ContainsKey(comp.ComponentProductId))
-                            {
-                                targetMap[comp.ComponentProductId] =
-                                    targetMap.GetValueOrDefault(comp.ComponentProductId) + (comp.Quantity * reservedQuantity);
-                            }
+                            targetMap[partId] = targetMap.GetValueOrDefault(partId) + (perUnit * reservedQuantity);
                         }
-                    }
-                    else if (totalAwaitingDemand.ContainsKey(line.ProductId))
-                    {
-                        targetMap[line.ProductId] =
-                            targetMap.GetValueOrDefault(line.ProductId) + reservedQuantity;
                     }
                 }
             }

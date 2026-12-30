@@ -54,6 +54,34 @@ public class Phase15OrderStatusLookupTests : IClassFixture<ServiceTestFixture>
         _customerPrivacyService = fixture.GetService<ICustomerPrivacyService>();
     }
 
+    [Theory]
+    [InlineData("8d6f1c52-9a3b-4f1e-8f53-0c7f4f1f8a11", null, "/media/8d6f1c52-9a3b-4f1e-8f53-0c7f4f1f8a11.jpg")] // Chosen in the backoffice
+    [InlineData("8d6f1c52-9a3b-4f1e-8f53-0c7f4f1f8a11", "1f0c7a52-0000-4f1e-8f53-0c7f4f1f8a22", "/media/1f0c7a52-0000-4f1e-8f53-0c7f4f1f8a22.jpg")]
+    [InlineData("/media/mug.jpg", null, "/media/mug.jpg")]
+    [InlineData("https://cdn.example.com/mug.jpg", null, "https://cdn.example.com/mug.jpg")]
+    [InlineData("\\\\server\\mug.jpg", null, null)]
+    public async Task OrderStatus_ShowsTheImageOfTheProduct(string rootImage, string? variantImage, string? expectedUrl)
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("London Hub", "GB");
+        var root = builder.CreateProductRoot("Ceramic Mug");
+        root.RootImages = [rootImage];
+        var product = builder.CreateProduct("Blue Mug", root, price: 25m);
+        product.Images = variantImage == null ? [] : [variantImage];
+        var invoice = builder.CreateInvoice("guest@example.com", total: 25m);
+        invoice.InvoiceNumber = "INV-15099";
+        builder.CreateLineItem(builder.CreateOrder(invoice, warehouse), product, quantity: 1, amount: 25m);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var byLink = await _orderStatusLookupService.GetOrderStatusByTokenAsync(
+            await _orderStatusLookupService.GenerateOrderStatusTokenAsync(invoice));
+        var (byNumber, _, _) = await _orderStatusLookupService.LookupOrderAsync("INV-15099", "guest@example.com");
+
+        byLink.ShouldNotBeNull().LineItems.ShouldHaveSingleItem().ImageUrl.ShouldBe(expectedUrl);
+        byNumber.ShouldNotBeNull().LineItems.ShouldHaveSingleItem().ImageUrl.ShouldBe(expectedUrl);
+    }
+
     [Fact]
     public async Task GenerateAndVerifyOrderStatusToken_LazilyPersistsStoreSecret_RejectsTampering_AndInvalidatesOnGdprErasure()
     {

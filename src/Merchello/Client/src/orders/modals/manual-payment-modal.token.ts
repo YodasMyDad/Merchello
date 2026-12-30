@@ -1,4 +1,5 @@
 import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
+import type { PaymentDto } from "@orders/types/order.types.js";
 
 export interface ManualPaymentModalData {
   /** The invoice ID to record payment for */
@@ -10,6 +11,13 @@ export interface ManualPaymentModalData {
   storeCurrencyCode?: string;
   storeCurrencySymbol?: string;
   balanceDueInStoreCurrency?: number | null;
+  /** Gets every request, so the page can follow it when the dialog is closed before the answer. */
+  onRequest?: (request: Promise<ManualPaymentResponse>) => void;
+}
+
+export interface ManualPaymentResponse {
+  data?: PaymentDto;
+  error?: Error;
 }
 
 export interface ManualPaymentModalValue {

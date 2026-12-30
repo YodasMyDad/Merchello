@@ -639,6 +639,32 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
   }
 
   // Render: Config field
+  private _getSecretPlaceholder(field: TaxProviderFieldDto, hasSavedSecret: boolean): string {
+    return hasSavedSecret
+      ? localizeTerm(this, "merchelloProviders_leaveBlankKeepSecret", "Leave blank to keep existing secret")
+      : (field.placeholder ?? "");
+  }
+
+  private _renderSecretNote(field: TaxProviderFieldDto, value: string, hasSavedSecret: boolean): unknown {
+    return hasSavedSecret && !value
+      ? html`<small class="sensitive-note">
+          ${localizeTerm(
+            this,
+            "merchelloProviders_savedSecurelyNote",
+            "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
+          )}
+        </small>`
+      : field.isSensitive && value
+        ? html`<small class="sensitive-note">
+            ${localizeTerm(
+              this,
+              "merchelloProviders_newValueEncryptedNote",
+              "New value will be encrypted when saved.",
+            )}
+          </small>`
+        : nothing;
+  }
+
   private _renderField(field: TaxProviderFieldDto): unknown {
     const value = this._values[field.key] ?? "";
 
@@ -684,13 +710,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                 label="${field.label}"
                 type="${isVisible ? "text" : "password"}"
                 .value=${value}
-                placeholder=${hasSavedSecret
-                  ? localizeTerm(
-                      this,
-                      "merchelloProviders_leaveBlankKeepSecret",
-                      "Leave blank to keep existing secret",
-                    )
-                  : (field.placeholder ?? "")}
+                placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
                 ?required=${field.isRequired && !hasSavedSecret}
                 @input=${(e: Event) =>
                   this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
@@ -707,28 +727,13 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
                 <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
               </uui-button>
             </div>
-            ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">
-                  ${localizeTerm(
-                    this,
-                    "merchelloProviders_savedSecurelyNote",
-                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-                  )}
-                </small>`
-              : field.isSensitive && value
-                ? html`<small class="sensitive-note">
-                    ${localizeTerm(
-                      this,
-                      "merchelloProviders_newValueEncryptedNote",
-                      "New value will be encrypted when saved.",
-                    )}
-                  </small>`
-                : nothing}
+            ${this._renderSecretNote(field, value, hasSavedSecret)}
           </div>
         `;
       }
 
-      case "Textarea":
+      case "Textarea": {
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         return html`
           <div class="form-field">
             <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
@@ -739,13 +744,15 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
               id="${field.key}"
               label="${field.label}"
               .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
+              placeholder=${this._getSecretPlaceholder(field, hasSavedSecret)}
+              ?required=${field.isRequired && !hasSavedSecret}
               @input=${(e: Event) =>
                 this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
             ></uui-textarea>
+            ${this._renderSecretNote(field, value, hasSavedSecret)}
           </div>
         `;
+      }
 
       case "Checkbox":
         return html`

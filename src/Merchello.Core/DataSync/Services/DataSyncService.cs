@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -69,6 +71,9 @@ public class DataSyncService(
 
     private const string FileGoneMessage =
         "The import file is no longer available. It is deleted when it is too old, or when it held a customer whose data was erased or deleted. Upload the file again without that customer.";
+
+    internal const string SessionChangedMessage =
+        "This import was changed after you opened it, for example by a colleague or an AI assistant. Nothing was imported. Check the values again, then start the import.";
 
     private readonly DataSyncSettings _settings = options.Value;
     private readonly List<IImportSourceAdapter> _adapters = adapters.ToList();
@@ -406,20 +411,11 @@ public class DataSyncService(
             return result;
         }
 
-        List<DataSyncColumnMappingDto> mappings;
-        if (request.ColumnMappings != null && !entityChanged && !adapterChanged)
-        {
-            mappings = request.ColumnMappings;
-        }
-        else if (request.ColumnMappings != null)
-        {
-            mappings = request.ColumnMappings;
-        }
-        else
-        {
-            var adapter = ResolveAdapter(session.SourceAdapterAlias);
-            mappings = adapter.SuggestMappings(session.EntityType, document.Headers, document.Rows.Take(20).ToList());
-        }
+        // Without a new mapping the present one stays, because it may be made by hand. Other data or another source needs another one.
+        var mappings = request.ColumnMappings
+            ?? (entityChanged || adapterChanged ? null : DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson))
+            ?? ResolveAdapter(session.SourceAdapterAlias)
+                .SuggestMappings(session.EntityType, document.Headers, document.Rows.Take(20).ToList());
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
         var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
@@ -776,6 +772,13 @@ public class DataSyncService(
             return result;
         }
 
+        if (parameters.SessionFingerprint != null && parameters.SessionFingerprint != GetSessionFingerprint(session))
+        {
+            result.AddErrorMessage(SessionChangedMessage);
+            return result;
+        }
+
+        var readVersionUtc = session.DateUpdatedUtc;
         var options = ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
@@ -822,21 +825,27 @@ public class DataSyncService(
         run.StoreId ??= storeContext?.GetStampStoreId();
         var nowUtc = DateTime.UtcNow;
 
-        bool committed;
+        string? refusal;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
-            committed = await writeScope.ExecuteWriteWithContextAsync(async db =>
+            refusal = await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
-                var updatedRows = await db.DataSyncSessions
+                var openSessions = db.DataSyncSessions
                     .ApplyStoreScope(storeContext, s => s.StoreId)
-                    .Where(s => s.Id == sessionId && s.Status != DataSyncSessionStatus.Committed)
+                    .Where(s => s.Id == sessionId && s.Status != DataSyncSessionStatus.Committed);
+                var claimable = parameters.SessionFingerprint == null
+                    ? openSessions
+                    : openSessions.Where(s => s.DateUpdatedUtc == readVersionUtc);
+                var updatedRows = await claimable
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(s => s.Status, DataSyncSessionStatus.Committed)
                         .SetProperty(s => s.DateUpdatedUtc, nowUtc), cancellationToken);
 
                 if (updatedRows != 1)
                 {
-                    return false;
+                    return await openSessions.AnyAsync(cancellationToken)
+                        ? SessionChangedMessage
+                        : "Session has already been committed.";
                 }
 
                 var committedSession = await db.DataSyncSessions.FirstAsync(s => s.Id == sessionId, cancellationToken);
@@ -855,14 +864,14 @@ public class DataSyncService(
                 DataSyncStoredDataCleaner.ClearCommittedSession(committedSession);
                 db.DataSyncRuns.Add(run);
                 await db.SaveChangesAsync(cancellationToken);
-                return true;
+                return null;
             });
             writeScope.Complete();
         }
 
-        if (!committed)
+        if (refusal != null)
         {
-            result.AddErrorMessage("Session has already been committed.");
+            result.AddErrorMessage(refusal);
             return result;
         }
 
@@ -1305,23 +1314,25 @@ public class DataSyncService(
             // 2. Revert created Customers (ONLY when zero financial/member/operational history exists).
             //    The delete goes through ICustomerService so unenforced references (segment members, abandoned checkouts,
             //    discount usages, upsell events...) are cleaned up and the customer notifications are published.
-            var createdCustomerIds = records
+            //    A merge moves the record of the customer that goes to the one that stays, which can then have several.
+            var createdCustomers = records
                 .Where(r => r.EntityKind == "Customer" && r.Action == DataSyncRecordAction.Created)
-                .Select(r => r.EntityId)
-                .Distinct()
-                .ToList();
+                .GroupBy(r => r.EntityId)
+                .ToDictionary(g => g.Key, g => g.Count());
 
-            if (createdCustomerIds.Count > 0)
+            if (createdCustomers.Count > 0)
             {
                 List<Guid> deletableCustomerIds;
                 int keptCustomers;
+                int mergedCustomers;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (deletableCustomerIds, keptCustomers) = await scope.ExecuteWithContextAsync(async db =>
+                    (deletableCustomerIds, keptCustomers, mergedCustomers) = await scope.ExecuteWithContextAsync(async db =>
                     {
                         List<Guid> deletable = [];
                         var kept = 0;
-                        foreach (var chunk in createdCustomerIds.Chunk(100))
+                        var merged = 0;
+                        foreach (var chunk in createdCustomers.Keys.Chunk(100))
                         {
                             var protectedIds = new HashSet<Guid>();
 
@@ -1373,13 +1384,18 @@ public class DataSyncService(
                             // Never hard-delete member-linked customers
                             var existingCustomers = await db.Customers.AsNoTracking()
                                 .Where(c => chunk.Contains(c.Id))
-                                .Select(c => new { c.Id, c.MemberKey })
+                                .Select(c => new { c.Id, c.MemberKey, c.ExtendedData })
                                 .ToListAsync(cancellationToken);
                             foreach (var existingCustomer in existingCustomers)
                             {
                                 if (existingCustomer.MemberKey != null || protectedIds.Contains(existingCustomer.Id))
                                 {
                                     kept++;
+                                }
+                                else if (createdCustomers[existingCustomer.Id] <= CustomerMergeService.CountMergedCustomers(existingCustomer.ExtendedData))
+                                {
+                                    // At least one of the customers that are now this one was there before the import, or was added by hand
+                                    merged++;
                                 }
                                 else
                                 {
@@ -1388,7 +1404,7 @@ public class DataSyncService(
                             }
                         }
 
-                        return (deletable, kept);
+                        return (deletable, kept, merged);
                     });
                     scope.Complete();
                 }
@@ -1420,10 +1436,11 @@ public class DataSyncService(
                 }
 
                 tally.Skip("imported customer(s) with order, payment, account or other history", keptCustomers);
+                tally.Skip("customer(s) merged with a customer that the import did not create", mergedCustomers);
                 tally.Skip("imported customer(s) left in place because the customer service is unavailable", unavailableCustomers);
             }
 
-            // 3. Revert created ProductRoots (via IProductService if not referenced by order line items)
+            // 3. Revert created ProductRoots (via IProductService), except those that customers have used since
             var createdRootIds = records
                 .Where(r => r.EntityKind == "ProductRoot" && r.Action == DataSyncRecordAction.Created)
                 .Select(r => r.EntityId)
@@ -1454,21 +1471,30 @@ public class DataSyncService(
                     scope.Complete();
                 }
 
+                var usedRoots = 0;
                 var keptRoots = 0;
-                foreach (var rootId in createdRootIds.Where(existingRootIds.Contains))
+                foreach (var chunk in createdRootIds.Where(existingRootIds.Contains).Chunk(100))
                 {
-                    claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
-                    var deleteRes = await productService.DeleteProductRoot(rootId, cancellationToken);
-                    if (deleteRes.Success)
+                    var usedIds = await FindUsedProductRootsAsync(chunk, cancellationToken);
+                    usedRoots += usedIds.Count;
+                    foreach (var rootId in chunk.Where(id => !usedIds.Contains(id)))
                     {
-                        tally.Reverted++;
-                    }
-                    else
-                    {
-                        keptRoots++;
+                        claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+                        var deleteRes = await productService.DeleteProductRoot(rootId, cancellationToken);
+                        if (deleteRes.Success)
+                        {
+                            tally.Reverted++;
+                        }
+                        else
+                        {
+                            keptRoots++;
+                        }
                     }
                 }
 
+                tally.Skip(
+                    "imported product(s) with orders, reviews or customers who wait for stock (set them to Draft or Archived to stop selling them)",
+                    usedRoots);
                 tally.Skip("imported product(s) that could not be deleted", keptRoots);
             }
 
@@ -3822,6 +3848,15 @@ public class DataSyncService(
         return detected ?? DataSyncEntityType.Products;
     }
 
+    /// <summary>
+    /// What the import will do with the file, but not what the preview says about it: that also changes with the shop.
+    /// </summary>
+    private static string GetSessionFingerprint(DataSyncSession s) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes<string?[]>(
+        [
+            s.EntityType.ToString(), s.SourceAdapterAlias, s.ColumnMappingsJson, s.OptionsJson, s.CellOverridesJson
+        ])));
+
     private static DataSyncSessionDto MapSessionDto(DataSyncSession s) =>
         new()
         {
@@ -3843,6 +3878,7 @@ public class DataSyncService(
             FileHealth = DeserializeOrDefault<DataSyncFileHealthDto>(s.FileHealthJson) ?? new DataSyncFileHealthDto(),
             Validation = DeserializeOrDefault<DataSyncValidationResultDto>(s.LastValidationJson),
             DryRunPreview = DeserializeOrDefault<DataSyncDryRunPreviewDto>(s.DryRunPreviewJson),
+            Fingerprint = GetSessionFingerprint(s),
             DateCreatedUtc = s.DateCreatedUtc,
             DateUpdatedUtc = s.DateUpdatedUtc
         };
@@ -4034,6 +4070,28 @@ public class DataSyncService(
     /// <summary>
     /// Counts what a revert rolled back and what it could not (with reasons), and renders the run's stage message.
     /// </summary>
+    /// <summary>
+    /// The products that a customer ordered, reviewed or waits for, or that are on a draft order. With the product, its
+    /// reviews and requests would go too, and the orders would lose their product.
+    /// </summary>
+    [CrossStoreQuery("Products are shared by all stores, so one is in use when any store uses it.")]
+    private async Task<HashSet<Guid>> FindUsedProductRootsAsync(Guid[] rootIds, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var used = await scope.ExecuteWithContextAsync(async db => await db.RootProducts
+            .AsNoTracking()
+            .Where(r => rootIds.Contains(r.Id) &&
+                        (r.Products.Any(p => db.LineItems.Any(l => l.ProductId == p.Id) ||
+                                             db.DraftOrderLineItems.Any(l => l.ProductId == p.Id)) ||
+                         db.ProductReviews.Any(v => v.ProductRootId == r.Id) ||
+                         db.BackInStockSubscriptions.Any(s => s.ProductRootId == r.Id &&
+                                                              s.Status == BackInStockSubscriptionStatus.Active)))
+            .Select(r => r.Id)
+            .ToListAsync(cancellationToken));
+        scope.Complete();
+        return [.. used];
+    }
+
     private sealed class RevertTally
     {
         private readonly List<(string Reason, int Count)> _skipped = [];

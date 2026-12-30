@@ -92,7 +92,6 @@ type UcpToggleField =
   | "capabilityCheckout"
   | "capabilityOrder"
   | "capabilityCart"
-  | "capabilityIdentityLinking"
   | "capabilityCatalogSearch"
   | "capabilityCatalogLookup"
   | "extensionDiscount"
@@ -104,7 +103,6 @@ const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
   capabilityCheckout: true,
   capabilityOrder: true,
   capabilityCart: false,
-  capabilityIdentityLinking: false,
   capabilityCatalogSearch: false,
   capabilityCatalogLookup: false,
   extensionDiscount: true,
@@ -2132,7 +2130,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "capabilityCheckout", value: ucp.capabilityCheckout ?? UCP_TOGGLE_DEFAULTS.capabilityCheckout },
       { alias: "capabilityOrder", value: ucp.capabilityOrder ?? UCP_TOGGLE_DEFAULTS.capabilityOrder },
       { alias: "capabilityCart", value: ucp.capabilityCart ?? UCP_TOGGLE_DEFAULTS.capabilityCart },
-      { alias: "capabilityIdentityLinking", value: ucp.capabilityIdentityLinking ?? UCP_TOGGLE_DEFAULTS.capabilityIdentityLinking },
       { alias: "capabilityCatalogSearch", value: ucp.capabilityCatalogSearch ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogSearch },
       { alias: "capabilityCatalogLookup", value: ucp.capabilityCatalogLookup ?? UCP_TOGGLE_DEFAULTS.capabilityCatalogLookup },
       { alias: "extensionDiscount", value: ucp.extensionDiscount ?? UCP_TOGGLE_DEFAULTS.extensionDiscount },
@@ -2164,7 +2161,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         capabilityCheckout: this._getNullableBoolFromPropertyValue(values.capabilityCheckout),
         capabilityOrder: this._getNullableBoolFromPropertyValue(values.capabilityOrder),
         capabilityCart: this._getNullableBoolFromPropertyValue(values.capabilityCart),
-        capabilityIdentityLinking: this._getNullableBoolFromPropertyValue(values.capabilityIdentityLinking),
         capabilityCatalogSearch: this._getNullableBoolFromPropertyValue(values.capabilityCatalogSearch),
         capabilityCatalogLookup: this._getNullableBoolFromPropertyValue(values.capabilityCatalogLookup),
         extensionDiscount: this._getNullableBoolFromPropertyValue(values.extensionDiscount),
@@ -5007,21 +5003,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_ucpCapabilityCartDesc",
               "Allow agents to create and manage shopping carts prior to checkout.",
-            )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
-            ?readonly=${!canWriteSettings}>
-          </umb-property>
-          <umb-property
-            alias="capabilityIdentityLinking"
-            label=${localizeTerm(
-              this,
-              "merchelloSettings_ucpCapabilityIdentityLabel",
-              "Identity Linking",
-            )}
-            description=${localizeTerm(
-              this,
-              "merchelloSettings_ucpCapabilityIdentityDesc",
-              "Allow agents to link external buyer identities via OAuth 2.0.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
             ?readonly=${!canWriteSettings}>

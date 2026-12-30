@@ -6,6 +6,7 @@ using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -179,7 +180,7 @@ public class DatabaseSearchProvider(
                                 .ThenBy(pr => pr.Id);
 
                         winningIds = await orderedSql
-                            .Skip((page - 1) * pageSize)
+                            .Skip(PagingHelper.GetSkip(page, pageSize))
                             .Take(pageSize)
                             .Select(pr => pr.Id)
                             .ToListAsync(ct);
@@ -240,7 +241,7 @@ public class DatabaseSearchProvider(
                             featuredByRoot,
                             ratingsByRoot);
 
-                        var skip = (page - 1) * pageSize;
+                        var skip = PagingHelper.GetSkip(page, pageSize);
                         if (skip >= orderedScored.Count)
                         {
                             winningIds = [];

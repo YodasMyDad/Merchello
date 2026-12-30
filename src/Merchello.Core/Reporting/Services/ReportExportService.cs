@@ -119,7 +119,8 @@ public class ReportExportService(
                 [OpenXmlCellValue.Text("Total Sales", isTotal: true), OpenXmlCellValue.Currency(breakdown.TotalSales, isTotal: true), OpenXmlCellValue.Percentage(breakdown.TotalSalesChange, isTotal: true)],
                 [OpenXmlCellValue.Text("Cost of Goods Sold (COGS)"), OpenXmlCellValue.Currency(-Math.Abs(breakdown.TotalCost)), OpenXmlCellValue.Percentage(breakdown.TotalCostChange)],
                 [OpenXmlCellValue.Text("Gross Profit", isTotal: true), OpenXmlCellValue.Currency(breakdown.GrossProfit, isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitChange, isTotal: true)],
-                [OpenXmlCellValue.Text("Gross Profit Margin (%)", isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMargin, isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMarginChange, isTotal: true)]
+                [OpenXmlCellValue.Text("Gross Profit Margin (%)", isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMargin, isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMarginChange, isTotal: true)],
+                [OpenXmlCellValue.Text("Gift Cards Sold (Not in Sales)"), OpenXmlCellValue.Currency(breakdown.GiftCardsSold), OpenXmlCellValue.Percentage(breakdown.GiftCardsSoldChange)]
             ]);
 
         if (p.Format == ReportExportFormat.Csv)
@@ -422,7 +423,8 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(r.ProviderFeesAmount),
             OpenXmlCellValue.Currency(r.RealizedFxVariance),
             OpenXmlCellValue.Decimal(r.AveragePricingRate),
-            OpenXmlCellValue.Decimal(r.AverageSettlementRate)
+            OpenXmlCellValue.Decimal(r.AverageSettlementRate),
+            OpenXmlCellValue.Currency(r.GiftCardsRedeemedAmount)
         ]).ToList();
 
         rows.Add(
@@ -449,7 +451,8 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(report.TotalProviderFeesAmount, isTotal: true),
             OpenXmlCellValue.Currency(report.TotalRealizedFxVariance, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
-            OpenXmlCellValue.Text(string.Empty, isTotal: true)
+            OpenXmlCellValue.Text(string.Empty, isTotal: true),
+            OpenXmlCellValue.Currency(report.TotalGiftCardsRedeemed, isTotal: true)
         ]);
 
         var c = report.CurrencyCode;
@@ -457,7 +460,7 @@ public class ReportExportService(
         [
             new OpenXmlWorksheetData(
                 "Payments & FX",
-                ["Provider", "Currency", "Settlement Currency", "Captured Count", $"Captured ({c})", "Captured (Native)", "Authorized Count", $"Authorized ({c})", "Refund Count", $"Refunded ({c})", "Chargeback Count", $"Charged Back ({c})", "Open Disputes", $"Open Dispute Amount ({c})", $"Net Collected ({c})", "Settled Count", $"Expected Store ({c})", $"Gross Settled ({c})", $"Net Settled ({c})", $"Provider Fees ({c})", $"Realized FX Variance ({c})", "Avg Pricing Rate", "Avg Settlement Rate"],
+                ["Provider", "Currency", "Settlement Currency", "Captured Count", $"Captured ({c})", "Captured (Native)", "Authorized Count", $"Authorized ({c})", "Refund Count", $"Refunded ({c})", "Chargeback Count", $"Charged Back ({c})", "Open Disputes", $"Open Dispute Amount ({c})", $"Net Collected ({c})", "Settled Count", $"Expected Store ({c})", $"Gross Settled ({c})", $"Net Settled ({c})", $"Provider Fees ({c})", $"Realized FX Variance ({c})", "Avg Pricing Rate", "Avg Settlement Rate", $"Gift Cards Redeemed ({c})"],
                 rows)
         ];
     }

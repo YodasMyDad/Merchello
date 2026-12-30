@@ -186,7 +186,7 @@ Capture shopper demand when tracked products or exploded bundles sell out and au
 | `GET` | `/api/merchello/storefront/back-in-stock/product/{productId}/status` | Storefront | Check waitlist availability and stock status for a variant |
 | `POST` | `/api/merchello/storefront/back-in-stock/subscribe` | Storefront (`10/min` + `40/hr` per IP) | Register email for restock alert (deduplicated per store + variant) |
 | `POST` | `/api/merchello/storefront/back-in-stock/unsubscribe` | Storefront (`20/min/IP`) | Token-based opt-out (plus `/waitlist/unsubscribe` browser + RFC 8058 one-click) |
-| `GET` | `/umbraco/api/v1/back-in-stock` | Backoffice (`Catalog.Read`) | Paginated waitlist subscriptions (`?status=&productId=&search=`) |
+| `GET` | `/umbraco/api/v1/back-in-stock` | Backoffice (`Catalog.Read`) | Paginated waitlist subscriptions (`?status=&productId=&search=`). E-mail addresses, and searching by them, also need `Customers.Read` |
 | `GET` | `/umbraco/api/v1/back-in-stock/summary` | Backoffice (`Catalog.Read`) | Waitlist KPIs & top waitlisted products |
 | `DELETE` | `/umbraco/api/v1/back-in-stock/{id}` | Backoffice (`Catalog.Write`) | Remove a subscription |
 | `POST` | `/umbraco/api/v1/back-in-stock/process` | Backoffice (`Catalog.Write`) | Trigger immediate restock alert dispatch pass |

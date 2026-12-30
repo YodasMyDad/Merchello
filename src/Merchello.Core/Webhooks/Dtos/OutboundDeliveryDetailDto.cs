@@ -17,4 +17,7 @@ public class OutboundDeliveryDetailDto : OutboundDeliveryDto
     public string? EmailSubject { get; set; }
     public string? EmailFrom { get; set; }
     public string? EmailBody { get; set; }
+
+    /// <summary>The request and response bodies are hidden because the reader may not read customers.</summary>
+    public bool IsCustomerDataHidden { get; set; }
 }

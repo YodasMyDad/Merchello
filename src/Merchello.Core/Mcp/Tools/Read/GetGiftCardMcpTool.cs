@@ -11,7 +11,7 @@ public class GetGiftCardMcpTool(IGiftCardService giftCardService) : IMcpTool
     public string Name => "get_gift_card";
     public string Description => "Gets a gift card's balance, status, validity dates, and transaction ledger. Full gift card code and PIN are strictly masked/omitted.";
     public string RequiredScope => McpScopes.OrdersRead;
-    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Read];
+    public IReadOnlyList<string> RequiredPermissions => [MerchelloPermissions.Orders.Read, MerchelloPermissions.Discounts.Read];
     public bool IsStageTool => false;
     public string InputSchemaJson => """{"type":"object","required":["giftCardId"],"properties":{"giftCardId":{"type":"string","format":"uuid"}}}""";
     public IReadOnlySet<string> UntrustedOutputKeys { get; } = new HashSet<string>(["recipientName", "personalMessage", "description", "performedBy", "batchNumber"], StringComparer.OrdinalIgnoreCase);

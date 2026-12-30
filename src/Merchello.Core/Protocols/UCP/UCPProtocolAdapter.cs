@@ -104,6 +104,12 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly IDataProtectionProvider? _dataProtection;
 
     private const int MaxDiscountCodesPerRequest = 10;
+
+    /// <summary>Each line reads the database, and every agent may send requests.</summary>
+    private const int MaxLineItemsPerRequest = 50;
+
+    /// <summary>For each part of a request that is stored as it was sent.</summary>
+    private const int MaxFreeDataLength = 8 * 1024;
     private const int MaxShownSaves = 10;
 
     /// <summary>As long as a session lives. Each response has a new link.</summary>
@@ -181,7 +187,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 Version: effectiveUcp.Version,
                 Icon: "icon-globe",
                 Description: "UCP v2026-08-25 standard for AI agent commerce interoperability",
-                SupportsIdentityLinking: effectiveUcp.Capabilities.IdentityLinking,
+                SupportsIdentityLinking: false,
                 SupportsOrderWebhooks: effectiveUcp.Capabilities.Order,
                 SetupInstructions: "Configure UCP settings in Backoffice under Merchello > Settings > UCP.");
         }
@@ -326,6 +332,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (createRequest == null)
         {
             return ProtocolResponse.BadRequest("Invalid checkout session creation payload.");
+        }
+
+        if (RefuseTooLarge(
+                createRequest.LineItems,
+                ("buyer", createRequest.Buyer),
+                ("context", createRequest.Context),
+                ("signals", createRequest.Signals),
+                ("attribution", createRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
         }
 
         var creatingNotification = new ProtocolSessionCreatingNotification(createRequest, ProtocolAliases.Ucp, agentIdentity);
@@ -679,6 +695,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid checkout session update payload.");
         }
 
+        if (RefuseTooLarge(
+                updateRequest.LineItems,
+                ("buyer", updateRequest.Buyer),
+                ("context", updateRequest.Context),
+                ("signals", updateRequest.Signals),
+                ("attribution", updateRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "checkout", agentIdentity, ct);
         if (ownershipFailure != null)
         {
@@ -904,6 +930,11 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (completeRequest == null)
         {
             return ProtocolResponse.BadRequest("Invalid complete checkout payload.");
+        }
+
+        if (RefuseTooLarge(null, ("buyer", completeRequest.Buyer), ("signals", completeRequest.Signals)) is { } tooLarge)
+        {
+            return tooLarge;
         }
 
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "checkout", agentIdentity, ct);
@@ -1798,6 +1829,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return ProtocolResponse.BadRequest("Invalid cart creation payload.");
         }
 
+        if (RefuseTooLarge(
+                createRequest.LineItems,
+                ("buyer", createRequest.Buyer),
+                ("context", createRequest.Context),
+                ("signals", createRequest.Signals),
+                ("attribution", createRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
+        }
+
         var creatingNotification = new ProtocolCartCreatingNotification(createRequest, ProtocolAliases.Ucp, agentIdentity);
         if (await _notificationPublisher.PublishCancelableAsync(creatingNotification, ct))
         {
@@ -1989,6 +2030,16 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         if (updateRequest == null)
         {
             return ProtocolResponse.BadRequest("Invalid cart update payload.");
+        }
+
+        if (RefuseTooLarge(
+                updateRequest.LineItems,
+                ("buyer", updateRequest.Buyer),
+                ("context", updateRequest.Context),
+                ("signals", updateRequest.Signals),
+                ("attribution", updateRequest.Attribution)) is { } tooLarge)
+        {
+            return tooLarge;
         }
 
         var (protocolSession, ownershipFailure) = await VerifySessionOwnershipAsync(basketId, "cart", agentIdentity, ct);
@@ -3108,123 +3159,52 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     #region Domain Helpers (Line Items, Addresses, Fulfillment, Discounts, Consent, AP2, Payments)
 
     /// <summary>
-    /// Adds the products that can be bought, with a message for each that cannot. Returns the lines that they are on.
+    /// The answer to a request with more lines or more free data than the shop takes, or null. Ask before anything is read.
     /// </summary>
-    private async Task<HashSet<Guid>> AddRequestedLineItemsAsync(
+    private static ProtocolResponse? RefuseTooLarge(
+        IReadOnlyCollection<UcpLineItemRequestDto>? lineItems,
+        params (string Name, object? Value)[] freeData)
+    {
+        if (lineItems?.Count > MaxLineItemsPerRequest)
+        {
+            return ProtocolResponse.BadRequest(
+                $"A request can have at most {MaxLineItemsPerRequest} line items (received {lineItems.Count}).",
+                ProtocolErrorCodes.RequestTooLarge);
+        }
+
+        var tooLong = freeData.FirstOrDefault(part => SerializeOptional(part.Value)?.Length > MaxFreeDataLength).Name;
+        return tooLong == null
+            ? null
+            : ProtocolResponse.BadRequest(
+                $"'{tooLong}' can have at most {MaxFreeDataLength} characters.", ProtocolErrorCodes.RequestTooLarge);
+    }
+
+    /// <summary>The products that the lines ask for, read in one go.</summary>
+    private async Task<RequestedProducts> LoadRequestedProductsAsync(IEnumerable<UcpLineItemRequestDto> requestedItems, CancellationToken ct)
+    {
+        var productIds = requestedItems
+            .Where(item => item.Quantity > 0)
+            .Select(item => Guid.TryParse(item.Item?.Id?.Trim(), out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty);
+        var products = await _productService.GetVariantsByIds(productIds, ct);
+        return new RequestedProducts(products.ToDictionary(p => p.Id), await GetAllowedProductRootIdsForActiveStoreAsync(ct));
+    }
+
+    /// <summary>
+    /// Adds the products that can be bought, with a message for each that cannot.
+    /// </summary>
+    private async Task AddRequestedLineItemsAsync(
         Basket basket,
         IReadOnlyList<UcpLineItemRequestDto> requestedItems,
         string countryCode,
         string agentId,
         List<CheckoutMessageState> transientMessages,
-        CancellationToken ct,
-        int firstIndex = 0)
+        CancellationToken ct)
     {
-        var allowedRootIds = await GetAllowedProductRootIdsForActiveStoreAsync(ct);
-        var addedLineIds = new HashSet<Guid>();
-
-        for (var i = firstIndex; i < firstIndex + requestedItems.Count; i++)
+        var products = await LoadRequestedProductsAsync(requestedItems, ct);
+        for (var i = 0; i < requestedItems.Count; i++)
         {
-            var itemReq = requestedItems[i - firstIndex];
-            var quantity = itemReq.Quantity;
-            if (quantity <= 0)
-            {
-                continue;
-            }
-
-            var rawProductId = itemReq.Item?.Id?.Trim();
-            if (string.IsNullOrWhiteSpace(rawProductId) || !Guid.TryParse(rawProductId, out var productId))
-            {
-                transientMessages.Add(new CheckoutMessageState
-                {
-                    Type = ProtocolMessageTypes.Error,
-                    Code = ProtocolMessageCodes.ItemUnavailable,
-                    Path = $"$.line_items[{i}].item.id",
-                    Content = $"Invalid product identifier '{rawProductId}'.",
-                    Severity = ProtocolMessageSeverities.Recoverable
-                });
-                continue;
-            }
-
-            var product = await _productService.GetProduct(new GetProductParameters
-            {
-                ProductId = productId,
-                IncludeProductRoot = true,
-                IncludeProductWarehouses = true,
-                NoTracking = true
-            }, ct);
-
-            var unavailable = FindUnavailability(product, allowedRootIds, rawProductId, i);
-            if (product == null || unavailable != null)
-            {
-                transientMessages.Add(unavailable!);
-                continue;
-            }
-
-            // The same product twice in one request becomes one line
-            var alreadyInBasket = basket.LineItems
-                .Where(li => li.LineItemType == LineItemType.Product && li.ProductId == productId)
-                .Sum(li => (long)li.Quantity);
-            if (alreadyInBasket + quantity > Constants.Basket.MaxLineItemQuantity)
-            {
-                transientMessages.Add(CreateQuantityLimitMessage(i));
-                continue;
-            }
-
-            if (_sellingPlanService != null)
-            {
-                var spResolution = await _sellingPlanService.ResolveSellingPlanForProductAsync(
-                    product.ProductRootId,
-                    sellingPlanId: null,
-                    preloadedProductRoot: product.ProductRoot,
-                    ct);
-                if (!spResolution.IsValid)
-                {
-                    transientMessages.Add(new CheckoutMessageState
-                    {
-                        Type = ProtocolMessageTypes.Error,
-                        Code = ProtocolMessageCodes.Invalid,
-                        Path = $"$.line_items[{i}]",
-                        Content = spResolution.ErrorMessage ?? $"Product '{product.Name ?? product.Sku ?? rawProductId}' requires a subscription selling plan.",
-                        Severity = ProtocolMessageSeverities.Recoverable
-                    });
-                    continue;
-                }
-            }
-
-            AgentBasket.SetAgentBasket(basket);
-            var lineItem = _checkoutService.CreateLineItem(product, quantity);
-            lineItem.ExtendedData[UcpProtocolMetadataKey] = ProtocolAliases.Ucp;
-            lineItem.ExtendedData[UcpAgentIdMetadataKey] = agentId;
-
-            if (product.ProductRoot?.IsDigitalProduct == true)
-            {
-                lineItem.ExtendedData["IsDigital"] = true;
-            }
-
-            await _checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
-
-            var refusals = basket.Errors.Where(e => e.RelatedLineItemId == lineItem.Id).ToList();
-            if (refusals.Count > 0)
-            {
-                basket.Errors.RemoveAll(refusals.Contains);
-                transientMessages.Add(new CheckoutMessageState
-                {
-                    Type = ProtocolMessageTypes.Error,
-                    Code = ProtocolMessageCodes.ItemUnavailable,
-                    Path = $"$.line_items[{i}]",
-                    Content = refusals[0].Message ?? $"Product '{rawProductId}' is unavailable.",
-                    Severity = ProtocolMessageSeverities.Recoverable
-                });
-                continue;
-            }
-
-            // The product can have joined an equal line that was already in the basket.
-            var line = basket.LineItems.FirstOrDefault(li => li.Id == lineItem.Id)
-                ?? basket.LineItems.FirstOrDefault(li => li.LineItemType == LineItemType.Product && li.ProductId == productId);
-            if (line != null)
-            {
-                addedLineIds.Add(line.Id);
-            }
+            await AddRequestedLineItemAsync(basket, requestedItems[i], i, products, countryCode, agentId, transientMessages, ct);
         }
 
         // Recalculate once after batch insertion
@@ -3233,7 +3213,112 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             Basket = basket,
             CountryCode = countryCode
         }, ct);
-        return addedLineIds;
+    }
+
+    /// <summary>
+    /// Adds a product that can be bought, or a message when it cannot. Returns the line that it is on. The basket is not
+    /// recalculated.
+    /// </summary>
+    private async Task<Guid?> AddRequestedLineItemAsync(
+        Basket basket,
+        UcpLineItemRequestDto requested,
+        int index,
+        RequestedProducts products,
+        string countryCode,
+        string agentId,
+        List<CheckoutMessageState> transientMessages,
+        CancellationToken ct)
+    {
+        var quantity = requested.Quantity;
+        if (quantity <= 0)
+        {
+            return null;
+        }
+
+        var rawProductId = requested.Item?.Id?.Trim();
+        if (string.IsNullOrWhiteSpace(rawProductId) || !Guid.TryParse(rawProductId, out var productId))
+        {
+            transientMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.ItemUnavailable,
+                Path = $"$.line_items[{index}].item.id",
+                Content = $"Invalid product identifier '{rawProductId}'.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            });
+            return null;
+        }
+
+        var product = products.Find(productId);
+        var unavailable = FindUnavailability(product, products.AllowedRootIds, rawProductId, index);
+        if (product == null || unavailable != null)
+        {
+            transientMessages.Add(unavailable!);
+            return null;
+        }
+
+        // The same product twice in one request becomes one line
+        var alreadyInBasket = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Product && li.ProductId == productId)
+            .Sum(li => (long)li.Quantity);
+        if (alreadyInBasket + quantity > Constants.Basket.MaxLineItemQuantity)
+        {
+            transientMessages.Add(CreateQuantityLimitMessage(index));
+            return null;
+        }
+
+        if (_sellingPlanService != null)
+        {
+            var spResolution = await _sellingPlanService.ResolveSellingPlanForProductAsync(
+                product.ProductRootId,
+                sellingPlanId: null,
+                preloadedProductRoot: product.ProductRoot,
+                ct);
+            if (!spResolution.IsValid)
+            {
+                transientMessages.Add(new CheckoutMessageState
+                {
+                    Type = ProtocolMessageTypes.Error,
+                    Code = ProtocolMessageCodes.Invalid,
+                    Path = $"$.line_items[{index}]",
+                    Content = spResolution.ErrorMessage ?? $"Product '{product.Name ?? product.Sku ?? rawProductId}' requires a subscription selling plan.",
+                    Severity = ProtocolMessageSeverities.Recoverable
+                });
+                return null;
+            }
+        }
+
+        AgentBasket.SetAgentBasket(basket);
+        var lineItem = _checkoutService.CreateLineItem(product, quantity);
+        lineItem.ExtendedData[UcpProtocolMetadataKey] = ProtocolAliases.Ucp;
+        lineItem.ExtendedData[UcpAgentIdMetadataKey] = agentId;
+
+        if (product.ProductRoot?.IsDigitalProduct == true)
+        {
+            lineItem.ExtendedData["IsDigital"] = true;
+        }
+
+        await _checkoutService.AddToBasketAsync(basket, lineItem, countryCode, ct);
+
+        var refusals = basket.Errors.Where(e => e.RelatedLineItemId == lineItem.Id).ToList();
+        if (refusals.Count > 0)
+        {
+            basket.Errors.RemoveAll(refusals.Contains);
+            transientMessages.Add(new CheckoutMessageState
+            {
+                Type = ProtocolMessageTypes.Error,
+                Code = ProtocolMessageCodes.ItemUnavailable,
+                Path = $"$.line_items[{index}]",
+                Content = refusals[0].Message ?? $"Product '{rawProductId}' is unavailable.",
+                Severity = ProtocolMessageSeverities.Recoverable
+            });
+            return null;
+        }
+
+        // The product can have joined an equal line that was already in the basket.
+        var line = basket.LineItems.FirstOrDefault(li => li.Id == lineItem.Id)
+            ?? basket.LineItems.FirstOrDefault(li => li.LineItemType == LineItemType.Product && li.ProductId == productId);
+        return line?.Id;
     }
 
     private async Task ReplaceLineItemsAsync(
@@ -3251,6 +3336,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             .ToList();
 
         var keptIds = new HashSet<Guid>();
+        var products = await LoadRequestedProductsAsync(requestedItems, ct);
 
         for (var i = 0; i < requestedItems.Count; i++)
         {
@@ -3266,7 +3352,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 keptIds.Add(existing.Id);
                 if (existing.Quantity != req.Quantity)
                 {
-                    if (await RefuseQuantityAsync(existing, req.Quantity, i, ct) is { } refusal)
+                    if (await RefuseQuantityAsync(existing, req.Quantity, i, products, ct) is { } refusal)
                     {
                         transientMessages.Add(refusal);
                         continue;
@@ -3303,10 +3389,10 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                     }
                 }
             }
-            else
+            else if (await AddRequestedLineItemAsync(
+                         basket, req, i, products, countryCode, agentId, transientMessages, ct) is { } addedLineId)
             {
-                keptIds.UnionWith(await AddRequestedLineItemsAsync(
-                    basket, [req], countryCode, agentId, transientMessages, ct, firstIndex: i));
+                keptIds.Add(addedLineId);
             }
         }
 
@@ -3328,7 +3414,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     /// Why a line that is already in the basket cannot get this quantity, or null when it can. Fewer of a product is always
     /// allowed; more of it only when it can still be bought, as for a new line.
     /// </summary>
-    private async Task<CheckoutMessageState?> RefuseQuantityAsync(LineItem line, int quantity, int index, CancellationToken ct)
+    private async Task<CheckoutMessageState?> RefuseQuantityAsync(
+        LineItem line, int quantity, int index, RequestedProducts products, CancellationToken ct)
     {
         if (quantity > Constants.Basket.MaxLineItemQuantity)
         {
@@ -3340,14 +3427,9 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             return null;
         }
 
-        var product = await _productService.GetProduct(new GetProductParameters
-        {
-            ProductId = productId,
-            IncludeProductRoot = true,
-            IncludeProductWarehouses = true,
-            NoTracking = true
-        }, ct);
-        return FindUnavailability(product, await GetAllowedProductRootIdsForActiveStoreAsync(ct), productId.ToString(), index);
+        // A request may name the line only, so its product is not always among those that were read
+        var product = products.Find(productId) ?? (await _productService.GetVariantsByIds([productId], ct)).FirstOrDefault();
+        return FindUnavailability(product, products.AllowedRootIds, productId.ToString(), index);
     }
 
     private static CheckoutMessageState CreateQuantityLimitMessage(int index) => new()
@@ -4457,19 +4539,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             ];
         }
 
-        if (settings.Capabilities.IdentityLinking)
-        {
-            map[UcpCapabilityNames.IdentityLinking] =
-            [
-                new UcpCapability
-                {
-                    Version = v,
-                    Spec = $"https://ucp.dev/{v}/specification/identity-linking/",
-                    Schema = $"https://ucp.dev/{v}/schemas/common/identity_linking.json"
-                }
-            ];
-        }
-
         // Extensions declare only enabled parent capabilities
         var cartAndCheckoutParents = BuildEnabledParents(
             (settings.Capabilities.Checkout, UcpCapabilityNames.Checkout),
@@ -4873,7 +4942,6 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             {
                 Checkout = db?.CapabilityCheckout ?? cfg.Capabilities.Checkout,
                 Order = db?.CapabilityOrder ?? cfg.Capabilities.Order,
-                IdentityLinking = db?.CapabilityIdentityLinking ?? cfg.Capabilities.IdentityLinking,
                 Cart = db?.CapabilityCart ?? cfg.Capabilities.Cart,
                 CatalogSearch = db?.CapabilityCatalogSearch ?? cfg.Capabilities.CatalogSearch,
                 CatalogLookup = db?.CapabilityCatalogLookup ?? cfg.Capabilities.CatalogLookup

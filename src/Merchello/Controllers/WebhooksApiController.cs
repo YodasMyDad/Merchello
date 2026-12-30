@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Dtos;
@@ -21,7 +22,8 @@ namespace Merchello.Controllers;
 [ApiExplorerSettings(GroupName = "Merchello")]
 public class WebhooksApiController(
     IWebhookService webhookService,
-    IWebhookTopicRegistry topicRegistry) : MerchelloApiControllerBase
+    IWebhookTopicRegistry topicRegistry,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     #region Subscriptions
 
@@ -296,7 +298,7 @@ public class WebhooksApiController(
     }
 
     /// <summary>
-    /// Get a delivery by ID.
+    /// Get a delivery by ID. What was sent and answered needs <c>Merchello.Customers.Read</c>: an order names its customer.
     /// </summary>
     [HttpGet("webhooks/deliveries/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
@@ -310,7 +312,15 @@ public class WebhooksApiController(
             return NotFound();
         }
 
-        return Ok(MapToDetailDto(delivery));
+        var detail = MapToDetailDto(delivery);
+        if (!currentUserPermissionService.CanViewCustomers())
+        {
+            detail.RequestBody = CustomerDataMask.Text(detail.RequestBody);
+            detail.ResponseBody = CustomerDataMask.Text(detail.ResponseBody);
+            detail.IsCustomerDataHidden = true;
+        }
+
+        return Ok(detail);
     }
 
     /// <summary>

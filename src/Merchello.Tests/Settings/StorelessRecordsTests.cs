@@ -359,8 +359,11 @@ public class StorelessRecordsTests : IClassFixture<ServiceTestFixture>
     private async Task SaveWithoutForeignKeysAsync(IEnumerable<object> records)
     {
         var database = _fixture.DbContext.Database;
+        var (off, on) = database.IsSqlite()
+            ? ("PRAGMA foreign_keys = OFF", "PRAGMA foreign_keys = ON")
+            : ("EXEC sp_MSforeachtable 'ALTER TABLE ? NOCHECK CONSTRAINT ALL'", "EXEC sp_MSforeachtable 'ALTER TABLE ? CHECK CONSTRAINT ALL'");
         await database.OpenConnectionAsync();
-        await database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+        await database.ExecuteSqlRawAsync(off);
         try
         {
             _fixture.DbContext.AddRange(records);
@@ -368,7 +371,7 @@ public class StorelessRecordsTests : IClassFixture<ServiceTestFixture>
         }
         finally
         {
-            await database.ExecuteSqlRawAsync("PRAGMA foreign_keys = ON");
+            await database.ExecuteSqlRawAsync(on);
             await database.CloseConnectionAsync();
         }
     }
