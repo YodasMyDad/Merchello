@@ -82,9 +82,10 @@ public class ArchivedStoreJobTests(ServiceTestFixture fixture) : IClassFixture<S
             .Where(file => File.ReadAllText(file).Contains("MultiStoreBackgroundJobHelper."))
             .Select(file => Path.GetFileNameWithoutExtension(file))
             .ToList();
-        var listed = GetType().GetMethod(nameof(Job_WorksForAnArchivedStore_OnlyWhenItFinishesBusiness))!
+        var listedIn = GetType().GetMethod(nameof(Job_WorksForAnArchivedStore_OnlyWhenItFinishesBusiness))!;
+        var listed = listedIn
             .GetCustomAttributes<InlineDataAttribute>()
-            .SelectMany(row => row.GetData(null!))
+            .SelectMany(row => row.GetData(listedIn))
             .Select(row => ((Type)row[0]!).Name)
             // Its cycle has no method of its own. ReviewInvitationJobTests covers it.
             .Append(nameof(ReviewInvitationJob))

@@ -7,7 +7,7 @@ namespace Merchello.Tests.Payments.Providers;
 /// <summary>
 /// A provider that works without settings, but whose developer never said that its only field is optional.
 /// </summary>
-public class OtherPackagePaymentProvider : PaymentProviderBase
+internal class OtherPackagePaymentProvider : PaymentProviderBase
 {
     public const string Alias = "other-package-invoice";
 
