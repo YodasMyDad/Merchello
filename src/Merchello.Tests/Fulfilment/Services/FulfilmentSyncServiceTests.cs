@@ -10,6 +10,7 @@ using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Settings.Factories;
 using Merchello.Core.Warehouses.Models;
 using Merchello.Tests.Fulfilment.Providers;
 using Merchello.Tests.TestInfrastructure;
@@ -273,6 +274,50 @@ public class FulfilmentSyncServiceTests
         var productWarehouse = await _fixture.DbContext.ProductWarehouses
             .FirstOrDefaultAsync(pw => pw.ProductId == product.Id);
         productWarehouse!.Stock.ShouldBe(75);
+    }
+
+    /// <summary>
+    /// Older versions linked a warehouse to the account of the store that was selected while saving. The link means the
+    /// provider, and each store uses it through its own account or the global one.
+    /// </summary>
+    [Theory]
+    [InlineData("global", false)]
+    [InlineData("de", false)]
+    [InlineData("global", true)]
+    [InlineData("de", true)]
+    public async Task Sync_WarehouseLinkedToTheAccountOfAnotherStore_BelongsToTheProvider(string account, bool hasWarehouseOfItsOwn)
+    {
+        var stores = new MerchelloStoreFactory();
+        var uk = stores.CreateStore("uk", "UK", "GBP", "GB");
+        var de = stores.CreateStore("de", "DE", "EUR", "DE");
+        _fixture.DbContext.MerchelloStores.AddRange(uk, de);
+        var ofUk = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        ofUk.StoreId = uk.Id;
+        var synced = _dataBuilder.CreateFulfilmentProviderConfiguration();
+        synced.StoreId = account == "de" ? de.Id : null;
+        var shared = _dataBuilder.CreateWarehouse("Shared");
+        _dataBuilder.AssignFulfilmentProviderToWarehouse(shared, ofUk);
+        var product = AddProduct("SHARED", shared);
+        AddProduct("BY-HAND", _dataBuilder.CreateWarehouse("Sent by hand"));
+        if (hasWarehouseOfItsOwn)
+        {
+            var own = _dataBuilder.CreateWarehouse("Own");
+            _dataBuilder.AssignFulfilmentProviderToWarehouse(own, synced);
+            AddProduct("OWN", own);
+        }
+
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+        var service = CreateSyncServiceWithProvider(synced);
+        _testProvider.NextInventoryLevels = [new FulfilmentInventoryLevel { Sku = "SHARED", AvailableQuantity = 75 }];
+
+        await service.SyncInventoryAsync(synced.Id);
+        await service.SyncProductsAsync(synced.Id);
+
+        // An account with a warehouse of its own never answered for this one, so its numbers stay away from it
+        var stock = await _fixture.DbContext.ProductWarehouses.AsNoTracking().SingleAsync(pw => pw.ProductId == product.Id);
+        stock.Stock.ShouldBe(hasWarehouseOfItsOwn ? 50 : 75);
+        _testProvider.SyncedProducts.ShouldHaveSingleItem().Select(p => p.Sku).ShouldBe([hasWarehouseOfItsOwn ? "OWN" : "SHARED"]);
     }
 
     [Fact]
@@ -594,6 +639,15 @@ public class FulfilmentSyncServiceTests
         order.FulfilmentProviderReference = $"REF-{order.Id:N}";
         _dataBuilder.CreateLineItem(order, product, quantity: quantity);
         return order;
+    }
+
+    private Product AddProduct(string sku, Warehouse warehouse)
+    {
+        var product = _dataBuilder.CreateProduct(sku, price: 10m);
+        product.Sku = sku;
+        product.CanPurchase = true;
+        _dataBuilder.CreateProductWarehouse(product, warehouse, stock: 50, trackStock: true);
+        return product;
     }
 
     private IFulfilmentSyncService CreateSyncServiceWithoutProvider()

@@ -13,6 +13,7 @@ using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
@@ -244,6 +245,34 @@ public class Phase15DiscountLinksAndUnifiedPromoTests
 
         (await service.TryApplyPendingCodeToBasketAsync(basketWithItem)).ShouldBeNull();
         service.GetPendingCode().ShouldBeNull();
+    }
+
+    /// <summary>The code from a link stays with the shopper, also in the store that is no longer the default one.</summary>
+    [Theory]
+    [InlineData("default", true)]
+    [InlineData("uk", false)]
+    public void PendingDiscountCodeService_KeepsTheCode_WhenAnotherStoreBecomesTheDefault(string storeKey, bool wasDefault)
+    {
+        var storeId = Guid.NewGuid();
+        var store = new StoreContext();
+        store.SetStore(storeId, storeKey, wasDefault, isMultiStoreActive: true);
+        var first = new DefaultHttpContext();
+        CreateService(first).SetPendingCode("WELCOME10").ShouldBeTrue();
+        store.SetStore(storeId, storeKey, !wasDefault, isMultiStoreActive: true);
+        var next = new DefaultHttpContext();
+        next.Request.Headers.Cookie = first.Response.Headers.SetCookie.ToString().Split(';')[0];
+
+        CreateService(next).GetPendingCode().ShouldBe("WELCOME10");
+
+        PendingDiscountCodeService CreateService(HttpContext context) => new(
+            new HttpContextAccessor { HttpContext = context },
+            DataProtectionProvider.Create("Merchello.Tests.PendingDiscount.Default"),
+            Mock.Of<ICheckoutService>(),
+            Mock.Of<ICheckoutDiscountService>(),
+            Mock.Of<ICheckoutSessionService>(),
+            Options.Create(new MerchelloSettings()),
+            NullLogger<PendingDiscountCodeService>.Instance,
+            store);
     }
 
     [Fact]

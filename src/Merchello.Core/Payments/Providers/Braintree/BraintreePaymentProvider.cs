@@ -1103,6 +1103,11 @@ public partial class BraintreePaymentProvider(
             var details = await gateway.PaymentMethodNonce.FindAsync(nonce);
             return string.Equals(details.Type, "CreditCard", StringComparison.OrdinalIgnoreCase);
         }
+        catch (NotFoundException)
+        {
+            // Nothing new can be charged with it. A repeated sale has the key of the first one and gets its answer
+            return false;
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Braintree could not say what kind of payment method a '{MethodAlias}' payment uses, so it was refused", methodAlias);

@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
@@ -1246,22 +1247,39 @@ public class CheckoutPaymentsOrchestrationService(
             };
         }
 
-        // No invoiceId or transactionId present in return query
-        return new PaymentReturnResultDto
-        {
-            Success = false,
-            Message = "Unable to locate payment reference. Please check your order confirmation email."
-        };
+        // No invoiceId or transactionId present in return query. The gateway may have taken money all the same, and an
+        // answer that sounds like a refusal would make the shopper pay again.
+        return string.IsNullOrWhiteSpace(providerAlias)
+            ? new PaymentReturnResultDto
+            {
+                Success = false,
+                Message = "Unable to locate payment reference. Please check your order confirmation email."
+            }
+            : new PaymentReturnResultDto { Success = true, Message = PaymentProcessingMessage };
     }
 
     /// <summary>
     /// A wallet payment whose answer got lost: the page never heard of its order, but the browser still has the cookie of
-    /// the basket.
+    /// the basket. A member who was signed in before shopping has no such cookie; the last order of the account is theirs.
     /// </summary>
     private async Task<Guid?> FindPaidInvoiceOfBrowserAsync(CancellationToken cancellationToken)
     {
         var cookieName = StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
-        return Guid.TryParse(CurrentHttpContext.Request.Cookies[cookieName], out var basketId)
+        if (Guid.TryParse(CurrentHttpContext.Request.Cookies[cookieName], out var cookieBasketId) &&
+            await invoiceService.GetPaidInvoiceForBasketAsync(cookieBasketId, cancellationToken) is { } paid)
+        {
+            return paid.Id;
+        }
+
+        if (await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken) is not { } customerId)
+        {
+            return null;
+        }
+
+        var last = (await invoiceService.QueryInvoices(
+            new InvoiceQueryParameters { CustomerId = customerId, AmountPerPage = 1, OrderBy = InvoiceOrderBy.DateDesc },
+            cancellationToken))?.Items.FirstOrDefault();
+        return last?.BasketId is { } basketId && last.DateCreated > DateTime.UtcNow - LostAnswerWindow
             ? (await invoiceService.GetPaidInvoiceForBasketAsync(basketId, cancellationToken))?.Id
             : null;
     }
@@ -5881,10 +5899,15 @@ public class CheckoutPaymentsOrchestrationService(
             string.Equals(p.PaymentProviderAlias, Core.Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
             !payments.Any(r => r.PaymentSuccess && r.ParentPaymentId == p.Id));
 
+    private const string PaymentProcessingMessage = "Payment is being processed. Please wait for confirmation.";
+
+    /// <summary>How long ago an order can have been made for a page that still waits for the answer to its payment.</summary>
+    private static readonly TimeSpan LostAnswerWindow = TimeSpan.FromHours(1);
+
     private static PaymentReturnResultDto CreatePaymentProcessingReturn(Guid invoiceId) => new()
     {
         Success = true,
-        Message = "Payment is being processed. Please wait for confirmation.",
+        Message = PaymentProcessingMessage,
         InvoiceId = invoiceId
     };
 

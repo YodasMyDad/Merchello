@@ -397,7 +397,7 @@ public class DataSyncService(
             session.SourceAdapterAlias = request.SourceAdapterAlias.Trim();
         }
 
-        var options = request.Options ?? DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
+        var options = request.Options ?? ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
         if (document == null)
@@ -485,7 +485,7 @@ public class DataSyncService(
         }
 
         overrides = [.. overrideMap.Values];
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
+        var options = ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
 
         var document = await LoadSessionDocumentAsync(session, options, overrides, cancellationToken);
@@ -542,7 +542,7 @@ public class DataSyncService(
             return result;
         }
 
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
+        var options = ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
 
@@ -603,7 +603,7 @@ public class DataSyncService(
             return null;
         }
 
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
+        var options = ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
         var validation = DeserializeOrDefault<DataSyncValidationResultDto>(session.LastValidationJson);
@@ -776,7 +776,7 @@ public class DataSyncService(
             return result;
         }
 
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session.OptionsJson) ?? new DataSyncImportOptionsDto();
+        var options = ReadImportOptions(session.OptionsJson) ?? new DataSyncImportOptionsDto();
         var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session.CellOverridesJson) ?? [];
         var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session.ColumnMappingsJson) ?? [];
 
@@ -2078,7 +2078,7 @@ public class DataSyncService(
                 SourceAdapterAlias = p.SourceAdapterAlias,
                 ColumnMappings = DataSyncStoredMappings.WithoutSampleValues(
                     DeserializeOrDefault<List<DataSyncColumnMappingDto>>(p.ColumnMappingsJson)),
-                Options = DeserializeOrDefault<DataSyncImportOptionsDto>(p.OptionsJson),
+                Options = ReadImportOptions(p.OptionsJson),
                 DateUpdatedUtc = p.DateUpdatedUtc
             })
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
@@ -3160,7 +3160,7 @@ public class DataSyncService(
         }
         else
         {
-            options = DeserializeOrDefault<DataSyncImportOptionsDto>(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
+            options = ReadImportOptions(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
             overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session?.CellOverridesJson) ?? [];
             mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
         }
@@ -3839,7 +3839,7 @@ public class DataSyncService(
             TargetFields = [.. DataSyncTargetSchema.GetFields(s.EntityType)],
             ColumnMappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(s.ColumnMappingsJson) ?? [],
             CellOverrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(s.CellOverridesJson) ?? [],
-            Options = DeserializeOrDefault<DataSyncImportOptionsDto>(s.OptionsJson) ?? new DataSyncImportOptionsDto(),
+            Options = ReadImportOptions(s.OptionsJson) ?? new DataSyncImportOptionsDto(),
             FileHealth = DeserializeOrDefault<DataSyncFileHealthDto>(s.FileHealthJson) ?? new DataSyncFileHealthDto(),
             Validation = DeserializeOrDefault<DataSyncValidationResultDto>(s.LastValidationJson),
             DryRunPreview = DeserializeOrDefault<DataSyncDryRunPreviewDto>(s.DryRunPreviewJson),
@@ -3916,6 +3916,23 @@ public class DataSyncService(
             AutoFixCode = i.AutoFixCode,
             DateCreatedUtc = i.DateCreatedUtc
         };
+
+    /// <summary>
+    /// The choices saved with a session, a run or a mapping preset. Up to 2.16.0, 3.16.0 and 4.16.0 "NET" stored the prices of
+    /// products as they are, also in a store whose prices include tax. That is <see cref="DataSyncTaxPriceMode.AutoDetect"/>
+    /// now, so an old choice must not start to add tax. Choices saved since also have an answer for orders.
+    /// </summary>
+    private static DataSyncImportOptionsDto? ReadImportOptions(string? json)
+    {
+        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(json);
+        if (options is { TaxPriceMode: DataSyncTaxPriceMode.NetExcludingTax } &&
+            !json!.Contains($"\"{nameof(DataSyncImportOptionsDto.OrderTaxMode)}\"", StringComparison.OrdinalIgnoreCase))
+        {
+            options.TaxPriceMode = DataSyncTaxPriceMode.AutoDetect;
+        }
+
+        return options;
+    }
 
     private static T? DeserializeOrDefault<T>(string? json)
     {

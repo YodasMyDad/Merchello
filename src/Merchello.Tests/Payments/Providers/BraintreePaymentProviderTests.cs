@@ -653,6 +653,22 @@ public class BraintreePaymentProviderTests
         sales.ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// A nonce works once, so Braintree may no longer know it when a lost answer is asked for again. The sale has the key of the
+    /// first one, and only its answer tells whether the shopper paid.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sale_WhenThreeDSecureIsRequired_AndTheNonceIsUsedUp_AsksForTheFirstAnswer(bool isExpress)
+    {
+        var sales = await SetUpThreeDSecureSaleAsync(isRequired: true, nonces => nonces.Setup(x => x.FindAsync("nonce")).ThrowsAsync(new NotFoundException()));
+
+        (await PayAsync("paypal", isExpress)).Success.ShouldBeTrue();
+
+        sales.ShouldHaveSingleItem().Options.ThreeDSecure.ShouldBeNull();
+    }
+
     [Fact]
     public async Task Sale_WhenThreeDSecureIsNotRequired_DoesNotLookUpTheNonce()
     {

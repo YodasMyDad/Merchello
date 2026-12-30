@@ -342,15 +342,6 @@ public class PendingDiscountCodeService(
     private Guid? ResolveActiveStoreId() =>
         storeContext?.CurrentStoreId is { } id && id != Guid.Empty ? id : null;
 
-    private string ResolveProtectorPurpose()
-    {
-        if (storeContext == null ||
-            storeContext.IsDefaultStore ||
-            storeContext.CurrentStoreId == Guid.Empty)
-        {
-            return ProtectorPurpose;
-        }
-
-        return $"{ProtectorPurpose}:{storeContext.CurrentStoreId:N}";
-    }
+    private string ResolveProtectorPurpose() =>
+        StorefrontCookieHelper.ResolveProtectorPurpose(ProtectorPurpose, storeContext);
 }

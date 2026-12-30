@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.DataSync.Dtos;
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -79,6 +80,28 @@ public class ProductImportTaxBasisTests : IClassFixture<ServiceTestFixture>, IAs
             o => o.DefaultTaxGroupId = _taxGroup.Id);
 
         (await PriceAsync("NEW")).ShouldBe((120m, 144m, true));
+    }
+
+    /// <summary>
+    /// NET stored the prices as they are in older versions, also in a shop whose prices include tax. A saved choice keeps doing
+    /// that. Only one that was made since adds the tax.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"taxPriceMode\":0}", DataSyncTaxPriceMode.AutoDetect)]
+    [InlineData("{\"taxPriceMode\":1}", DataSyncTaxPriceMode.GrossIncludingTax)]
+    [InlineData("{\"taxPriceMode\":0,\"orderTaxMode\":2}", DataSyncTaxPriceMode.NetExcludingTax)]
+    public async Task AChoiceSavedByAnOlderVersion_KeepsItsMeaning(string optionsJson, DataSyncTaxPriceMode expected)
+    {
+        await SetStoreAsync(pricesIncludeTax: true);
+        await SeedAsync("OLD");
+        var staged = await _runner.PreviewAsync(DataSyncEntityType.Products, "Handle,Variant SKU,Variant Price\nold,OLD,120.00\n", _ => { });
+        _fixture.DbContext.DataSyncMappingPresets.Add(new DataSyncMappingPreset { Name = "Supplier", EntityType = DataSyncEntityType.Products, OptionsJson = optionsJson });
+        await _fixture.DbContext.SaveChangesAsync();
+        await _fixture.DbContext.DataSyncSessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.OptionsJson, optionsJson));
+        var service = _fixture.GetService<IDataSyncService>();
+
+        (await service.GetMappingPresetsAsync(DataSyncEntityType.Products)).ShouldHaveSingleItem().Options!.TaxPriceMode.ShouldBe(expected);
+        (await service.GetSessionAsync(staged.Id)).ShouldNotBeNull().Options.TaxPriceMode.ShouldBe(expected);
     }
 
     [Theory]

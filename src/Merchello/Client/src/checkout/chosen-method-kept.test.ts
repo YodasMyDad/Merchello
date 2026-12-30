@@ -153,6 +153,27 @@ describe("the payment method that the shopper chose", () => {
     expect(announce).toHaveBeenCalledWith(expect.stringContaining("no longer available"));
   });
 
+  it.each([
+    ["card fields", IntegrationType.HostedFields],
+    ["the fields of a purchase order", IntegrationType.DirectForm],
+  ])("shows the form of the method that replaces it: %s", async (_, integrationType) => {
+    const teardown = vi.spyOn(PaymentHost.prototype, "teardownCurrentAdapter");
+    vi.mocked(api.getState).mockResolvedValue(createState(105, {
+      paymentMethods: [{ ...createMethod("bank"), integrationType }], savedPaymentMethods: [{ ...visa, isExpired: true }],
+    }));
+    vi.useFakeTimers();
+    try {
+      await engine.refreshStateFromServer();
+      await vi.advanceTimersByTimeAsync(500);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(engine.state.selectedPaymentMethodKey).toBe("bank:pay");
+    expect(teardown).toHaveBeenCalled();
+    expect(api.initiatePayment).toHaveBeenCalledWith(expect.objectContaining({ providerAlias: "bank" }));
+  });
+
   it("stays when the shop offers nothing at the moment", async () => {
     await choose("klarna");
     vi.mocked(api.getState).mockResolvedValue(createState(110, { paymentMethods: [], savedPaymentMethods: [] }));

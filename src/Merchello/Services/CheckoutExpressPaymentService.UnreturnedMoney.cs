@@ -71,6 +71,12 @@ public partial class CheckoutExpressPaymentService
         }
 
         var session = await checkoutSessionService.GetSessionAsync(basketId, CancellationToken.None);
+        if (!string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
+        {
+            // An order is refused while the basket is priced for another country. This one only has to show the money to staff.
+            basket.ShippingAddress = session.ShippingAddress;
+        }
+
         return (await invoiceService.CreateOrderFromBasketAsync(basket, session, source: null, CancellationToken.None, suppressNotifications: true))
             .ResultObject?.Id;
     }

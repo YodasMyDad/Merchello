@@ -5354,7 +5354,7 @@ export class CheckoutEngine extends EventTarget {
         dto.isDigitalOnly !== previousIsDigitalOnly ||
         dto.hasDigitalProducts !== previousHasDigitalProducts
       ) {
-        this._invalidatePaymentSessionAndScheduleReinit();
+        this._invalidatePaymentSessionAndScheduleReinit(isReplaced, isReplaced);
       }
 
       // If a non-shipping basket just became shippable (e.g., via upsell), populate shipping regions & options
@@ -5788,7 +5788,11 @@ export class CheckoutEngine extends EventTarget {
     }, 350);
   }
 
-  private _invalidatePaymentSessionAndScheduleReinit(forceReinit = false): void {
+  /**
+   * @param forceReinit Loads the form even when none was open.
+   * @param isOtherMethod The chosen method was replaced, so an open form is not the one of the method that is chosen now.
+   */
+  private _invalidatePaymentSessionAndScheduleReinit(forceReinit = false, isOtherMethod = false): void {
     if (this._state.phase === "submitting" || this._state.phase === "redirecting") {
       return;
     }
@@ -5798,7 +5802,7 @@ export class CheckoutEngine extends EventTarget {
     // preserve the rendered form and user-typed values when shipping/discount totals change.
     // Invoice-backed DirectForm methods (requiresInvoiceBeforeSession: true) MUST invalidate and
     // re-initialize so invoice-bound instructions/amounts stay accurate.
-    if (this._isDeferredDirectForm(activeMethod)) {
+    if (this._isDeferredDirectForm(activeMethod) && !isOtherMethod) {
       return;
     }
 
@@ -5812,7 +5816,7 @@ export class CheckoutEngine extends EventTarget {
       invoiceId: null,
     });
 
-    if (hadSession && activeMethod?.integrationType === IntegrationType.DirectForm) {
+    if (isOtherMethod || (hadSession && activeMethod?.integrationType === IntegrationType.DirectForm)) {
       void this._paymentHost.teardownCurrentAdapter();
     }
 
