@@ -328,6 +328,7 @@
     "storeUpdated": "Butik opdateret",
     "archiveStoreHeadline": "Arkiver butik",
     "archiveStoreConfirmContent": "Arkiver \"%0%\" (%1%)? Kunder vil ikke længere blive dirigeret til denne butik, før den genaktiveres.",
+    "archiveStoreOpenBusiness": "Åbne ordrer: %0%. Aktive abonnementer: %1%. De fortsætter efter arkivering med betalinger, fornyelser, leveringer og e-mails. Kun fakturapåmindelser stopper.",
     "archive": "Arkiver",
     "failedToArchive": "Kunne ikke arkivere butik",
     "storeArchived": "Butik arkiveret",

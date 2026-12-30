@@ -134,7 +134,7 @@ public class UnpaidInvoiceExpirationJob(
 
     private async Task RunExpirationCycleAsync(TimeSpan maxAge, CancellationToken ct)
     {
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(UnpaidInvoiceExpirationJob),

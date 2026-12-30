@@ -328,6 +328,7 @@
     "storeUpdated": "Loja atualizada",
     "archiveStoreHeadline": "Arquivar loja",
     "archiveStoreConfirmContent": "Arquivar \"%0%\" (%1%)? Os clientes não serão mais direcionados para esta loja até que ela seja reativada.",
+    "archiveStoreOpenBusiness": "Pedidos em aberto: %0%. Assinaturas ativas: %1%. Eles continuam após o arquivamento, com pagamentos, renovações, entregas e e-mails. Apenas os lembretes de fatura param.",
     "archive": "Arquivar",
     "failedToArchive": "Falha ao arquivar loja",
     "storeArchived": "Loja arquivada",

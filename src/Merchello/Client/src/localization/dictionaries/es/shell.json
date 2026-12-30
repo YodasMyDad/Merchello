@@ -328,6 +328,7 @@
     "storeUpdated": "Tienda actualizada",
     "archiveStoreHeadline": "Archivar tienda",
     "archiveStoreConfirmContent": "¿Archivar \"%0%\" (%1%)? Los clientes dejarán de ser redirigidos a esta tienda hasta que se reactive.",
+    "archiveStoreOpenBusiness": "Pedidos abiertos: %0%. Suscripciones activas: %1%. Continúan después de archivar, con pagos, renovaciones, entregas y correos. Solo se detienen los recordatorios de facturas.",
     "archive": "Archivar",
     "failedToArchive": "No se pudo archivar la tienda",
     "storeArchived": "Tienda archivada",

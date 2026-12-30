@@ -328,6 +328,7 @@
     "storeUpdated": "商店已更新",
     "archiveStoreHeadline": "封存商店",
     "archiveStoreConfirmContent": "確定要封存「%0%」（%1%）嗎？在重新啟用前，顧客將不會被導向此商店。",
+    "archiveStoreOpenBusiness": "未完成訂單：%0%。有效訂閱：%1%。封存後它們會繼續進行，包括付款、續訂、配送和電子郵件。只有發票提醒會停止。",
     "archive": "封存",
     "failedToArchive": "封存商店失敗",
     "storeArchived": "商店已封存",

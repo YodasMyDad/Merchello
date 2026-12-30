@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@shared/product-picker/product-picker-modal.token.js", () => ({ MERCHELLO_PRODUCT_PICKER_MODAL: {} }));
 
+import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { applyCurrentUserPermissions, resetPermissionsCache } from "@permissions/services/permissions.store.js";
@@ -60,6 +61,7 @@ interface StoresListAccess {
   _hydrateDraftsFromStore(store: StoreDetailDto): void;
   _hasUnsavedInspectorChanges(): boolean;
   _handleSaveMetadata(): Promise<void>;
+  _handleArchiveStore(store: StoreDetailDto): Promise<void>;
   _handleReactivateStore(store: StoreDetailDto): Promise<void>;
   _handleKeepOnlyDefault(store: StoreDetailDto): Promise<void>;
   _hasAnotherDefaultStore(store: StoreDetailDto): boolean;
@@ -92,6 +94,24 @@ describe("Stores page saves", () => {
     resetActiveStoreCache();
   });
 
+  /** A page whose confirm dialogs are answered with yes. */
+  function openPageWithDialogs() {
+    const questions: string[] = [];
+    vi.spyOn(MerchelloStoresListElement.prototype, "consumeContext").mockImplementation(((token: unknown, callback: (context: unknown) => void) => {
+      if (token === UMB_MODAL_MANAGER_CONTEXT) {
+        callback({
+          open: (_host: unknown, _modal: unknown, options: { data: { content: string } }) => {
+            questions.push(options.data.content);
+            return { onSubmit: () => Promise.resolve() };
+          },
+        });
+      }
+    }) as never);
+    page = new MerchelloStoresListElement() as unknown as StoresListAccess;
+    vi.spyOn(page, "_loadInitial").mockResolvedValue();
+    return { archive: vi.spyOn(MerchelloApi, "archiveStore").mockResolvedValue({}), questions };
+  }
+
   it("does not save products when only a warehouse changed", async () => {
     const saveCatalog = vi.spyOn(MerchelloApi, "changeStoreCatalog").mockResolvedValue({});
     const saveWarehouses = vi.spyOn(MerchelloApi, "changeStoreWarehouses").mockResolvedValue({});
@@ -121,6 +141,35 @@ describe("Stores page saves", () => {
       addProductRootIds: ["product-3"],
       removeProductRootIds: ["product-2"],
     });
+  });
+
+  it.each([
+    [{ openOrderCount: 3, activeSubscriptionCount: 12 }, "Open orders: 3. Active subscriptions: 12."],
+    [{ openOrderCount: 0, activeSubscriptionCount: 0 }, null],
+  ])("says what the store still has to finish before it is archived: %o", async (business, sentence) => {
+    const { archive, questions } = openPageWithDialogs();
+    vi.spyOn(MerchelloApi, "getStoreOpenBusiness").mockResolvedValue({ data: business });
+
+    await page._handleArchiveStore(store);
+
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toContain('Archive "Store B" (b)?');
+    if (sentence) {
+      expect(questions[0]).toContain(sentence);
+    } else {
+      expect(questions[0]).not.toContain("Open orders");
+    }
+    expect(archive).toHaveBeenCalledExactlyOnceWith("b");
+  });
+
+  it("does not archive when the open orders cannot be counted", async () => {
+    const { archive, questions } = openPageWithDialogs();
+    vi.spyOn(MerchelloApi, "getStoreOpenBusiness").mockResolvedValue({ error: new Error("No connection") });
+
+    await page._handleArchiveStore(store);
+
+    expect(questions).toEqual([]);
+    expect(archive).not.toHaveBeenCalled();
   });
 
   it("sends only the edited store details", async () => {

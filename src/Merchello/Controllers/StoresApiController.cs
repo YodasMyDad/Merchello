@@ -372,6 +372,19 @@ public class StoresApiController(
         return GetConflict(result) ?? CrudError(result) ?? Ok(MapSummary(result.ResultObject!));
     }
 
+    /// <summary>
+    /// Returns what a store still has to finish. The Backoffice shows it before a store is archived.
+    /// </summary>
+    [HttpGet("stores/{storeId:guid}/open-business")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<StoreOpenBusinessDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetStoreOpenBusiness(Guid storeId, CancellationToken ct = default)
+    {
+        var (_, denied) = await RequireStoreAccessAsync(storeId, ct);
+        return denied ?? Ok(await multiStoreService.GetOpenBusinessAsync(storeId, ct));
+    }
+
     [HttpDelete("stores/{storeId:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

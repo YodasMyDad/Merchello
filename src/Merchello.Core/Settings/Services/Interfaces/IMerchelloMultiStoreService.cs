@@ -64,6 +64,12 @@ public interface IMerchelloMultiStoreService
     Task<CrudResult<bool>> ArchiveStoreAsync(Guid storeId, CancellationToken ct = default);
 
     /// <summary>
+    /// Counts what a store still has to finish, so that staff know it before they archive the store.
+    /// </summary>
+    Task<StoreOpenBusinessDto> GetOpenBusinessAsync(Guid storeId, CancellationToken ct = default) =>
+        Task.FromResult(new StoreOpenBusinessDto());
+
+    /// <summary>
     /// Replaces all domain and Umbraco site root bindings for a store. Use <see cref="ChangeStoreDomainsAsync"/> when the
     /// list may be old.
     /// </summary>

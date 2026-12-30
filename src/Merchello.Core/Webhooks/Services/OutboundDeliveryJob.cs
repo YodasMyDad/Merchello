@@ -149,7 +149,7 @@ public class OutboundDeliveryJob(
 
     internal async Task ProcessPendingRetriesAsync(CancellationToken stoppingToken)
     {
-        await MultiStoreBackgroundJobHelper.ForEachActiveStoreAsync(
+        await MultiStoreBackgroundJobHelper.ForEachStoreAsync(
             serviceScopeFactory,
             logger,
             nameof(OutboundDeliveryJob),

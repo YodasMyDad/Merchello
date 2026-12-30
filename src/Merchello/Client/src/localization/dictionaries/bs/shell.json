@@ -328,6 +328,7 @@
     "storeUpdated": "Prodavnica ažurirana",
     "archiveStoreHeadline": "Arhiviraj prodavnicu",
     "archiveStoreConfirmContent": "Arhivirati \"%0%\" (%1%)? Kupci više neće biti usmjeravani na ovu prodavnicu dok se ponovo ne aktivira.",
+    "archiveStoreOpenBusiness": "Otvorene narudžbe: %0%. Aktivne pretplate: %1%. Nastavljaju se i nakon arhiviranja, s plaćanjima, obnovama, isporukama i e-porukama. Prestaju samo podsjetnici za fakture.",
     "archive": "Arhiviraj",
     "failedToArchive": "Arhiviranje prodavnice nije uspjelo",
     "storeArchived": "Prodavnica arhivirana",

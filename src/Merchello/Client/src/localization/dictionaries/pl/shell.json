@@ -328,6 +328,7 @@
     "storeUpdated": "Zaktualizowano sklep",
     "archiveStoreHeadline": "Archiwizuj sklep",
     "archiveStoreConfirmContent": "Zarchiwizować „%0%” (%1%)? Klienci nie będą kierowani do tego sklepu do momentu jego ponownej aktywacji.",
+    "archiveStoreOpenBusiness": "Otwarte zamówienia: %0%. Aktywne subskrypcje: %1%. Po archiwizacji są nadal realizowane, wraz z płatnościami, odnowieniami, dostawami i e-mailami. Przestają być wysyłane tylko przypomnienia o fakturach.",
     "archive": "Archiwizuj",
     "failedToArchive": "Nie udało się zarchiwizować sklepu",
     "storeArchived": "Zarchiwizowano sklep",

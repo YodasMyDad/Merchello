@@ -328,6 +328,7 @@
     "storeUpdated": "Obchod byl aktualizován",
     "archiveStoreHeadline": "Archivovat obchod",
     "archiveStoreConfirmContent": "Archivovat \"%0%\" (%1%)? Zákazníci již nebudou směrováni na tento obchod, dokud nebude znovu aktivován.",
+    "archiveStoreOpenBusiness": "Otevřené objednávky: %0%. Aktivní předplatná: %1%. Po archivaci pokračují, včetně plateb, obnovení, dodávek a e-mailů. Přestanou se posílat jen upomínky k fakturám.",
     "archive": "Archivovat",
     "failedToArchive": "Archivace obchodu se nezdařila",
     "storeArchived": "Obchod byl archivován",
