@@ -72,6 +72,25 @@ public class ShopPayOrderLookupTests(ServiceTestFixture fixture) : IClassFixture
         (await PaymentAsync(invoice, "rcpt_1")).DisputeStatus.ShouldNotBeNull();
     }
 
+    /// <summary>
+    /// The shop can also sell in Shopify itself. A refund there would be refused for as long as the token is wrong, and Shopify
+    /// removes a webhook after eight failures, so later refunds of this shop would not arrive either.
+    /// </summary>
+    [Theory]
+    [InlineData("401")]
+    [InlineData("403")]
+    [InlineData("access-denied")]
+    public async Task ShopifyRefusesTheToken_AnUnknownOrderIsAcknowledged(string answer)
+    {
+        var invoice = await CreatePaidInvoiceAsync(order: "gid://shopify/Order/5");
+        _harness.Gateway = _ => Fail(answer);
+
+        (await SendAsync("refunds/create", Refund)).ShouldBe(200);
+        (await SendAsync("disputes/create", Dispute)).ShouldBe(200);
+
+        (await _harness.DescribeAsync(invoice)).ShouldBe("rcpt_1 Captured 100");
+    }
+
     [Fact]
     public async Task AnOrderThatMerchelloKnows_NeedsNoAnswerFromShopify()
     {
@@ -121,6 +140,7 @@ public class ShopPayOrderLookupTests(ServiceTestFixture fixture) : IClassFixture
     private static HttpResponseMessage Fail(string answer) => answer switch
     {
         "throttled" => GatewayWebhookHarness.Json("""{"errors":[{"message":"Throttled","extensions":{"code":"THROTTLED"}}]}"""),
+        "access-denied" => GatewayWebhookHarness.Json("{\"errors\":[{\"message\":\"Access denied\",\"extensions\":{\"code\":\"ACCESS_DENIED\"}}]}"),
         "connection-lost" => throw new HttpRequestException("connection lost"),
         "timeout" => throw new TaskCanceledException("timeout"),
         "not-json" => GatewayWebhookHarness.Json("<html>"),

@@ -24,6 +24,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -484,6 +485,23 @@ public class MerchelloMultiStoreService(
         await InvalidateStoreCachesAsync(storeId, ct);
         result.ResultObject = true;
         return result;
+    }
+
+    public async Task<StoreOpenBusinessDto> GetOpenBusinessAsync(Guid storeId, CancellationToken ct = default)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var business = await scope.ExecuteWithContextAsync(async db => new StoreOpenBusinessDto
+        {
+            OpenOrderCount = await db.Invoices.CountAsync(
+                i => i.StoreId == storeId && !i.IsDeleted && !i.IsCancelled &&
+                     i.Orders!.Any(o => o.Status != OrderStatus.Shipped && o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled),
+                ct),
+            ActiveSubscriptionCount = await db.Subscriptions.CountAsync(
+                s => s.StoreId == storeId && s.Status != SubscriptionStatus.Cancelled && s.Status != SubscriptionStatus.Ended,
+                ct)
+        });
+        scope.Complete();
+        return business;
     }
 
     public async Task<CrudResult<List<MerchelloStoreDomain>>> SetStoreDomainsAsync(

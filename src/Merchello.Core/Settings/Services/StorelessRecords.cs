@@ -33,10 +33,10 @@ namespace Merchello.Core.Settings.Services;
 internal static class StorelessRecords
 {
     private const int MaxNamedDuplicates = 3;
+    private const int ChunkSize = 200;
 
     private static readonly List<Kind> Kinds =
     [
-        Unique("order", (Invoice i) => i.InvoiceNumber, i => i.InvoiceNumber),
         Unique("return", (Return r) => r.RmaNumber, r => r.RmaNumber),
         Unique("gift card", (GiftCard g) => g.Code, g => g.Code),
         Unique("discount", (Discount d) => d.Code, d => d.Name),
@@ -47,7 +47,6 @@ internal static class StorelessRecords
         Unique("selling plan group", (SellingPlanGroup g) => g.MerchantCode, g => g.Name),
         Unique("order status", (CustomOrderStatus s) => s.Alias, s => s.Name),
         Unique("document template", (DocumentTemplate t) => t.Alias, t => t.Name),
-        Unique("return reason", (ReturnReason r) => r.Name, r => r.Name),
         Unique("shipping tax override", (ShippingTaxOverride o) => new { o.CountryCode, o.RegionCode }, o => o.CountryCode),
         Unique("redirect", (UrlRedirect r) => new { r.CultureKey, r.SourcePath }, r => r.SourcePath),
         Unique(
@@ -61,8 +60,10 @@ internal static class StorelessRecords
             r => r.AuthorName,
             r => r.ExternalReviewId != null),
 
-        // Its numbers are made different first
+        // Nobody can rename these, so the ones that the store has twice are changed first
+        Of<Invoice>(),
         Of<DraftOrder>(),
+        Of<ReturnReason>(),
 
         Of<AbandonedCheckout>(),
         Of<Basket>(),
@@ -85,7 +86,10 @@ internal static class StorelessRecords
     ];
 
     /// <summary>The kinds that are unique in their store and so are compared first.</summary>
-    internal static IEnumerable<Type> CheckedTypes => Kinds.Where(k => k.FindDuplicatesAsync != null).Select(k => k.Type).Append(typeof(DraftOrder));
+    internal static IEnumerable<Type> CheckedTypes => Kinds
+        .Where(k => k.FindDuplicatesAsync != null)
+        .Select(k => k.Type)
+        .Concat([typeof(Invoice), typeof(DraftOrder), typeof(ReturnReason)]);
 
     /// <summary>
     /// Gives the records without a store to the store that they belong to. Call in the write transaction that changes the
@@ -111,7 +115,9 @@ internal static class StorelessRecords
             return duplicates;
         }
 
+        await RenumberOrdersAsync(db, storeId, ct);
         await RenumberDraftOrdersAsync(db, storeId, ct);
+        await MergeReturnReasonsAsync(db, storeId, ct);
         await UnlinkSecondReviewsAsync(db, storeId, ct);
         foreach (var kind in Kinds)
         {
@@ -125,6 +131,72 @@ internal static class StorelessRecords
                 s => s.SetProperty(o => o.StoreId, o => db.Invoices.Where(i => i.Id == o.InvoiceId).Select(i => i.StoreId).FirstOrDefault()),
                 ct);
         return [];
+    }
+
+    /// <summary>
+    /// The first store counts its orders from the start again while another store is the default. The older order gets another
+    /// number, and a note with the old one.
+    /// </summary>
+    private static async Task RenumberOrdersAsync(MerchelloDbContext db, Guid storeId, CancellationToken ct)
+    {
+        var twice = await db.Invoices
+            .Where(i => i.StoreId == null && db.Invoices.Any(o => o.StoreId == storeId && o.InvoiceNumber == i.InvoiceNumber))
+            .Select(i => i.Id)
+            .ToListAsync(ct);
+        if (twice.Count == 0)
+        {
+            return;
+        }
+
+        var numbers = (await db.Invoices.Where(i => i.StoreId == null || i.StoreId == storeId).Select(i => i.InvoiceNumber).ToListAsync(ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nowUtc = DateTime.UtcNow;
+        foreach (var ids in twice.Chunk(ChunkSize))
+        {
+            foreach (var invoice in await db.Invoices.Where(i => ids.Contains(i.Id)).ToListAsync(ct))
+            {
+                var oldNumber = invoice.InvoiceNumber;
+                invoice.InvoiceNumber = TakeFreeNumber(numbers, oldNumber);
+                invoice.DateUpdated = nowUtc;
+                invoice.Notes.Add(new InvoiceNote
+                {
+                    DateCreated = nowUtc,
+                    Author = "System",
+                    Description = $"The number of this order was {oldNumber}. It changed when another default store was chosen, because the store has a newer order with that number."
+                });
+            }
+
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// Every store gets the usual return reasons when it has none. The ones of the store stay, also for older returns.
+    /// </summary>
+    private static async Task MergeReturnReasonsAsync(MerchelloDbContext db, Guid storeId, CancellationToken ct)
+    {
+        var twice = await db.ReturnReasons
+            .Where(r => r.StoreId == null)
+            .Join(db.ReturnReasons.Where(r => r.StoreId == storeId), r => r.Name, r => r.Name, (old, kept) => new { OldId = old.Id, KeptId = kept.Id })
+            .ToListAsync(ct);
+        foreach (var reason in twice)
+        {
+            await db.Set<ReturnLineItem>()
+                .Where(l => l.ReturnReasonId == reason.OldId)
+                .ExecuteUpdateAsync(s => s.SetProperty(l => l.ReturnReasonId, reason.KeptId), ct);
+            await db.ReturnReasons.Where(r => r.Id == reason.OldId).ExecuteDeleteAsync(ct);
+        }
+    }
+
+    private static string TakeFreeNumber(HashSet<string> taken, string number)
+    {
+        var suffix = 1;
+        while (!taken.Add($"{number}-{suffix}"))
+        {
+            suffix++;
+        }
+
+        return $"{number}-{suffix}";
     }
 
     /// <summary>
@@ -142,13 +214,7 @@ internal static class StorelessRecords
         numbers.UnionWith(drafts.Select(d => d.DraftNumber));
         foreach (var draft in twice)
         {
-            var suffix = 1;
-            while (!numbers.Add($"{draft.DraftNumber}-{suffix}"))
-            {
-                suffix++;
-            }
-
-            var number = $"{draft.DraftNumber}-{suffix}";
+            var number = TakeFreeNumber(numbers, draft.DraftNumber);
             await db.DraftOrders
                 .Where(d => d.Id == draft.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.DraftNumber, number), ct);

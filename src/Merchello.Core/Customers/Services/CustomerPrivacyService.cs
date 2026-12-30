@@ -234,9 +234,10 @@ public class CustomerPrivacyService(
                     .Select(b => b.Id)
                     .ToListAsync(ct);
                 var basketCount = basketIds.Count;
+                // The address finds only records without a customer. Those of another customer stay when this one goes
                 var abandonedCheckoutIds = await db.AbandonedCheckouts.AsNoTracking()
                     .Where(a => a.CustomerId == customerId ||
-                                (a.Email != null && a.Email.ToLower() == normalizedEmail))
+                                (a.CustomerId == null && a.Email != null && a.Email.ToLower() == normalizedEmail))
                     .Select(a => a.Id)
                     .ToListAsync(ct);
                 var abandonedCount = abandonedCheckoutIds.Count;
@@ -274,19 +275,18 @@ public class CustomerPrivacyService(
                 var giftCards = await db.GiftCards.AsNoTracking()
                     .Where(gc => gc.PurchasedByCustomerId == customerId ||
                                  gc.IssuedToCustomerId == customerId ||
-                                 (gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail))
-                    .Select(gc => new { gc.Id, gc.PurchasedByCustomerId, gc.IssuedToCustomerId, gc.CurrentBalance })
+                                 (gc.IssuedToCustomerId == null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail))
+                    .Select(gc => new { gc.Id, gc.CurrentBalance })
                     .ToListAsync(ct);
                 var giftCardIds = giftCards.Select(gc => gc.Id).ToList();
-                var activeBalanceGiftCards = giftCards.Count(gc =>
-                    (gc.PurchasedByCustomerId == customerId || gc.IssuedToCustomerId == customerId) &&
-                    gc.CurrentBalance > 0m);
+                var activeBalanceGiftCards = giftCards.Count(gc => gc.CurrentBalance > 0m);
 
                 var draftOrderRows = await db.DraftOrders.AsNoTracking()
                     .Where(d => d.CustomerId == customerId ||
-                                (d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail) ||
-                                (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedEmail) ||
-                                (d.ShippingAddress.Email != null && d.ShippingAddress.Email.ToLower() == normalizedEmail))
+                                (d.CustomerId == null &&
+                                 ((d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail) ||
+                                  (d.BillingAddress.Email != null && d.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                                  (d.ShippingAddress.Email != null && d.ShippingAddress.Email.ToLower() == normalizedEmail))))
                     .Select(d => new { d.Id, d.Status })
                     .ToListAsync(ct);
                 var draftOrderIds = draftOrderRows.Select(d => d.Id).ToList();
@@ -298,7 +298,7 @@ public class CustomerPrivacyService(
 
                 var backInStockIds = await db.BackInStockSubscriptions.AsNoTracking()
                     .Where(b => b.CustomerId == customerId ||
-                                (!string.IsNullOrEmpty(normalizedEmail) && b.NormalizedEmail == normalizedEmail))
+                                (b.CustomerId == null && !string.IsNullOrEmpty(normalizedEmail) && b.NormalizedEmail == normalizedEmail))
                     .Select(b => b.Id)
                     .ToListAsync(ct);
 

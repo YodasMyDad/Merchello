@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.DraftOrders.Models;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Factories;
@@ -37,7 +38,12 @@ public class SqlServerDefaultStoreTests(SqlServerFixture server)
         var warehouse = data.CreateWarehouse("Main", "GB");
         var customer = data.CreateCustomer("ann@example.com");
         var product = data.CreateProductRoot("Mug");
-        data.CreateOrder(data.CreateInvoice(total: 20m), warehouse, data.CreateShippingOption("Free", warehouse, fixedCost: 0m));
+        var invoice = data.CreateInvoice(total: 20m);
+        data.CreateOrder(invoice, warehouse, data.CreateShippingOption("Free", warehouse, fixedCost: 0m));
+        var secondInvoice = data.CreateInvoice(total: 20m);
+        (secondInvoice.StoreId, secondInvoice.InvoiceNumber) = (first.Id, invoice.InvoiceNumber);
+        var reason = new ReturnReason { Name = "Other", StoreId = first.Id };
+        var oldReason = new ReturnReason { Name = "Other" };
         var secondOverride = new ShippingTaxOverride { CountryCode = "GB", StoreId = first.Id };
         fixture.DbContext.AddRange(
             first,
@@ -45,6 +51,12 @@ public class SqlServerDefaultStoreTests(SqlServerFixture server)
             new ShippingTaxOverride { CountryCode = "GB" },
             secondOverride,
             new ShippingTaxOverride { CountryCode = "US", RegionCode = "CA" },
+            reason,
+            oldReason,
+            new Return
+            {
+                InvoiceId = invoice.Id, CustomerId = invoice.CustomerId, RmaNumber = "RMA-1", LineItems = [new ReturnLineItem { ReturnReasonId = oldReason.Id }]
+            },
             NewDraft(null),
             NewDraft(first.Id),
             NewReview(product.Id, customer.Id, null),
@@ -61,7 +73,10 @@ public class SqlServerDefaultStoreTests(SqlServerFixture server)
 
         var db = fixture.DbContext;
         (await db.MerchelloStores.AsNoTracking().SingleAsync(s => s.IsDefault)).Id.ShouldBe(uk.Id);
-        (await db.Invoices.AsNoTracking().SingleAsync()).StoreId.ShouldBe(first.Id);
+        (await db.Invoices.AsNoTracking().Where(i => i.StoreId == first.Id).Select(i => i.InvoiceNumber).ToListAsync())
+            .ShouldBe([invoice.InvoiceNumber, $"{invoice.InvoiceNumber}-1"], ignoreOrder: true);
+        (await db.ReturnReasons.AsNoTracking().SingleAsync()).Id.ShouldBe(reason.Id);
+        (await db.Set<ReturnLineItem>().AsNoTracking().SingleAsync()).ReturnReasonId.ShouldBe(reason.Id);
         (await db.Orders.AsNoTracking().SingleAsync()).StoreId.ShouldBe(first.Id);
         (await db.ShippingTaxOverrides.AsNoTracking().CountAsync(o => o.StoreId == first.Id)).ShouldBe(2);
         (await db.DraftOrders.AsNoTracking().Where(d => d.StoreId == first.Id).Select(d => d.DraftNumber).ToListAsync())

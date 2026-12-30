@@ -328,6 +328,7 @@
     "storeUpdated": "Mağaza güncellendi",
     "archiveStoreHeadline": "Mağazayı Arşivle",
     "archiveStoreConfirmContent": "\"%0%\" (%1%) mağazası arşivlensin mi? Yeniden etkinleştirilene kadar müşteriler artık bu mağazaya yönlendirilmeyecektir.",
+    "archiveStoreOpenBusiness": "Açık siparişler: %0%. Etkin abonelikler: %1%. Arşivlemeden sonra ödemeler, yenilemeler, teslimatlar ve e-postalarla devam ederler. Yalnızca fatura hatırlatmaları durur.",
     "archive": "Arşivle",
     "failedToArchive": "Mağaza arşivlenemedi",
     "storeArchived": "Mağaza arşivlendi",

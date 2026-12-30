@@ -7,8 +7,10 @@ using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
@@ -69,6 +71,42 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         answer.Success.ShouldBeFalse();
         answer.ErrorMessage!.ShouldContain("is not available");
         stripe.Verify(p => p.VoidPaymentAsync("pi_paid", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// The basket is still priced for another country than the wallet delivers to. That refuses an order to the shopper, but
+    /// staff need one to see the money.
+    /// </summary>
+    [Fact]
+    public async Task PaidInTheBrowser_ForAnotherCountry_AndNotGivenBack_StaffStillSeeIt()
+    {
+        _express.Use(ExpressCheckoutTestDriver.CreateGateway("stripe").Object);
+        await Shopper.StartCheckoutAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var basket = await db.Baskets.SingleAsync(b => b.Id == Shopper.BasketId);
+            basket.ShippingAddress.CountryCode = "US";
+            db.Entry(basket).State = EntityState.Modified;
+            await db.SaveChangesAsync();
+        }
+
+        await Shopper.Sessions.SaveActiveExpressOrderAsync(Shopper.BasketId, "pi_paid", "stripe");
+        Mock.Get(_fixture.GetService<IStorefrontContextService>())
+            .Setup(s => s.GetCurrencyContextAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The exchange rates cannot be read."));
+        try
+        {
+            (await _express.PayAsync("stripe", "pi_paid")).ErrorCode.ShouldBe("PAYMENT_UNCONFIRMED");
+        }
+        finally
+        {
+            _express.ForgetCurrency();
+        }
+
+        var order = await _express.LoadOrderAsync();
+        order.Notes.ShouldContain(n => !n.VisibleToCustomer && n.Description!.Contains("pi_paid"));
+        order.ShippingAddress.CountryCode.ShouldBe("GB");
+        (await Shopper.Holds.GetPaymentHoldAsync()).IsHeld.ShouldBeTrue();
     }
 
     /// <summary>
@@ -265,9 +303,48 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         request.QueryString = new QueryString($"?provider={Alias}");
         var returned = await Shopper.Orchestration.HandleReturnAsync(new PaymentReturnQueryDto { Provider = Alias });
 
-        returned.Success.ShouldBe(isSameBrowser);
+        returned.Success.ShouldBeTrue("money may have been taken, so it is not called a failure");
         returned.InvoiceId.ShouldBe(isSameBrowser ? order.Id : null);
         returned.PaymentId.HasValue.ShouldBe(isSameBrowser);
+    }
+
+    /// <summary>A member who starts to shop after signing in gets no basket cookie.</summary>
+    [Theory]
+    [InlineData("their order", true)]
+    [InlineData("an order of last week", false)]
+    [InlineData("the order of somebody else", false)]
+    public async Task AnswerNeverArrived_TheReturnPageFindsTheOrder_OfASignedInMemberWithoutABasketCookie(string order, bool isFound)
+    {
+        await Shopper.StartCheckoutAsync();
+        Answers(_gateway, r => ExpressCheckoutResult.Completed("txn_1", r.Amount));
+        _express.Member = new MemberIdentityUser { Key = Guid.NewGuid(), Email = AccountEmail, UserName = AccountEmail };
+        (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
+        var paid = await _express.LoadOrderAsync();
+        await using (var db = _fixture.CreateDbContext())
+        {
+            (await db.Customers.SingleAsync(c => c.Id == paid.CustomerId)).MemberKey = order == "the order of somebody else" ? Guid.NewGuid() : _express.Member.Key;
+            if (order == "an order of last week")
+            {
+                (await db.Invoices.SingleAsync(i => i.Id == paid.Id)).DateCreated = DateTime.UtcNow.AddDays(-7);
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        var member = _express.Member;
+        var signedIn = new CheckoutPaymentTestDriver(
+            _fixture,
+            members: Mock.Of<IMemberManager>(m => m.IsLoggedIn() && m.GetCurrentMemberAsync() == Task.FromResult<MemberIdentityUser?>(member)),
+            existingBasketId: Guid.NewGuid());
+        var request = _fixture.MockHttpContext.HttpContext!.Request;
+        request.Headers.Remove("Cookie");
+        request.QueryString = new QueryString($"?provider={Alias}");
+
+        var returned = await signedIn.Orchestration.HandleReturnAsync(new PaymentReturnQueryDto { Provider = Alias });
+
+        returned.Success.ShouldBeTrue();
+        returned.InvoiceId.ShouldBe(isFound ? paid.Id : null);
+        returned.PaymentId.HasValue.ShouldBe(isFound);
     }
 
     /// <summary>The gateway took the money, but neither saving the payment nor giving it back worked.</summary>

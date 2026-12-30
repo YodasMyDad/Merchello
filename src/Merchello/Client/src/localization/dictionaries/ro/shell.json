@@ -328,6 +328,7 @@
     "storeUpdated": "Magazin actualizat",
     "archiveStoreHeadline": "Arhivează magazinul",
     "archiveStoreConfirmContent": "Arhivezi „%0%” (%1%)? Clienții nu vor mai fi direcționați către acest magazin până când nu va fi reactivat.",
+    "archiveStoreOpenBusiness": "Comenzi deschise: %0%. Abonamente active: %1%. Acestea continuă după arhivare, cu plăți, reînnoiri, livrări și e-mailuri. Se opresc doar mementourile pentru facturi.",
     "archive": "Arhivează",
     "failedToArchive": "Arhivarea magazinului a eșuat",
     "storeArchived": "Magazin arhivat",

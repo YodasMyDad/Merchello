@@ -116,6 +116,10 @@ Merchant-facing job schedules are configured in Backoffice (**Merchello → Stor
 - **Invoice Reminders (`Store & Currency` tab):** `CheckIntervalHours` (`24`), `ReminderDaysBeforeDue` (`7`), `OverdueReminderIntervalDays` (`7`), `MaxOverdueReminders` (`3`).
 - **Product Review Invitations (`Product Reviews` tab):** `Enabled` (`true`), `EnableReviewInvitations` (`false`), `InvitationTrigger` (`ShipmentCreated`), `InvitationDelayDays` (`7`), `SendReminderEmail` (`true`), `ReminderDelayDays` (`7`), `RequireMarketingConsent` (`false`).
 
+### Archived Stores
+
+Jobs that finish business go on for an archived store: `OutboundDeliveryJob`, `FulfilmentPollingJob`, `FulfilmentRetryJob`, `UnfinishedOrderJob`, `UnpaidInvoiceExpirationJob`, `DraftOrderExpiryJob`, `TaxTransactionRetryJob`, `ExchangeRateRefreshJob`, and the release of held orders in `UpsellStatusJob`. Feeds, discounts, reminders, review invitations, abandoned cart and back-in-stock emails run for active stores only.
+
 ### Key Toggles & Monitoring
 
 - Set `Checkout:UnpaidInvoiceExpirationHours` = `0`, `Checkout:AnonymousBasketRetentionDays` = `0`, `AuditTrail:RetentionDays` = `0`, or `ProductFeeds:AutoRefreshEnabled` = `false` to disable those jobs. Setting `Protocols:Ucp:SigningKeyRotationDays` = `0` disables automatic ES256 signing-key rotation only — the daily housekeeping sweep in `UcpSigningKeyRotationJob` still runs to prune expired `ProtocolSession` and `ProtocolIdempotencyRecord` rows.

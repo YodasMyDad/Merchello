@@ -1080,6 +1080,7 @@ import type {
   StoreDetailDto,
   StoreDomainDto,
   StoreManagementOptionsDto,
+  StoreOpenBusinessDto,
   StoreProviderOverrideSummaryDto,
   StoreSummaryDto,
 } from '@stores/types/store.types.js';
@@ -4639,6 +4640,9 @@ export const MerchelloApi = {
 
   changeStoreMetadata: (storeId: string, request: ChangeStoreMetadataDto) =>
     apiPatch<StoreSummaryDto>(`stores/${encodeURIComponent(storeId)}`, request),
+
+  getStoreOpenBusiness: (storeId: string) =>
+    apiGet<StoreOpenBusinessDto>(`stores/${encodeURIComponent(storeId)}/open-business`),
 
   archiveStore: (storeId: string) =>
     apiDelete(`stores/${encodeURIComponent(storeId)}`),

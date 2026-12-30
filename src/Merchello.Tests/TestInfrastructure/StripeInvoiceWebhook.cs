@@ -31,6 +31,14 @@ internal sealed record StripeInvoiceWebhook
 
     public async Task<WebhookProcessingResult> SendAsync()
     {
+        var (payload, headers) = CreateRequest();
+        var stripe = await new FakeStripeApi().CreateProviderAsync();
+        return await stripe.ProcessWebhookAsync(payload, headers);
+    }
+
+    /// <summary>The body and the signature, as Stripe sends them to a shop that uses <see cref="FakeStripeApi"/>.</summary>
+    public (string Payload, Dictionary<string, string> Headers) CreateRequest()
+    {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var payload = JsonSerializer.Serialize(new
         {
@@ -88,10 +96,7 @@ internal sealed record StripeInvoiceWebhook
                 }
             }
         });
-        var stripe = await new FakeStripeApi().CreateProviderAsync();
-        return await stripe.ProcessWebhookAsync(
-            payload,
-            new Dictionary<string, string> { ["Stripe-Signature"] = EventUtility.GenerateSignatureHeader(payload, "whsec_fake") });
+        return (payload, new Dictionary<string, string> { ["Stripe-Signature"] = EventUtility.GenerateSignatureHeader(payload, "whsec_fake") });
     }
 
     private static long ToSeconds(DateTime? time) => new DateTimeOffset(DateTime.SpecifyKind(time ?? DateTime.UtcNow, DateTimeKind.Utc)).ToUnixTimeSeconds();

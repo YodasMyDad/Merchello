@@ -328,6 +328,7 @@
     "storeUpdated": "Winkel bijgewerkt",
     "archiveStoreHeadline": "Winkel archiveren",
     "archiveStoreConfirmContent": "\"%0%\" (%1%) archiveren? Klanten worden niet langer naar deze winkel geleid totdat deze opnieuw wordt geactiveerd.",
+    "archiveStoreOpenBusiness": "Openstaande bestellingen: %0%. Actieve abonnementen: %1%. Ze lopen na het archiveren door, met betalingen, verlengingen, leveringen en e-mails. Alleen factuurherinneringen stoppen.",
     "archive": "Archiveren",
     "failedToArchive": "Winkel archiveren mislukt",
     "storeArchived": "Winkel gearchiveerd",

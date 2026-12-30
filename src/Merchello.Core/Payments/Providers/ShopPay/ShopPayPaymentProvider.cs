@@ -1634,7 +1634,8 @@ public partial class ShopPayPaymentProvider(
         string.IsNullOrWhiteSpace(rawOrderId) ? null : NormalizeShopifyGid(rawOrderId, "Order");
 
     /// <summary>
-    /// Asks Shopify which invoice and payment an order is about. An error means that Shopify did not say, not that there is none.
+    /// Asks Shopify which invoice and payment an order is about. An error means that Shopify did not say, not that there is none,
+    /// and that the webhook must come again.
     /// </summary>
     private async Task<(Guid? InvoiceId, string? OriginalTransactionId, string? Error)> LookupOrderForReconciliationAsync(
         ShopPayConfig config,
@@ -1670,7 +1671,10 @@ public partial class ShopPayPaymentProvider(
                     orderGid,
                     errorMsg,
                     isRefused ? AccessRefusedMessage : "Shopify is expected to send the webhook again.");
-                return (null, null, isRefused ? AccessRefusedMessage : NoAnswerMessage);
+
+                // Another copy of the webhook would be refused too, and Shopify removes a webhook after eight failures. The health
+                // check shows a refused token to staff
+                return (null, null, isRefused ? null : NoAnswerMessage);
             }
 
             using (doc)

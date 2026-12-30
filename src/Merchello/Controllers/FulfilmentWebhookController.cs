@@ -53,10 +53,11 @@ public class FulfilmentWebhookController(
             return NotFound($"Store '{storeKey}' not found.");
         }
 
+        // An archived store still gets events about the orders that it has at the warehouse.
         var store = await multiStoreService.GetStoreByKeyAsync(storeKey, cancellationToken);
-        if (store == null || !store.IsActive)
+        if (store == null)
         {
-            logger.LogWarning("Fulfilment webhook received for unknown or inactive store key '{StoreKey}' (provider: {Provider})", storeKey, providerKey);
+            logger.LogWarning("Fulfilment webhook received for unknown store key '{StoreKey}' (provider: {Provider})", storeKey, providerKey);
             return NotFound($"Store '{storeKey}' not found.");
         }
 

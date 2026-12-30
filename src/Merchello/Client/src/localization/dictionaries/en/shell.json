@@ -328,6 +328,7 @@
     "storeUpdated": "Store updated",
     "archiveStoreHeadline": "Archive Store",
     "archiveStoreConfirmContent": "Archive \"%0%\" (%1%)? Customers will no longer be routed to this store until it is reactivated.",
+    "archiveStoreOpenBusiness": "Open orders: %0%. Active subscriptions: %1%. They continue after archiving, with payments, renewals, deliveries and emails. Only invoice reminders stop.",
     "archive": "Archive",
     "failedToArchive": "Failed to archive store",
     "storeArchived": "Store archived",

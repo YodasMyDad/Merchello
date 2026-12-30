@@ -158,6 +158,10 @@ public class OtherCustomersAddressTests
         var buyer = _builder.CreateCustomer(BuyerEmail, "Alex", "Buyer");
         var other = _builder.CreateCustomer(OtherEmail, "Vic", OtherSecret);
         AddRecordsOf(other, address: BuyerEmail);
+        // Next to the address stands the name of the person it belongs to
+        _othersRows.OfType<GiftCard>().Single().RecipientName = "Alex Buyer";
+        _othersRows.OfType<ProductReview>().Single().AuthorName = "Alex Buyer";
+        _othersRows.OfType<ReviewInvitation>().Single().CustomerName = "Alex Buyer";
         await SaveAsync();
 
         if (isErasure)
@@ -179,15 +183,54 @@ public class OtherCustomersAddressTests
         (await db.Baskets.SingleAsync()).CustomerId.ShouldBe(other.Id);
         var card = await db.GiftCards.SingleAsync();
         card.RecipientEmail.ShouldBeNull();
+        card.RecipientName.ShouldBeNull();
         card.IssuedToCustomerId.ShouldBe(other.Id);
         card.PersonalMessage.ShouldBe(OtherSecret);
         var review = await db.ProductReviews.SingleAsync();
         review.AuthorEmail.ShouldBeNull();
+        review.AuthorName.ShouldBe("Anonymous");
         review.CustomerId.ShouldBe(other.Id);
         review.Title.ShouldBe(OtherSecret);
-        (await db.ReviewInvitations.SingleAsync()).CustomerEmail.ShouldNotContain(BuyerEmail);
+        var invitation = await db.ReviewInvitations.SingleAsync();
+        invitation.CustomerEmail.ShouldNotContain(BuyerEmail);
+        invitation.CustomerName.ShouldBe("Anonymous");
         (await db.BackInStockSubscriptions.AnyAsync()).ShouldBeFalse("without the address there is nobody to write to");
         (await db.OutboundDeliveries.CountAsync(d => d.EmailRecipients == BuyerEmail)).ShouldBe(0);
+    }
+
+    /// <summary>Staff see it before they erase or delete the customer, so it counts what that does.</summary>
+    [Fact]
+    public async Task Summary_CountsNoRecordsOfTheOtherCustomer()
+    {
+        var buyer = _builder.CreateCustomer(BuyerEmail, "Alex", "Buyer");
+        var other = _builder.CreateCustomer(OtherEmail, "Vic", OtherSecret);
+        AddRecordsOf(other, address: BuyerEmail);
+        var draft = _othersRows.OfType<DraftOrder>().Single();
+        draft.CustomerEmail = draft.BillingAddress.Email = BuyerEmail;
+        _othersRows.OfType<GiftCard>().Single().CurrentBalance = 10m;
+        await SaveAsync();
+
+        var summary = (await _fixture.GetService<ICustomerPrivacyService>().GetPrivacySummaryAsync(buyer.Id)).ResultObject.ShouldNotBeNull();
+
+        summary.HardDeleteBlockers.ShouldBeEmpty();
+        summary.CanHardDelete.ShouldBeTrue();
+        (summary.AbandonedCheckoutCount, summary.GiftCardCount, summary.DraftOrderCount).ShouldBe((0, 0, 0));
+        await DeleteAsync(buyer.Id);
+    }
+
+    /// <summary>A record without a customer belongs to the one whose address it has.</summary>
+    [Fact]
+    public async Task Summary_SaysThatAGiftCardOfTheAddressBlocksADelete()
+    {
+        var buyer = _builder.CreateCustomer(BuyerEmail, "Alex", "Buyer");
+        _fixture.DbContext.Add(new GiftCard { Code = "GC-GUEST", RecipientEmail = BuyerEmail, CurrentBalance = 10m });
+        await SaveAsync();
+
+        var summary = (await _fixture.GetService<ICustomerPrivacyService>().GetPrivacySummaryAsync(buyer.Id)).ResultObject.ShouldNotBeNull();
+
+        summary.GiftCardCount.ShouldBe(1);
+        summary.CanHardDelete.ShouldBeFalse();
+        (await _fixture.GetService<ICustomerService>().DeleteAsync(buyer.Id)).Success.ShouldBeFalse();
     }
 
     /// <summary>The address of an account that was merged is the customer's own, also when they are deleted.</summary>
