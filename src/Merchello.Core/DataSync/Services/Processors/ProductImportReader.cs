@@ -257,7 +257,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             update.TaxRatePercent = named.TaxPercentage;
         }
 
-        update.TaxRatePercent = Options.SourceTaxRatePercent ?? update.TaxRatePercent;
+        update.TaxRatePercent = cells.All(c => c == false) ? 0m : Options.SourceTaxRatePercent ?? update.TaxRatePercent;
     }
 
     private static void ReadDigital(ProductUpdate update, List<DataSyncMappedRow> variantRows)
@@ -584,9 +584,7 @@ internal sealed class ProductImportReader(ProductImportSettings settings)
             changes,
             ProductPrice.From(update.Variant),
             settings.UtcNow,
-            Options.TaxPriceMode == DataSyncTaxPriceMode.GrossIncludingTax && product.TaxRatePercent > 0m
-                ? value => settings.ToNetPrice(value, product.TaxRatePercent)
-                : null,
+            settings.PriceConversion(product.TaxRatePercent),
             value => settings.Round(value, null),
             out var problem);
         price?.ApplyTo(update.Edit());

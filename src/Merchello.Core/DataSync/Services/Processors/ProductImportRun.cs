@@ -13,7 +13,6 @@ internal sealed class ProductImportRun
     public required DataSyncProcessingContext Context { get; init; }
     public required DataSyncProcessingResult Result { get; init; }
     public required ProductImportSettings Settings { get; init; }
-    public required string StoreCurrency { get; init; }
     public required Guid? DefaultWarehouseId { get; init; }
     public required Dictionary<string, ProductType> ProductTypes { get; init; }
     public required Dictionary<string, ProductCollection> Collections { get; init; }

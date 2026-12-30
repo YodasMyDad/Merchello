@@ -17,6 +17,11 @@ public class DataSyncDryRunPreviewDto
     public List<string> DetectedLocations { get; set; } = [];
     public List<DataSyncUrlPreviewDto> SampleUrlPreviews { get; set; } = [];
     public List<DataSyncPricePreviewDto> SamplePricePreviews { get; set; } = [];
+
+    /// <summary>
+    /// Whether the product prices of this store include tax. Null when the file has no products.
+    /// </summary>
+    public bool? StorePricesIncludeTax { get; set; }
     public decimal? CustomerLinkRatePercent { get; set; }
     public int AutoCreateCustomerCount { get; set; }
     public int BlankEmailCustomerCount { get; set; }
@@ -25,6 +30,15 @@ public class DataSyncDryRunPreviewDto
     public int LegacyTitleMatchedLineItemCount { get; set; }
     public int UnmatchedHistoricalLineItemCount { get; set; }
     public string? DetectedOrderTaxMode { get; set; }
+
+    /// <summary>Orders with tax whose prices include that tax.</summary>
+    public int TaxInclusiveOrderCount { get; set; }
+
+    /// <summary>Orders with tax that comes on top of their prices.</summary>
+    public int TaxExclusiveOrderCount { get; set; }
+
+    /// <summary>Orders without tax.</summary>
+    public int UntaxedOrderCount { get; set; }
     public int FxDriftOrderCount { get; set; }
     public List<string> OpenUnfulfilledPaidOrders { get; set; } = [];
     public string? OrderNumberRange { get; set; }

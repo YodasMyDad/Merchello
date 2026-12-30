@@ -3,6 +3,8 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
@@ -130,6 +132,32 @@ public class OrderStatusAndPaymentImportTests : IClassFixture<ServiceTestFixture
 
         (await LoadAsync("#1")).Payments!.Select(p => (p.PaymentType, p.Amount)).ShouldBe(
             [(PaymentType.Payment, paid), (refundType, -refunded)], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task AnOrderInACurrencyWithThreeDecimals_ComesBackWithTheSameAmounts_AndPaid()
+    {
+        await SeedOrderAsync(OrderStatus.ReadyToFulfill, paid: 2.469m);
+        await using (var db = _fixture.CreateDbContext())
+        {
+            var seeded = await db.Invoices.Include(i => i.Payments).Include(i => i.Orders!).ThenInclude(o => o.LineItems).SingleAsync();
+            (seeded.CurrencyCode, seeded.SubTotal, seeded.AdjustedSubTotal, seeded.Tax, seeded.Total) = ("KWD", 2.468m, 2.468m, 0.001m, 2.469m);
+            seeded.Orders!.Single().LineItems!.Single().Amount = 1.234m;
+            seeded.Payments!.Single().CurrencyCode = "KWD";
+            await db.SaveChangesAsync();
+        }
+
+        var csv = CsvTestEditor.Edit(await _runner.ExportAsync(DataSyncEntityType.Orders), "Name", "#1", "Name", "#2");
+        await _runner.ImportAsync(DataSyncEntityType.Orders, csv);
+
+        var invoice = await LoadAsync("#2");
+        (invoice.SubTotal, invoice.Tax, invoice.Total).ShouldBe((2.468m, 0.001m, 2.469m));
+        _fixture.GetService<IPaymentService>().CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = invoice.Payments!,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode
+        }).Status.ShouldBe(InvoicePaymentStatus.Paid);
     }
 
     [Fact]

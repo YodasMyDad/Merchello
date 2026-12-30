@@ -7,7 +7,17 @@ public class DataSyncImportOptionsDto
     public DataSyncUpdateMode UpdateMode { get; set; } = DataSyncUpdateMode.CreateAndUpdate;
 
     // Tax options
+    /// <summary>
+    /// Whether the product prices in the file include tax. They are converted when the prices of the store differ in that.
+    /// <see cref="DataSyncTaxPriceMode.AutoDetect"/> stores them as they are.
+    /// </summary>
     public DataSyncTaxPriceMode TaxPriceMode { get; set; } = DataSyncTaxPriceMode.AutoDetect;
+
+    /// <summary>
+    /// Whether the amounts of the orders in the file include tax. <see cref="DataSyncTaxPriceMode.AutoDetect"/> works it out
+    /// for each order.
+    /// </summary>
+    public DataSyncTaxPriceMode OrderTaxMode { get; set; } = DataSyncTaxPriceMode.AutoDetect;
     public decimal? SourceTaxRatePercent { get; set; }
     public Guid? DefaultTaxGroupId { get; set; }
 

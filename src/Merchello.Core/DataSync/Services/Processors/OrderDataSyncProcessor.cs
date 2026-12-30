@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Factories;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -25,6 +27,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Factories;
 using Merchello.Core.Shipping.Models;
@@ -59,6 +62,8 @@ public class OrderDataSyncProcessor(
     private const int BatchSize = 50;
     private const int MaxReportedTies = 100;
     internal const string ExternalFulfillmentIdExtendedDataKey = "DataSync:ExternalFulfillmentId";
+    private const string TaxesIncludedHeader = "Taxes included";
+    private const string ShippingTaxesIncludedHeader = "Shipping taxes included";
     private static readonly JsonSerializerOptions ExportFulfillmentsJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -104,6 +109,7 @@ public class OrderDataSyncProcessor(
         OrderProductIndex productIndex;
         bool runPersistedInDb;
         HashSet<Guid> accountCustomerIds = [];
+        List<decimal> knownTaxRates = [];
 
         using (var preloadScope = efCoreScopeProvider.CreateScope())
         {
@@ -196,6 +202,11 @@ public class OrderDataSyncProcessor(
                     }
 
                     var hasRunRow = await db.DataSyncRuns.AsNoTracking().AnyAsync(r => r.Id == context.Run.Id, ct);
+                    knownTaxRates =
+                    [
+                        .. await db.TaxGroups.AsNoTracking().Select(g => g.TaxPercentage).ToListAsync(ct),
+                        .. await db.TaxGroupRates.AsNoTracking().Select(r => r.TaxPercentage).ToListAsync(ct)
+                    ];
 
                     return (invMap, ambiguous, custMap, inCurrentStore, inOtherStore, index, hasRunRow);
                 });
@@ -332,7 +343,7 @@ public class OrderDataSyncProcessor(
                             continue;
                         }
 
-                        if (OrderExportComparer.IsUnchanged(existingInvoice, rows))
+                        if (OrderExportComparer.IsUnchanged(existingInvoice, rows, storeSettings.Merchello, currencyService))
                         {
                             result.ItemsSkipped++;
                             continue;
@@ -436,13 +447,15 @@ public class OrderDataSyncProcessor(
                         }
 
                         var lineItemRows = rows.Where(r => !string.IsNullOrWhiteSpace(r.Get("LineitemName"))).ToList();
-                        var lineGrossSum = lineItemRows.Sum(r => (r.GetDecimal("LineitemPrice") ?? 0m) * Math.Max(1, r.GetInt("LineitemQuantity") ?? 1));
-                        var discountAmount = Math.Max(0m, primary.GetDecimal("DiscountAmount") ?? 0m);
-                        var shippingCost = Math.Max(0m, primary.GetDecimal("Shipping") ?? 0m);
-                        var taxes = Math.Max(0m, primary.GetDecimal("Taxes") ?? 0m);
-                        var duties = Math.Max(0m, primary.GetDecimal("Duties") ?? 0m);
-                        var rawSubtotal = primary.GetDecimal("Subtotal") ?? Math.Max(0m, lineGrossSum - discountAmount);
-                        var total = primary.GetDecimal("Total") ?? (rawSubtotal + shippingCost + taxes + duties);
+                        var amounts = OrderAmounts.Read(rows, opts.OrderTaxMode);
+                        var lineGrossSum = amounts.LineTotal;
+                        var discountAmount = amounts.Discount;
+                        var shippingCost = amounts.Shipping;
+                        var taxes = amounts.Taxes;
+                        var duties = amounts.Duties;
+                        var rawSubtotal = amounts.Subtotal;
+                        var total = amounts.Total;
+                        var (lineTaxRate, shippingTaxRate) = amounts.GetTaxRates(knownTaxRates, 1m / (decimal)Math.Pow(10, currencyService.GetDecimalPlaces(currencyCode)));
 
                         var (fxRate, fxSource, exactHistoricalStoreTotal, usedHistoricalFx) = ResolveOrderExchangeRate(
                             currencyCode,
@@ -655,6 +668,9 @@ public class OrderDataSyncProcessor(
                             AdjustedSubTotal = adjustedSubTotal,
                             Tax = taxes + duties,
                             Total = total,
+                            PricesIncludeTax = amounts.PricesIncludeTax,
+                            ShippingPricesIncludeTax = amounts.ShippingIncludesTax,
+                            ShippingTaxRate = taxes > 0m && shippingCost > 0m ? shippingTaxRate : null,
                             SubTotalInStoreCurrency = ConvertToStoreCurrency(invoiceSubTotal, fxRate, storeCurrency),
                             DiscountInStoreCurrency = ConvertToStoreCurrency(discountAmount, fxRate, storeCurrency),
                             TaxInStoreCurrency = ConvertToStoreCurrency(taxes + duties, fxRate, storeCurrency),
@@ -720,10 +736,6 @@ public class OrderDataSyncProcessor(
 
                         // 6. Create LineItems with 2-tier product linkage (SKU -> Normalized Title -> Historical Snapshot)
                         var orderLineItems = new List<LineItem>();
-                        var effectiveOrderTaxRate = adjustedSubTotal > 0m && taxes > 0m
-                            ? Math.Round(taxes / adjustedSubTotal * 100m, 2, MidpointRounding.AwayFromZero)
-                            : 0m;
-
                         foreach (var liRow in lineItemRows)
                         {
                             var liName = DataSyncHelpers.Truncate(liRow.Get("LineitemName") ?? "Imported Item", 500)!;
@@ -783,10 +795,11 @@ public class OrderDataSyncProcessor(
                                 liCompareAt,
                                 liCompareAt.HasValue ? ConvertToStoreCurrency(liCompareAt.Value, fxRate, storeCurrency) : null,
                                 liTaxable,
-                                liTaxable ? effectiveOrderTaxRate : 0m,
+                                liTaxable ? lineTaxRate : 0m,
                                 matchedProduct?.TaxGroupId,
                                 createdAtUtc,
                                 liExtended);
+                            lineItem.SetPricesIncludeTax(amounts.PricesIncludeTax);
 
                             orderLineItems.Add(lineItem);
                         }
@@ -971,6 +984,7 @@ public class OrderDataSyncProcessor(
     public async Task<DataSyncImportPlan> PlanImportAsync(PlanDataSyncImportParameters parameters, CancellationToken cancellationToken = default)
     {
         const int batchSize = 1000;
+        var settings = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello;
         const int namedOrders = 5;
         var opts = parameters.Options;
         var plan = new DataSyncImportPlan { UpdateMode = opts.UpdateMode, WillCreateCount = 0, WillUpdateCount = 0, WillSkipCount = 0 };
@@ -1037,7 +1051,7 @@ public class OrderDataSyncProcessor(
                     // The import runs on the copy that was loaded here, and nothing is saved
                     var sync = existing.TryGetValue(id, out var invoice) &&
                                OrderDataSyncResyncHelper.IsImportedInvoice(invoice) &&
-                               !OrderExportComparer.IsUnchanged(invoice, rows)
+                               !OrderExportComparer.IsUnchanged(invoice, rows, settings, currencyService)
                         ? await SyncExistingImportedInvoiceAsync(invoice, rows, Guid.Empty, opts, db: null, cancellationToken)
                         : new OrderSyncResult(false, 0);
                     AddProblem(number, sync.Problem);
@@ -1123,11 +1137,12 @@ public class OrderDataSyncProcessor(
         var headers = BuildExportHeaders();
         var rows = new List<Dictionary<string, string?>>();
         var itemCount = 0;
+        var settings = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello;
 
         await foreach (var inv in StreamInvoicesForExportAsync(cancellationToken))
         {
             itemCount++;
-            foreach (var row in MapInvoiceExportRows(inv))
+            foreach (var row in MapInvoiceExportRows(inv, settings, currencyService))
             {
                 rows.Add(row);
             }
@@ -1159,7 +1174,7 @@ public class OrderDataSyncProcessor(
     [
         "Name", "Email", "Created at", "Financial Status", "Fulfillment Status", "Cancelled at",
         "Currency", "Exchange Rate", "Shop Currency", "Shop Total",
-        "Subtotal", "Shipping", "Taxes", "Total", "Discount Amount", "Refunded Amount",
+        "Subtotal", "Shipping", "Taxes", TaxesIncludedHeader, ShippingTaxesIncludedHeader, "Total", "Discount Amount", "Refunded Amount",
         "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL",
         "Merchello:FulfillmentsJson",
         "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
@@ -1173,10 +1188,11 @@ public class OrderDataSyncProcessor(
         int[] itemCounter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var settings = (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello;
         await foreach (var inv in StreamInvoicesForExportAsync(cancellationToken))
         {
             itemCounter[0]++;
-            foreach (var row in MapInvoiceExportRows(inv))
+            foreach (var row in MapInvoiceExportRows(inv, settings, currencyService))
             {
                 yield return row;
             }
@@ -1240,7 +1256,7 @@ public class OrderDataSyncProcessor(
         }
     }
 
-    internal static IEnumerable<Dictionary<string, string?>> MapInvoiceExportRows(Invoice inv)
+    internal static IEnumerable<Dictionary<string, string?>> MapInvoiceExportRows(Invoice inv, MerchelloSettings settings, ICurrencyService currencyService)
     {
         var primaryOrder = inv.Orders?.FirstOrDefault();
         var productLines = inv.Orders?
@@ -1308,13 +1324,17 @@ public class OrderDataSyncProcessor(
                 row["Currency"] = inv.CurrencyCode;
                 row["Exchange Rate"] = inv.PricingExchangeRate?.ToString("0.########", CultureInfo.InvariantCulture);
                 row["Shop Currency"] = inv.StoreCurrencyCode;
-                row["Shop Total"] = inv.TotalInStoreCurrency?.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Subtotal"] = inv.AdjustedSubTotal.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Shipping"] = shippingTotal.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Taxes"] = inv.Tax.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Total"] = inv.Total.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Discount Amount"] = inv.Discount.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Refunded Amount"] = refundedTotal.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Shop Total"] = inv.TotalInStoreCurrency is { } storeTotal ? Money(storeTotal, inv.StoreCurrencyCode) : null;
+                row["Subtotal"] = Money(inv.AdjustedSubTotal, inv.CurrencyCode);
+                row["Shipping"] = Money(shippingTotal, inv.CurrencyCode);
+                row["Taxes"] = Money(inv.Tax, inv.CurrencyCode);
+                row[TaxesIncludedHeader] = inv.PricesIncludeTax ? "true" : "false";
+                row[ShippingTaxesIncludedHeader] = InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(inv.ExtendedData, settings.ShippingPricesIncludeTax)
+                    ? "true"
+                    : "false";
+                row["Total"] = Money(inv.Total, inv.CurrencyCode);
+                row["Discount Amount"] = Money(inv.Discount, inv.CurrencyCode);
+                row["Refunded Amount"] = Money(refundedTotal, inv.CurrencyCode);
                 row["Payment Method"] = firstPayment?.PaymentMethod;
                 row["Shipping Method"] = primaryOrder?.ShippingServiceName;
                 row["Tracking Number"] = firstShipment?.TrackingNumber;
@@ -1344,12 +1364,17 @@ public class OrderDataSyncProcessor(
                 var li = productLines[i];
                 row["Lineitem quantity"] = li.Quantity.ToString(CultureInfo.InvariantCulture);
                 row["Lineitem name"] = li.Name;
-                row["Lineitem price"] = li.Amount.ToString("0.00", CultureInfo.InvariantCulture);
+                // One order can have prices with and without tax. The file has one answer for all of them.
+                row["Lineitem price"] = Money(li.ToContainerAmount(li.Amount, inv.PricesIncludeTax, currencyService, inv.CurrencyCode), inv.CurrencyCode);
                 row["Lineitem sku"] = li.Sku;
             }
 
             yield return row;
         }
+
+        // Some currencies have three decimals. The others keep the two they always had in this file.
+        string Money(decimal amount, string currencyCode) =>
+            amount.ToString("F" + Math.Max(2, currencyService.GetDecimalPlaces(currencyCode)), CultureInfo.InvariantCulture);
     }
 
     private List<Payment> BuildHistoricalPayments(

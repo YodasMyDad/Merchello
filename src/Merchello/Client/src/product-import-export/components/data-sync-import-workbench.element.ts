@@ -1618,16 +1618,26 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                     .value=${String(opts.taxPriceMode)}
                     @change=${(e: Event) =>
                       this._updateOption("taxPriceMode", Number((e.target as HTMLSelectElement).value) as DataSyncTaxPriceMode)}>
-                    <option value=${DataSyncTaxPriceMode.NetExcludingTax} ?selected=${opts.taxPriceMode !== DataSyncTaxPriceMode.GrossIncludingTax}>
-                      ${localizeTerm(this, "merchelloImportExport_taxModeNet", "NET (Excluding Tax — store as-is)")}
-                    </option>
-                    <option value=${DataSyncTaxPriceMode.GrossIncludingTax} ?selected=${opts.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax}>
-                      ${localizeTerm(this, "merchelloImportExport_taxModeGross", "GROSS (Including Tax — convert to NET)")}
-                    </option>
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.AutoDetect,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxAsIs", "Store prices as they are in the file"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.GrossIncludingTax,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxIncluded", "Prices in the file include tax"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.NetExcludingTax,
+                      opts.taxPriceMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxExcluded", "Prices in the file exclude tax"),
+                    )}
                   </select>
+                  ${this._renderStoreTaxHint(session.dryRunPreview)}
                 </div>
 
-                ${opts.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
+                ${opts.taxPriceMode !== DataSyncTaxPriceMode.AutoDetect
                   ? html`
                       <div class="control-group">
                         <uui-label for="opt-tax-rate">
@@ -1802,6 +1812,34 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
           ${session.entityType === DataSyncEntityType.Orders
             ? html`
                 <div class="control-group">
+                  <uui-label for="opt-order-tax-mode">
+                    ${localizeTerm(this, "merchelloImportExport_orderTaxModeLabel", "Order prices in the file")}
+                  </uui-label>
+                  <select
+                    id="opt-order-tax-mode"
+                    class="native-select"
+                    aria-label=${localizeTerm(this, "merchelloImportExport_orderTaxModeLabel", "Order prices in the file")}
+                    .value=${String(opts.orderTaxMode)}
+                    @change=${(e: Event) =>
+                      this._updateOption("orderTaxMode", Number((e.target as HTMLSelectElement).value) as DataSyncTaxPriceMode)}>
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.AutoDetect,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_orderTaxModeAuto", "Work it out for each order (recommended)"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.GrossIncludingTax,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxIncluded", "Prices in the file include tax"),
+                    )}
+                    ${this._renderTaxModeOption(
+                      DataSyncTaxPriceMode.NetExcludingTax,
+                      opts.orderTaxMode,
+                      localizeTerm(this, "merchelloImportExport_fileTaxExcluded", "Prices in the file exclude tax"),
+                    )}
+                  </select>
+                </div>
+                <div class="control-group">
                   <uui-label for="opt-fx-mode">
                     ${localizeTerm(this, "merchelloImportExport_paymentFxPolicyLabel", "Payment & FX Rounding Policy")}
                   </uui-label>
@@ -1819,7 +1857,7 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                         "Trust Shopify Financial Status (Recommended for FX drift)",
                       )}
                     </option>
-                    <option value=${DataSyncPaymentReconciliationMode.StrictSourceAmounts} ?selected=${opts.paymentReconciliationMode === DataSyncPaymentReconciliationMode.StrictSourceAmounts}>
+                    <option value=${DataSyncPaymentReconciliationMode.StrictLedgerBalance} ?selected=${opts.paymentReconciliationMode === DataSyncPaymentReconciliationMode.StrictLedgerBalance}>
                       ${localizeTerm(
                         this,
                         "merchelloImportExport_paymentModeStrict",
@@ -1965,6 +2003,22 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
     `;
   }
 
+  private _renderTaxModeOption(value: DataSyncTaxPriceMode, chosen: DataSyncTaxPriceMode, label: string) {
+    return html`<option value=${value} ?selected=${chosen === value}>${label}</option>`;
+  }
+
+  /** Says what the store's own prices are, because the prices in the file are converted to that. */
+  private _renderStoreTaxHint(preview: DataSyncDryRunPreviewDto | null) {
+    if (preview?.storePricesIncludeTax === undefined || preview.storePricesIncludeTax === null) return nothing;
+    return html`
+      <span class="muted">
+        ${preview.storePricesIncludeTax
+          ? localizeTerm(this, "merchelloImportExport_storePricesIncludeTax", "Prices in this store include tax.")
+          : localizeTerm(this, "merchelloImportExport_storePricesExcludeTax", "Prices in this store exclude tax.")}
+      </span>
+    `;
+  }
+
   private _renderStep4DryRun() {
     if (!this._session) return nothing;
     const session = this._session;
@@ -2064,8 +2118,15 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                 ? html`<p class="meta-line">
                     <strong>${localizeTerm(this, "merchelloImportExport_orderRangePrefix", "Order Number Range:")}</strong>
                     ${preview.orderNumberRange} ·
-                    <strong>${localizeTerm(this, "merchelloImportExport_detectedTaxModePrefix", "Detected Tax Mode:")}</strong>
-                    ${preview.detectedOrderTaxMode ?? localizeTerm(this, "merchelloImportExport_taxModeAuto", "Auto")} ·
+                    <strong>${localizeTerm(this, "merchelloImportExport_orderTaxCountsPrefix", "Tax:")}</strong>
+                    ${localizeTerm(
+                      this,
+                      "merchelloImportExport_orderTaxCounts",
+                      "included in the prices of %0% order(s), added on top for %1%, none for %2%",
+                      formatNumber(preview.taxInclusiveOrderCount, 0),
+                      formatNumber(preview.taxExclusiveOrderCount, 0),
+                      formatNumber(preview.untaxedOrderCount, 0),
+                    )} ·
                     <strong>${localizeTerm(this, "merchelloImportExport_fxDriftOrdersPrefix", "FX Drift Orders:")}</strong>
                     ${formatNumber(preview.fxDriftOrderCount, 0)}
                   </p>`
@@ -2129,16 +2190,17 @@ export class MerchelloDataSyncImportWorkbenchElement extends UmbElementMixin(Lit
                   `
                 : nothing}
 
-              ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode === DataSyncTaxPriceMode.GrossIncludingTax
+              ${preview.samplePricePreviews.length > 0 && session.options.taxPriceMode !== DataSyncTaxPriceMode.AutoDetect
                 ? html`
-                    <h4>${localizeTerm(this, "merchelloImportExport_priceConversionHeading", "Gross -> Net Price Conversion Preview")}</h4>
+                    <h4>${localizeTerm(this, "merchelloImportExport_filePricesHeading", "Prices after the import")}</h4>
+                    ${this._renderStoreTaxHint(preview)}
                     <div class="table-container">
                       <uui-table class="merchello-table">
                         <uui-table-head>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnCsvPriceGross", "CSV Price (Gross)")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnFilePrice", "Price in the file")}</uui-table-head-cell>
                           <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnTaxRate", "Tax Rate")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStoredPriceNet", "Stored Merchello Price (NET)")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloImportExport_columnStorePrice", "Price in the store")}</uui-table-head-cell>
                         </uui-table-head>
                         ${preview.samplePricePreviews.map(
                           (p) => html`
