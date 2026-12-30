@@ -16,7 +16,8 @@ namespace Merchello.Core.Customers.Services;
 internal static class CustomerSegmentEmailEraser
 {
     /// <summary>
-    /// Changes the segments, for the caller to save. Returns what staff should check.
+    /// Changes the segments, for the caller to save. Returns what staff should check. Leave out an address that is also the
+    /// account address of another customer, such as a shared accounts mailbox.
     /// </summary>
     public static async Task<List<string>> EraseAsync(
         MerchelloDbContext db,
@@ -40,7 +41,7 @@ internal static class CustomerSegmentEmailEraser
                 continue;
             }
 
-            // An address on the customer's orders can be the address of another customer, such as a shared accounts mailbox.
+            // "Contains jo@example.com" also finds maryjo@example.com
             var otherEmails = (await db.Customers
                     .Where(c => c.Id != customerId && !c.IsAnonymized && c.Email.ToLower().Contains(email))
                     .Select(c => c.Email)
@@ -48,11 +49,6 @@ internal static class CustomerSegmentEmailEraser
                     .ToListAsync(ct))
                 .Select(e => e.Trim().ToLowerInvariant())
                 .ToList();
-            if (await db.Customers.AnyAsync(
-                    c => c.Id != customerId && !c.IsAnonymized && c.Email.ToLower() == email, ct))
-            {
-                continue;
-            }
 
             foreach (var segment in segments)
             {

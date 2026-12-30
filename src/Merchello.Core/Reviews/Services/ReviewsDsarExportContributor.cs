@@ -33,7 +33,7 @@ public class ReviewsDsarExportContributor(
                 .AsNoTracking()
                 .Where(r => !r.IsAnonymized &&
                             (r.CustomerId == customerId ||
-                             (normalizedEmail != null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedEmail) ||
+                             (r.CustomerId == null && normalizedEmail != null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedEmail) ||
                              (customerInvoiceIds.Count > 0 && r.InvoiceId.HasValue && customerInvoiceIds.Contains(r.InvoiceId.Value))))
                 .OrderByDescending(r => r.DateReviewedUtc)
                 .Select(r => new
@@ -61,7 +61,7 @@ public class ReviewsDsarExportContributor(
             var matchedInvitations = await db.ReviewInvitations
                 .AsNoTracking()
                 .Where(i => i.CustomerId == customerId ||
-                            (normalizedEmail != null && i.CustomerEmail.ToLower() == normalizedEmail) ||
+                            (i.CustomerId == null && normalizedEmail != null && i.CustomerEmail.ToLower() == normalizedEmail) ||
                             (customerInvoiceIds.Count > 0 && customerInvoiceIds.Contains(i.InvoiceId)))
                 .OrderByDescending(i => i.DateCreatedUtc)
                 .Select(i => new

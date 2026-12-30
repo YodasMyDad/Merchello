@@ -646,6 +646,7 @@ public partial class CheckoutExpressPaymentService(
         CancellationToken cancellationToken,
         PrepareBrowserPayment? prepareBrowserPayment = null)
     {
+        request.CustomerData.Email = await ResolveEmailAsync(request.CustomerData.Email, basket, cancellationToken);
 
         // Load session and verify constant-time ownership binding before any pre-confirmed express token
         // (e.g., Stripe pi_*) can ever be eligible for automatic compensation void/refund.
@@ -4132,6 +4133,21 @@ public partial class CheckoutExpressPaymentService(
             totals.ShippingDiscount,
             totals.Tax,
             totals.Total);
+    }
+
+    /// <summary>
+    /// A wallet often has another address than the account of a signed-in shopper. The order goes to the account, as with
+    /// the checkout form, so it never ends up with the customer who has the address of the wallet.
+    /// </summary>
+    private async Task<string> ResolveEmailAsync(string walletEmail, Basket basket, CancellationToken cancellationToken)
+    {
+        if (await guardService.IsGuestOnlyCheckoutAsync(basket: basket, cancellationToken: cancellationToken))
+        {
+            return walletEmail;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        return string.IsNullOrWhiteSpace(member?.Email) ? walletEmail : member.Email;
     }
 
     private async Task<(bool IsTaxExempt, string? TaxExemptionNumber)> ResolveExpressTaxExemptionAsync(

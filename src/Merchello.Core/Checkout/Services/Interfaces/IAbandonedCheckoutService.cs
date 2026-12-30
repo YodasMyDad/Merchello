@@ -207,6 +207,7 @@ public interface IAbandonedCheckoutService
 
     /// <summary>
     /// Hard-deletes expired and converted abandoned checkouts older than the retention period.
+    /// When the shopper unsubscribed from cart emails, the address and the opt-out stay, and the rest of the row goes.
     /// Returns the number of deleted rows.
     /// </summary>
     Task<int> PurgeFinishedCheckoutsAsync(TimeSpan retentionPeriod, CancellationToken ct = default)

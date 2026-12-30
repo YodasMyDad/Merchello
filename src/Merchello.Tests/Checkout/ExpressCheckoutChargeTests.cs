@@ -1,10 +1,14 @@
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
+using Umbraco.Cms.Core.Security;
 using Xunit;
 
 namespace Merchello.Tests.Checkout;
@@ -17,6 +21,7 @@ namespace Merchello.Tests.Checkout;
 public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
 {
     private const string Alias = "braintree";
+    private const string AccountEmail = "account@example.com";
 
     private readonly ServiceTestFixture _fixture;
     private readonly ExpressCheckoutTestDriver _express;
@@ -185,6 +190,32 @@ public class ExpressCheckoutChargeTests : IClassFixture<ServiceTestFixture>
         (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
 
         (await _express.LoadOrderAsync()).Notes.ShouldContain(n => !n.VisibleToCustomer && n.Description!.Contains("charged only once"));
+    }
+
+    /// <summary>
+    /// A wallet often has another e-mail address than the account. The order of a signed-in shopper belongs to the account,
+    /// as with the checkout form.
+    /// </summary>
+    [Theory]
+    [InlineData(true, GuestCheckoutPolicy.AllowGuest, AccountEmail)]
+    [InlineData(true, GuestCheckoutPolicy.GuestOnly, CheckoutPaymentTestDriver.Email)]
+    [InlineData(false, GuestCheckoutPolicy.AllowGuest, CheckoutPaymentTestDriver.Email)]
+    public async Task TheOrderHasTheAddressOfTheAccount_UnlessTheShopperIsAGuest(bool isSignedIn, GuestCheckoutPolicy policy, string expected)
+    {
+        await Shopper.StartCheckoutAsync();
+        Answers(_gateway, r => ExpressCheckoutResult.Completed("txn_1", r.Amount));
+        var settings = new Mock<IMerchelloStoreSettingsService>();
+        settings.Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings { Checkout = new CheckoutSettings { GuestCheckoutPolicy = policy } });
+        _express.StoreSettingsOverride = settings.Object;
+        _express.Member = isSignedIn ? new MemberIdentityUser { Key = Guid.NewGuid(), Email = AccountEmail, UserName = AccountEmail } : null;
+
+        (await _express.PayAsync(Alias, "nonce_1")).Success.ShouldBeTrue();
+
+        var order = await _express.LoadOrderAsync();
+        order.BillingAddress.Email.ShouldBe(expected);
+        order.ShippingAddress.Email.ShouldBe(expected);
+        _requests.ShouldHaveSingleItem().CustomerData.Email.ShouldBe(expected);
     }
 
     /// <summary>The gateway took the money, but neither saving the payment nor giving it back worked.</summary>

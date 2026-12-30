@@ -1,4 +1,5 @@
 using Merchello.Core.Customers.Dtos;
+using Merchello.Core.Customers.Services.Interfaces;
 
 namespace Merchello.Core.Customers.Services;
 
@@ -22,6 +23,7 @@ internal static class DsarOmittedRecords
     public const string OrderAuditTrail = "Audit trail of orders and other records";
     public const string ReviewVotes = "Review votes";
     public const string InternalNotes = "Internal notes";
+    public const string OtherAddress = "Records found by another email address";
     public const string OperationalLogs = "Emails sent, offers seen and audit trail";
 
     public static List<DsarOmittedDataDto> Get(bool includeOperationalLogs, bool includeInternalNotes)
@@ -59,6 +61,18 @@ internal static class DsarOmittedRecords
 
         return omitted;
     }
+
+    /// <summary>
+    /// For orders that carry the address of another customer. The file goes to the person who asked, so it does not say
+    /// that the address has an account.
+    /// </summary>
+    public static DsarOmittedDataDto CreateOtherAddress(IReadOnlyCollection<string> orderNumbers) =>
+        Create(OtherAddress, $"An order in this export carries an email address that is not the one on the customer record: {string.Join(", ", orderNumbers)}. Baskets, gift cards, emails and other records that only that address leads to are not included.");
+
+    /// <summary>
+    /// Copies that another system keeps, such as the run history of Umbraco Automate.
+    /// </summary>
+    public static DsarOmittedDataDto CreateExternal(IExternalCustomerDataStore store) => Create(store.Name, store.ExportNotice);
 
     /// <summary>
     /// A part of the export that could not be collected. Without this the export would look complete.
