@@ -6,7 +6,7 @@
  * (GTM/GA4, Facebook Pixel, Segment, Plausible, etc.)
  *
  * Usage:
- * 1. Configure CustomScriptUrl in appsettings.json to load your analytics script
+ * 1. Load your analytics script: set Merchello > Store Settings > Checkout > Flow & Recovery > Custom Script URL
  * 2. In your script, listen to events via window.MerchelloCheckout.on('event', callback)
  * 3. Use built-in helper methods to transform data for GA4 or Meta Pixel
  *

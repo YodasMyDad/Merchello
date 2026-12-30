@@ -85,6 +85,7 @@ public sealed class MerchelloCollectionContextResourceType(
             scope.ServiceProvider,
             cancellationToken);
 
+        // The query already asks only for products of this store, so its total is right. This is a second lock on the list.
         var filteredItems = allowedProductRootIds is null
             ? page.Items.ToList()
             : page.Items.Where(p => allowedProductRootIds.Contains(p.ProductRootId)).ToList();
@@ -105,7 +106,7 @@ public sealed class MerchelloCollectionContextResourceType(
             CollectionId = collection.Id,
             CollectionName = collection.Name ?? "Collection",
             CurrencyCode = currency,
-            TotalProducts = allowedProductRootIds is null ? page.TotalItems : filteredItems.Count,
+            TotalProducts = page.TotalItems,
             Products = products
         };
     }

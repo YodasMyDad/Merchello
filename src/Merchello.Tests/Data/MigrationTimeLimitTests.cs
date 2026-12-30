@@ -10,10 +10,12 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core.Configuration.Models;
+using Umbraco.Cms.Core.Services;
 using Xunit;
 
 namespace Merchello.Tests.Data;
@@ -96,8 +98,22 @@ public class MigrationTimeLimitTests
 
     /// <summary>The start-up step around the migrations must not stop them earlier.</summary>
     [Fact]
-    public void TheStepAroundTheMigrations_WaitsLongerThanTheLongestMigration() =>
-        RunMerchMigration.DefaultStepTimeout.ShouldBeGreaterThan(SqlServerMigrationProvider.LongMigrationTimeout);
+    public void TheStepAroundTheMigrations_WaitsLongerThanTheLongestMigration()
+    {
+        var connectionStrings = Monitor("Data Source=:memory:");
+        var runtimeState = Mock.Of<IRuntimeState>();
+        var logger = NullLogger<RunMerchMigration>.Instance;
+
+        // The first is the one that the container uses.
+        foreach (var step in (RunMerchMigration[])
+                 [
+                     new RunMerchMigration([], connectionStrings, runtimeState, logger, upgradeStateStore: null, startupState: null, scopeProvider: null),
+                     new RunMerchMigration([], connectionStrings, runtimeState, logger)
+                 ])
+        {
+            step.TimeLimit.ShouldBeGreaterThan(SqlServerMigrationProvider.LongMigrationTimeout);
+        }
+    }
 
     [Theory]
     [InlineData(60, true)]

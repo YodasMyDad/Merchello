@@ -211,6 +211,51 @@ public class MerchelloAIContextResourceTypesTests : IClassFixture<ServiceTestFix
     }
 
     [Fact]
+    public async Task ACollectionOfAStoreWithItsOwnCatalogue_NamesAllProductsOfTheStore_NotOnlyThoseThatAreListed()
+    {
+        var catalogue = _fixture.CreateDataBuilder();
+        var collection = catalogue.CreateProductCollection("Winter Collection");
+        var taxGroup = catalogue.CreateTaxGroup();
+        var coats = Enumerable.Range(1, 6).Select(number =>
+        {
+            var root = catalogue.CreateProductRoot($"Coat {number}", taxGroup);
+            root.Collections.Add(collection);
+            catalogue.CreateProduct($"Coat {number}", root, price: 100m);
+            return root;
+        }).ToList();
+        await catalogue.SaveChangesAsync();
+
+        var stores = _fixture.GetService<IMerchelloMultiStoreService>();
+        var store = (await stores.CreateStoreAsync(new CreateStoreParameters { StoreKey = "outlet", DisplayName = "Outlet" })).ResultObject.ShouldNotBeNull();
+        (await stores.SetStoreProductsAsync(store.Id, restrictCatalogToAssignedProducts: true, coats.Take(4).Select(c => c.Id).ToList())).Success.ShouldBeTrue();
+
+        var authorizer = new Mock<IMerchelloAIToolAuthorizer>();
+        authorizer.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(true);
+        authorizer.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var services = new ServiceCollection();
+        services.AddScoped(_ => authorizer.Object);
+        services.AddScoped(_ => _fixture.GetService<IMerchelloStoreSettingsService>());
+        services.AddScoped(_ => _fixture.GetService<IProductService>());
+        services.AddScoped(_ => _fixture.GetService<IProductCollectionService>());
+        services.AddScoped(_ => _fixture.GetService<IStoreContext>());
+        services.AddScoped(_ => _fixture.GetService<IMerchelloMultiStoreService>());
+        await using var provider = services.BuildServiceProvider();
+        var resource = new MerchelloCollectionContextResourceType(
+            new Mock<IAIContextResourceTypeInfrastructure>().Object,
+            provider.GetRequiredService<IServiceScopeFactory>());
+
+        using (_fixture.GetService<IStoreContext>().BeginScope(store.Id, store.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var data = (await resource.ResolveDataAsync(
+                new MerchelloCollectionContextResourceSettings { CollectionId = collection.Id.ToString(), MaxProducts = 3 },
+                CancellationToken.None)).ShouldNotBeNull();
+
+            data.Products.Count.ShouldBe(3);
+            data.TotalProducts.ShouldBe(4);
+        }
+    }
+
+    [Fact]
     public async Task StoreScopedAITools_HonorExplicitStoreKey_AndRejectUnauthorizedOrUnknownStore()
     {
         var multiStoreService = _fixture.GetService<IMerchelloMultiStoreService>();

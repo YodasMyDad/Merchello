@@ -167,7 +167,7 @@ Opt-in ASP.NET Core forwarded-header middleware so rate limiting, audit logging,
 | `DataSync:ImageDownloadTimeoutSeconds` / `MaxImageRedirects` / `MaxImageBytes` | `30` / `5` / `20971520` (20 MB) | DataSync remote image download limits. |
 | `DataSync:ArtifactStoragePath` / `MediaImportRootFolderName` | `"App_Data/DataSync"` / `"Products"` | DataSync artifact directory and Umbraco Media root folder. |
 | `DataSync:ShopifyApiVersion` | `"2025-10"` | Target Shopify Admin API version for `ShopifyAdminApiSourceAdapter`. |
-| `GoogleShoppingCategories:CacheHours` / `TaxonomyUrls` | `24` / `{}` | Taxonomy cache TTL and ISO country → `.txt` URL map (`GoogleShoppingCategorySettings`). |
+| `GoogleShoppingCategories:CacheHours` / `TaxonomyUrls` | `24` / `{}` | Taxonomy cache TTL and ISO country → `.txt` URL map (`GoogleShoppingCategorySettings`). An address must answer within 15 seconds and without a redirect. |
 
 ## Protocols (UCP) & Built-In MCP Server
 

@@ -6,14 +6,8 @@
  *
  * To use this example:
  * 1. Copy this file to your site's wwwroot/js/ folder
- * 2. Configure CheckoutSettings.CustomScriptUrl in appsettings.json:
- *    {
- *      "Merchello": {
- *        "Checkout": {
- *          "CustomScriptUrl": "/js/checkout-analytics.js"
- *        }
- *      }
- *    }
+ * 2. In the Backoffice, set Merchello > Store Settings > Checkout > Flow & Recovery > Custom Script URL
+ *    to /js/checkout-analytics.js
  * 3. Customize the GTM and/or Facebook Pixel sections below
  *
  * NOTE: This example logs all events to the browser console so you can see
