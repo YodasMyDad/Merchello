@@ -336,6 +336,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                                     <label class="checkout-check">
                                       <input
                                         type="checkbox"
+                                        autocomplete="off"
                                         .checked=${s.savePaymentMethod}
                                         @change=${(e: Event) =>
                                           this.engine.setSavePaymentMethod((e.target as HTMLInputElement).checked)}
@@ -350,6 +351,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                                           <label class="checkout-check">
                                             <input
                                               type="checkbox"
+                                              autocomplete="off"
                                               .checked=${s.setAsDefaultMethod}
                                               @change=${(e: Event) =>
                                                 this.engine.setSetAsDefaultMethod((e.target as HTMLInputElement).checked)}
@@ -475,6 +477,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 <label class="checkout-check">
                   <input
                     type="checkbox"
+                    autocomplete="off"
                     .checked=${s.acceptedRecurringBilling}
                     aria-invalid=${s.errors.acceptedRecurringBilling ? "true" : "false"}
                     aria-describedby=${s.errors.acceptedRecurringBilling ? "recurring-billing-error" : nothing}
@@ -618,6 +621,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
       >
         <input
           type="radio"
+          autocomplete="off"
           name="checkout-payment-choice"
           .value=${`saved:${saved.id}`}
           .checked=${isSelected}
@@ -698,6 +702,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
       <label style=${rowStyle} class=${this._rowClasses(isSelected, isFirst, isLast, isPaying && !isSelected)}>
         <input
           type="radio"
+          autocomplete="off"
           name="checkout-payment-choice"
           .value=${key}
           .checked=${isSelected}
@@ -765,6 +770,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                     >
                       <input
                         type="checkbox"
+                        autocomplete="off"
                         class="mt-0.5 w-[1.125rem] h-[1.125rem] flex-shrink-0 cursor-pointer disabled:cursor-not-allowed"
                         aria-label=${isChecked
                           ? this.engine.t("checkout.removeItemAria", "Remove {0}", product.name)
@@ -852,6 +858,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         <label class="checkout-check">
           <input
             type="checkbox"
+            autocomplete="off"
             .checked=${s.acceptedTerms}
             ?required=${s.orderTerms.checkboxRequired}
             @change=${(e: Event) => this.engine.setAcceptedTerms((e.target as HTMLInputElement).checked)}

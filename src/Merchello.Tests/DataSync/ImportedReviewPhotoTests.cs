@@ -60,8 +60,9 @@ public class ImportedReviewPhotoTests
     private static async Task<byte[]> CreatePhotoAsync()
     {
         using var image = new Image<Rgba32>(6, 4);
-        image.Metadata.ExifProfile = new ExifProfile();
-        image.Metadata.ExifProfile.SetValue(ExifTag.Model, Camera);
+        var exif = new ExifProfile();
+        exif.SetValue(ExifTag.Model, Camera);
+        image.Metadata.ExifProfile = exif;
         using var stream = new MemoryStream();
         await image.SaveAsJpegAsync(stream);
         return stream.ToArray();

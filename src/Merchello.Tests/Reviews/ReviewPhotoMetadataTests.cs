@@ -216,8 +216,9 @@ public sealed class ReviewPhotoMetadataTests : IDisposable
         image.Metadata.XmpProfile = new XmpProfile(Encoding.UTF8.GetBytes($"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">{Camera}</x:xmpmeta>"));
         if (!fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
         {
-            image.Metadata.IptcProfile = new IptcProfile();
-            image.Metadata.IptcProfile.SetValue(IptcTag.City, Camera);
+            var iptc = new IptcProfile();
+            iptc.SetValue(IptcTag.City, Camera);
+            image.Metadata.IptcProfile = iptc;
         }
 
         using var stream = new MemoryStream();
