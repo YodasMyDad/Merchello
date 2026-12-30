@@ -91,6 +91,7 @@ A customer can use a bought card only while you have the money for it: what was 
 - When exactly the price of a usable card was refunded, a note reminds you that the card still works.
 - An invoice that was refunded in full and is paid again gets no new card by itself. A note asks you to issue one.
 - A card that staff suspended, or that another open dispute suspended too, stays suspended when a dispute is won.
+- When the site stops just after the refund, or a card cannot be saved at that moment, Merchello looks at the cards again after about 15 minutes. If it fails three more times, a note asks you to check them.
 
 ## Who Can See a Full Code
 

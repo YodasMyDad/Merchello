@@ -37,6 +37,7 @@ using Merchello.Core.Discounts.Services;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Fulfilment.Services;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
@@ -3697,6 +3698,8 @@ public class InvoiceService(
                         order.InternalNotes = (order.InternalNotes ?? "") + $"\n[{DateTime.UtcNow:yyyy-MM-dd HH:mm}] Status change to {parameters.NewStatus}: {parameters.Reason}";
                     }
 
+                    // After the staff note: a note that is newer than the mark stops the work
+                    await PaidOrderSubmission.StartAfterWaitAsync(db, order, oldStatus, cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
                     await statusHandler.OnStatusChangedAsync(order, oldStatus, parameters.NewStatus, cancellationToken);
 

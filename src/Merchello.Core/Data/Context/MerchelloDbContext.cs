@@ -31,6 +31,7 @@ using Merchello.Core.Data.Interfaces;
 using Merchello.Core.DataSync.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.GiftCards.Services;
 using Merchello.Core.Localization.Models;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Mcp.Models;
@@ -241,6 +242,7 @@ public class MerchelloDbContext : DbContext
     {
         MarkOrdersSeenBeforeSent();
         await UcpOrderEventFollowUp.MarkTrackedChangesAsync(this, cancellationToken);
+        await GiftCardFollowUp.MarkTrackedChangesAsync(this, cancellationToken);
         UpdateConcurrencyTokens();
         await KeepEntriesOfOthersAsync(cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);

@@ -20,14 +20,23 @@ internal static class UnfinishedWorkStore
     /// Whether the invoice was cancelled, refunded or changed by staff since the work started. It is then left alone.
     /// </summary>
     /// <param name="ignoresRefunds">For work that has its own rule for refunds.</param>
+    /// <param name="ignoresEarlierRefunds">For the work after one payment, which can follow a refund of another one.</param>
     public static async Task<bool> IsLeftAloneAsync(
-        MerchelloDbContext db, Invoice invoice, DateTime sinceUtc, CancellationToken ct, bool ignoresRefunds = false) =>
+        MerchelloDbContext db,
+        Invoice invoice,
+        DateTime sinceUtc,
+        CancellationToken ct,
+        bool ignoresRefunds = false,
+        bool ignoresEarlierRefunds = false) =>
         invoice.IsCancelled ||
         invoice.IsDeleted ||
         // A shopper who takes an offer after paying is the author of a note as well
         invoice.Notes.Any(n => n.DateCreated >= sinceUtc && n.AuthorId is { } author && author != Guid.Empty && author != invoice.CustomerId) ||
         (!ignoresRefunds && await db.Payments.AnyAsync(
-            p => p.InvoiceId == invoice.Id && (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund), ct)) ||
+            p => p.InvoiceId == invoice.Id &&
+                 (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
+                 (!ignoresEarlierRefunds || p.DateCreated >= sinceUtc),
+            ct)) ||
         await db.Orders.AnyAsync(o => o.InvoiceId == invoice.Id && o.Status == OrderStatus.Cancelled, ct) ||
         await db.Customers.AnyAsync(c => c.Id == invoice.CustomerId && c.IsAnonymized, ct);
 
@@ -128,12 +137,8 @@ internal static class UnfinishedWorkStore
                 return false;
             }
 
-            var remaining = string.IsNullOrWhiteSpace(current.Detail)
-                ? []
-                : current.Detail
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Where(item => !string.Equals(item, entry, StringComparison.Ordinal))
-                    .ToList();
+            var remaining = current.GetEntries();
+            remaining.RemoveAll(item => item == entry);
 
             var after = new Dictionary<string, object>(before);
             if (remaining.Count == 0)

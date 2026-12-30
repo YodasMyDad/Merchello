@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Fulfilment.Services;
+using Merchello.Core.GiftCards.Services;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Protocols.UCP.Services;
 using Merchello.Core.Settings.Extensions;
@@ -21,6 +22,7 @@ namespace Merchello.Core.Accounting.Services;
 /// <summary>
 /// Finishes the work after a payment when the site stopped in the middle of it: the emails, webhooks and other announcements
 /// of a new order, sending its orders to fulfilment, and the stock, delivery and announcements of a subscription renewal.
+/// It also looks at bought gift cards when that did not happen after a refund, a dispute or a cancellation.
 /// </summary>
 public class UnfinishedOrderJob(
     IServiceScopeFactory serviceScopeFactory,
@@ -125,6 +127,12 @@ public class UnfinishedOrderJob(
                         .CreateInstance<UcpOrderEventFollowUp>(scope.ServiceProvider, logger)
                         .RepeatAsync(invoiceId, work, cancellationToken);
                 }
+                else if (key == UnfinishedWork.GiftCardsKey)
+                {
+                    await ActivatorUtilities
+                        .CreateInstance<GiftCardFollowUp>(scope.ServiceProvider, logger)
+                        .RepeatAsync(invoiceId, work, cancellationToken);
+                }
                 else
                 {
                     await AnnounceAsync(scope.ServiceProvider, invoiceId, work, cancellationToken);
@@ -207,6 +215,7 @@ public class UnfinishedOrderJob(
         UnfinishedWork.SubmissionKey => 2,
         UnfinishedWork.RenewalKey => 3,
         UnfinishedWork.UcpOrderEventKey => 4,
-        _ => 5
+        UnfinishedWork.GiftCardsKey => 5,
+        _ => 6
     };
 }
