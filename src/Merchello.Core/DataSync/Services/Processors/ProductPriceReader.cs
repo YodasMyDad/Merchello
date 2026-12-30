@@ -16,14 +16,14 @@ internal static class ProductPriceReader
     // Releases without the sale columns write prices with two decimals
     private const int ExportedDecimals = 2;
 
-    /// <param name="toNet">Converts a price that includes tax, or null when the file has the same kind of prices as the shop.</param>
+    /// <param name="toShop">Adds or takes off tax, or null when the file has the same kind of prices as the shop.</param>
     /// <param name="round">Rounds to the currency of the shop.</param>
     /// <returns>The new price, or null when it stays as it is.</returns>
     public static ProductPrice? Read(
         DataSyncRowChanges changes,
         ProductPrice current,
         DateTime utcNow,
-        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal>? toShop,
         Func<decimal, decimal> round,
         out ProductImportProblem? problem)
     {
@@ -31,15 +31,15 @@ internal static class ProductPriceReader
         var row = changes.Row;
         var describesSale = row.GetDecimal("SalePrice").HasValue;
         var updated = describesSale
-            ? ReadDescribedSale(changes, current, utcNow, toNet, round, ref problem)
-            : ReadPricesInForce(changes, current, utcNow, toNet, round, ref problem);
+            ? ReadDescribedSale(changes, current, utcNow, toShop, round, ref problem)
+            : ReadPricesInForce(changes, current, utcNow, toShop, round, ref problem);
         if (describesSale && updated.Sale == null)
         {
             return updated == current ? null : updated;
         }
 
         // Untimed sales are exported without these columns, so a blank cell only clears a timed one
-        var salePrice = describesSale ? default : changes.Number("SalePrice", current.IsTimed ? current.Sale : null, ExportedDecimals, toNet);
+        var salePrice = describesSale ? default : changes.Number("SalePrice", current.IsTimed ? current.Sale : null, ExportedDecimals, toShop);
         var start = changes.Date("SaleStartUtc", current.SaleStartUtc);
         var end = changes.Date("SaleEndUtc", current.SaleEndUtc);
         if (salePrice.IsClear)
@@ -84,7 +84,7 @@ internal static class ProductPriceReader
         DataSyncRowChanges changes,
         ProductPrice current,
         DateTime utcNow,
-        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal>? toShop,
         Func<decimal, decimal> round,
         ref ProductImportProblem? problem)
     {
@@ -128,14 +128,14 @@ internal static class ProductPriceReader
             ? new ProductPrice(price.HasValue ? Convert(price.Value, sale) : sale)
             : current with { Sale = Convert(salePrice, current.Sale) };
 
-        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toNet, round);
+        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toShop, round);
     }
 
     private static ProductPrice ReadPricesInForce(
         DataSyncRowChanges changes,
         ProductPrice current,
         DateTime utcNow,
-        Func<decimal, decimal>? toNet,
+        Func<decimal, decimal>? toShop,
         Func<decimal, decimal> round,
         ref ProductImportProblem? problem)
     {
@@ -225,19 +225,19 @@ internal static class ProductPriceReader
         bool HasEnded() => current.SaleEndUtc <= utcNow;
         bool IsInForce() => !HasEnded() && !(current.SaleStartUtc > utcNow);
 
-        bool Same(decimal cell, decimal stored) => IsSamePrice(cell, stored, toNet, round);
-        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toNet, round);
+        bool Same(decimal cell, decimal stored) => IsSamePrice(cell, stored, toShop, round);
+        decimal Convert(decimal cell, decimal? stored) => ConvertPrice(cell, stored, toShop, round);
     }
 
-    private static bool IsSamePrice(decimal cell, decimal stored, Func<decimal, decimal>? toNet, Func<decimal, decimal> round) => toNet == null
+    private static bool IsSamePrice(decimal cell, decimal stored, Func<decimal, decimal>? toShop, Func<decimal, decimal> round) => toShop == null
         ? DataSyncCellComparer.SameNumber(cell, stored, ExportedDecimals)
-        : DataSyncCellComparer.SameNumber(toNet(cell), stored) || toNet(cell) == round(stored);
+        : DataSyncCellComparer.SameNumber(toShop(cell), stored) || toShop(cell) == round(stored);
 
     /// <summary>
     /// Keeps the exact stored price when the file only has a rounded copy of it.
     /// </summary>
-    private static decimal ConvertPrice(decimal cell, decimal? stored, Func<decimal, decimal>? toNet, Func<decimal, decimal> round) =>
-        stored.HasValue && IsSamePrice(cell, stored.Value, toNet, round) ? stored.Value : round(toNet?.Invoke(cell) ?? cell);
+    private static decimal ConvertPrice(decimal cell, decimal? stored, Func<decimal, decimal>? toShop, Func<decimal, decimal> round) =>
+        stored.HasValue && IsSamePrice(cell, stored.Value, toShop, round) ? stored.Value : round(toShop?.Invoke(cell) ?? cell);
 
     private static ProductImportProblem NotLower(decimal sale, decimal regular, int rowNumber) =>
         new("sale_price_not_lower",

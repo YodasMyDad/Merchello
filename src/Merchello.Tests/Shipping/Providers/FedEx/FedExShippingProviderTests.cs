@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -36,7 +37,7 @@ public class FedExShippingProviderTests
     {
         _currencyServiceMock
             .Setup(c => c.Round(It.IsAny<decimal>(), It.IsAny<string>()))
-            .Returns((decimal amount, string _) => Math.Round(amount, 2, MidpointRounding.AwayFromZero));
+            .Returns((decimal amount, string currency) => Math.Round(amount, currency == "JPY" ? 0 : 2, MidpointRounding.AwayFromZero));
     }
 
     #region Metadata & Configuration Fields
@@ -516,6 +517,78 @@ public class FedExShippingProviderTests
     }
 
     #endregion
+
+    /// <summary>FedEx has its own names for some currencies: UKL is GBP.</summary>
+    [Theory]
+    [InlineData("UKL", "GBP", 12.345, 12.35)]
+    [InlineData("SFR", "CHF", 12.345, 12.35)]
+    [InlineData("JYE", "JPY", 1234.5, 1235)]
+    [InlineData("NMP", "MXN", 80, 80)]
+    [InlineData("GBP", "GBP", 12.345, 12.35)]
+    public async Task GetRatesAsync_CurrencyCodesOfFedEx_AreTheCurrencyOfTheShop(string fedExCode, string currency, decimal charge, decimal expected)
+    {
+        string? sent = null;
+        using var provider = CreateProvider(new StubHttpMessageHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/oauth/token", StringComparison.Ordinal))
+            {
+                return JsonResponse(HttpStatusCode.OK, """{"access_token":"tok","expires_in":3600}""");
+            }
+
+            sent = await req.Content!.ReadAsStringAsync(ct);
+            return JsonResponse(HttpStatusCode.OK, RatesInTwoCurrencies(fedExCode, charge));
+        }));
+        await ConfigureValidAsync(provider);
+        var request = CreateUsDomesticRequest(currency);
+        request.DestinationAddress!.CountryCode = "CA";
+
+        var quote = await provider.GetRatesAsync(request);
+
+        quote.ShouldNotBeNull().Errors.ShouldBeEmpty();
+        quote.ServiceLevels.Select(s => (s.ServiceCode, s.TotalCost, s.CurrencyCode))
+            .ShouldBe([("INTERNATIONAL_ECONOMY", expected, currency), ("INTERNATIONAL_PRIORITY", expected, currency)], ignoreOrder: true);
+        _exchangeRateCacheMock.VerifyNoOtherCalls();
+
+        // FedEx takes an ISO code for the currency of the rates only
+        using var body = JsonDocument.Parse(sent!);
+        var shipment = body.RootElement.GetProperty("requestedShipment");
+        shipment.GetProperty("preferredCurrency").GetString().ShouldBe(currency);
+        shipment.GetProperty("customsClearanceDetail").GetProperty("commodities")[0].GetProperty("customsValue").GetProperty("currency").GetString()
+            .ShouldBe(fedExCode == currency ? "UKL" : fedExCode);
+    }
+
+    [Fact]
+    public async Task GetRatesAsync_CurrencyCodeOfFedEx_IsConvertedLikeItsIsoCode()
+    {
+        _exchangeRateCacheMock.Setup(x => x.GetRateAsync("GBP", "EUR", It.IsAny<CancellationToken>())).ReturnsAsync(1.20m);
+        _exchangeRateCacheMock.Setup(x => x.GetRateAsync("USD", "EUR", It.IsAny<CancellationToken>())).ReturnsAsync(0.01m);
+        using var provider = CreateProvider(new StubHttpMessageHandler((req, _) => Task.FromResult(JsonResponse(
+            HttpStatusCode.OK,
+            req.RequestUri!.AbsolutePath.EndsWith("/oauth/token", StringComparison.Ordinal)
+                ? """{"access_token":"tok","expires_in":3600}"""
+                : """{"output":{"rateReplyDetails":[{"serviceType":"FEDEX_GROUND","ratedShipmentDetails":[{"rateType":"ACCOUNT","totalNetCharge":10,"currency":"UKL"}]}]}}"""))));
+        await ConfigureValidAsync(provider);
+
+        var quote = await provider.GetRatesAsync(CreateUsDomesticRequest("EUR"));
+
+        quote.ShouldNotBeNull().ServiceLevels.ShouldHaveSingleItem().TotalCost.ShouldBe(12m);
+    }
+
+    /// <summary>The currency is on the detail itself or in its shipmentRateDetail, next to a dearer rate in dollars.</summary>
+    private static string RatesInTwoCurrencies(string code, decimal charge)
+    {
+        var amount = charge.ToString(CultureInfo.InvariantCulture);
+        return $$"""
+            {"output":{"rateReplyDetails":[
+              {"serviceType":"INTERNATIONAL_PRIORITY","ratedShipmentDetails":[
+                {"rateType":"ACCOUNT","totalNetCharge":999,"currency":"USD"},
+                {"rateType":"ACCOUNT","totalNetCharge":{{amount}},"currency":"{{code}}"}]},
+              {"serviceType":"INTERNATIONAL_ECONOMY","ratedShipmentDetails":[
+                {"rateType":"ACCOUNT","totalNetCharge":999,"shipmentRateDetail":{"currency":"USD"} },
+                {"rateType":"ACCOUNT","totalNetCharge":{{amount}},"shipmentRateDetail":{"currency":"{{code}}"} }]}
+            ]} }
+            """;
+    }
 
     #region Helpers
 

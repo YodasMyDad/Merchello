@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Нам не вдалося створити обліковий запис із цими даними. Якщо ви вже маєте обліковий запис, увійдіть вище.",
   "checkout.accountCreatedEnterPayment": "Обліковий запис створено. Введіть платіжні дані, щоб завершити замовлення.",
   "checkout.paymentFormReloading": "Платіжна форма оновлюється. Введіть дані картки після її перезавантаження.",
+  "checkout.paymentMethodReplaced": "Вибраний спосіб оплати більше недоступний. Перевірте, як ви хочете оплатити.",
   "checkout.quantity": "Кількість",
   "checkout.processingYourOrder": "Обробка вашого замовлення...",
   "checkout.saveAddressesError": "Не вдалося зберегти адреси.",

@@ -120,4 +120,8 @@ Opening `/checkout/recover/{token}` (`MerchelloCheckoutController`, rate-limited
 | `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/regenerate-link` | `OrdersWrite` | Rotates token & extends expiry (blocked for `Converted`/`Expired` or missing basket) |
 | `POST` | `/umbraco/api/v1/abandoned-checkouts/{id}/expire` | `OrdersWrite` | Manually dismisses checkout and revokes recovery token |
 
+### Background Job and Clean-Up
+
 `AbandonedCheckoutDetectionJob` (`BackgroundService`, `HostedServiceRuntimeGate` + SQLite lock retry; [Background Jobs](../background-jobs/background-jobs.md)) delays 30s after startup and runs every `CheckIntervalMinutes` (min 5 min) when `Enabled` is `true`: (1) `DetectAbandonedCheckoutsAsync`, (2) `SendScheduledRecoveryEmailsAsync` (checks consent, unsubscribe, orders placed since the basket was abandoned, and configured email/webhook/handler outreach before incrementing counts; each reminder goes out once, also with several servers), (3) `ExpireOldRecoveriesAsync` (`RecoveryTokenExpiresUtc` / `RecoveryExpiryDays`).
+
+Expired and converted records are deleted after **Delete Finished Records After (Days)** (default 90, `0` = never), also when recovery is turned off. **An unsubscribe outlives them:** when the shopper unsubscribed, the job keeps their email address, the store and the date, and clears everything else. These records are not in the list or the statistics. They go when you erase or delete the customer.

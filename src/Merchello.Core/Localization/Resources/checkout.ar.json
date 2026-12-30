@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "لم نتمكن من إنشاء حساب بهذه البيانات. إذا كان لديك حساب بالفعل، سجّل الدخول أعلاه.",
   "checkout.accountCreatedEnterPayment": "تم إنشاء الحساب. أدخل بيانات الدفع لإتمام طلبك.",
   "checkout.paymentFormReloading": "جارٍ تحديث نموذج الدفع. أدخل بيانات بطاقتك بعد إعادة تحميله.",
+  "checkout.paymentMethodReplaced": "طريقة الدفع التي اخترتها لم تعد متاحة. يُرجى التحقق من الطريقة التي تريد الدفع بها.",
   "checkout.quantity": "الكمية",
   "checkout.processingYourOrder": "جارٍ معالجة طلبك...",
   "checkout.saveAddressesError": "تعذّر حفظ العناوين.",

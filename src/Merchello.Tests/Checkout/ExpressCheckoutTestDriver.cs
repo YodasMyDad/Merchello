@@ -56,6 +56,12 @@ internal sealed class ExpressCheckoutTestDriver(ServiceTestFixture fixture)
     /// <summary>Replaces the invoice service, for what goes wrong before the order is found.</summary>
     internal IInvoiceService? InvoicesOverride { get; set; }
 
+    /// <summary>The settings that decide who may check out as a guest. Null for the default rule.</summary>
+    internal IMerchelloStoreSettingsService? StoreSettingsOverride { get; set; }
+
+    /// <summary>The signed-in member. Null for a guest.</summary>
+    internal MemberIdentityUser? Member { get; set; }
+
     internal static Mock<IPaymentProvider> CreateGateway(string alias)
     {
         var gateway = new Mock<IPaymentProvider>();
@@ -219,7 +225,7 @@ internal sealed class ExpressCheckoutTestDriver(ServiceTestFixture fixture)
     internal CheckoutExpressPaymentService CreateService()
     {
         var payments = PaymentsOverride ?? Shopper.Payments;
-        var members = Mock.Of<IMemberManager>();
+        var members = Mock.Of<IMemberManager>(m => m.IsLoggedIn() == (Member != null) && m.GetCurrentMemberAsync() == Task.FromResult(Member));
         var guard = new CheckoutPaymentGuardService(
             payments,
             fixture.GetService<ICheckoutService>(),
@@ -230,7 +236,8 @@ internal sealed class ExpressCheckoutTestDriver(ServiceTestFixture fixture)
             new MediaUrlGeneratorCollection(() => []),
             members,
             fixture.MockHttpContext,
-            NullLogger<CheckoutPaymentGuardService>.Instance);
+            NullLogger<CheckoutPaymentGuardService>.Instance,
+            storeSettingsService: StoreSettingsOverride);
         return new CheckoutExpressPaymentService(
             fixture.PaymentProviderManagerMock.Object,
             payments,

@@ -74,7 +74,7 @@ public class OrderConfirmationSubscriptionTests
         subscription.CustomerEmail.ShouldBe("Typed@example.com");
         subscription.SavedPaymentMethodId.ShouldBe(isPlacedWithoutAccount ? null : savedMethodId);
         subscription.SavedPaymentMethodLabel.ShouldBe(isPlacedWithoutAccount ? null : "Visa ending in 4242");
-        subscription.ShippingAddress?.AddressOne.ShouldBe(isPlacedWithoutAccount ? null : "1 Account Street");
+        (subscription.ShippingAddress?.AddressOne).ShouldBe(isPlacedWithoutAccount ? null : "1 Account Street");
         (subscription.ShippingAddress == null).ShouldBe(isPlacedWithoutAccount);
     }
 }

@@ -620,6 +620,100 @@ public class BraintreePaymentProviderTests
         capturedRequest.Options.ThreeDSecure!.Required.ShouldBe(true);
     }
 
+    /// <summary>The browser names the payment method, so with "Require 3D Secure" the nonce itself must say what it is.</summary>
+    [Theory]
+    [InlineData("ideal", false, "CreditCard", true)]
+    [InlineData("paypal", false, "PayPalAccount", false)]
+    [InlineData("googlepay", true, "CreditCard", true)]
+    [InlineData("googlepay", true, "AndroidPayCard", false)]
+    [InlineData("paypal", true, "PayPalAccount", false)]
+    public async Task Sale_WhenThreeDSecureIsRequired_CardUnderAnotherMethodName_StillNeedsIt(
+        string methodAlias, bool isExpress, string nonceType, bool isThreeDSecureExpected)
+    {
+        var nonce = new Mock<PaymentMethodNonce>();
+        nonce.SetupGet(x => x.Type).Returns(nonceType);
+        var sales = await SetUpThreeDSecureSaleAsync(isRequired: true, nonces => nonces.Setup(x => x.FindAsync("nonce")).ReturnsAsync(nonce.Object));
+
+        (await PayAsync(methodAlias, isExpress)).Success.ShouldBeTrue();
+
+        (sales.ShouldHaveSingleItem().Options.ThreeDSecure?.Required ?? false).ShouldBe(isThreeDSecureExpected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sale_WhenThreeDSecureIsRequired_AndTheNonceCannotBeChecked_ChargesNothing(bool isExpress)
+    {
+        var sales = await SetUpThreeDSecureSaleAsync(isRequired: true, nonces => nonces.Setup(x => x.FindAsync("nonce")).ThrowsAsync(new TimeoutException()));
+
+        var (success, isTransient) = await PayAsync("paypal", isExpress);
+
+        success.ShouldBeFalse();
+        isTransient.ShouldBeFalse("nothing was sent, so nothing can have been charged");
+        sales.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Sale_WhenThreeDSecureIsNotRequired_DoesNotLookUpTheNonce()
+    {
+        var sales = await SetUpThreeDSecureSaleAsync(isRequired: false, nonces => nonces.Setup(x => x.FindAsync(It.IsAny<string>())).ThrowsAsync(new TimeoutException()));
+
+        (await PayAsync("paypal", isExpress: false)).Success.ShouldBeTrue();
+        (await PayAsync("googlepay", isExpress: true)).Success.ShouldBeTrue();
+
+        sales.ShouldAllBe(x => x.Options.ThreeDSecure == null);
+    }
+
+    private async Task<List<TransactionRequest>> SetUpThreeDSecureSaleAsync(bool isRequired, Action<Mock<IPaymentMethodNonceGateway>> setUpNonces)
+    {
+        await _provider.ConfigureAsync(new PaymentProviderConfiguration(new Dictionary<string, string>
+        {
+            ["merchantId"] = "bt_merch",
+            ["publicKey"] = "pub",
+            ["privateKey"] = "priv",
+            ["requireThreeDSecure"] = isRequired ? "true" : "false"
+        }, isTestMode: true));
+
+        var sale = new Mock<Transaction>();
+        sale.SetupGet(t => t.Id).Returns("bt_tx");
+        sale.SetupGet(t => t.Amount).Returns(20m);
+        sale.SetupGet(t => t.Status).Returns(TransactionStatus.SUBMITTED_FOR_SETTLEMENT);
+        List<TransactionRequest> sales = [];
+        var transactions = new Mock<ITransactionGateway>();
+        transactions.Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>()))
+            .Callback<TransactionRequest>(sales.Add)
+            .ReturnsAsync(new ResultImpl<Transaction>(sale.Object));
+        var nonces = new Mock<IPaymentMethodNonceGateway>();
+        setUpNonces(nonces);
+        var gateway = new Mock<IBraintreeGateway>();
+        gateway.SetupGet(g => g.Transaction).Returns(transactions.Object);
+        gateway.SetupGet(g => g.PaymentMethodNonce).Returns(nonces.Object);
+        _provider.SetGatewayForTesting(gateway.Object);
+        return sales;
+    }
+
+    private async Task<(bool Success, bool IsTransient)> PayAsync(string methodAlias, bool isExpress)
+    {
+        if (isExpress)
+        {
+            var express = CreateExpressRequest();
+            express.MethodAlias = methodAlias;
+            var expressResult = await _provider.ProcessExpressCheckoutAsync(express);
+            return (expressResult.Success, expressResult.IsTransientFailure);
+        }
+
+        var result = await _provider.ProcessPaymentAsync(new ProcessPaymentRequest
+        {
+            InvoiceId = Guid.NewGuid(),
+            ProviderAlias = "braintree",
+            MethodAlias = methodAlias,
+            Amount = 20m,
+            CurrencyCode = "USD",
+            PaymentMethodToken = "nonce"
+        });
+        return (result.Success, result.IsTransientFailure);
+    }
+
     [Fact]
     public async Task GetExpressCheckoutClientConfigAsync_GoogleMerchantIdAndDisplayNameAndVenmoUsage()
     {

@@ -153,6 +153,8 @@ public static class DataSyncTargetSchema
         new() { Key = "Subtotal", Label = "Subtotal", Group = "Financials", DataType = "decimal" },
         new() { Key = "Shipping", Label = "Shipping", Group = "Financials", DataType = "decimal" },
         new() { Key = "Taxes", Label = "Taxes", Group = "Financials", DataType = "decimal" },
+        new() { Key = "TaxesIncluded", Label = "Taxes Included", Group = "Financials", DataType = "bool", Description = "Yes when the prices of the order include the taxes, no when these come on top. Without this column, the totals of each order decide." },
+        new() { Key = "ShippingTaxesIncluded", Label = "Shipping Taxes Included", Group = "Financials", DataType = "bool", Description = "The same for the shipping cost. Without this column, it follows Taxes Included." },
         new() { Key = "Duties", Label = "Duties", Group = "Financials", DataType = "decimal" },
         new() { Key = "Total", Label = "Total", Group = "Financials", DataType = "decimal" },
         new() { Key = "DiscountCode", Label = "Discount Code", Group = "Financials" },

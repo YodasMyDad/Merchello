@@ -372,7 +372,9 @@ public class ReviewService(
             : [];
 
         ProductReview? createdReview = null;
-        var targetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
+        var isDefaultStore = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
+        var defaultStoreId = isDefaultStore ? storeContext?.GetStampStoreId() : null;
+        var targetStoreId = storeContext?.GetStampStoreId();
         var invitationTokenHash = hasInvitationToken
             ? ReviewFactory.ComputeTokenHash(parameters.InvitationToken!)
             : null;
@@ -526,7 +528,7 @@ public class ReviewService(
                         invitation.CompletedAtUtc = nowUtc;
                     }
 
-                    if (!targetStoreId.HasValue && invitation.StoreId.HasValue)
+                    if (isDefaultStore && invitation.StoreId.HasValue)
                     {
                         targetStoreId = invitation.StoreId;
                     }
@@ -539,14 +541,7 @@ public class ReviewService(
                     // or fully refunded / charged-back orders).
                     var authenticatedCustomerId = matchedCustomerId.Value;
 
-                    var alreadyReviewed = await db.ProductReviews
-                        .AsNoTracking()
-                        .AnyAsync(
-                            r => r.StoreId == targetStoreId &&
-                                 r.ProductRootId == parameters.ProductRootId &&
-                                 r.CustomerId == authenticatedCustomerId,
-                            cancellationToken);
-                    if (alreadyReviewed)
+                    if (await HasReviewedAsync(db, authenticatedCustomerId))
                     {
                         return "You have already submitted a review for this product.";
                     }
@@ -608,14 +603,7 @@ public class ReviewService(
 
                 if (matchedCustomerId.HasValue && hasInvitationToken)
                 {
-                    var alreadyReviewedByCustomer = await db.ProductReviews
-                        .AsNoTracking()
-                        .AnyAsync(
-                            r => r.StoreId == targetStoreId &&
-                                 r.ProductRootId == parameters.ProductRootId &&
-                                 r.CustomerId == matchedCustomerId.Value,
-                            cancellationToken);
-                    if (alreadyReviewedByCustomer)
+                    if (await HasReviewedAsync(db, matchedCustomerId.Value))
                     {
                         return "You have already submitted a review for this product.";
                     }
@@ -693,6 +681,16 @@ public class ReviewService(
 
         result.ResultObject = MapToPublicDto(createdReview);
         return result;
+
+        // Older reviews of the default store have no store
+        Task<bool> HasReviewedAsync(MerchelloDbContext db, Guid customerId) =>
+            db.ProductReviews
+                .AsNoTracking()
+                .AnyAsync(
+                    r => (r.StoreId == targetStoreId || (r.StoreId == null && targetStoreId == defaultStoreId)) &&
+                         r.ProductRootId == parameters.ProductRootId &&
+                         r.CustomerId == customerId,
+                    cancellationToken);
     }
 
     public async Task<CrudResult<ReviewVoteResultDto>> VoteHelpfulAsync(

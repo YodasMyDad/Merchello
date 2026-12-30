@@ -239,7 +239,7 @@ public class MerchelloAutomatePhase2Tests
 
         result.Status.ShouldBe(ActionResultStatus.Failed);
         result.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
-        result.Exception?.Message.ShouldNotBeNull().ShouldContain("AllowFinancialMutations");
+        result.Exception.ShouldNotBeNull().Message.ShouldContain("AllowFinancialMutations");
     }
 
     [Fact]
@@ -274,7 +274,7 @@ public class MerchelloAutomatePhase2Tests
 
         denied.Status.ShouldBe(ActionResultStatus.Failed);
         denied.ErrorCategory.ShouldBe(StepRunErrorCategory.Authentication);
-        denied.Exception?.Message.ShouldNotBeNull().ShouldContain("exceeds your refund cap");
+        denied.Exception.ShouldNotBeNull().Message.ShouldContain("exceeds your refund cap");
         paymentService.Verify(
             p => p.ProcessRefundAsync(It.IsAny<ProcessRefundParameters>(), It.IsAny<CancellationToken>()),
             Times.Never);

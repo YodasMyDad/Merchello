@@ -321,7 +321,7 @@ public class MerchelloMultiStoreService(
             return result;
         }
 
-        return await SaveStoreMetadataAsync(parameters.StoreId, _ => parameters, result, ct);
+        return await SaveStoreMetadataAsync(parameters.StoreId, _ => parameters, choosesDefault: false, result, ct);
     }
 
     public async Task<CrudResult<MerchelloStore>> ChangeStoreMetadataAsync(
@@ -329,15 +329,25 @@ public class MerchelloMultiStoreService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<MerchelloStore>();
-        return await SaveStoreMetadataAsync(parameters.StoreId, store => StoreMetadataChanges.Apply(store, parameters, result), result, ct);
+        return await SaveStoreMetadataAsync(
+            parameters.StoreId,
+            store => StoreMetadataChanges.Apply(store, parameters, result),
+            StoreMetadataChanges.ChoosesDefaultStore(parameters),
+            result,
+            ct);
     }
 
+    /// <param name="choosesDefault">
+    /// True when an administrator asks for this default store, also when it is one already. That repairs a shop with two.
+    /// </param>
     private async Task<CrudResult<MerchelloStore>> SaveStoreMetadataAsync(
         Guid storeId,
         Func<MerchelloStore, UpdateStoreMetadataParameters?> getTarget,
+        bool choosesDefault,
         CrudResult<MerchelloStore> result,
         CancellationToken ct)
     {
+        HashSet<Guid> changedStoreIds = [storeId];
         var ok = await SaveAsync("Saving store details", async db =>
         {
             // All stores: choosing a default store also changes the old one. Two of these saves that each held their
@@ -383,7 +393,7 @@ public class MerchelloMultiStoreService(
                     .ToList();
             }
 
-            if (parameters.IsDefault && !store.IsDefault)
+            if (parameters.IsDefault && (choosesDefault || !store.IsDefault))
             {
                 var currentDefaults = await db.MerchelloStores
                     .Where(s => s.IsDefault && s.Id != store.Id)
@@ -392,10 +402,29 @@ public class MerchelloMultiStoreService(
                 {
                     prev.IsDefault = false;
                     prev.DateUpdatedUtc = DateTime.UtcNow;
+                    changedStoreIds.Add(prev.Id);
                 }
 
                 store.IsDefault = true;
                 store.IsActive = true;
+
+                // The first store of the shop keeps its records from before there were several stores
+                var firstStore = await db.MerchelloStores
+                                     .FirstOrDefaultAsync(s => s.StoreKey == Constants.MultiStore.DefaultStoreKey, ct)
+                                 ?? currentDefaults.OrderBy(s => s.SortOrder).FirstOrDefault();
+                if (firstStore != null && firstStore.Id != store.Id)
+                {
+                    changedStoreIds.Add(firstStore.Id);
+                    var duplicates = await StorelessRecords.AssignAsync(db, firstStore.Id, ct);
+                    if (duplicates.Count > 0)
+                    {
+                        result.AddErrorMessage(
+                            $"'{store.DisplayName}' cannot become the default store yet. '{firstStore.DisplayName}' has these twice, " +
+                            $"once from before there were several stores: {string.Join(", ", duplicates)}. " +
+                            "Rename or delete one of each and try again.");
+                        return false;
+                    }
+                }
             }
 
             store.DateUpdatedUtc = DateTime.UtcNow;
@@ -408,7 +437,11 @@ public class MerchelloMultiStoreService(
             return result;
         }
 
-        await InvalidateStoreCachesAsync(storeId, ct);
+        foreach (var changedStoreId in changedStoreIds)
+        {
+            await InvalidateStoreCachesAsync(changedStoreId, ct);
+        }
+
         result.ResultObject = await GetStoreByIdAsync(storeId, ct);
         return result;
     }

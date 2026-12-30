@@ -332,12 +332,12 @@ public class AuditSecurityAndGiftCardRegressionTests : IClassFixture<ServiceTest
             "ERP-42");
         publicWrite.Success.ShouldBeTrue();
         publicWrite.ResultObject.ShouldNotBeNull();
-        publicWrite.ResultObject["erpSyncRef"].UnwrapJsonElement()?.ToString().ShouldBe("ERP-42");
+        publicWrite.ResultObject["erpSyncRef"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("ERP-42");
 
         _fixture.DbContext.ChangeTracker.Clear();
         var persisted = await _fixture.DbContext.Invoices.Include(i => i.Orders).FirstAsync(i => i.Id == invoice.Id);
-        persisted.Orders!.Single().GetProtectedExtendedData()["InternalFraudScore"].UnwrapJsonElement()?.ToString().ShouldBe("99");
-        persisted.ExtendedData["erpSyncRef"].UnwrapJsonElement()?.ToString().ShouldBe("ERP-42");
+        persisted.Orders!.Single().GetProtectedExtendedData()["InternalFraudScore"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("99");
+        persisted.ExtendedData["erpSyncRef"].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("ERP-42");
     }
 
     [Fact]

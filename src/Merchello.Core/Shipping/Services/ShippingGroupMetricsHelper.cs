@@ -3,6 +3,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -17,11 +18,6 @@ namespace Merchello.Core.Shipping.Services;
 /// </summary>
 internal static class ShippingGroupMetricsHelper
 {
-    public static bool IsTaxExemptBasket(Basket basket) =>
-        basket.IsTaxExempt ||
-        (basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-         bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
-
     public static async Task<Dictionary<Guid, decimal>?> ResolveHomeTaxRatesByGroupAsync(
         Basket basket,
         MerchelloSettings? effectiveSettings,
@@ -33,7 +29,7 @@ internal static class ShippingGroupMetricsHelper
             return null;
         }
 
-        var isTaxExemptBasket = IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
         var enableCrossBorderDynamicVat = effectiveSettings?.EnableCrossBorderDynamicVat == true;
         if (!isTaxExemptBasket && !enableCrossBorderDynamicVat)
         {
@@ -78,7 +74,7 @@ internal static class ShippingGroupMetricsHelper
         bool enableCrossBorderDynamicVat = false,
         IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup = null)
     {
-        var isTaxExemptBasket = IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
         var totalWeightKg = 0m;
         var netSubTotal = 0m;
         var taxAmount = 0m;
@@ -161,7 +157,7 @@ internal static class ShippingGroupMetricsHelper
         bool enableCrossBorderDynamicVat = false,
         IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup = null)
     {
-        var isTaxExemptBasket = IsTaxExemptBasket(basket);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
         var netSubTotal = 0m;
         var taxAmount = 0m;
 

@@ -46,7 +46,7 @@ flowchart LR
 
 | Property | Description |
 |----------|-------------|
-| `Id`, `InvoiceNumber`, `StoreId` | Unique ID, human-readable number (e.g. `"INV-0001"`), and optional Multi-Store scope (`null` for legacy/default store rows) |
+| `Id`, `InvoiceNumber`, `StoreId` | Unique ID, human-readable number (e.g. `"INV-0001"`), and optional Multi-Store scope (`null` for older orders of the first store) |
 | `CustomerId`, `BasketId` | Buyer ID and originating basket ID (`null` for manual orders) |
 | `BillingAddress`, `ShippingAddress` | Snapshot addresses on the invoice |
 | `Channel`, `PurchaseOrder`, `DueDate` | Sales channel (default `"Online Store"`), optional PO reference, and account due date (`null` = due immediately) |

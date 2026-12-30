@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "We couldn't create an account with these details. If you already have an account, sign in above.",
   "checkout.accountCreatedEnterPayment": "Account created. Enter your payment details to complete your order.",
   "checkout.paymentFormReloading": "Updating the payment form. Enter your card details once it has reloaded.",
+  "checkout.paymentMethodReplaced": "The payment method you chose is no longer available. Please check how you want to pay.",
   "checkout.quantity": "Quantity",
   "checkout.processingYourOrder": "Processing your order...",
   "checkout.saveAddressesError": "Unable to save addresses.",

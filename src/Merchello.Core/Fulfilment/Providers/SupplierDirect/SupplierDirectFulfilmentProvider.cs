@@ -34,6 +34,12 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
     private const bool FtpUseTls = true;
     private const int TimeoutSeconds = SupplierDirectProviderDefaults.DefaultTimeoutSeconds;
 
+    /// <summary>
+    /// How long the delivery of one file may take in all. The payment that starts it and the retries of all other orders
+    /// wait for it, so it must end when a server stops answering.
+    /// </summary>
+    internal TimeSpan FileDeliveryLimit { get; init; } = TimeSpan.FromSeconds(4 * TimeoutSeconds);
+
     public SupplierDirectFulfilmentProvider(
         IEmailConfigurationService emailConfigurationService,
         IEmailService emailService,
@@ -343,6 +349,8 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         }
 
         var isContacted = false;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(FileDeliveryLimit);
         try
         {
             var csvMapping = ResolveCsvMapping(profile);
@@ -351,7 +359,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
             var remoteFolder = BuildRemoteFilePath(resolvedTransfer.ConnectionSettings.RemotePath, string.Empty);
             var uploadMode = resolvedTransfer.ConnectionSettings.UseSftp ? "SFTP" : "FTP";
 
-            await using var client = await _ftpClientFactory.CreateClientAsync(resolvedTransfer.ConnectionSettings, cancellationToken);
+            await using var client = await _ftpClientFactory.CreateClientAsync(resolvedTransfer.ConnectionSettings, limit.Token);
             isContacted = true;
             var remoteFilePath = await SupplierOrderFile.DeliverAsync(
                 client,
@@ -360,7 +368,7 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
                 CsvSanitizer.SanitizeFileName(fileName),
                 request,
                 csvBytes,
-                cancellationToken);
+                limit.Token);
             if (remoteFilePath == null)
             {
                 return FulfilmentOrderResult.Unclear(
@@ -394,9 +402,11 @@ public sealed class SupplierDirectFulfilmentProvider : FulfilmentProviderBase
         }
         catch (Exception ex)
         {
-            var classification = SupplierDirectErrorClassifier.Classify(
-                ex is FileNotDeliveredException { InnerException: { } reason } ? reason : ex);
-            var safeError = SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
+            var cause = ex is FileNotDeliveredException { InnerException: { } reason } ? reason : ex;
+            var classification = SupplierDirectErrorClassifier.Classify(cause);
+            var safeError = cause is OperationCanceledException && !cancellationToken.IsCancellationRequested
+                ? $"{resolvedTransfer.ConnectionSettings.Host} did not finish within {FileDeliveryLimit.TotalSeconds:0} seconds."
+                : SupplierDirectSecretRedactor.RedactSecrets(ex.Message);
 
             _logger.LogError(
                 "Supplier order file transfer failed for {OrderNumber}. Classification: {Classification}. Error: {Error}",

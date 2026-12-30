@@ -87,6 +87,20 @@ public class DraftOrdersApiController(
         return Ok(MapSaved(result));
     }
 
+    /// <summary>
+    /// Converts catalogue prices to the currency of the draft order, so staff see what a product costs in it before they save.
+    /// </summary>
+    [HttpPost("draft-orders/{id:guid}/convert-prices")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<ConvertDraftOrderPricesResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ConvertPrices(Guid id, [FromBody] ConvertDraftOrderPricesDto dto, CancellationToken ct = default)
+    {
+        var result = await draftOrderService.ConvertPricesAsync(
+            new ConvertPricesForDraftOrderParameters { DraftOrderId = id, CurrencyCode = dto.CurrencyCode, Prices = dto.Prices }, ct);
+        return CrudErrors(result) ?? Ok(result.ResultObject);
+    }
+
     [HttpPost("draft-orders/{id:guid}/payment-link")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
     [ProducesResponseType<DraftPaymentLinkResultDto>(StatusCodes.Status200OK)]
@@ -258,6 +272,8 @@ public class DraftOrdersApiController(
         Tax = draft.Tax,
         TaxEstimate = draft.GetTaxEstimate(),
         ReserveInventoryUntilUtc = draft.ReserveInventoryUntilUtc,
+        StoreCurrencyCode = draft.StoreCurrencyCode,
+        StoreCurrencySymbol = currencyService.GetCurrency(draft.StoreCurrencyCode).Symbol,
         PaymentLinkToken = draft.PaymentLinkToken,
         PaymentLinkUrl = draft.PaymentLinkUrl,
         PaymentLinkLandingUrl = draft.PaymentLinkLandingUrl,
@@ -273,6 +289,7 @@ public class DraftOrdersApiController(
             Name = li.Name,
             Quantity = li.Quantity,
             UnitPrice = li.UnitPrice,
+            PricesIncludeTax = li.GetPricesIncludeTax(),
             Cost = li.Cost,
             IsTaxable = li.IsTaxable,
             TaxGroupId = li.TaxGroupId,

@@ -1,28 +1,30 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Tests.Checkout;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-namespace Merchello.Tests.Checkout;
+namespace Merchello.Tests.SqlServer;
 
 /// <summary>
-/// The merge of invoice ExtendedData in MerchelloDbContext.SaveChangesAsync.
-/// Run with MERCHELLO_TEST_DATABASE=sqlserver; on SQLite there is no merge and the tests do nothing.
+/// The merge of invoice ExtendedData in MerchelloDbContext.SaveChangesAsync. On SQLite there is no merge, because a write
+/// scope there keeps every other writer out.
 /// </summary>
-[Collection("Integration Tests")]
-public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper output) : IClassFixture<ServiceTestFixture>
+[Collection(SqlServerTestCollection.Name)]
+[Trait("Category", SqlServerTestCollection.Category)]
+public class SqlServerInvoiceDataMergeTests(SqlServerFixture server, ITestOutputHelper output)
 {
-    private static bool IsSqlServer => Environment.GetEnvironmentVariable(ServiceTestFixture.DatabaseVariable) == "sqlserver";
+    private readonly ServiceTestFixture _fixture = server.ResetServices();
 
     private async Task<Guid> SeedAsync(params (string Key, object Value)[] data)
     {
-        var shopper = new CheckoutPaymentTestDriver(fixture);
+        var shopper = new CheckoutPaymentTestDriver(_fixture);
         await shopper.StartCheckoutAsync();
         var id = (await shopper.OpenPaymentFormForInvoiceAsync()).Id;
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         var invoice = await db.Invoices.SingleAsync(i => i.Id == id);
         invoice.ExtendedData = data.ToDictionary(d => d.Key, d => d.Value);
         await db.SaveChangesAsync();
@@ -31,24 +33,23 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
 
     private async Task<Dictionary<string, object>> ReadAsync(Guid id)
     {
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         return (await db.Invoices.AsNoTracking().SingleAsync(i => i.Id == id)).ExtendedData;
     }
 
     private async Task ChangeAsync(Guid id, Action<Invoice> change)
     {
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         change(await db.Invoices.SingleAsync(i => i.Id == id));
         await db.SaveChangesAsync();
     }
 
     /// <summary>The erasure removed a key while somebody else had the invoice open. Their save must not bring it back.</summary>
-    [Fact]
+    [SqlServerFact]
     public async Task ErasedKeys_DoNotComeBack_ThroughAStaleSave()
     {
-        if (!IsSqlServer) return;
         var id = await SeedAsync(("GiftMessage", "to Jane"), ("Nested", new Dictionary<string, object> { ["name"] = "Jane", ["n"] = 1 }), ("Other", "1"));
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         await using var transaction = await db.Database.BeginTransactionAsync();
         var stale = await db.Invoices.SingleAsync(i => i.Id == id);
 
@@ -67,12 +68,11 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
     }
 
     /// <summary>The erasure is the stale one. What the payment wrote stays, what the erasure removed is gone.</summary>
-    [Fact]
+    [SqlServerFact]
     public async Task StaleErasure_KeepsThePaymentAttempt_AndErases()
     {
-        if (!IsSqlServer) return;
         var id = await SeedAsync(("GiftMessage", "to Jane"));
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         await using var transaction = await db.Database.BeginTransactionAsync();
         var stale = await db.Invoices.SingleAsync(i => i.Id == id);
         await ChangeAsync(id, i => i.ExtendedData["PaymentAttempts"] = "[]");
@@ -82,12 +82,11 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
         (await ReadAsync(id)).Keys.ShouldBe(["PaymentAttempts"]);
     }
 
-    [Fact]
+    [SqlServerFact]
     public async Task SameKeyEditedTwice_NestedChange_AndClearedValue()
     {
-        if (!IsSqlServer) return;
         var id = await SeedAsync(("A", "0"), ("List", new List<string> { "x" }), ("Released", "yes"));
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         await using var transaction = await db.Database.BeginTransactionAsync();
         var mine = await db.Invoices.SingleAsync(i => i.Id == id);
         await ChangeAsync(id, i => { i.ExtendedData["A"] = "other"; i.ExtendedData.Remove("Released"); i.ExtendedData["B"] = "other"; });
@@ -103,12 +102,11 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
     }
 
     /// <summary>A retry with the same context, and a save that does not accept its changes, must not undo a later removal.</summary>
-    [Fact]
+    [SqlServerFact]
     public async Task SaveWithoutAccepting_ThenAgain_DoesNotBringBackWhatOthersRemoved()
     {
-        if (!IsSqlServer) return;
         var id = await SeedAsync(("A", "0"));
-        await using var db = fixture.CreateDbContext();
+        await using var db = _fixture.CreateDbContext();
         var mine = await db.Invoices.SingleAsync(i => i.Id == id);
         await ChangeAsync(id, i => i.ExtendedData["Personal"] = "Jane");
         mine.ExtendedData["A"] = "1";
@@ -121,10 +119,9 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
     }
 
     /// <summary>Many servers read the same invoice, then all save something of their own.</summary>
-    [Fact]
+    [SqlServerFact]
     public async Task ManyWriters_NothingIsLost_AndNoDeadlock()
     {
-        if (!IsSqlServer) return;
         const int writers = 24;
         var id = await SeedAsync(("A", "0"));
         var ready = new CountdownEvent(writers);
@@ -132,7 +129,7 @@ public class InvoiceDataMergeTests(ServiceTestFixture fixture, ITestOutputHelper
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var work = Enumerable.Range(0, writers).Select(n => Task.Run(async () =>
         {
-            await using var db = fixture.CreateDbContext();
+            await using var db = _fixture.CreateDbContext();
             await using var transaction = await db.Database.BeginTransactionAsync();
             var invoice = await db.Invoices.SingleAsync(i => i.Id == id);
             ready.Signal();

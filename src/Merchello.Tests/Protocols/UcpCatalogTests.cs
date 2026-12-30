@@ -235,7 +235,7 @@ public class UcpCatalogTests : IClassFixture<ServiceTestFixture>
         var oversizedIds = Enumerable.Range(0, 51).Select(i => $"id-{i}").ToList();
         var tooLarge = await _adapter.LookupCatalogAsync(new UcpCatalogLookupRequestDto { Ids = oversizedIds }, agent);
         tooLarge.Success.ShouldBeFalse();
-        tooLarge.Error?.Code.ShouldBe(ProtocolErrorCodes.RequestTooLarge);
+        tooLarge.Error.ShouldNotBeNull().Code.ShouldBe(ProtocolErrorCodes.RequestTooLarge);
     }
 
     [Fact]
@@ -285,7 +285,7 @@ public class UcpCatalogTests : IClassFixture<ServiceTestFixture>
             var response = await _adapter.SearchCatalogAsync(new UcpCatalogSearchRequestDto { Query = "Shoes" }, CreateAgent());
             response.Success.ShouldBeFalse();
             response.StatusCode.ShouldBe(400);
-            response.Error?.Code.ShouldBe(ProtocolErrorCodes.CapabilityUnsupported);
+            response.Error.ShouldNotBeNull().Code.ShouldBe(ProtocolErrorCodes.CapabilityUnsupported);
         }
         finally
         {

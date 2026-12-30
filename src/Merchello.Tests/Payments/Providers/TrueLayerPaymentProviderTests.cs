@@ -280,7 +280,7 @@ public class TrueLayerPaymentProviderTests : IDisposable
 
             if (req.RequestUri.AbsoluteUri == "https://api.truelayer-sandbox.com/v3/payments")
             {
-                req.Headers.Authorization?.Parameter.ShouldBe("tl_access_1");
+                req.Headers.Authorization.ShouldNotBeNull().Parameter.ShouldBe("tl_access_1");
                 req.Headers.Contains("Idempotency-Key").ShouldBeTrue();
                 req.Headers.Contains("Tl-Signature").ShouldBeTrue();
 

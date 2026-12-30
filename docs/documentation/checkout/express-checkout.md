@@ -99,6 +99,10 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 
 `ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping. Pass `"acceptedTerms": true` when **Order Terms** (`CheckboxRequired`) is enabled, and `"acceptedRecurringBilling": true` when recurring billing authorization is required. Optional `acceptsMarketing` (`bool?`) preserves existing session/customer marketing consent when omitted (`null`) and applies explicit opt-in or opt-out when supplied.
 
+### The Email Address of a Signed-In Shopper
+
+A wallet often has another email address than the shop account. When the shopper is signed in, the order and the payment get the address of the **account**, as with the checkout form. Guests, and all shoppers of a store with `GuestCheckoutPolicy.GuestOnly`, get the address of the wallet.
+
 ### Never Charge More Than the Wallet Showed
 
 The basket can change while the wallet is open, for example in another tab. Always send `approvedTotal` and `approvedCurrency`: the last total that the wallet showed. When the order costs more, nothing is charged and the answer is `success: false` with `errorMessageKey: "checkout.totalChangedPayAgain"` and the new total in `formattedTotal`, `total`, and `currency`. Show the message, and put `total` in the wallet before the shopper opens it again (for Stripe with `elements.update({ amount })`). Then send what the wallet shows. Never send a total that the wallet did not show. Without `approvedTotal` the server cannot compare, and charges the current total.

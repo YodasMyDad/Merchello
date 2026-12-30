@@ -222,6 +222,11 @@ function resolveSavedMethodAlias(saved: StorefrontSavedMethodDto): string | null
   return null;
 }
 
+/** `stage` and `message` are the names of earlier versions. */
+function emitErrorEvent(errorType: string, step: "payment" | "checkout", message: string): void {
+  emitCheckoutEvent("checkout:error", { error_type: errorType, error_message: message, step, stage: step, message });
+}
+
 /** An adapter that gets an answer reports it on the page, where the shopper may be busy with the next payment. */
 function leaveGivenUpWalletWaiting(): Promise<never> {
   return new Promise(() => undefined);
@@ -1418,7 +1423,7 @@ export class CheckoutEngine extends EventTarget {
       if (!this.isWaitingForBuyer && this._state.requiresShipping && this._state.shippingAddress.countryCode) {
         await this.recalculateShipping();
       }
-      await this.refreshStateFromServer();
+      await this.refreshStateFromServer(true);
       void this.loadSavedAddresses();
       if (this.selectedPaymentMethod?.methodAlias?.toLowerCase() === "purchaseorder") {
         await this._checkPurchaseOrderCreditStatus();
@@ -3158,38 +3163,61 @@ export class CheckoutEngine extends EventTarget {
       const standardMethods = options.providers.filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
       const savedMethods = Array.isArray(options.savedPaymentMethods) ? options.savedPaymentMethods : [];
 
-      let selectedSavedId = this._state.selectedSavedMethodId;
-      let selectedKey = this._state.selectedPaymentMethodKey;
-
-      if (selectedSavedId && !savedMethods.some((m) => m.id === selectedSavedId && !m.isExpired)) {
-        selectedSavedId = null;
-      }
-      if (!selectedSavedId && (!selectedKey || !standardMethods.some((m) => getPaymentMethodKey(m) === selectedKey))) {
-        const defaultSaved = this._state.isLoggedIn
-          ? savedMethods.find((m) => m.isDefault && !m.isExpired) ?? savedMethods.find((m) => !m.isExpired) ?? null
-          : null;
-        if (defaultSaved) {
-          selectedSavedId = defaultSaved.id;
-          selectedKey = "";
-        } else if (standardMethods.length > 0) {
-          selectedKey = getPaymentMethodKey(standardMethods[0]);
-        }
-      }
-
+      const { isReplaced, ...choice } = this._keepPaymentChoice(standardMethods, this._state.isLoggedIn ? savedMethods : []);
       this._patch({
         isPaymentLoading: false,
         paymentMethods: standardMethods,
         savedPaymentMethods: savedMethods,
         canSavePaymentMethods: options.canSavePaymentMethods,
-        selectedSavedMethodId: selectedSavedId,
-        selectedPaymentMethodKey: selectedKey,
+        ...choice,
       });
+      if (isReplaced) {
+        this._explainReplacedChoice();
+      }
     } catch {
       this._patch({
         isPaymentLoading: false,
         paymentError: this.t("checkout.loadPaymentMethodsError", "Unable to load payment methods. Please refresh the page."),
       });
     }
+  }
+
+  /**
+   * What the shopper chose stays chosen for as long as the shop offers it, because one press on Pay charges it. Only
+   * then comes a saved card, or else the first method.
+   */
+  private _keepPaymentChoice(
+    methods: PaymentMethodDto[],
+    savedMethods: StorefrontSavedMethodDto[],
+    prefersSavedMethod = false,
+  ): Pick<CheckoutEngineState, "selectedSavedMethodId" | "selectedPaymentMethodKey"> & { isReplaced: boolean } {
+    const { selectedSavedMethodId, selectedPaymentMethodKey } = this._state;
+    const usableSavedMethods = savedMethods.filter((m) => !m.isExpired);
+    if (selectedSavedMethodId && usableSavedMethods.some((m) => m.id === selectedSavedMethodId)) {
+      return { selectedSavedMethodId, selectedPaymentMethodKey: "", isReplaced: false };
+    }
+
+    const isOffered = methods.some((m) => getPaymentMethodKey(m) === selectedPaymentMethodKey);
+    const savedMethod = usableSavedMethods.find((m) => m.isDefault) ?? usableSavedMethods[0];
+    if ((isOffered && !(prefersSavedMethod && savedMethod)) || (!savedMethod && methods.length === 0)) {
+      return { selectedSavedMethodId: null, selectedPaymentMethodKey, isReplaced: false };
+    }
+
+    return {
+      selectedSavedMethodId: savedMethod?.id ?? null,
+      selectedPaymentMethodKey: savedMethod ? "" : getPaymentMethodKey(methods[0]),
+      isReplaced: !isOffered && Boolean(selectedSavedMethodId || selectedPaymentMethodKey),
+    };
+  }
+
+  private _explainReplacedChoice(): void {
+    const message = this.t(
+      "checkout.paymentMethodReplaced",
+      "The payment method you chose is no longer available. Please check how you want to pay.",
+    );
+    this._paymentFailure = { message, explainsReload: true }; // Stays while the form of the other method loads
+    this._patch({ paymentError: message });
+    this.announce(message);
   }
 
   public async selectSavedPaymentMethod(savedMethodId: string): Promise<void> {
@@ -4590,12 +4618,12 @@ export class CheckoutEngine extends EventTarget {
       }
       if (error instanceof PaymentRefusedError) {
         await this._showPaymentRefusal(error);
-        emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
+        emitErrorEvent("payment_refused", "payment", error.message);
         return;
       }
       if (error instanceof UnconfirmedPaymentError) {
         await this._showUnconfirmedPayment(error.message);
-        emitCheckoutEvent("checkout:error", { stage: "payment", message: error.message });
+        emitErrorEvent("payment_unconfirmed", "payment", error.message);
         return;
       }
       const message = this._describeError(
@@ -4608,10 +4636,11 @@ export class CheckoutEngine extends EventTarget {
         generalError: inPaymentStage ? "" : message,
         paymentError: inPaymentStage ? message : null,
       });
-      emitCheckoutEvent("checkout:error", {
-        stage: inPaymentStage ? "payment" : "checkout",
+      emitErrorEvent(
+        inPaymentStage ? "payment_failed" : "checkout_failed",
+        inPaymentStage ? "payment" : "checkout",
         message,
-      });
+      );
       this.announce(message);
     }
   }
@@ -5187,7 +5216,8 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  public async refreshStateFromServer(): Promise<void> {
+  /** @param isNewSignIn The shopper has just signed in, so their saved card is chosen for them. */
+  public async refreshStateFromServer(isNewSignIn = false): Promise<void> {
     const previousTotal = this._state.basket.displayTotal;
     const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
     const previousRequiresShipping = this._state.requiresShipping;
@@ -5227,24 +5257,11 @@ export class CheckoutEngine extends EventTarget {
       const shippingSelections = extractShippingSelections(shippingGroups, dto.selectedShippingOptions);
       const deliveryDates = extractDeliveryDates(shippingGroups, dto.selectedDeliveryDates, shippingSelections);
 
-      let selectedSavedMethodId = this._state.selectedSavedMethodId;
-      let selectedPaymentMethodKey = this._state.selectedPaymentMethodKey;
-
-      if (nextIsLoggedIn && !selectedSavedMethodId) {
-        const defaultSaved =
-          savedMethods.find((m) => m.isDefault && !m.isExpired) ??
-          savedMethods.find((m) => !m.isExpired) ??
-          null;
-        if (defaultSaved) {
-          selectedSavedMethodId = defaultSaved.id;
-          selectedPaymentMethodKey = "";
-        }
-      } else if (!nextIsLoggedIn) {
-        selectedSavedMethodId = null;
-        if (!selectedPaymentMethodKey && standardMethods.length > 0) {
-          selectedPaymentMethodKey = getPaymentMethodKey(standardMethods[0]);
-        }
-      }
+      const { isReplaced, ...choice } = this._keepPaymentChoice(
+        standardMethods,
+        nextIsLoggedIn ? savedMethods : [],
+        isNewSignIn,
+      );
 
       const hasDtoGiftCards = Array.isArray(dto.appliedGiftCards);
       const nextFulfillmentMode: "ship" | "pickup" =
@@ -5287,8 +5304,7 @@ export class CheckoutEngine extends EventTarget {
         paymentMethods: standardMethods,
         savedPaymentMethods: savedMethods,
         canSavePaymentMethods: nextIsGuestOnly ? false : dto.canSavePaymentMethods,
-        selectedSavedMethodId,
-        selectedPaymentMethodKey,
+        ...choice,
         expressConfig: dto.expressConfig ?? this._state.expressConfig,
         upsells: dto.upsells ?? this._state.upsells,
         ...(hasDtoGiftCards
@@ -5320,7 +5336,18 @@ export class CheckoutEngine extends EventTarget {
       this._syncExpressConfigAmounts();
 
       const nextCurrency = dto.basket.displayCurrencyCode || dto.basket.currency;
+      if (isReplaced) {
+        this._explainReplacedChoice();
+        const saved = savedMethods.find((m) => m.id === choice.selectedSavedMethodId);
+        const method = this.selectedPaymentMethod;
+        // Not awaited: this can run inside a queued write, and Pay waits for the queue
+        void this._syncSelectedPaymentMethodFee(
+          saved?.providerAlias ?? method?.providerAlias,
+          saved ? resolveSavedMethodAlias(saved) : method?.methodAlias,
+        );
+      }
       if (
+        isReplaced ||
         this._state.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
         requiresShipping !== previousRequiresShipping ||
@@ -5504,10 +5531,22 @@ export class CheckoutEngine extends EventTarget {
         expressPayload.acceptsMarketing = acceptsMarketing;
       }
 
-      const result = await this._api.processExpressCheckout(expressPayload);
+      const result = await runCharge(
+        () => this._api.processExpressCheckout(expressPayload),
+        // The key is not sent: the token of the wallet does that work. It is there to remember the return page.
+        this._paymentAttempts.track(
+          `express:${providerAlias}:${methodAlias}`,
+          createIdempotencyKey("express"),
+          `${getReturnUrl()}?provider=${encodeURIComponent(providerAlias)}`,
+        ),
+      );
 
       if (!result.success && requestId !== this._expressRequestId) {
         return leaveGivenUpWalletWaiting();
+      }
+
+      if (getChargeOutcome(result) === "unconfirmed") {
+        return await this._showUnconfirmedWalletPayment();
       }
 
       if (result.success) {
@@ -5522,7 +5561,7 @@ export class CheckoutEngine extends EventTarget {
         return {
           success: true,
           redirectUrl,
-          invoiceId: result.invoiceId,
+          invoiceId: result.invoiceId ?? undefined,
           hasPostPurchaseOffers: result.hasPostPurchaseOffers,
         };
       }
@@ -5539,14 +5578,10 @@ export class CheckoutEngine extends EventTarget {
       if (requestId !== this._expressRequestId) {
         return leaveGivenUpWalletWaiting();
       }
-      // Without an answer the wallet may have been charged
-      const errorMessage =
-        error instanceof ConnectionLostError
-          ? this._getUnconfirmedMessage()
-          : this._describeError(
-              error,
-              this.t("checkout.expressPaymentError", "An error occurred processing your express payment."),
-            );
+      const errorMessage = this._describeError(
+        error,
+        this.t("checkout.expressPaymentError", "An error occurred processing your express payment."),
+      );
       this._expressError = errorMessage;
       this._patch({ generalError: errorMessage });
       return { success: false, errorMessage };
@@ -5557,6 +5592,18 @@ export class CheckoutEngine extends EventTarget {
         this._notify();
       }
     }
+  }
+
+  /** The wallet closes with the same message that the page shows, unless the shopper goes to the return page. */
+  private async _showUnconfirmedWalletPayment(): Promise<ExpressProcessResult> {
+    const errorMessage = this._getUnconfirmedMessage();
+    await this._showUnconfirmedPayment(errorMessage);
+    if (this._isSubmittingOrRedirecting()) {
+      return leaveGivenUpWalletWaiting();
+    }
+    this._expressError = errorMessage;
+    this._patch({ generalError: errorMessage });
+    return { success: false, errorMessage };
   }
 
   private async _persistShippingSelections(

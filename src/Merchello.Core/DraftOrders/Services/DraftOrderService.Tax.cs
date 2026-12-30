@@ -19,9 +19,14 @@ public partial class DraftOrderService
     /// Works out the amounts and tax rates of a draft order in the scope of its own store. The tax provider can be asked, so
     /// call it outside any EFCoreScope.
     /// </summary>
-    private async Task CalculateAmountsAsync(DraftOrder draft, MerchelloSettings storeSettings, CancellationToken ct)
+    /// <param name="shippingPricesIncludeTax">Whether the delivery charge includes tax, or null for the setting of the store.</param>
+    private async Task CalculateAmountsAsync(
+        DraftOrder draft,
+        bool? shippingPricesIncludeTax,
+        MerchelloSettings storeSettings,
+        CancellationToken ct)
     {
-        await QuoteCalculator.CalculateNewAsync(draft, storeSettings, Baskets, lineItemFactory, ct);
+        await QuoteCalculator.CalculateNewAsync(draft, shippingPricesIncludeTax, storeSettings, Baskets, lineItemFactory, ct);
         if (QuoteBasis.Get(draft) is not { IsTaxEstimated: true } basis)
         {
             return;
@@ -54,7 +59,7 @@ public partial class DraftOrderService
         using (storeContext.BeginResolvedStoreScope(storeScopeTarget))
         {
             var runtime = storeSettingsService != null ? await storeSettingsService.GetRuntimeSettingsAsync(ct) : null;
-            await CalculateAmountsAsync(draft, runtime?.Merchello ?? settings.Value, ct);
+            await CalculateAmountsAsync(draft, QuoteBasis.Get(draft)?.ShippingPricesIncludeTax, runtime?.Merchello ?? settings.Value, ct);
         }
 
         if (QuoteTaxEstimate.IsTaxUnknown(draft))

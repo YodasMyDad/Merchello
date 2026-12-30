@@ -73,6 +73,7 @@ public partial class BraintreePaymentProvider(
     };
 
     private const string UnknownOutcomeMessage = "Braintree did not confirm whether the payment went through.";
+    private const string UncheckedNonceMessage = "This payment method could not be checked, so nothing was charged. Please try again.";
 
     private static string GetBraintreeJsUrl(string component) =>
         $"https://js.braintreegateway.com/web/{BraintreeWebSdkVersion}/js/{component}.min.js";
@@ -416,7 +417,7 @@ public partial class BraintreePaymentProvider(
             {
                 Key = "requireThreeDSecure",
                 Label = "Require 3D Secure",
-                Description = "When enabled, card transactions require 3D Secure authentication on the gateway.",
+                Description = "When enabled, a card entered at checkout is only charged after 3D Secure. Charges to a card the customer saved earlier are not checked again.",
                 FieldType = ConfigurationFieldType.Checkbox,
                 IsRequired = false,
                 DefaultValue = "false"
@@ -765,6 +766,11 @@ public partial class BraintreePaymentProvider(
                 return PaymentResult.Failed(accountError, "unsupported_currency");
             }
 
+            if (await RequiresThreeDSecureAsync(_gateway, request.MethodAlias, request.PaymentMethodToken) is not { } requiresThreeDSecure)
+            {
+                return PaymentResult.Failed(UncheckedNonceMessage);
+            }
+
             string? vaultCustomerId = null;
 
             if (request.SavePaymentMethod &&
@@ -782,9 +788,6 @@ public partial class BraintreePaymentProvider(
                 ? currencyService.Round(request.Amount.Value, request.CurrencyCode)
                 : request.Amount.Value;
 
-            var isCardTransaction = string.IsNullOrWhiteSpace(request.MethodAlias) ||
-                                    string.Equals(request.MethodAlias, "cards", StringComparison.OrdinalIgnoreCase);
-
             // Local payments are already paid by the shopper, so Braintree requires immediate settlement
             var isManualCapture = _isManualCapture && !LocalPaymentAliases.Contains(request.MethodAlias ?? string.Empty);
 
@@ -794,12 +797,9 @@ public partial class BraintreePaymentProvider(
                 StoreInVaultOnSuccess = !string.IsNullOrEmpty(vaultCustomerId)
             };
 
-            if (_requireThreeDSecure && isCardTransaction)
+            if (requiresThreeDSecure)
             {
-                transactionOptions.ThreeDSecure = new TransactionOptionsThreeDSecureRequest
-                {
-                    Required = true
-                };
+                transactionOptions.ThreeDSecure = new TransactionOptionsThreeDSecureRequest { Required = true };
             }
 
             var transactionRequest = new TransactionRequest
@@ -1082,6 +1082,34 @@ public partial class BraintreePaymentProvider(
         }
     }
 
+    /// <summary>
+    /// Whether this sale must have passed 3D Secure. The browser names the payment method, so for any other name than
+    /// "cards" Braintree is asked what the nonce is. Null when that cannot be found out.
+    /// </summary>
+    private async Task<bool?> RequiresThreeDSecureAsync(IBraintreeGateway gateway, string? methodAlias, string nonce)
+    {
+        if (!_requireThreeDSecure)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(methodAlias) || string.Equals(methodAlias, "cards", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        try
+        {
+            var details = await gateway.PaymentMethodNonce.FindAsync(nonce);
+            return string.Equals(details.Type, "CreditCard", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Braintree could not say what kind of payment method a '{MethodAlias}' payment uses, so it was refused", methodAlias);
+            return null;
+        }
+    }
+
     /// <inheritdoc />
     public override async Task<ExpressCheckoutResult> ProcessExpressCheckoutAsync(
         ExpressCheckoutRequest request,
@@ -1106,6 +1134,11 @@ public partial class BraintreePaymentProvider(
                 return ExpressCheckoutResult.Failed(accountError, "unsupported_currency");
             }
 
+            if (await RequiresThreeDSecureAsync(_gateway, request.MethodAlias, request.PaymentToken) is not { } requiresThreeDSecure)
+            {
+                return ExpressCheckoutResult.Failed(UncheckedNonceMessage);
+            }
+
             string? expressInvoiceId = null;
             if (request.ProviderData?.TryGetValue("invoiceId", out var invoiceIdValue) == true &&
                 !string.IsNullOrWhiteSpace(invoiceIdValue))
@@ -1124,7 +1157,8 @@ public partial class BraintreePaymentProvider(
                 OrderId = expressInvoiceId ?? (request.BasketId != Guid.Empty ? request.BasketId.ToString() : null),
                 Options = new TransactionOptionsRequest
                 {
-                    SubmitForSettlement = !_isManualCapture
+                    SubmitForSettlement = !_isManualCapture,
+                    ThreeDSecure = requiresThreeDSecure ? new TransactionOptionsThreeDSecureRequest { Required = true } : null
                 }
             };
 

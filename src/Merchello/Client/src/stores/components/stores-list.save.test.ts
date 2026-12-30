@@ -61,6 +61,9 @@ interface StoresListAccess {
   _hasUnsavedInspectorChanges(): boolean;
   _handleSaveMetadata(): Promise<void>;
   _handleReactivateStore(store: StoreDetailDto): Promise<void>;
+  _handleKeepOnlyDefault(store: StoreDetailDto): Promise<void>;
+  _hasAnotherDefaultStore(store: StoreDetailDto): boolean;
+  _stores: StoreDetailDto[];
   _handleSaveDomains(): Promise<void>;
   _handleSaveCatalogAndWarehouses(): Promise<void>;
   _loadInitial(): Promise<void>;
@@ -140,6 +143,20 @@ describe("Stores page saves", () => {
       ],
       ["b", { changes: [{ field: "isActive", value: true }] }],
     ]);
+  });
+
+  it("can make one of two default stores the only one", async () => {
+    const save = vi.spyOn(MerchelloApi, "changeStoreMetadata").mockResolvedValue({ data: store });
+    const defaultStore = { ...store, isDefault: true };
+    const otherStore = { ...store, id: "a", isDefault: true };
+
+    page._stores = [otherStore, defaultStore];
+    expect(page._hasAnotherDefaultStore(defaultStore)).toBe(true);
+    page._stores = [{ ...otherStore, isDefault: false }, defaultStore];
+    expect(page._hasAnotherDefaultStore(defaultStore)).toBe(false);
+
+    await page._handleKeepOnlyDefault(defaultStore);
+    expect(save).toHaveBeenCalledExactlyOnceWith("b", { changes: [{ field: "isDefault", value: true }] });
   });
 
   it("keeps the user's name after a conflict and confirms it with the next save", async () => {

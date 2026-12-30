@@ -26,7 +26,8 @@ export function createUnconfirmedChargeResult(httpStatus: number | undefined): C
 }
 
 export function getChargeOutcome(result: ChargeResult): ChargeOutcome {
-  const status = result.status?.toLowerCase();
+  // An error page of ASP.NET has a number here
+  const status = typeof result.status === "string" ? result.status.toLowerCase() : undefined;
   const httpStatus = result.httpStatus ?? 200;
   if (status === "unconfirmed" && !result.success) {
     return "unconfirmed";
@@ -53,19 +54,19 @@ export function getChargeOutcome(result: ChargeResult): ChargeOutcome {
  * Sends one charge request. A lost connection, a timeout, a server error or an unreadable answer comes back as
  * `unconfirmed`, never as an exception or a decline.
  */
-export async function runCharge(
-  send: () => Promise<ChargeResult>,
+export async function runCharge<T extends ChargeResult>(
+  send: () => Promise<T>,
   tracking: ChargeTracking = {},
-): Promise<ChargeResult> {
+): Promise<ChargeResult & Partial<T>> {
   tracking.onChargeSent?.();
-  let result: ChargeResult;
+  let result: ChargeResult & Partial<T>;
   try {
     result = await send();
     if (getChargeOutcome(result) === "unconfirmed") {
       result = { ...result, ...createUnconfirmedChargeResult(result.httpStatus) };
     }
   } catch {
-    result = createUnconfirmedChargeResult(0);
+    result = createUnconfirmedChargeResult(0) as ChargeResult & Partial<T>;
   }
   tracking.onChargeAnswered?.(result);
   return result;

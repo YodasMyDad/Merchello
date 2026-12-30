@@ -349,11 +349,11 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         selected: !this._formData.fulfilmentProviderConfigurationId,
       },
       ...this._fulfilmentProviderOptions
-        .filter(p => p.isEnabled)
+        .filter(p => p.isEnabled || p.sharedConfigurationId === this._formData.fulfilmentProviderConfigurationId)
         .map((p) => ({
           name: p.displayName,
-          value: p.configurationId,
-          selected: p.configurationId === this._formData.fulfilmentProviderConfigurationId,
+          value: p.sharedConfigurationId,
+          selected: p.sharedConfigurationId === this._formData.fulfilmentProviderConfigurationId,
         })),
     ];
   }

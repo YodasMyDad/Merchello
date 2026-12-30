@@ -1067,9 +1067,7 @@ public class CheckoutDiscountService(
             }
         }
 
-        var isTaxExemptBasket = basket.IsTaxExempt ||
-            (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-             bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
+        var isTaxExemptBasket = BasketTaxExemption.IsExempt(basket);
         var resolvedChannel =
             protectedData.TryGetValue(Constants.ExtendedDataKeys.CheckoutChannel, out var rawChannel) &&
             !string.IsNullOrWhiteSpace(rawChannel)
@@ -1414,11 +1412,7 @@ public class CheckoutDiscountService(
             var valueType = discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var vtObj)
                 ? vtObj.UnwrapJsonElement()?.ToString()
                 : null;
-            var rawValue = 0m;
-            if (discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valObj))
-            {
-                decimal.TryParse(valObj.UnwrapJsonElement()?.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out rawValue);
-            }
+            var rawValue = discountLine.ExtendedData.GetValueOrDefault(Constants.ExtendedDataKeys.DiscountValue).ToDecimalOrZero();
 
             if (isLinked)
             {

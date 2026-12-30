@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "S těmito údaji se nám nepodařilo vytvořit účet. Pokud již účet máte, přihlaste se výše.",
   "checkout.accountCreatedEnterPayment": "Účet byl vytvořen. Zadejte platební údaje a dokončete objednávku.",
   "checkout.paymentFormReloading": "Platební formulář se aktualizuje. Po jeho opětovném načtení zadejte údaje o kartě.",
+  "checkout.paymentMethodReplaced": "Zvolený způsob platby již není k dispozici. Zkontrolujte, jak chcete zaplatit.",
   "checkout.quantity": "Množství",
   "checkout.processingYourOrder": "Zpracování vaší objednávky...",
   "checkout.saveAddressesError": "Nepodařilo se uložit adresy.",

@@ -148,6 +148,14 @@ public class CreateDraftOrderProposalHandler(
             ? null
             : (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode;
         payload.CurrencyCode ??= storeCurrency;
+        if (lineItems.Find(li => li.UnitPriceCurrencyCode is { } priceCurrency &&
+                                 !string.Equals(priceCurrency, payload.CurrencyCode, StringComparison.OrdinalIgnoreCase)) is { } otherCurrency)
+        {
+            // The reviewer approves the prices as they are listed, so none may be converted afterwards
+            return McpProposalResult.Rejected(
+                $"The unitPrice of {McpProposalText.Quote(otherCurrency.Name)} must be in the currency of the draft order ({payload.CurrencyCode}).");
+        }
+
         List<string> warnings = ["Creating a draft order does not charge the customer or automatically send a payment link."];
         var productError = await FillInProductValuesAsync(lineItems, payload.CurrencyCode, storeCurrency, warnings, ct);
         if (productError != null)

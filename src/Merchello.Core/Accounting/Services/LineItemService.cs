@@ -862,18 +862,11 @@ public class LineItemService(
     private static (string? DiscountType, decimal DiscountValue) ExtractDiscountData(LineItem discount)
     {
         string? typeStr = null;
-        decimal value = 0m;
 
         if (discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var typeObj))
             typeStr = typeObj.UnwrapJsonElement()?.ToString();
 
-        if (discount.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var valueObj))
-        {
-            try { value = Convert.ToDecimal(valueObj.UnwrapJsonElement(), CultureInfo.InvariantCulture); }
-            catch { value = 0m; }
-        }
-
-        return (typeStr, value);
+        return (typeStr, discount.ExtendedData.GetValueOrDefault(Constants.ExtendedDataKeys.DiscountValue).ToDecimalOrZero());
     }
 
     /// <summary>

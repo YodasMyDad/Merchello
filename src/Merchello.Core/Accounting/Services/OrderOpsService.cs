@@ -1490,11 +1490,10 @@ public class OrderOpsService(
         var hadAnyLocalPickupOrder = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
         var nonPickupOrders = orders.Where(o => o.FulfillmentType != ShipmentType.LocalPickup).ToList();
 
+        var storeSettings = storeSettingsService != null ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello : null;
         var storeCurrencyCode = !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
             ? invoice.StoreCurrencyCode.Trim()
-            : (storeSettingsService != null
-                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
-                : invoice.CurrencyCode);
+            : storeSettings?.StoreCurrencyCode ?? invoice.CurrencyCode;
         var invoiceCurrencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
             ? invoice.CurrencyCode.Trim()
             : storeCurrencyCode;
@@ -1577,6 +1576,7 @@ public class OrderOpsService(
                 }
 
                 var unitPrice = Math.Max(0m, li.Amount);
+                bool? pricesIncludeTax = li.GetPricesIncludeTax(invoice.PricesIncludeTax);
                 if (li.IsZeroUpfrontTrialLine() && unitPrice <= 0m)
                 {
                     hadZeroTrialLines = true;
@@ -1591,7 +1591,9 @@ public class OrderOpsService(
                     }
                     else if (li.ProductId.HasValue && liveFallbackPricesByProductId.TryGetValue(li.ProductId.Value, out var livePrice))
                     {
+                        // A price from the catalogue means what the store's prices mean now
                         unitPrice = ConvertStoreFallbackToPresentment(livePrice);
+                        pricesIncludeTax = null;
                     }
                 }
 
@@ -1609,6 +1611,7 @@ public class OrderOpsService(
                     Name = string.IsNullOrWhiteSpace(li.Name) ? (li.Sku ?? "Item") : li.Name,
                     Quantity = li.Quantity,
                     UnitPrice = unitPrice,
+                    PricesIncludeTax = pricesIncludeTax,
                     Cost = Math.Max(0m, li.Cost),
                     IsTaxable = li.IsTaxable,
                     TaxGroupId = li.TaxGroupId,
@@ -1668,6 +1671,8 @@ public class OrderOpsService(
             SelectedShippingOptionId = !allLocalPickupOrders && singleDeliveryOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
             ShippingName = allLocalPickupOrders ? null : singleDeliveryOrder?.ShippingServiceName,
             ShippingAmount = Math.Max(0m, totalShipping),
+            ShippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(
+                invoice.ExtendedData, storeSettings?.ShippingPricesIncludeTax ?? false),
             DiscountAmount = 0m,
             DiscountDescription = null,
             ReserveInventory = false,

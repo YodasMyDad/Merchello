@@ -139,7 +139,7 @@ public class CustomerTaxExemptionIntegrationTests : IClassFixture<ServiceTestFix
         invoice.Tax.ShouldBe(0m);
         invoice.Total.ShouldBe(210m); // 200 subtotal + 10 shipping + 0 tax
         invoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt].UnwrapJsonElement().ShouldBe(true);
-        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber].UnwrapJsonElement()?.ToString().ShouldBe("RESALE-2026-GB");
+        invoice.ExtendedData[Constants.ExtendedDataKeys.TaxExemptionNumber].UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("RESALE-2026-GB");
     }
 
     [Fact]

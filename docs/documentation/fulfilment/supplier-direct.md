@@ -31,7 +31,7 @@ There are **no provider-level delivery defaults**. Each supplier must have a con
 | ------ | ------------------- | ------------------ |
 | `Email` | Queues delivery for all enabled email configs on topic `fulfilment.supplier_order` (default subject `"New Order: {OrderNumber}"`; supports `{OrderNumber}`, `{SupplierName}`, `{OrderId}`, `{Date}`, and `{Date:<format>}` placeholders via `subjectTemplate`). Recipient priority: explicit `SupplierDirect:OrderEmail` > profile `recipientEmail` > `Supplier.ContactEmail`. Supports `ccAddresses`, optional order CSV attachment (`attachCsv`) using the supplier's `csvSettings` with fail-fast retry if attachment storage fails, optional minimal plain-text body mode (`useEmptyBody`, skips MJML HTML rendering for automated CSV parsers), and sends a store copy. | `email:{deliveryId}` |
 | `Ftp` | Uploads UTF-8 CSV file (BOM, field quoting, formula sanitization, and filename template configurable via `csvSettings`). Default port `21`, passive mode and TLS (FTPS) enabled, 30 s timeout, default path `/orders`. | `ftp:{remoteFilePath}` |
-| `Sftp` | Uploads UTF-8 CSV file over SSH (default port `22`, 30 s timeout; same `csvSettings` formatting options). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
+| `Sftp` | Uploads UTF-8 CSV file over SSH (default port `22`, 30 s timeout for each step; same `csvSettings` formatting options). **Requires `HostFingerprint` (fail-closed)**; strongly recommended over FTP. | `sftp:{remoteFilePath}` |
 
 ### FTP Security (`PASVEX` & Host Pinning)
 
@@ -57,7 +57,7 @@ By default, filenames are deterministic: `{OrderNumber}-{OrderId:N}.csv` (e.g., 
 - An existing file counts as delivered only when its contents are the same. Merchello never overwrites another file: when the name is taken, for example because a template has only the date, the order gets the name `{fileName}-{OrderId:N}.csv`.
 - Put `{OrderNumber}` or `{OrderId}` in the template. With a name that several orders share, two servers that upload at the same moment can still get in each other's way on FTP.
 
-If a connection breaks and it is not clear whether the order arrived, the order waits as `FulfilmentFailed` with an explanation. Staff see a warning before they release or retry it. An order email that is already queued is not queued a second time.
+A server that stops answering is given up after 30 seconds, and a whole delivery after two minutes. If a connection breaks or times out and it is not clear whether the order arrived, the order waits as `FulfilmentFailed` with an explanation. Staff see a warning before they release or retry it. An order email that is already queued is not queued a second time.
 
 ## Trigger Policies
 

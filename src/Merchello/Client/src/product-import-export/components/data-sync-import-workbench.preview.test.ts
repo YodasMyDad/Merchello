@@ -52,6 +52,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("@api/merchello-api.js", () => ({ MerchelloApi: apiMocks }));
 
 vi.mock("@api/store-settings.js", () => ({
+  getCurrencyCode: () => "GBP",
   getStoreSettings: vi.fn().mockResolvedValue({}),
   refreshStoreSettings: vi.fn().mockResolvedValue({}),
 }));
@@ -77,6 +78,7 @@ vi.mock("@product-import-export/contexts/product-import-export-workspace.context
 import { MerchelloDataSyncImportWorkbenchElement } from "@product-import-export/components/data-sync-import-workbench.element.js";
 import {
   DataSyncEntityType,
+  DataSyncMissingEmailPolicy,
   DataSyncRemovalKind,
   DataSyncTaxPriceMode,
   DataSyncUpdateMode,
@@ -125,6 +127,7 @@ function createPreview(entityType: DataSyncEntityType, warnings: string[]): Data
     detectedLocations: [],
     sampleUrlPreviews: [],
     samplePricePreviews: [],
+    storePricesIncludeTax: null,
     customerLinkRatePercent: null,
     autoCreateCustomerCount: 0,
     blankEmailCustomerCount: 0,
@@ -133,6 +136,9 @@ function createPreview(entityType: DataSyncEntityType, warnings: string[]): Data
     legacyTitleMatchedLineItemCount: 0,
     unmatchedHistoricalLineItemCount: 0,
     detectedOrderTaxMode: null,
+    taxInclusiveOrderCount: 0,
+    taxExclusiveOrderCount: 0,
+    untaxedOrderCount: 0,
     fxDriftOrderCount: 0,
     openUnfulfilledPaidOrders: [],
     orderNumberRange: null,
@@ -231,7 +237,93 @@ describe("option lists", () => {
     };
     session.options.taxPriceMode = DataSyncTaxPriceMode.AutoDetect;
 
-    expect(render(session, "options")).toContain(`<option value=${DataSyncTaxPriceMode.NetExcludingTax} ?selected=true>`);
+    const text = render(session, "options");
+    expect(text).toContain(`<option value=${DataSyncTaxPriceMode.AutoDetect} ?selected=true>Store prices as they are in the file`);
+    expect(text).toContain(`<option value=${DataSyncTaxPriceMode.GrossIncludingTax} ?selected=false>Prices in the file include tax`);
+    expect(text).toContain(`<option value=${DataSyncTaxPriceMode.NetExcludingTax} ?selected=false>Prices in the file exclude tax`);
+    expect(text).not.toContain("opt-tax-rate");
+  });
+
+  it.each([DataSyncTaxPriceMode.GrossIncludingTax, DataSyncTaxPriceMode.NetExcludingTax])(
+    "asks for the tax rate when prices may be converted (mode %s)",
+    (taxPriceMode) => {
+      const session = createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []) as {
+        options: Record<string, unknown>;
+      };
+      session.options.taxPriceMode = taxPriceMode;
+
+      const text = render(session, "options");
+      expect(text).toContain(`<option value=${taxPriceMode} ?selected=true>`);
+      expect(text).toContain("opt-tax-rate");
+    },
+  );
+
+  // The numbers are the ones of the server: 0 reports the row, 1 leaves it out, 2 makes up an address
+  it.each([
+    [0, DataSyncMissingEmailPolicy.FlagForReview],
+    [1, DataSyncMissingEmailPolicy.Skip],
+    [2, DataSyncMissingEmailPolicy.SynthesizePlaceholder],
+  ])("marks answer %s of the server for customers without an e-mail address", (serverValue, policy) => {
+    const session = createSession(DataSyncEntityType.Customers, DataSyncUpdateMode.CreateAndUpdate, []) as {
+      options: Record<string, unknown>;
+    };
+    session.options.missingEmailPolicy = serverValue;
+
+    const text = render(session, "options");
+    expect(policy).toBe(serverValue);
+    for (const value of [0, 1, 2]) {
+      expect(text).toContain(`<option value=${value} ?selected=${value === serverValue}>`);
+    }
+    expect(text).toMatch(/<option value=2 \?selected=(true|false)>\s*Synthesi[sz]e/);
+  });
+
+  it("offers to say whether the prices of orders include tax, and works it out unless told", () => {
+    const session = createSession(DataSyncEntityType.Orders, DataSyncUpdateMode.CreateOnly, []) as {
+      options: Record<string, unknown>;
+    };
+    session.options.orderTaxMode = DataSyncTaxPriceMode.AutoDetect;
+
+    const text = render(session, "options");
+    expect(text).toContain("opt-order-tax-mode");
+    expect(text).toContain(`<option value=${DataSyncTaxPriceMode.AutoDetect} ?selected=true>Work it out for each order`);
+  });
+});
+
+describe("tax in the preview", () => {
+  interface TaxSession {
+    options: Record<string, unknown>;
+    dryRunPreview: DataSyncDryRunPreviewDto;
+  }
+
+  it.each([
+    [true, "Prices in this store include tax."],
+    [false, "Prices in this store exclude tax."],
+  ])("says what the prices of the store are, next to the prices after the import (including tax: %s)", (includesTax, hint) => {
+    const session = createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []) as TaxSession;
+    session.options.taxPriceMode = DataSyncTaxPriceMode.GrossIncludingTax;
+    session.dryRunPreview.storePricesIncludeTax = includesTax;
+    session.dryRunPreview.samplePricePreviews = [{ sku: "MUG-1", sourcePrice: 12, storedNetPrice: 12, taxRatePercent: 0 }];
+
+    expect(render(session, "options")).toContain(hint);
+    const text = render(session, "preview");
+    expect(text).toContain("Prices after the import");
+    expect(text).toContain(hint);
+    expect(text).toContain("MUG-1");
+  });
+
+  it("shows no price table when prices are stored as they are in the file", () => {
+    const session = createSession(DataSyncEntityType.Products, DataSyncUpdateMode.CreateAndUpdate, []) as TaxSession;
+    session.options.taxPriceMode = DataSyncTaxPriceMode.AutoDetect;
+    session.dryRunPreview.samplePricePreviews = [{ sku: "MUG-1", sourcePrice: 12, storedNetPrice: 12, taxRatePercent: 0 }];
+
+    expect(render(session, "preview")).not.toContain("Prices after the import");
+  });
+
+  it("counts the orders by how their tax was read", () => {
+    const session = createSession(DataSyncEntityType.Orders, DataSyncUpdateMode.CreateOnly, []) as TaxSession;
+    Object.assign(session.dryRunPreview, { orderNumberRange: "1001 - 1015", taxInclusiveOrderCount: 9, taxExclusiveOrderCount: 4, untaxedOrderCount: 2 });
+
+    expect(render(session, "preview")).toContain("included in the prices of 9 order(s), added on top for 4, none for 2");
   });
 });
 

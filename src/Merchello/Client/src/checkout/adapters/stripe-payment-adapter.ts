@@ -32,11 +32,21 @@ let currentContainer: HTMLElement | null = null;
 // True when the card form was mounted without its own country / postcode inputs because the checkout's
 // billing address already answers them. Stripe then requires both values on every confirm call.
 let hidesBillingAddressFields = false;
+// Ends the waiting of a form that is taken off the page while it loads.
+let rendering: AbortController | null = null;
 
-function waitForMountableElement(element: HTMLElement, timeoutMs = 5000): Promise<void> {
+function createReplacedError(): Error {
+  return new DOMException("The payment form was replaced.", "AbortError");
+}
+
+function waitForMountableElement(element: HTMLElement, signal: AbortSignal, timeoutMs = 5000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const start = Date.now();
     const check = (): void => {
+      if (signal.aborted) {
+        reject(createReplacedError());
+        return;
+      }
       if (element.isConnected) {
         const rect = element.getBoundingClientRect();
         const style = window.getComputedStyle(element);
@@ -55,30 +65,37 @@ function waitForMountableElement(element: HTMLElement, timeoutMs = 5000): Promis
   });
 }
 
-function waitForPaymentElementReady(element: StripeSdkElement, timeoutMs = 6000): Promise<void> {
+function waitForPaymentElementReady(element: StripeSdkElement, signal: AbortSignal, timeoutMs = 6000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
-    const timeoutId = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("Stripe Payment Element did not become ready in time."));
-    }, timeoutMs);
-
-    element.on("ready", () => {
+    const settle = (finish: () => void): void => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timeoutId);
-      resolve();
-    });
+      signal.removeEventListener("abort", onReplaced);
+      finish();
+    };
+    const onReplaced = (): void => settle(() => reject(createReplacedError()));
+    const timeoutId = window.setTimeout(
+      () => settle(() => reject(new Error("Stripe Payment Element did not become ready in time."))),
+      timeoutMs,
+    );
+    signal.addEventListener("abort", onReplaced);
 
+    element.on("ready", () => settle(resolve));
     element.on("loaderror", (event) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
       const errObj = event?.error as { message?: string } | undefined;
-      reject(new Error(errObj?.message || "Stripe Payment Element failed to load."));
+      settle(() => reject(new Error(errObj?.message || "Stripe Payment Element failed to load.")));
     });
   });
+}
+
+function destroyElement(element: StripeSdkElement): void {
+  try {
+    element.destroy();
+  } catch {
+    // Ignore cleanup errors
+  }
 }
 
 function setErrorText(message: string): void {
@@ -174,6 +191,9 @@ function isSetupIntentSession(session: PaymentSessionResultDto | null): boolean 
 const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
     this.teardown?.();
+    const controller = new AbortController();
+    const { signal } = controller;
+    rendering = controller;
     try {
       currentSession = session;
       currentContainer = container;
@@ -216,7 +236,7 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
       wrapper.appendChild(errorsEl);
       container.appendChild(wrapper);
 
-      elementsInstance = stripeInstance.elements({
+      const elements = stripeInstance.elements({
         clientSecret,
         appearance: {
           theme: "stripe",
@@ -226,28 +246,30 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         },
       });
 
-      await waitForMountableElement(mountTarget, 5000);
+      elementsInstance = elements;
+
+      await waitForMountableElement(mountTarget, signal, 5000);
 
       const paymentElementOptions = buildPaymentElementOptions();
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        paymentElement = elementsInstance.create("payment", paymentElementOptions);
-        const readyPromise = waitForPaymentElementReady(paymentElement, 6000);
-        paymentElement.mount(mountTarget);
+        const element = elements.create("payment", paymentElementOptions);
+        paymentElement = element;
+        const readyPromise = waitForPaymentElementReady(element, signal, 6000);
+        element.mount(mountTarget);
         try {
           await readyPromise;
           lastError = null;
           break;
         } catch (mountErr) {
-          lastError = mountErr;
-          try {
-            paymentElement.destroy();
-          } catch {
-            // Ignore cleanup errors
+          if (signal.aborted) {
+            throw mountErr; // teardown() has destroyed this element, and paymentElement may be the next one
           }
+          lastError = mountErr;
+          destroyElement(element);
           paymentElement = null;
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          await waitForMountableElement(mountTarget, 2000);
+          await waitForMountableElement(mountTarget, signal, 2000);
         }
       }
 
@@ -260,6 +282,9 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         setErrorText(errObj?.message ?? "");
       });
     } catch (error) {
+      if (signal.aborted) {
+        return; // The container belongs to the next form
+      }
       const message = error instanceof Error ? error.message : "Failed to initialize Stripe.";
       renderAdapterError(container, message);
       throw error;
@@ -488,12 +513,10 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   },
 
   teardown(): void {
+    rendering?.abort();
+    rendering = null;
     if (paymentElement) {
-      try {
-        paymentElement.destroy();
-      } catch {
-        // Ignore cleanup errors
-      }
+      destroyElement(paymentElement);
       paymentElement = null;
     }
     elementsInstance = null;

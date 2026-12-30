@@ -17,27 +17,32 @@ internal sealed class ReviewLinks
     private readonly HashSet<Guid> _customerIds;
     private readonly HashSet<Guid> _invoiceIds;
     private readonly HashSet<Guid> _productRootIds;
+    private readonly Guid? _defaultStoreId;
 
     private ReviewLinks(
         Dictionary<(Guid? StoreId, Guid ProductRootId, Guid CustomerId), Guid> reviews,
         HashSet<Guid> customerIds,
         HashSet<Guid> invoiceIds,
-        HashSet<Guid> productRootIds)
+        HashSet<Guid> productRootIds,
+        Guid? defaultStoreId)
     {
         _reviews = reviews;
         _customerIds = customerIds;
         _invoiceIds = invoiceIds;
         _productRootIds = productRootIds;
+        _defaultStoreId = defaultStoreId;
     }
 
     /// <summary>
     /// Call in the write scope that saves the batch. Nothing it returns can be deleted before that scope ends.
     /// </summary>
+    /// <param name="defaultStoreId">The store that reviews without a store belong to, when the import is for that store.</param>
     public static async Task<ReviewLinks> LoadAsync(
         MerchelloDbContext db,
         IEnumerable<Guid?> customers,
         IEnumerable<Guid?> invoices,
         IEnumerable<Guid?> productRoots,
+        Guid? defaultStoreId,
         CancellationToken ct)
     {
         // Everyone locks in the same order, so that two imports cannot wait for each other
@@ -80,11 +85,14 @@ internal sealed class ReviewLinks
             .Select(r => new { r.Id, r.StoreId, r.ProductRootId, r.CustomerId })
             .ToListAsync(ct);
 
-        return new ReviewLinks(
-            reviews.ToDictionary(r => (r.StoreId, r.ProductRootId, r.CustomerId!.Value), r => r.Id),
-            knownCustomerIds,
-            knownInvoiceIds,
-            knownProductRootIds);
+        // A customer can have one with the default store and an older one without a store
+        var taken = new Dictionary<(Guid? StoreId, Guid ProductRootId, Guid CustomerId), Guid>();
+        foreach (var review in reviews)
+        {
+            taken.TryAdd((review.StoreId ?? defaultStoreId, review.ProductRootId, review.CustomerId!.Value), review.Id);
+        }
+
+        return new ReviewLinks(taken, knownCustomerIds, knownInvoiceIds, knownProductRootIds, defaultStoreId);
     }
 
     public Guid? KeepCustomer(Guid? id) => id is { } customerId && _customerIds.Contains(customerId) ? id : null;
@@ -121,8 +129,8 @@ internal sealed class ReviewLinks
     /// <returns><c>false</c> when another review has it.</returns>
     public bool TryTake(Guid reviewId, Guid? storeId, Guid productRootId, Guid? customerId) =>
         customerId is not { } id ||
-        _reviews.TryAdd((storeId, productRootId, id), reviewId) ||
-        _reviews[(storeId, productRootId, id)] == reviewId;
+        _reviews.TryAdd((storeId ?? _defaultStoreId, productRootId, id), reviewId) ||
+        _reviews[(storeId ?? _defaultStoreId, productRootId, id)] == reviewId;
 
     /// <summary>
     /// Leaves the place that a review had, because it moves to another product or customer.
@@ -131,7 +139,7 @@ internal sealed class ReviewLinks
     {
         if (review.CustomerId is { } customerId)
         {
-            _reviews.Remove((review.StoreId, review.ProductRootId, customerId));
+            _reviews.Remove((review.StoreId ?? _defaultStoreId, review.ProductRootId, customerId));
         }
     }
 }

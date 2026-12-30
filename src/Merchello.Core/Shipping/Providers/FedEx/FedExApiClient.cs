@@ -346,7 +346,7 @@ public class FedExApiClient : IDisposable
             var weightUnits = packages.FirstOrDefault()?.Weight?.Units ?? "KG";
             var totalWeight = Math.Max(0.1m, packages.Sum(p => p.Weight?.Value ?? 0m));
             var customsAmount = Math.Max(1m, Math.Round(declaredValue, 2, MidpointRounding.AwayFromZero));
-            var customsCurrency = normalizedCurrency ?? "USD";
+            var customsCurrency = FedExCurrencyCodes.ToFedEx(normalizedCurrency ?? "USD");
 
             customsDetail = new FedExCustomsClearanceDetail
             {

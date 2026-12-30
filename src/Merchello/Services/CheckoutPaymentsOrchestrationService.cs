@@ -25,6 +25,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
@@ -1168,9 +1169,11 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Generic redirect provider return: check by invoice ID for webhook-processed payments
-        if (query.InvoiceId.HasValue)
+        var returnedInvoiceId = query.InvoiceId ??
+            (string.IsNullOrEmpty(transactionId) ? await FindPaidInvoiceOfBrowserAsync(cancellationToken) : null);
+        if (returnedInvoiceId.HasValue)
         {
-            var invoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
+            var invoice = await invoiceService.GetInvoiceAsync(returnedInvoiceId.Value, cancellationToken);
             if (invoice != null)
             {
                 var existingPayments = await paymentService.GetPaymentsForInvoiceAsync(invoice.Id, cancellationToken);
@@ -1249,6 +1252,18 @@ public class CheckoutPaymentsOrchestrationService(
             Success = false,
             Message = "Unable to locate payment reference. Please check your order confirmation email."
         };
+    }
+
+    /// <summary>
+    /// A wallet payment whose answer got lost: the page never heard of its order, but the browser still has the cookie of
+    /// the basket.
+    /// </summary>
+    private async Task<Guid?> FindPaidInvoiceOfBrowserAsync(CancellationToken cancellationToken)
+    {
+        var cookieName = StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
+        return Guid.TryParse(CurrentHttpContext.Request.Cookies[cookieName], out var basketId)
+            ? (await invoiceService.GetPaidInvoiceForBasketAsync(basketId, cancellationToken))?.Id
+            : null;
     }
 
     /// <summary>

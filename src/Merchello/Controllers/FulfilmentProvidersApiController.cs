@@ -653,6 +653,7 @@ public class FulfilmentProvidersApiController(
             .Select(p => new FulfilmentProviderOptionDto
             {
                 ConfigurationId = p.Configuration!.Id,
+                SharedConfigurationId = p.Configuration.SharedConfigurationId ?? p.Configuration.Id,
                 DisplayName = p.DisplayName,
                 ProviderKey = p.Metadata.Key,
                 IsEnabled = p.IsEnabled

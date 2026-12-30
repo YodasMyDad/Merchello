@@ -9,6 +9,7 @@ using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Helpers;
@@ -236,7 +237,8 @@ public class AbandonedCheckoutService(
         {
             var query = db.AbandonedCheckouts
                 .AsNoTracking()
-                .ApplyStoreScope(storeContext, ac => ac.StoreId);
+                .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                .WithoutOptOutRecords();
             var isSqlite = db.Database.IsSqlite();
 
             // Apply filters
@@ -581,8 +583,13 @@ public class AbandonedCheckoutService(
                         if (!wasEverAbandoned)
                         {
                             // Never abandoned: delete tracking row so normal completed orders never pollute abandonment stats
-                            // or fire CheckoutRecoveryConvertedNotification.
-                            db.AbandonedCheckouts.Remove(record);
+                            // or fire CheckoutRecoveryConvertedNotification. An opt-out on it stays.
+                            var openRecord = db.AbandonedCheckouts.Where(ac => ac.Id == record.Id);
+                            if (await openRecord.WhereOptedOut().ReduceToOptOutAsync(now, ct) == 0)
+                            {
+                                db.AbandonedCheckouts.Remove(record);
+                            }
+
                             continue;
                         }
 
@@ -1249,6 +1256,14 @@ public class AbandonedCheckoutService(
                     matchedEmails.Add(email);
                 }
 
+                if (!string.IsNullOrWhiteSpace(email) && !matches.Exists(record => EmailAddressMatch.IsSame(record.Email, email)))
+                {
+                    // The cart is gone, but the confirmation has to be true for the next one
+                    db.AbandonedCheckouts.Add(CartEmailOptOuts.Create(email, storeContext?.GetStampStoreId(), now));
+                    count++;
+                    hasChanges = true;
+                }
+
                 foreach (var record in matches)
                 {
                     if (record.CustomerId.HasValue)
@@ -1393,7 +1408,8 @@ public class AbandonedCheckoutService(
             {
                 var query = db.AbandonedCheckouts
                     .AsNoTracking()
-                    .ApplyStoreScope(storeContext, ac => ac.StoreId);
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                    .WithoutOptOutRecords();
 
                 if (from.HasValue)
                 {
@@ -1584,7 +1600,11 @@ public class AbandonedCheckoutService(
                     if (checkout.Basket == null || basketItemCount <= 0 || string.IsNullOrWhiteSpace(checkout.Email))
                     {
                         // Clean up stale/empty Active rows without marking them abandoned
-                        await stillActive.ExecuteDeleteAsync(ct);
+                        if (await stillActive.WhereOptedOut().ReduceToOptOutAsync(now, ct) == 0)
+                        {
+                            await stillActive.ExecuteDeleteAsync(ct);
+                        }
+
                         continue;
                     }
 
@@ -2119,26 +2139,36 @@ public class AbandonedCheckoutService(
             return 0;
         }
 
-        var cutoffUtc = DateTime.UtcNow - retentionPeriod;
+        var now = DateTime.UtcNow;
+        var cutoffUtc = now - retentionPeriod;
 
-        var deletedCount = await TransientDatabaseRetry.ExecuteAsync(async () =>
+        var (deletedCount, reducedCount) = await TransientDatabaseRetry.ExecuteAsync(async () =>
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var deleted = await scope.ExecuteWriteWithContextAsync(db => db.AbandonedCheckouts
-                .ApplyStoreScope(storeContext, ac => ac.StoreId)
-                .Where(ac =>
-                    (ac.Status == AbandonedCheckoutStatus.Converted &&
-                     (ac.DateConverted ?? ac.LastActivityUtc) < cutoffUtc) ||
-                    (ac.Status == AbandonedCheckoutStatus.Expired &&
-                     (ac.DateExpired ?? ac.DateAbandoned ?? ac.LastActivityUtc) < cutoffUtc))
-                .ExecuteDeleteAsync(ct));
+            var counts = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var finished = db.AbandonedCheckouts
+                    .ApplyStoreScope(storeContext, ac => ac.StoreId)
+                    .Where(ac =>
+                        (ac.Status == AbandonedCheckoutStatus.Converted &&
+                         (ac.DateConverted ?? ac.LastActivityUtc) < cutoffUtc) ||
+                        (ac.Status == AbandonedCheckoutStatus.Expired &&
+                         (ac.DateExpired ?? ac.DateAbandoned ?? ac.LastActivityUtc) < cutoffUtc));
+                var reduced = await finished.WhereOptedOut().WithoutOptOutRecords().ReduceToOptOutAsync(now, ct);
+                var deleted = await finished.Where(ac => !ac.IsUnsubscribed || ac.Email == null).ExecuteDeleteAsync(ct);
+                return (deleted, reduced);
+            });
             scope.Complete();
-            return deleted;
+            return counts;
         }, logger, "purge finished abandoned checkouts", ct);
 
-        if (deletedCount > 0)
+        if (deletedCount > 0 || reducedCount > 0)
         {
-            logger.LogInformation("Purged {Count} finished abandoned checkout(s) older than {CutoffUtc:O}", deletedCount, cutoffUtc);
+            logger.LogInformation(
+                "Purged {Count} finished abandoned checkout(s) older than {CutoffUtc:O}, and reduced {OptOutCount} to the opt-out from cart emails",
+                deletedCount,
+                cutoffUtc,
+                reducedCount);
         }
 
         return deletedCount;

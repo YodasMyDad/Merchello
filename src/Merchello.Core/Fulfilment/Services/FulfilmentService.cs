@@ -8,6 +8,7 @@ using Merchello.Core.Accounting.Services;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
+using Merchello.Core.Fulfilment.Providers;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Models;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
@@ -137,24 +138,14 @@ public class FulfilmentService(
         using var orderStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
         // Resolve provider outside any DB write scope
-        var registeredProvider = await providerManager.GetConfiguredProviderAsync(providerConfig.Id, cancellationToken);
-        if (registeredProvider == null && providerConfig.StoreId == null && !string.IsNullOrWhiteSpace(providerConfig.ProviderKey))
+        var registeredProvider = await providerManager.GetLinkedProviderAsync(providerConfig, cancellationToken);
+        if (registeredProvider?.Configuration is not { } effectiveProviderConfig)
         {
-            // When the warehouse references a Global configuration but this store defines a Store Override
-            // for the same provider key, FulfilmentProviderManager returns the store's override configuration.
-            registeredProvider = await providerManager.GetProviderAsync(
-                providerConfig.ProviderKey,
-                requireEnabled: false,
-                cancellationToken);
-        }
-
-        if (registeredProvider == null)
-        {
-            result.AddErrorMessage($"Fulfilment provider configuration {providerConfig.Id} not found.");
+            result.AddErrorMessage(
+                $"{providerConfig.DisplayName ?? providerConfig.ProviderKey} is not set up for the store of this order, or cannot be started. " +
+                "Check it under Providers > Fulfilment.");
             return result;
         }
-
-        var effectiveProviderConfig = registeredProvider.Configuration ?? providerConfig;
 
         if (!registeredProvider.IsEnabled)
         {
@@ -1889,8 +1880,10 @@ public class FulfilmentService(
         }
 
         // Hierarchical resolution: Warehouse override > Supplier default
-        return warehouse.FulfilmentProviderConfiguration
-               ?? warehouse.Supplier?.DefaultFulfilmentProviderConfiguration;
+        return await FulfilmentProviderLink.GetSharedAsync(
+            db,
+            warehouse.FulfilmentProviderConfiguration ?? warehouse.Supplier?.DefaultFulfilmentProviderConfiguration,
+            cancellationToken);
     }
 
     /// <summary>

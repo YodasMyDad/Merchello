@@ -111,7 +111,16 @@ An import compares each cell with what an export would write today. A cell that 
 - A sale with a start or end date also has `Sale Price`, `Sale Start (UTC)` and `Sale End (UTC)`. Edit these to change or move the sale. Blank all three in the full mode, and confirm in step 4, to end it.
 - A blank compare-at price ends the current sale in the full mode after you confirm it. `0` ends it without a confirmation. A compare-at price that is not higher than the price means no sale.
 - **When the columns disagree:** in a row with a `Sale Price` and a compare-at price, `Variant Price` is the price of the running sale, so change both. If they are different, `Variant Price` is used, with a warning. Without a compare-at price, `Variant Price` is the regular price when it is different from `Sale Price`.
-- **Tax:** `Variant Tax Code` is the name of a tax group. `Variant Taxable` = `false` on all variants makes the product tax free. `true` next to a tax group of 0 % changes nothing, with a warning: change the tax code.
+- **Prices with or without tax:** choose under **Product Prices in CSV** what the file has. Merchello converts the prices to what your store uses (see [Gross pricing](../tax/tax-overview.md)):
+
+    | Import option | Store with prices that include tax | Store with prices that exclude tax |
+    | --- | --- | --- |
+    | Store prices as they are in the file (default) | Stored as they are | Stored as they are |
+    | Prices in the file include tax | Stored as they are | The tax is taken off |
+    | Prices in the file exclude tax | The tax is added | Stored as they are |
+
+    The conversion uses the rate you enter, or else the default rate of the product's tax group. A product that is not taxable keeps the price in the file. Step 4 shows some prices of the file next to the prices in the store. The import of an export needs no conversion, so leave the default there.
+- **Tax group:** `Variant Tax Code` is the name of a tax group. `Variant Taxable` = `false` on all variants makes the product tax free. `true` next to a tax group of 0 % changes nothing, with a warning: change the tax code.
 - A sale price that is not lower than the regular price is not saved, and the row gets a warning with both prices.
 - A market price that is not lower than that market's compare-at price is saved, and the compare-at price is kept. The row gets a warning, because shoppers then see no reduction. Enter `0` to remove the compare-at price.
 
@@ -163,6 +172,16 @@ An import compares each cell with what an export would write today. A cell that 
 - **An amount that cannot be read** in `Merchello:AmountPaid` is an error on that order. It is never read as "nothing paid".
 - **An old file can move an order forward again.** If you set a shipped order back to an earlier status in the backoffice and then import a file from before that, the order becomes shipped again. Export again first.
 - **Several shipments:** a parcel is matched by its ID, its tracking number, its items, and then its tracking URL, which several parcels can share. When it is not clear which shipment a row changes, the order is skipped with an error.
+
+### Orders: Tax
+
+An imported order keeps the amounts and the tax of the file, and also whether its prices include tax. The order page, documents, reports and refunds then show what the customer paid.
+
+- **How Merchello knows:** the column `Taxes included` decides (`true` or `false`). Exports have it, and the Shopify API gives it too. Without it, Merchello works it out for each order: when subtotal, delivery and duties already add up to the total, the tax is part of the prices.
+- **Your choice under "Order prices in the file"** applies to every order in the file and goes before the column. Use it only when step 4 counts orders in the wrong group.
+- **Delivery** can differ from the products. Exports say so in `Shipping taxes included`.
+- **The tax rate** is worked out from the amounts, because files do not have it. A rate of one of your tax groups that fits is used first. Lines with `Lineitem taxable` = `false` have no tax.
+- **Orders that are already in the store** keep the tax they were imported with. Importing the file again does not change it.
 
 ### Staged Migration Cutovers & Order Re-Sync
 
@@ -228,6 +247,8 @@ Controller: [`DataSyncApiController`](https://github.com/YodasMyDad/Merchello/bl
 ```
 
 `clearBlankValues` without the fingerprint is refused with `400`. When the list has changed since the preview, the commit is also refused, and the session has a new preview to show.
+
+**Options for tax.** `taxPriceMode` (products) and `orderTaxMode` (orders) take the same values. `2` is the default: product prices are stored as they are, and the tax of each order is worked out. `1` says that the prices in the file include tax, and `0` that they exclude it. In `samplePricePreviews`, `storedNetPrice` is the price that the store will have; it includes tax when `storePricesIncludeTax` is `true`.
 
 ### Real-Time Progress via SignalR (`MerchelloDataSyncHub`)
 

@@ -646,6 +646,7 @@ public partial class CheckoutExpressPaymentService(
         CancellationToken cancellationToken,
         PrepareBrowserPayment? prepareBrowserPayment = null)
     {
+        request.CustomerData.Email = await ResolveEmailAsync(request.CustomerData.Email, basket, cancellationToken);
 
         // Load session and verify constant-time ownership binding before any pre-confirmed express token
         // (e.g., Stripe pi_*) can ever be eligible for automatic compensation void/refund.
@@ -752,6 +753,16 @@ public partial class CheckoutExpressPaymentService(
 
         if (provider == null)
         {
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected because the payment provider was switched off");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -1243,12 +1254,9 @@ public partial class CheckoutExpressPaymentService(
                         request.PaymentToken,
                         "Express checkout rejected because the wallet did not show the total of the quote"))
                 {
-                    return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                    {
-                        Success = false,
-                        ErrorMessage = $"Your order total is now {QuoteTotalGuard.FormatTotal(basket, currencyService)}. {UnconfirmedPaymentResults.Message}",
-                        ErrorCode = "PAYMENT_UNCONFIRMED"
-                    });
+                    return UnconfirmedPaymentResults.CreateExpress(
+                        null,
+                        $"Your order total is now {QuoteTotalGuard.FormatTotal(basket, currencyService)}. {UnconfirmedPaymentResults.Message}");
                 }
 
                 return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1386,13 +1394,7 @@ public partial class CheckoutExpressPaymentService(
                             "Express checkout gift card redemption failed",
                             invoiceId: invoice.Id))
                     {
-                        return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                        {
-                            Success = false,
-                            InvoiceId = invoice.Id,
-                            ErrorMessage = UnconfirmedPaymentResults.Message,
-                            ErrorCode = "PAYMENT_UNCONFIRMED"
-                        });
+                        return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
                     }
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1573,13 +1575,7 @@ public partial class CheckoutExpressPaymentService(
                     }
                 }
 
-                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-                {
-                    Success = false,
-                    InvoiceId = invoice.Id,
-                    ErrorMessage = UnconfirmedPaymentResults.Message,
-                    ErrorCode = "PAYMENT_UNCONFIRMED"
-                });
+                return UnconfirmedPaymentResults.CreateExpress(invoice.Id);
             }
 
             if (!result.Success)
@@ -4132,6 +4128,21 @@ public partial class CheckoutExpressPaymentService(
             totals.ShippingDiscount,
             totals.Tax,
             totals.Total);
+    }
+
+    /// <summary>
+    /// A wallet often has another address than the account of a signed-in shopper. The order goes to the account, as with
+    /// the checkout form, so it never ends up with the customer who has the address of the wallet.
+    /// </summary>
+    private async Task<string> ResolveEmailAsync(string walletEmail, Basket basket, CancellationToken cancellationToken)
+    {
+        if (await guardService.IsGuestOnlyCheckoutAsync(basket: basket, cancellationToken: cancellationToken))
+        {
+            return walletEmail;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        return string.IsNullOrWhiteSpace(member?.Email) ? walletEmail : member.Email;
     }
 
     private async Task<(bool IsTaxExempt, string? TaxExemptionNumber)> ResolveExpressTaxExemptionAsync(

@@ -16,8 +16,10 @@ import {
   getVaultSettings,
   renderAdapterError,
   resolveAdapterCheckoutPath,
+  resolvePaymentReturnPath,
   safeAdapterRedirect,
 } from "./_shared.js";
+import { CHARGE_TIMEOUT_MS } from "../utils/charge-result.js";
 
 export interface ShopPayConfigureOptions {
   shopId: number;
@@ -356,9 +358,7 @@ function finishSubmittedPayment(isConfirmedByShopPay: boolean): void {
   const isSettled = result.success === true && result.isPending !== true && result.status !== "pending";
   const fallbackUrl = isSettled
     ? resolveAdapterCheckoutPath(`confirmation/${invoiceId}`)
-    : resolveAdapterCheckoutPath(
-        `return?invoiceId=${encodeURIComponent(invoiceId)}&provider=${encodeURIComponent(providerAlias)}`,
-      );
+    : resolvePaymentReturnPath(invoiceId, providerAlias);
   safeAdapterRedirect(result.redirectUrl || fallbackUrl);
 }
 
@@ -552,11 +552,15 @@ async function captureOrder(
   body: Record<string, unknown>,
 ): Promise<ShopPayCaptureOrderResultDto> {
   try {
-    const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/capture-order`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const response = await fetchWithTimeout(
+      `/api/merchello/checkout/${providerAlias}/capture-order`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      CHARGE_TIMEOUT_MS,
+    );
     if (response.ok) {
       return (await response.json()) as ShopPayCaptureOrderResultDto;
     }

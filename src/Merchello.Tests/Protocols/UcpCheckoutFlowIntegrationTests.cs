@@ -219,7 +219,7 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var response = await _adapter.CompleteSessionAsync(invalidSessionId, completeRequest, agentIdentity);
 
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]
@@ -295,12 +295,12 @@ public class UcpCheckoutFlowIntegrationTests : IClassFixture<ServiceTestFixture>
         var cancelResponse = await _adapter.CancelSessionAsync(sessionId, agentIdentity);
 
         cancelResponse.Success.ShouldBeTrue();
-        ExtractSessionState(cancelResponse.Data)?.Status.ShouldBe(ProtocolSessionStatuses.Canceled);
+        ExtractSessionState(cancelResponse.Data).ShouldNotBeNull().Status.ShouldBe(ProtocolSessionStatuses.Canceled);
 
         // Per UCP v2026-08-25: terminal canceled checkout remains readable via GET
         var getResponse = await _adapter.GetSessionAsync(sessionId, agentIdentity);
         getResponse.Success.ShouldBeTrue();
-        ExtractSessionState(getResponse.Data)?.Status.ShouldBe(ProtocolSessionStatuses.Canceled);
+        ExtractSessionState(getResponse.Data).ShouldNotBeNull().Status.ShouldBe(ProtocolSessionStatuses.Canceled);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
@@ -11,6 +12,12 @@ namespace Merchello.Core.Settings.Services;
 internal static class StoreMetadataChanges
 {
     private static readonly string[] SeparateFields = ["allowedUserGroupKeys"];
+
+    public static bool ChoosesDefaultStore(ChangeStoreMetadataParameters parameters) =>
+        parameters.CanChangeAdministratorFields &&
+        parameters.Changes.Any(change =>
+            string.Equals(change.Field?.Trim(), "isDefault", StringComparison.OrdinalIgnoreCase) &&
+            change.Value.ValueKind == JsonValueKind.True);
 
     /// <summary>
     /// Applies the changes to the store as it is now. Returns null with errors in <paramref name="result"/> when they

@@ -69,17 +69,17 @@ public class GoogleAutoDiscountIntegrationTests : IClassFixture<ServiceTestFixtu
 
         // Verify extended data markers
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsGoogleAutoDiscount, out var isGoogle).ShouldBeTrue();
-        isGoogle.UnwrapJsonElement()?.ToString().ShouldBe("true");
+        isGoogle.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("true");
 
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountOfferId, out var offerId).ShouldBeTrue();
-        offerId.UnwrapJsonElement()?.ToString().ShouldBe("offer-001");
+        offerId.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("offer-001");
 
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountCode, out var discountCode).ShouldBeTrue();
-        discountCode.UnwrapJsonElement()?.ToString().ShouldBe("GTEST123");
+        discountCode.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("GTEST123");
 
         // Verify discount is a percentage type
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValueType, out var valueType).ShouldBeTrue();
-        valueType.UnwrapJsonElement()?.ToString().ShouldBe("Percentage");
+        valueType.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("Percentage");
 
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountValue, out var discountValue).ShouldBeTrue();
         Convert.ToDecimal(discountValue.UnwrapJsonElement()).ShouldBe(10m);
@@ -183,7 +183,7 @@ public class GoogleAutoDiscountIntegrationTests : IClassFixture<ServiceTestFixtu
 
         // Should have the second discount's data
         googleDiscounts[0].ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountCode, out var code).ShouldBeTrue();
-        code.UnwrapJsonElement()?.ToString().ShouldBe("SECOND");
+        code.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("SECOND");
 
         // 12% of £80 = £9.60
         updatedBasket.Discount.ShouldBe(9.6m);
@@ -324,7 +324,7 @@ public class GoogleAutoDiscountIntegrationTests : IClassFixture<ServiceTestFixtu
 
         googleDiscountsAfter.Count.ShouldBe(1);
         googleDiscountsAfter[0].ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountCode, out var code).ShouldBeTrue();
-        code.UnwrapJsonElement()?.ToString().ShouldBe("GSURVIVE");
+        code.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("GSURVIVE");
     }
 
     [Fact]
@@ -428,9 +428,9 @@ public class GoogleAutoDiscountIntegrationTests : IClassFixture<ServiceTestFixtu
         discountLine!.DependantLineItemSku.ShouldBe("PERSIST-SKU");
 
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountOfferId, out var offerId).ShouldBeTrue();
-        offerId.UnwrapJsonElement()?.ToString().ShouldBe("offer-persist");
+        offerId.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("offer-persist");
 
         discountLine.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.GoogleAutoDiscountCode, out var code).ShouldBeTrue();
-        code.UnwrapJsonElement()?.ToString().ShouldBe("GPERSIST");
+        code.UnwrapJsonElement().ShouldNotBeNull().ToString().ShouldBe("GPERSIST");
     }
 }

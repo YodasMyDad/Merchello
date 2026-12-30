@@ -34,6 +34,7 @@ GET /umbraco/api/v1/customers/{id}/dsar-export?includeOperationalLogs=true&inclu
   - Third-party recipient PII on gift cards purchased for someone else is redacted so exporting one customer's data never exposes another person's personal data.
   - Includes an `externalSystemsNotice` listing payment/fulfilment providers that hold external records for the customer without exposing internal provider tokens.
 - **What is left out:** `omittedData` lists every kind of record that can hold the customer's data and is not in the export, with the reason and where to look, such as uploaded files, email text, and imports and exports. A part that failed is listed there too. Read this list before you answer the request.
+- **An address of somebody else on an order:** the export does not search with it, see [below](#an-order-with-the-address-of-another-customer). `omittedData` names the order.
 - **Coupon codes and offers:** `couponCodes` holds the one-time codes the customer redeemed. `upsellEvents` holds the offers they saw or clicked, and is only filled with `includeOperationalLogs=true`.
 - **Notifications:** Publishes cancelable `CustomerDataExportingNotification` before building the package and `CustomerDataExportedNotification` afterward for audit logging.
 
@@ -67,6 +68,12 @@ public class LoyaltyPointsDsarContributor(ILoyaltyService loyaltyService) : IDsa
 // In Program.cs / Composer:
 builder.Services.AddScoped<IDsarExportContributor, LoyaltyPointsDsarContributor>();
 ```
+
+`customerEmail` can also be on records that belong to another customer. Match by `customerId` where your record has one, and by the address only where it has none.
+
+### Data Merchello Cannot Reach (`IExternalCustomerDataStore`)
+
+Some packages keep copies of customer data that Merchello can neither export nor erase. Register an [`IExternalCustomerDataStore`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/IExternalCustomerDataStore.cs) for each of them. Staff then see it in `omittedData` of every export, and in the `externalProcessorChecklist` after every erasure. `Umbraco.Community.Merchello.Automate` does this for its [run history](../automation/index.md#4-personal-data-in-run-history).
 
 ---
 
@@ -105,10 +112,22 @@ Content-Type: application/json
 | **Payments & Saved Methods** | Vaulted payment methods revoked at external providers (e.g., Stripe, Braintree, PayPal) and deleted locally; payment PII metadata scrubbed while preserving accounting amounts, currencies, and transaction references. |
 | **Addresses, Baskets, Segments, Downloads & Waitlists** | Saved `CustomerAddress` rows, active `Basket` rows, `CustomerSegmentMember` memberships, `DownloadLink` rows, `BackInStockSubscriptions`, and customer references in discount/upsell eligibility JSON rules deleted/cleaned. |
 | **Reviews & Invitations** | `ProductReviews` anonymized (author name/email/location scrubbed and uploaded customer review photos deleted via `IReviewPhotoService`) and `ReviewInvitations` scrubbed/cleaned. |
-| **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers and webhook payloads (including `"Return"` webhooks & merchant notification emails) scrubbed, and queued email attachment folders deleted from disk. |
+| **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers and webhook payloads (including `"Return"` webhooks & merchant notification emails) scrubbed, and queued email attachment folders deleted from disk. Also applies to a record that is only kept because the customer [unsubscribed from cart emails](../checkout/abandoned-cart.md#background-job-and-clean-up). |
 | **Returns, Subscriptions, Gift Cards, Draft Orders & Audit** | Customer-linked PII scrubbed across `Return`, `Subscription`, `GiftCard`, `DraftOrder`, and `AuditTrailEntries` while maintaining referential integrity. |
 | **MCP, DataSync, Protocols & Fulfilment Logs** | Customer-linked PII scrubbed or removed across `McpActionProposals`, `DataSyncSessions` / `DataSyncRuns` / `DataSyncRunRecords` / `DataSyncIssues` / `DataSyncMappingPresets` (including files on disk, see below), `ProtocolSessions` / `ProtocolIdempotencyRecords`, and `FulfilmentWebhookLogs`. |
 | **Segments, Discounts & Offers** | The customer's email address is removed from segment rules, and from the names and descriptions of segments, discounts and offers. See below. |
+
+### An Order With the Address of Another Customer
+
+An order can carry an email address that is not the customer's own, for example when somebody pays with a wallet that belongs to their partner. When that address is the account address of another customer, exports, erasures and hard deletes leave the other customer's records alone:
+
+- Baskets, abandoned checkouts, gift cards, drafts, reviews, waitlist entries and emails that belong to the other customer are not exported and not changed.
+- The address and the other details **on the order itself** are removed, because the order belongs to the customer you erase.
+- The result has a warning with the order number.
+
+It also works the other way round. When a record of somebody else carries the address of the customer you erase, such as a gift card they received, only their address and name go. The rest of the record stays.
+
+Up to 2.16.0, 3.16.0 and 4.16.0, such an address was treated as the customer's own. See the [upgrade guide](../getting-started/upgrading.md).
 
 ### Import and Export Files
 
@@ -134,6 +153,7 @@ A segment rule that names the customer, such as *Email equals `jane.doe@example.
 
 - **Payment gateway:** a card saved for a payment that is still on hold is listed in the `externalProcessorChecklist`. Delete it in the gateway's dashboard.
 - **Your own data:** Merchello removes the `ExtendedData` values that it stored about the customer, and the email addresses, names, phone numbers and street addresses it knows. If your code stores other personal data there or in its own tables, remove it in a `CustomerErasedNotification` handler.
+- **Automation run history:** with `Umbraco.Community.Merchello.Automate`, runs keep copies of order and customer data until their retention time is over. Merchello cannot delete them. The checklist after an erasure reminds you. A hard delete has no checklist, so keep the [retention time](../automation/index.md#4-personal-data-in-run-history) short.
 - **Email pickup folder:** if Umbraco writes emails to a folder on disk (`Umbraco:CMS:Global:Smtp:PickupDirectoryLocation`), clean that folder yourself.
 - **Short names in free text:** Merchello removes a name where it is a word of its own, so erasing "Ali" does not change "Alipay". A nickname or another spelling in a note stays. IDs, references, statuses and dates are not changed, unless they hold the email address, the full name or the phone number.
 - **Tracking numbers** stay on shipments.

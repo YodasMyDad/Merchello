@@ -22,6 +22,7 @@ using Merchello.Core.DataSync.Services.Interfaces;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Locality.Models;
@@ -70,7 +71,8 @@ public class CustomerPrivacyService(
     IDataProtectionProvider? dataProtectionProvider = null,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerPrivacyService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IEnumerable<IExternalCustomerDataStore>? externalDataStores = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -437,22 +439,7 @@ public class CustomerPrivacyService(
         {
             exportPackage = await scope.ExecuteWithContextAsync(async db =>
             {
-                var normalizedEmail = customer.Email.Trim().ToLowerInvariant();
-                var mergedFromCustomerIds = ExtractMergedFromCustomerIds(customer.ExtendedData);
-                var allCustomerAuditIds = mergedFromCustomerIds.Append(customer.Id).Distinct().ToList();
-                var dsarHistoricalEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (!string.IsNullOrWhiteSpace(customer.Email))
-                {
-                    dsarHistoricalEmails.Add(customer.Email.Trim());
-                }
-                foreach (var mergedEmail in ExtractMergedFromEmails(customer.ExtendedData))
-                {
-                    if (!string.IsNullOrWhiteSpace(mergedEmail))
-                    {
-                        dsarHistoricalEmails.Add(mergedEmail.Trim());
-                    }
-                }
-                await HarvestCustomerOwnedHistoricalEmailsAsync(db, customer.Id, allCustomerAuditIds, dsarHistoricalEmails, ct);
+                var allCustomerAuditIds = CustomerEmailAddresses.GetCustomerIds(customer.Id, customer.ExtendedData);
 
                 List<ExternalProcessorChecklistItemDto> externalSystems = [];
                 var seenExternalRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -508,22 +495,15 @@ public class CustomerPrivacyService(
                     .ToListAsync(ct);
 
                 var invoiceIds = invoices.Select(i => i.Id).ToList();
-                foreach (var inv in invoices)
-                {
-                    if (!string.IsNullOrWhiteSpace(inv.BillingAddress?.Email))
-                    {
-                        dsarHistoricalEmails.Add(inv.BillingAddress.Email.Trim());
-                    }
-                    if (!string.IsNullOrWhiteSpace(inv.ShippingAddress?.Email))
-                    {
-                        dsarHistoricalEmails.Add(inv.ShippingAddress.Email.Trim());
-                    }
-                }
-                var normalizedDsarHistoricalEmails = dsarHistoricalEmails
-                    .Select(e => e.ToLowerInvariant())
-                    .Where(e => !string.IsNullOrWhiteSpace(e) && !e.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
+                var addressBook = await CustomerEmailAddresses.FindAsync(
+                    db,
+                    customer.Id,
+                    customer.Email,
+                    customer.ExtendedData,
+                    invoices,
+                    otherAddresses: [],
+                    ct);
+                var searchableEmails = addressBook.Searchable;
                 var orderIds = invoices.SelectMany(i => i.Orders ?? []).Select(o => o.Id).ToList();
                 var shipmentIds = invoices.SelectMany(i => i.Orders ?? []).SelectMany(o => o.Shipments ?? []).Select(s => s.Id).ToList();
                 var paymentIds = invoices.SelectMany(i => i.Payments ?? []).Select(p => p.Id).ToList();
@@ -703,11 +683,11 @@ public class CustomerPrivacyService(
                         .ToListAsync(ct))
                     .ToDictionary(b => b.Id);
 
-                if (normalizedDsarHistoricalEmails.Count > 0)
+                if (searchableEmails.Count > 0)
                 {
                     var guestBaskets = await FindEmailMatchedGuestBasketsAsync(
                         db,
-                        normalizedDsarHistoricalEmails,
+                        searchableEmails,
                         asNoTracking: true,
                         ct);
                     foreach (var guestBasket in guestBaskets)
@@ -770,7 +750,7 @@ public class CustomerPrivacyService(
 
                 var abandonedCheckoutEntities = await db.AbandonedCheckouts.AsNoTracking()
                     .Where(a => a.CustomerId == customer.Id ||
-                                (a.Email != null && normalizedDsarHistoricalEmails.Contains(a.Email.ToLower())))
+                                (a.CustomerId == null && a.Email != null && searchableEmails.Contains(a.Email.ToLower())))
                     .OrderByDescending(a => a.DateCreated)
                     .ToListAsync(ct);
 
@@ -925,15 +905,14 @@ public class CustomerPrivacyService(
                 var giftCards = await db.GiftCards.AsNoTracking()
                     .Where(gc => gc.PurchasedByCustomerId == customer.Id ||
                                  gc.IssuedToCustomerId == customer.Id ||
-                                 (gc.RecipientEmail != null && normalizedDsarHistoricalEmails.Contains(gc.RecipientEmail.ToLower())))
+                                 (gc.IssuedToCustomerId == null && gc.RecipientEmail != null && searchableEmails.Contains(gc.RecipientEmail.ToLower())))
                     .OrderByDescending(gc => gc.DateCreated)
                     .ToListAsync(ct);
 
                 var giftCardDtos = giftCards.Select(gc =>
                 {
                     var isRecipient = gc.IssuedToCustomerId == customer.Id ||
-                                      (!string.IsNullOrWhiteSpace(gc.RecipientEmail) &&
-                                       dsarHistoricalEmails.Contains(gc.RecipientEmail.Trim()));
+                                      (gc.IssuedToCustomerId == null && addressBook.IsSearchable(gc.RecipientEmail));
                     var isPurchaser = gc.PurchasedByCustomerId == customer.Id;
                     var role = isPurchaser && isRecipient ? "PurchaserAndRecipient" : isRecipient ? "Recipient" : "Purchaser";
 
@@ -989,7 +968,7 @@ public class CustomerPrivacyService(
                     .Include(b => b.Product)
                     .Include(b => b.ProductRoot)
                     .Where(b => b.CustomerId == customer.Id ||
-                                normalizedDsarHistoricalEmails.Contains(b.NormalizedEmail))
+                                (b.CustomerId == null && searchableEmails.Contains(b.NormalizedEmail)))
                     .OrderByDescending(b => b.DateCreatedUtc)
                     .ToListAsync(ct);
                 var dsarBackInStockIds = backInStockEntities.Select(b => b.Id).ToList();
@@ -1079,10 +1058,10 @@ public class CustomerPrivacyService(
 
                     var dsarDraftOrderIds = await db.DraftOrders.AsNoTracking()
                         .Where(d => d.CustomerId == customer.Id ||
-                                    (d.CustomerId == null && normalizedDsarHistoricalEmails.Count > 0 &&
-                                     ((d.CustomerEmail != null && normalizedDsarHistoricalEmails.Contains(d.CustomerEmail.ToLower())) ||
-                                      (d.BillingAddress.Email != null && normalizedDsarHistoricalEmails.Contains(d.BillingAddress.Email.ToLower())) ||
-                                      (d.ShippingAddress.Email != null && normalizedDsarHistoricalEmails.Contains(d.ShippingAddress.Email.ToLower())))))
+                                    (d.CustomerId == null && searchableEmails.Count > 0 &&
+                                     ((d.CustomerEmail != null && searchableEmails.Contains(d.CustomerEmail.ToLower())) ||
+                                      (d.BillingAddress.Email != null && searchableEmails.Contains(d.BillingAddress.Email.ToLower())) ||
+                                      (d.ShippingAddress.Email != null && searchableEmails.Contains(d.ShippingAddress.Email.ToLower())))))
                         .Select(d => d.Id)
                         .ToListAsync(ct);
                     var dsarGiftCardIds = giftCards.Select(gc => gc.Id).ToList();
@@ -1098,14 +1077,15 @@ public class CustomerPrivacyService(
                         paymentIds,
                         abandonedCheckoutIds,
                         basketIds,
-                        normalizedDsarHistoricalEmails,
+                        searchableEmails,
                         emailOnly: true,
                         ct,
                         dsarDraftOrderIds,
                         dsarGiftCardIds,
                         dsarSubscriptionIds,
                         returnIds: dsarReturnIds,
-                        backInStockSubscriptionIds: dsarBackInStockIds);
+                        backInStockSubscriptionIds: dsarBackInStockIds,
+                        emailsInRecordsOfOthers: []);
 
                     foreach (var chunk in matchingEmailIds.Chunk(SqlInClauseChunkSize))
                     {
@@ -1129,6 +1109,13 @@ public class CustomerPrivacyService(
                     communications = communications
                         .OrderByDescending(d => d.DateCreatedUtc)
                         .ToList();
+                }
+
+                var omittedData = DsarOmittedRecords.Get(parameters.IncludeOperationalLogs, parameters.IncludeInternalNotes);
+                omittedData.AddRange((externalDataStores ?? []).Select(DsarOmittedRecords.CreateExternal));
+                if (addressBook.OrdersWithAddressOfOther.Count > 0)
+                {
+                    omittedData.Add(DsarOmittedRecords.CreateOtherAddress(addressBook.OrdersWithAddressOfOther));
                 }
 
                 return new CustomerDsarExportDto
@@ -1189,7 +1176,7 @@ public class CustomerPrivacyService(
                     MarketingConsentHistory = marketingConsentHistory,
                     AuditTrail = auditTrailEntries,
                     ExternalSystemsNotice = externalSystems,
-                    OmittedData = DsarOmittedRecords.Get(parameters.IncludeOperationalLogs, parameters.IncludeInternalNotes)
+                    OmittedData = omittedData
                 };
             });
             scope.Complete();
@@ -1521,12 +1508,12 @@ public class CustomerPrivacyService(
                 return false;
             }
 
-            // Extract any previously merged customer IDs, emails, and name parts before wiping Customer
+            // Keep the customers that were merged into this one and the name parts before wiping Customer
             var originalFirstName = trackedCustomer.FirstName?.Trim();
             var originalLastName = trackedCustomer.LastName?.Trim();
             var originalPhone = trackedCustomer.Phone;
-            var mergedFromCustomerIds = ExtractMergedFromCustomerIds(trackedCustomer.ExtendedData);
-            var mergedFromEmails = ExtractMergedFromEmails(trackedCustomer.ExtendedData);
+            var originalExtendedData = trackedCustomer.ExtendedData;
+            var allCustomerAuditIds = CustomerEmailAddresses.GetCustomerIds(trackedCustomer.Id, originalExtendedData);
 
             // (1) Scrub merchelloCustomers (keep Id, DateCreated, TaxExempt; unique anonEmail satisfies UQ IX(Email))
             trackedCustomer.Email = anonEmail;
@@ -1596,52 +1583,31 @@ public class CustomerPrivacyService(
             var contactValues = CollectContactValues(
                 [originalPhone, .. addresses.Select(a => a.Phone), .. invoiceAddresses.Select(a => a.Phone)],
                 [.. addresses.Select(a => a.AddressOne), .. invoiceAddresses.Select(a => a.AddressOne)]);
-            var historicalEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!string.IsNullOrWhiteSpace(originalEmail))
+            var addressBook = await CustomerEmailAddresses.FindAsync(
+                db,
+                trackedCustomer.Id,
+                originalEmail,
+                originalExtendedData,
+                invoices,
+                savedMethodsToRevoke.Select(m => m.BillingEmail),
+                ct);
+            if (addressBook.GetWarning() is { } otherAddressWarning)
             {
-                historicalEmails.Add(originalEmail);
+                warnings.Add(otherAddressWarning);
             }
-            foreach (var mergedEmail in mergedFromEmails)
-            {
-                if (!string.IsNullOrWhiteSpace(mergedEmail))
-                {
-                    historicalEmails.Add(mergedEmail.Trim());
-                }
-            }
-            foreach (var inv in invoices)
-            {
-                if (!string.IsNullOrWhiteSpace(inv.BillingAddress?.Email))
-                {
-                    historicalEmails.Add(inv.BillingAddress.Email.Trim());
-                }
-                if (!string.IsNullOrWhiteSpace(inv.ShippingAddress?.Email))
-                {
-                    historicalEmails.Add(inv.ShippingAddress.Email.Trim());
-                }
-            }
-            foreach (var revokedMethod in savedMethodsToRevoke)
-            {
-                if (!string.IsNullOrWhiteSpace(revokedMethod.BillingEmail))
-                {
-                    historicalEmails.Add(revokedMethod.BillingEmail.Trim());
-                }
-            }
-            var preScrubAuditIds = mergedFromCustomerIds.Append(trackedCustomer.Id).Distinct().ToList();
-            await HarvestCustomerOwnedHistoricalEmailsAsync(db, trackedCustomer.Id, preScrubAuditIds, historicalEmails, ct);
 
-            var normalizedHistoricalEmails = historicalEmails
-                .Select(e => e.ToLowerInvariant())
-                .Where(e => !string.IsNullOrWhiteSpace(e) && !e.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase))
-                .Distinct()
-                .ToList();
-            var emailSearchVariants = BuildEmailSearchVariants(normalizedHistoricalEmails);
+            // All addresses are only for text inside the customer's own records. One of them can be another customer's.
+            var historicalEmails = addressBook.All;
+            var searchableEmails = addressBook.Searchable;
+            var emailSearchVariants = BuildEmailSearchVariants(searchableEmails);
             var isSqlServer = !db.Database.IsSqlite();
 
             // (5 & 6) Scrub merchelloAbandonedCheckouts & hard-delete merchelloBaskets (including unlinked guest baskets)
             var abandonedCheckouts = await db.AbandonedCheckouts
                 .Where(a => a.CustomerId == trackedCustomer.Id ||
-                            (a.Email != null && normalizedHistoricalEmails.Contains(a.Email.ToLower())))
+                            (a.CustomerId == null && a.Email != null && searchableEmails.Contains(a.Email.ToLower())))
                 .ToListAsync(ct);
+            abandonedCheckouts.RemoveAll(a => a.CustomerId == null && !addressBook.IsSearchable(a.Email));
 
             var basketIdsToDelete = abandonedCheckouts
                 .Where(a => a.BasketId.HasValue)
@@ -1661,6 +1627,12 @@ public class CustomerPrivacyService(
                     .ToListAsync(ct);
                 foreach (var basket in linkedBaskets)
                 {
+                    if (basket.CustomerId is { } ownerId && ownerId != trackedCustomer.Id)
+                    {
+                        basketIdsToDelete.Remove(basket.Id);
+                        continue;
+                    }
+
                     customerBasketsById.TryAdd(basket.Id, basket);
                 }
             }
@@ -1668,7 +1640,7 @@ public class CustomerPrivacyService(
             // Match unlinked guest baskets (CustomerId == null) whose BillingAddress or ShippingAddress JSON contains an erased email
             var guestCandidates = await FindEmailMatchedGuestBasketsAsync(
                 db,
-                normalizedHistoricalEmails,
+                searchableEmails,
                 asNoTracking: false,
                 ct);
             foreach (var guestBasket in guestCandidates)
@@ -2015,27 +1987,34 @@ public class CustomerPrivacyService(
                 .Include(gc => gc.Transactions)
                 .Where(gc => gc.PurchasedByCustomerId == trackedCustomer.Id ||
                              gc.IssuedToCustomerId == trackedCustomer.Id ||
-                             (gc.RecipientEmail != null && normalizedHistoricalEmails.Contains(gc.RecipientEmail.ToLower())))
+                             (gc.IssuedToCustomerId == null && gc.RecipientEmail != null && searchableEmails.Contains(gc.RecipientEmail.ToLower())))
                 .ToListAsync(ct);
+            bool IsRecipient(GiftCard card) =>
+                card.IssuedToCustomerId == trackedCustomer.Id ||
+                (card.IssuedToCustomerId == null && addressBook.IsSearchable(card.RecipientEmail));
+            giftCards.RemoveAll(card => card.PurchasedByCustomerId != trackedCustomer.Id && !IsRecipient(card));
             var giftCardIds = giftCards.Select(gc => gc.Id).ToList();
 
             var draftOrders = await db.DraftOrders
                 .Include(d => d.LineItems)
                 .Where(d => d.CustomerId == trackedCustomer.Id ||
-                            (d.CustomerEmail != null && normalizedHistoricalEmails.Contains(d.CustomerEmail.ToLower())) ||
-                            (d.BillingAddress.Email != null && normalizedHistoricalEmails.Contains(d.BillingAddress.Email.ToLower())) ||
-                            (d.ShippingAddress.Email != null && normalizedHistoricalEmails.Contains(d.ShippingAddress.Email.ToLower())))
+                            (d.CustomerId == null &&
+                             ((d.CustomerEmail != null && searchableEmails.Contains(d.CustomerEmail.ToLower())) ||
+                              (d.BillingAddress.Email != null && searchableEmails.Contains(d.BillingAddress.Email.ToLower())) ||
+                              (d.ShippingAddress.Email != null && searchableEmails.Contains(d.ShippingAddress.Email.ToLower())))))
                 .ToListAsync(ct);
-            var ownedDraftOrderIds = draftOrders
-                .Where(d => !d.CustomerId.HasValue || d.CustomerId.Value == trackedCustomer.Id)
-                .Select(d => d.Id)
-                .ToList();
+            draftOrders.RemoveAll(d => d.CustomerId == null &&
+                                       !addressBook.IsSearchable(d.CustomerEmail) &&
+                                       !addressBook.IsSearchable(d.BillingAddress.Email) &&
+                                       !addressBook.IsSearchable(d.ShippingAddress.Email));
+            var draftOrderIds = draftOrders.Select(d => d.Id).ToList();
 
             var reviewInvitationsById = new Dictionary<Guid, ReviewInvitation>();
             var directInvitations = await db.ReviewInvitations
                 .Where(i => i.CustomerId == trackedCustomer.Id ||
-                            normalizedHistoricalEmails.Contains(i.CustomerEmail.ToLower()))
+                            (i.CustomerId == null && searchableEmails.Contains(i.CustomerEmail.ToLower())))
                 .ToListAsync(ct);
+            directInvitations.RemoveAll(i => i.CustomerId == null && !addressBook.IsSearchable(i.CustomerEmail));
             foreach (var inv in directInvitations)
             {
                 reviewInvitationsById[inv.Id] = inv;
@@ -2074,15 +2053,18 @@ public class CustomerPrivacyService(
 
             var backInStockToDelete = await db.BackInStockSubscriptions
                 .Where(b => b.CustomerId == trackedCustomer.Id ||
-                            normalizedHistoricalEmails.Contains(b.NormalizedEmail))
+                            (b.CustomerId == null && searchableEmails.Contains(b.NormalizedEmail)))
                 .ToListAsync(ct);
+            backInStockToDelete.RemoveAll(b => b.CustomerId == null && !addressBook.IsSearchable(b.NormalizedEmail));
             var backInStockIdsForDeliveries = backInStockToDelete.Select(b => b.Id).ToList();
 
             var productReviewIdsForScrubbing = (await db.ProductReviews.AsNoTracking()
                     .Where(r => r.CustomerId == trackedCustomer.Id ||
-                                (r.AuthorEmail != null && normalizedHistoricalEmails.Contains(r.AuthorEmail.ToLower())))
-                    .Select(r => r.Id)
+                                (r.CustomerId == null && r.AuthorEmail != null && searchableEmails.Contains(r.AuthorEmail.ToLower())))
+                    .Select(r => new { r.Id, r.CustomerId, r.AuthorEmail })
                     .ToListAsync(ct))
+                .Where(r => r.CustomerId != null || addressBook.IsSearchable(r.AuthorEmail))
+                .Select(r => r.Id)
                 .ToHashSet();
             foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
             {
@@ -2108,16 +2090,17 @@ public class CustomerPrivacyService(
                 paymentIds,
                 abandonedCheckoutIds,
                 basketIdsToDelete.ToList(),
-                normalizedHistoricalEmails,
+                searchableEmails,
                 emailOnly: false,
                 ct,
-                ownedDraftOrderIds,
+                draftOrderIds,
                 giftCardIds,
                 subscriptionIds,
                 reviewInvitationIds,
                 customerReturnIdsForDeliveries.ToList(),
                 backInStockIdsForDeliveries,
-                productReviewIdsList);
+                productReviewIdsList,
+                emailsInRecordsOfOthers: addressBook.Own);
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -2274,9 +2257,10 @@ public class CustomerPrivacyService(
                 }
             }
 
+            var ownInvoiceAddresses = invoiceAddresses.Where(a => !addressBook.IsOfOtherCustomer(a.Email)).ToList();
+
             // (17) Note that the customer has to go from imports and exports too. Step 3d does it: together with this
             // transaction it would block a running import.
-            var allCustomerAuditIds = mergedFromCustomerIds.Append(trackedCustomer.Id).Distinct().ToList();
             dataSyncEraser = new DataSyncCustomerDataEraser(
                 efCoreScopeProvider,
                 dataSyncArtifactService,
@@ -2285,9 +2269,11 @@ public class CustomerPrivacyService(
                 {
                     CustomerIds = allCustomerAuditIds,
                     RelatedEntityIds = [.. invoiceIds, .. productReviewIdsList],
-                    Emails = normalizedHistoricalEmails,
+                    Emails = searchableEmails,
                     FullName = originalFullName,
-                    OtherValues = contactValues,
+                    OtherValues = CollectContactValues(
+                        [originalPhone, .. addresses.Select(a => a.Phone), .. ownInvoiceAddresses.Select(a => a.Phone)],
+                        [.. addresses.Select(a => a.AddressOne), .. ownInvoiceAddresses.Select(a => a.AddressOne)]),
                     ReplacementKey = anonEmail
                 },
                 logger);
@@ -2295,7 +2281,7 @@ public class CustomerPrivacyService(
 
             // (17b) Remove the customer's email addresses from segment rules, names and descriptions
             warnings.AddRange(await CustomerSegmentEmailEraser.EraseAsync(
-                db, trackedCustomer.Id, normalizedHistoricalEmails, anonymizedAtUtc, ct));
+                db, trackedCustomer.Id, addressBook.Unshared, anonymizedAtUtc, ct));
 
             // (18) Scrub merchelloReturns & merchelloReturnLineItems
             var returns = await db.Returns
@@ -2348,9 +2334,7 @@ public class CustomerPrivacyService(
                     card.PurchasedByCustomerId = null;
                 }
 
-                if (card.IssuedToCustomerId == trackedCustomer.Id ||
-                    (!string.IsNullOrWhiteSpace(card.RecipientEmail) &&
-                     normalizedHistoricalEmails.Contains(card.RecipientEmail.Trim().ToLowerInvariant())))
+                if (IsRecipient(card))
                 {
                     card.IssuedToCustomerId = null;
                     card.RecipientEmail = null;
@@ -2367,43 +2351,9 @@ public class CustomerPrivacyService(
                 card.DateUpdated = anonymizedAtUtc;
             }
 
-            // (20b) Scrub merchelloDraftOrders PII while preserving financial totals, tax jurisdiction, and third-party owners
+            // (20b) Scrub merchelloDraftOrders PII while preserving financial totals and tax jurisdiction
             foreach (var draft in draftOrders)
             {
-                // Cross-customer draft order where another customer owns the draft:
-                // independently scrub ONLY the address(es)/email matching the erased customer, never cancel or wipe another customer's draft.
-                if (draft.CustomerId.HasValue && draft.CustomerId.Value != trackedCustomer.Id)
-                {
-                    var draftModified = false;
-                    if (!string.IsNullOrWhiteSpace(draft.ShippingAddress.Email) &&
-                        normalizedHistoricalEmails.Contains(draft.ShippingAddress.Email.Trim().ToLowerInvariant()))
-                    {
-                        ScrubOwnedAddressInPlace(draft.ShippingAddress, emailReplacement: null);
-                        draftModified = true;
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(draft.BillingAddress.Email) &&
-                        normalizedHistoricalEmails.Contains(draft.BillingAddress.Email.Trim().ToLowerInvariant()))
-                    {
-                        ScrubOwnedAddressInPlace(draft.BillingAddress, emailReplacement: null);
-                        draftModified = true;
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(draft.CustomerEmail) &&
-                        normalizedHistoricalEmails.Contains(draft.CustomerEmail.Trim().ToLowerInvariant()))
-                    {
-                        draft.CustomerEmail = null;
-                        draftModified = true;
-                    }
-
-                    if (draftModified)
-                    {
-                        draft.DateUpdated = anonymizedAtUtc;
-                    }
-
-                    continue;
-                }
-
                 if (draft.ReserveInventory && draft.Status is DraftOrderStatus.Open or DraftOrderStatus.LinkSent)
                 {
                     draftIdsToReleaseInventoryHolds.Add(draft.Id);
@@ -2431,12 +2381,15 @@ public class CustomerPrivacyService(
                 draft.DateUpdated = anonymizedAtUtc;
             }
 
+            // (20c) Take the customer's own address out of records that belong to someone else, and leave the rest of them
+            await CustomerAddressInOtherRecords.RemoveAsync(db, trackedCustomer.Id, addressBook.Own, anonEmail, anonymizedAtUtc, ct);
+
             // (21) Remove customerId from SpecificCustomers in Discounts & UpsellRules
             var eligibilityRulesUpdated = await CustomerEligibilityRuleHelper.RemoveCustomerFromEligibilityRulesAsync(
                 db,
                 trackedCustomer.Id,
                 ct);
-            await CustomerEligibilityRuleHelper.RedactEmailsFromOffersAsync(db, trackedCustomer.Id, normalizedHistoricalEmails, ct);
+            await CustomerEligibilityRuleHelper.RedactEmailsFromOffersAsync(db, addressBook.Unshared, ct);
 
             // (22) Redact existing customer AuditTrailEntries (including merged source IDs, related entities,
             // historical emails, UserEmail/UserName, ExtendedData, and IpAddress/UserAgent) + append 1 zero-PII compliance record
@@ -2454,7 +2407,7 @@ public class CustomerPrivacyService(
             await AddAuditEntityMatchesAsync(db, "Payment", paymentIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "Return", returnIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "Subscription", subscriptionIds, directEntityAuditIds, ct);
-            await AddAuditEntityMatchesAsync(db, "DraftOrder", ownedDraftOrderIds, directEntityAuditIds, ct);
+            await AddAuditEntityMatchesAsync(db, "DraftOrder", draftOrderIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "GiftCard", giftCardIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "Basket", basketIdsToDelete.ToList(), directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "AbandonedCheckout", abandonedCheckoutIds, directEntityAuditIds, ct);
@@ -2486,7 +2439,7 @@ public class CustomerPrivacyService(
                 }
             }
 
-            foreach (var email in normalizedHistoricalEmails)
+            foreach (var email in searchableEmails)
             {
                 var rawLikePattern = BuildSqlLikeContainsPattern(email, isSqlServer);
                 var jsonLikePattern = BuildSqlLikeContainsPattern(GetJsonEncodedLowerToken(email), isSqlServer);
@@ -2522,12 +2475,14 @@ public class CustomerPrivacyService(
 
                 foreach (var entry in existingAuditEntries)
                 {
+                    // An entry about something else was found by its text. It can also name the other customer.
+                    IReadOnlyCollection<string> entryEmails = directEntityAuditIds.Contains(entry.Id) ? historicalEmails : searchableEmails;
                     var isDirectCustomerEntry =
                         (entry.EntityType == "Customer" && allCustomerAuditIds.Contains(entry.EntityId)) ||
                         (entry.ParentEntityType == "Customer" && entry.ParentEntityId.HasValue && allCustomerAuditIds.Contains(entry.ParentEntityId.Value));
 
-                    var redactedUserEmail = RedactCustomerTokens(entry.UserEmail, historicalEmails, originalFullName);
-                    var redactedUserName = RedactCustomerTokens(entry.UserName, historicalEmails, originalFullName);
+                    var redactedUserEmail = RedactCustomerTokens(entry.UserEmail, entryEmails, originalFullName);
+                    var redactedUserName = RedactCustomerTokens(entry.UserName, entryEmails, originalFullName);
                     var userMatchedCustomerPii =
                         !string.Equals(redactedUserEmail, entry.UserEmail, StringComparison.Ordinal) ||
                         !string.Equals(redactedUserName, entry.UserName, StringComparison.Ordinal);
@@ -2554,16 +2509,16 @@ public class CustomerPrivacyService(
                         var origDesc = entry.ActionDescription;
                         var origExtJson = entry.ExtendedData is { Count: > 0 } ? JsonSerializer.Serialize(entry.ExtendedData) : null;
 
-                        entry.EntityReference = RedactCustomerTokens(entry.EntityReference, historicalEmails, originalFullName, pickedUpByTokens);
-                        entry.OldValue = RedactCustomerTokens(entry.OldValue, historicalEmails, originalFullName, pickedUpByTokens);
-                        entry.NewValue = RedactCustomerTokens(entry.NewValue, historicalEmails, originalFullName, pickedUpByTokens);
-                        entry.ChangesJson = RedactCustomerTokens(entry.ChangesJson, historicalEmails, originalFullName, pickedUpByTokens);
-                        entry.ActionDescription = RedactCustomerTokens(entry.ActionDescription, historicalEmails, originalFullName, pickedUpByTokens);
+                        entry.EntityReference = RedactCustomerTokens(entry.EntityReference, entryEmails, originalFullName, pickedUpByTokens);
+                        entry.OldValue = RedactCustomerTokens(entry.OldValue, entryEmails, originalFullName, pickedUpByTokens);
+                        entry.NewValue = RedactCustomerTokens(entry.NewValue, entryEmails, originalFullName, pickedUpByTokens);
+                        entry.ChangesJson = RedactCustomerTokens(entry.ChangesJson, entryEmails, originalFullName, pickedUpByTokens);
+                        entry.ActionDescription = RedactCustomerTokens(entry.ActionDescription, entryEmails, originalFullName, pickedUpByTokens);
                         entry.UserEmail = redactedUserEmail;
                         entry.UserName = redactedUserName;
                         if (entry.ExtendedData is { Count: > 0 })
                         {
-                            entry.ExtendedData = ScrubPiiExtendedData(entry.ExtendedData, historicalEmails, originalFullName, pickedUpByTokens);
+                            entry.ExtendedData = ScrubPiiExtendedData(entry.ExtendedData, entryEmails, originalFullName, pickedUpByTokens);
                         }
 
                         var newExtJson = entry.ExtendedData is { Count: > 0 } ? JsonSerializer.Serialize(entry.ExtendedData) : null;
@@ -2592,6 +2547,7 @@ public class CustomerPrivacyService(
 
             // (23) Redact customer PII tokens from staged MCP action proposals (by raw + JSON-escaped historical emails AND customer IDs)
             var matchedProposalIds = new HashSet<Guid>();
+            var ownProposalIds = new HashSet<Guid>();
             foreach (var emailVariant in emailSearchVariants)
             {
                 var ids = await db.McpActionProposals.AsNoTracking()
@@ -2626,6 +2582,7 @@ public class CustomerPrivacyService(
                 foreach (var id in ids)
                 {
                     matchedProposalIds.Add(id);
+                    ownProposalIds.Add(id);
                 }
             }
 
@@ -2637,8 +2594,9 @@ public class CustomerPrivacyService(
                     .ToListAsync(ct);
                 foreach (var proposal in matchingProposals)
                 {
-                    proposal.Title = RedactCustomerTokens(proposal.Title, historicalEmails, originalFullName) ?? string.Empty;
-                    proposal.Summary = RedactCustomerTokens(proposal.Summary, historicalEmails, originalFullName) ?? string.Empty;
+                    IReadOnlyCollection<string> proposalEmails = ownProposalIds.Contains(proposal.Id) ? historicalEmails : searchableEmails;
+                    proposal.Title = RedactCustomerTokens(proposal.Title, proposalEmails, originalFullName) ?? string.Empty;
+                    proposal.Summary = RedactCustomerTokens(proposal.Summary, proposalEmails, originalFullName) ?? string.Empty;
                     if (proposal.Status is McpProposalStatus.Pending or McpProposalStatus.Executing)
                     {
                         // Cancel live proposals targeting an erased customer so stale proposals cannot execute
@@ -2651,33 +2609,19 @@ public class CustomerPrivacyService(
                     proposal.PayloadJson = null;
                     proposal.PreviewJson = null;
                     proposal.ResultJson = null;
-                    proposal.ConfirmationPhrase = RedactCustomerTokens(proposal.ConfirmationPhrase, historicalEmails, originalFullName);
+                    proposal.ConfirmationPhrase = RedactCustomerTokens(proposal.ConfirmationPhrase, proposalEmails, originalFullName);
                 }
             }
 
             // (24) Anonymize ProductReviews (chunked invoiceIds, Title/Body/MerchantReply redaction, PhotosJson cleanup) and cancel/anonymize ReviewInvitations
-            var reviewsById = new Dictionary<Guid, ProductReview>();
-            var directReviews = await db.ProductReviews
-                .Where(r => r.CustomerId == trackedCustomer.Id ||
-                            (r.AuthorEmail != null && normalizedHistoricalEmails.Contains(r.AuthorEmail.ToLower())))
-                .ToListAsync(ct);
-            foreach (var r in directReviews)
-            {
-                reviewsById[r.Id] = r;
-            }
-            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            List<ProductReview> reviews = [];
+            foreach (var chunk in productReviewIdsList.Chunk(SqlInClauseChunkSize))
             {
                 var chunkIds = chunk.ToList();
-                var batch = await db.ProductReviews
-                    .Where(r => r.InvoiceId.HasValue && chunkIds.Contains(r.InvoiceId.Value))
-                    .ToListAsync(ct);
-                foreach (var r in batch)
-                {
-                    reviewsById.TryAdd(r.Id, r);
-                }
+                reviews.AddRange(await db.ProductReviews.Where(r => chunkIds.Contains(r.Id)).ToListAsync(ct));
             }
 
-            foreach (var review in reviewsById.Values)
+            foreach (var review in reviews)
             {
                 review.CustomerId = null;
                 review.AuthorEmail = null;
@@ -2762,7 +2706,7 @@ public class CustomerPrivacyService(
             });
             db.AuditTrailEntries.Add(complianceAuditEntry);
 
-            if (PossibleAddressFinder.GetWarning(db, normalizedHistoricalEmails) is { } possibleAddressWarning)
+            if (PossibleAddressFinder.GetWarning(db, searchableEmails) is { } possibleAddressWarning)
             {
                 warnings.Add(possibleAddressWarning);
             }
@@ -2808,6 +2752,11 @@ public class CustomerPrivacyService(
         // The erasure is committed. Everything below is best-effort cleanup that must run to completion whatever happens
         // to the request: it uses CancellationToken.None, and every step catches and reports its failure as a warning so
         // the linked member deletion and CustomerErasedNotification are always reached.
+
+        foreach (var store in externalDataStores ?? [])
+        {
+            AddExternalRef(externalChecklist, seenExternalRefs, store.Name, store.Provider, "Copies of customer data", store.ErasureAction);
+        }
 
         // 3. First, so that a running import is told as soon as possible. Remove the customer from DataSync sessions, runs, issues, records and presets, and delete the files that hold them
         if (dataSyncEraser != null)
@@ -3124,113 +3073,6 @@ public class CustomerPrivacyService(
         }
     }
 
-    internal static async Task HarvestCustomerOwnedHistoricalEmailsAsync(
-        MerchelloDbContext db,
-        Guid customerId,
-        IReadOnlyCollection<Guid> allCustomerAuditIds,
-        HashSet<string> historicalEmails,
-        CancellationToken ct)
-    {
-        static void AddIfRealEmail(HashSet<string> target, string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return;
-            }
-
-            var trimmed = value.Trim();
-            if (trimmed.Contains('@') && !trimmed.EndsWith("@deleted.invalid", StringComparison.OrdinalIgnoreCase))
-            {
-                target.Add(trimmed);
-            }
-        }
-
-        var abandonedEmails = await db.AbandonedCheckouts.AsNoTracking()
-            .Where(a => a.CustomerId == customerId && a.Email != null)
-            .Select(a => a.Email)
-            .ToListAsync(ct);
-        foreach (var email in abandonedEmails)
-        {
-            AddIfRealEmail(historicalEmails, email);
-        }
-
-        var customerBaskets = await db.Baskets.AsNoTracking()
-            .Where(b => b.CustomerId == customerId)
-            .Select(b => new { BillingEmail = b.BillingAddress.Email, ShippingEmail = b.ShippingAddress.Email })
-            .ToListAsync(ct);
-        foreach (var basket in customerBaskets)
-        {
-            AddIfRealEmail(historicalEmails, basket.BillingEmail);
-            AddIfRealEmail(historicalEmails, basket.ShippingEmail);
-        }
-
-        var savedMethodEmails = await db.SavedPaymentMethods.AsNoTracking()
-            .Where(m => m.CustomerId == customerId && m.BillingEmail != null)
-            .Select(m => m.BillingEmail)
-            .ToListAsync(ct);
-        foreach (var email in savedMethodEmails)
-        {
-            AddIfRealEmail(historicalEmails, email);
-        }
-
-        var draftEmails = await db.DraftOrders.AsNoTracking()
-            .Where(d => d.CustomerId == customerId)
-            .Select(d => new
-            {
-                d.CustomerEmail,
-                BillingEmail = d.BillingAddress.Email,
-                ShippingEmail = d.ShippingAddress.Email
-            })
-            .ToListAsync(ct);
-        foreach (var draft in draftEmails)
-        {
-            AddIfRealEmail(historicalEmails, draft.CustomerEmail);
-            AddIfRealEmail(historicalEmails, draft.BillingEmail);
-            AddIfRealEmail(historicalEmails, draft.ShippingEmail);
-        }
-
-        var reviewInvitationEmails = await db.ReviewInvitations.AsNoTracking()
-            .Where(i => i.CustomerId == customerId)
-            .Select(i => i.CustomerEmail)
-            .ToListAsync(ct);
-        foreach (var email in reviewInvitationEmails)
-        {
-            AddIfRealEmail(historicalEmails, email);
-        }
-
-        var backInStockEmails = await db.BackInStockSubscriptions.AsNoTracking()
-            .Where(b => b.CustomerId == customerId)
-            .Select(b => b.Email)
-            .ToListAsync(ct);
-        foreach (var email in backInStockEmails)
-        {
-            AddIfRealEmail(historicalEmails, email);
-        }
-
-        var productReviewEmails = await db.ProductReviews.AsNoTracking()
-            .Where(r => r.CustomerId == customerId && r.AuthorEmail != null)
-            .Select(r => r.AuthorEmail)
-            .ToListAsync(ct);
-        foreach (var email in productReviewEmails)
-        {
-            AddIfRealEmail(historicalEmails, email);
-        }
-
-        if (allCustomerAuditIds.Count > 0)
-        {
-            var auditRefs = await db.AuditTrailEntries.AsNoTracking()
-                .Where(e => e.EntityType == "Customer" &&
-                            allCustomerAuditIds.Contains(e.EntityId) &&
-                            e.EntityReference != null)
-                .Select(e => e.EntityReference)
-                .ToListAsync(ct);
-            foreach (var entityRef in auditRefs)
-            {
-                AddIfRealEmail(historicalEmails, entityRef);
-            }
-        }
-    }
-
     internal static async Task<List<Basket>> FindEmailMatchedGuestBasketsAsync(
         MerchelloDbContext db,
         IReadOnlyCollection<string> normalizedHistoricalEmails,
@@ -3282,6 +3124,9 @@ public class CustomerPrivacyService(
         return matchedById.Values.ToList();
     }
 
+    /// <param name="emailsInRecordsOfOthers">
+    /// The addresses that also count on a message about a record of another customer. Null: every address does.
+    /// </param>
     internal static async Task<HashSet<Guid>> GetMatchingOutboundDeliveryIdsAsync(
         MerchelloDbContext db,
         Guid customerId,
@@ -3300,7 +3145,8 @@ public class CustomerPrivacyService(
         List<Guid>? reviewInvitationIds = null,
         List<Guid>? returnIds = null,
         List<Guid>? backInStockSubscriptionIds = null,
-        List<Guid>? productReviewIds = null)
+        List<Guid>? productReviewIds = null,
+        IReadOnlyCollection<string>? emailsInRecordsOfOthers = null)
     {
         IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
         if (emailOnly)
@@ -3321,9 +3167,13 @@ public class CustomerPrivacyService(
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
+        // Found by an address alone, so it can be a message about another customer's order
+        HashSet<Guid> maybeOfOthers = [];
+
         // Exact email address matches in EmailRecipients and CC/BCC ExtendedData (server-side SQL LIKE prefilter + exact token verification)
         foreach (var normalizedEmail in distinctEmails)
         {
+            var foundIds = emailsInRecordsOfOthers?.Contains(normalizedEmail) == false ? maybeOfOthers : matchingIds;
             var recipientCandidates = await baseQuery
                 .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))
                 .Select(d => new { d.Id, d.EmailRecipients })
@@ -3333,7 +3183,7 @@ public class CustomerPrivacyService(
             {
                 if (ContainsExactEmailAddress(candidate.EmailRecipients, normalizedEmail))
                 {
-                    matchingIds.Add(candidate.Id);
+                    foundIds.Add(candidate.Id);
                 }
             }
 
@@ -3371,10 +3221,13 @@ public class CustomerPrivacyService(
                     ContainsExactEmailAddress(bcc, normalizedEmail) ||
                     ContainsExactEmailAddress(replyTo, normalizedEmail))
                 {
-                    matchingIds.Add(candidate.Id);
+                    foundIds.Add(candidate.Id);
                 }
             }
         }
+
+        maybeOfOthers.ExceptWith(await OutboundDeliveryOwners.FindOfOtherCustomersAsync(db, customerId, maybeOfOthers, ct));
+        matchingIds.UnionWith(maybeOfOthers);
 
         await AddEntityMatchesAsync(baseQuery, "Invoice", invoiceIds, matchingIds, ct);
         await AddEntityMatchesAsync(baseQuery, "Order", orderIds, matchingIds, ct);
@@ -3543,7 +3396,7 @@ public class CustomerPrivacyService(
             .Distinct(StringComparer.OrdinalIgnoreCase)
     ];
 
-    private static void ScrubOwnedAddressInPlace(Address address, string? emailReplacement)
+    internal static void ScrubOwnedAddressInPlace(Address address, string? emailReplacement)
     {
         // Preserve Country, CountryCode, CountyState.Name, and CountyState.RegionCode for tax law compliance
         address.Name = AnonymizedNamePlaceholder;
@@ -3688,87 +3541,6 @@ public class CustomerPrivacyService(
                 matchingIds.Add(id);
             }
         }
-    }
-
-    private static List<Guid> ExtractMergedFromCustomerIds(Dictionary<string, object>? extendedData)
-    {
-        List<Guid> ids = [];
-        foreach (var item in ExtractStringListFromExtendedData(extendedData, CustomerMergeService.MergedFromExtendedDataKey))
-        {
-            if (Guid.TryParse(item, out var g))
-            {
-                ids.Add(g);
-            }
-        }
-
-        return ids;
-    }
-
-    private static List<string> ExtractMergedFromEmails(Dictionary<string, object>? extendedData) =>
-        ExtractStringListFromExtendedData(extendedData, CustomerMergeService.MergedFromEmailsExtendedDataKey);
-
-    private static List<string> ExtractStringListFromExtendedData(Dictionary<string, object>? extendedData, string key)
-    {
-        List<string> values = [];
-        if (extendedData == null || !extendedData.TryGetValue(key, out var raw) || raw == null)
-        {
-            return values;
-        }
-
-        if (raw is JsonElement element && element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-            {
-                var str = item.ValueKind == JsonValueKind.String ? item.GetString() : item.ToString();
-                if (!string.IsNullOrWhiteSpace(str))
-                {
-                    values.Add(str);
-                }
-            }
-
-            return values;
-        }
-
-        var unwrapped = raw.UnwrapJsonElement();
-        if (unwrapped is IEnumerable<string> stringList)
-        {
-            values.AddRange(stringList.Where(s => !string.IsNullOrWhiteSpace(s)));
-        }
-        else if (unwrapped is IEnumerable<object> objectList)
-        {
-            foreach (var item in objectList)
-            {
-                var str = item?.UnwrapJsonElement()?.ToString();
-                if (!string.IsNullOrWhiteSpace(str))
-                {
-                    values.Add(str);
-                }
-            }
-        }
-        else if (unwrapped is string jsonOrSingle && !string.IsNullOrWhiteSpace(jsonOrSingle))
-        {
-            if (jsonOrSingle.StartsWith('['))
-            {
-                try
-                {
-                    var parsed = JsonSerializer.Deserialize<List<string>>(jsonOrSingle);
-                    if (parsed != null)
-                    {
-                        values.AddRange(parsed.Where(s => !string.IsNullOrWhiteSpace(s)));
-                    }
-                }
-                catch
-                {
-                    // Ignore malformed history payload
-                }
-            }
-            else
-            {
-                values.Add(jsonOrSingle);
-            }
-        }
-
-        return values;
     }
 
     private static void CollectInvoiceExternalSystems(

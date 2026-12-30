@@ -18,13 +18,7 @@ public partial class CheckoutExpressPaymentService
     /// </summary>
     private CheckoutApiResult WarnWhenMoneyIsKept(CheckoutApiResult result) =>
         _keepsMoney && result.Payload is ExpressCheckoutResponseDto { Success: false, ErrorCode: not "PAYMENT_UNCONFIRMED" } answer
-            ? CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
-            {
-                Success = false,
-                InvoiceId = answer.InvoiceId,
-                ErrorMessage = UnconfirmedPaymentResults.Message,
-                ErrorCode = "PAYMENT_UNCONFIRMED"
-            })
+            ? UnconfirmedPaymentResults.CreateExpress(answer.InvoiceId)
             : result;
 
     /// <summary>

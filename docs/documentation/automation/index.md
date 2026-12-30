@@ -138,9 +138,22 @@ Every Workspace's bound Umbraco API User is evaluated live on every trigger disp
 
 `merchello.invokeMerchelloAction` permits only `ActionBehavior.ServerSide` actions (rejecting Sidebar UI and Download actions) and checks the target action's `ActionMetadata.RequiredPermission` (or category default) against the Workspace Service Account before execution.
 
-### 4. GDPR Zero-PII & Zero-Secret Run History
+### 4. Personal Data in Run History
 
-Because Automate persists trigger and action payloads in Run History:
+Umbraco Automate stores what each trigger and action returned, and you can see it in Run History. **Some of it is personal data**, such as the email address, name or phone number of the buyer:
+
+- **Triggers** about orders, invoices, payments, returns, shipments, checkouts, customers, draft orders, gift cards, digital products and fulfilment.
+- **Actions** *Get Customer*, *Get Invoice* and *Issue Gift Card*.
+
+Merchello cannot remove a customer from these runs. Exports and erasures [say so](../customers/gdpr-and-privacy.md#what-you-have-to-do-yourself), and Automate deletes the runs when they are old. By default it keeps a run for 90 days, and at most 1,000 runs per automation. A shorter time is better for privacy:
+
+```json
+{
+  "Umbraco": { "Automate": { "RunCleanup": { "Enabled": true, "RetentionDays": 30, "MaxRunsPerAutomation": 1000 } } }
+}
+```
+
+What is never stored there:
 
 - **`Customer Erased (GDPR)` (`merchello.customerErased`):** Emits **strictly zero PII** (`customerId`, `anonymizedAtUtc`, `anonymizedBy`, `linkedMemberDeleted`, `invoicesPreservedAndScrubbed` only).
 - **Anonymized Customer Suppression:** `MerchelloAutomateNotificationBridgeHandler` skips `CustomerSavedNotification` when `customer.IsAnonymized == true` so erasure never fires `Customer Updated`.

@@ -406,6 +406,22 @@ public class InvoiceService(
             };
         }
 
+        // The address comes from the checkout, the prices from the basket. The country picker of the shop, for example in
+        // another tab, changes only the basket. Saving the address again prices it for the right country.
+        if (!linkedDraftOrderId.HasValue &&
+            !string.IsNullOrWhiteSpace(basket.ShippingAddress.CountryCode) &&
+            !string.IsNullOrWhiteSpace(checkoutSession.ShippingAddress.CountryCode) &&
+            !(runtimeSettings?.Merchello ?? _settings).IsSameCountry(basket.ShippingAddress.CountryCode, checkoutSession.ShippingAddress.CountryCode))
+        {
+            logger.LogWarning(
+                "No order for basket {BasketId}: it is priced for {BasketCountry}, but goes to {DeliveryCountry}.",
+                basket.Id,
+                basket.ShippingAddress.CountryCode,
+                checkoutSession.ShippingAddress.CountryCode);
+            result.AddErrorMessage("The delivery country of your basket has changed. Please check your delivery address and try again.");
+            return result;
+        }
+
         // Validate billing email exists
         var billingEmail = checkoutSession.BillingAddress.Email;
         if (string.IsNullOrWhiteSpace(billingEmail))
@@ -2794,22 +2810,8 @@ public class InvoiceService(
         return finalCost;
     }
 
-    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
-    {
-        if (!extendedData.TryGetValue(key, out var value))
-        {
-            return 0m;
-        }
-
-        try
-        {
-            return Convert.ToDecimal(value.UnwrapJsonElement(), CultureInfo.InvariantCulture);
-        }
-        catch
-        {
-            return 0m;
-        }
-    }
+    private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key) =>
+        extendedData.GetValueOrDefault(key).ToDecimalOrZero();
 
     private LineItem CreateOrderDiscountLineItem(
         LineItem discountLineItem,

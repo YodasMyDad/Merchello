@@ -60,13 +60,13 @@ export enum DataSyncInventoryStockSource {
 
 export enum DataSyncPaymentReconciliationMode {
   TrustSourceFinancialStatus = 0,
-  StrictSourceAmounts = 1,
+  StrictLedgerBalance = 1,
 }
 
 export enum DataSyncMissingEmailPolicy {
-  SynthesizePlaceholder = 0,
+  FlagForReview = 0,
   Skip = 1,
-  FlagForReview = 2,
+  SynthesizePlaceholder = 2,
 }
 
 export interface DataSyncTargetFieldDto {
@@ -123,6 +123,7 @@ export interface DataSyncCellOverrideDto {
 export interface DataSyncImportOptionsDto {
   updateMode: DataSyncUpdateMode;
   taxPriceMode: DataSyncTaxPriceMode;
+  orderTaxMode: DataSyncTaxPriceMode;
   sourceTaxRatePercent: number | null;
   defaultTaxGroupId: string | null;
   urlMode: DataSyncUrlMode;
@@ -201,6 +202,7 @@ export interface DataSyncUrlPreviewDto {
 export interface DataSyncPricePreviewDto {
   sku: string;
   sourcePrice: number;
+  /** Includes tax when storePricesIncludeTax of the preview says so. */
   storedNetPrice: number;
   taxRatePercent: number;
 }
@@ -219,6 +221,7 @@ export interface DataSyncDryRunPreviewDto {
   detectedLocations: string[];
   sampleUrlPreviews: DataSyncUrlPreviewDto[];
   samplePricePreviews: DataSyncPricePreviewDto[];
+  storePricesIncludeTax: boolean | null;
   customerLinkRatePercent: number | null;
   autoCreateCustomerCount: number;
   blankEmailCustomerCount: number;
@@ -227,6 +230,9 @@ export interface DataSyncDryRunPreviewDto {
   legacyTitleMatchedLineItemCount: number;
   unmatchedHistoricalLineItemCount: number;
   detectedOrderTaxMode: string | null;
+  taxInclusiveOrderCount: number;
+  taxExclusiveOrderCount: number;
+  untaxedOrderCount: number;
   fxDriftOrderCount: number;
   openUnfulfilledPaidOrders: string[];
   orderNumberRange: string | null;

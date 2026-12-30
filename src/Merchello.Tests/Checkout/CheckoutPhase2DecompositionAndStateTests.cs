@@ -520,7 +520,7 @@ public class CheckoutPhase2DecompositionAndStateTests : IClassFixture<ServiceTes
         pendingResult.ResultObject.ShouldNotBeNull();
         pendingResult.ResultObject.PaymentSuccess.ShouldBeFalse();
         pendingResult.ResultObject.TransactionId.ShouldBe("tx-pending-1");
-        pendingResult.ResultObject.PaymentResult?.Status.ShouldBe(PaymentResultStatus.Pending);
+        pendingResult.ResultObject.PaymentResult.ShouldNotBeNull().Status.ShouldBe(PaymentResultStatus.Pending);
 
         var recordedPayments = await _paymentService.GetPaymentsForInvoiceAsync(invoice.Id);
         recordedPayments.ShouldBeEmpty();

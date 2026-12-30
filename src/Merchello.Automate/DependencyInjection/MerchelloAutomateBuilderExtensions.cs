@@ -2,6 +2,7 @@ using Merchello.Automate.Bridge;
 using Merchello.Automate.Configuration;
 using Merchello.Automate.Execution;
 using Merchello.Automate.Security;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.ExchangeRates.Notifications;
 using Merchello.Core.Fulfilment.Notifications;
@@ -47,6 +48,7 @@ public static class MerchelloAutomateBuilderExtensions
             .BindConfiguration(MerchelloAutomateOptions.SectionName);
 
         builder.Services.TryAddSingleton<IMerchelloAutomateAuthorizer, MerchelloAutomateAuthorizer>();
+        builder.Services.AddSingleton<IExternalCustomerDataStore, AutomationRunHistoryDataStore>();
 
         builder.AutomateActionMiddleware()
             .Append<MerchelloAutomateAuthorizationMiddleware>();

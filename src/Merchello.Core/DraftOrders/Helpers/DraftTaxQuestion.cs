@@ -1,3 +1,4 @@
+using Merchello.Core.DraftOrders.Extensions;
 using Merchello.Core.DraftOrders.Models;
 
 namespace Merchello.Core.DraftOrders.Helpers;
@@ -11,7 +12,7 @@ internal static class DraftTaxQuestion
     /// <summary>
     /// Whether two reads of a draft order ask the provider the same: what <see cref="DraftOrderQuoteFingerprint"/> covers,
     /// and also the complete addresses, because a provider can tax by postcode, the customer, whose exemption number it
-    /// gets, and where each rate comes from.
+    /// gets, whether each price includes tax, and where each rate comes from.
     /// </summary>
     public static bool IsSame(DraftOrder asked, DraftOrder now) =>
         DraftOrderQuoteFingerprint.Matches(DraftOrderQuoteFingerprint.Compute(asked), now) &&
@@ -22,8 +23,8 @@ internal static class DraftTaxQuestion
         QuoteBasis.Get(asked) == QuoteBasis.Get(now) &&
         GetLineFacts(asked).SequenceEqual(GetLineFacts(now));
 
-    private static IEnumerable<(Guid Id, decimal? TypedRate, bool HasProviderRate, decimal? StoreCost)> GetLineFacts(DraftOrder draft) =>
+    private static IEnumerable<(Guid Id, bool? PricesIncludeTax, decimal? TypedRate, bool HasProviderRate, decimal? StoreCost)> GetLineFacts(DraftOrder draft) =>
         draft.LineItems
             .OrderBy(line => line.Id)
-            .Select(line => (line.Id, DraftLineFacts.GetTypedRate(line), DraftLineFacts.HasProviderRate(line), DraftLineFacts.GetStoreCost(line)));
+            .Select(line => (line.Id, line.GetPricesIncludeTax(), DraftLineFacts.GetTypedRate(line), DraftLineFacts.HasProviderRate(line), DraftLineFacts.GetStoreCost(line)));
 }

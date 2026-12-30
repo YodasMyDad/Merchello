@@ -382,6 +382,7 @@
   "checkout.accountCreationFailed": "Mit diesen Angaben konnten wir kein Konto erstellen. Wenn Sie bereits ein Konto haben, melden Sie sich oben an.",
   "checkout.accountCreatedEnterPayment": "Konto erstellt. Geben Sie Ihre Zahlungsdaten ein, um Ihre Bestellung abzuschließen.",
   "checkout.paymentFormReloading": "Das Zahlungsformular wird aktualisiert. Geben Sie Ihre Kartendaten ein, sobald es neu geladen wurde.",
+  "checkout.paymentMethodReplaced": "Die gewählte Zahlungsart ist nicht mehr verfügbar. Bitte prüfen Sie, wie Sie bezahlen möchten.",
   "checkout.quantity": "Menge",
   "checkout.processingYourOrder": "Ihre Bestellung wird verarbeitet...",
   "checkout.saveAddressesError": "Adressen konnten nicht gespeichert werden.",

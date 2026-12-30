@@ -952,14 +952,15 @@ public class DataSyncValidator(
         DataSyncImportPlan? plan,
         CancellationToken cancellationToken)
     {
+        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var storeCurrency = storeSettings.Merchello.StoreCurrencyCode;
         var preview = new DataSyncDryRunPreviewDto
         {
             EntityType = DataSyncEntityType.Products,
-            BodyHtmlImagesToLocalizeCount = importOptions.LocalizeBodyHtmlImages ? health.EmbeddedShopifyCdnImageCount : 0
+            BodyHtmlImagesToLocalizeCount = importOptions.LocalizeBodyHtmlImages ? health.EmbeddedShopifyCdnImageCount : 0,
+            StorePricesIncludeTax = storeSettings.Merchello.PricesIncludeTax
         };
 
-        var storeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-        var storeCurrency = storeSettings.Merchello.StoreCurrencyCode;
         var taxGroups = await taxService.GetTaxGroups(cancellationToken);
 
         var defaultTaxRate = importOptions.SourceTaxRatePercent ??
@@ -1017,13 +1018,18 @@ public class DataSyncValidator(
 
                     if (preview.SamplePricePreviews.Count < 8 && row.GetDecimal("VariantPrice") is decimal srcPrice)
                     {
-                        var net = DataSyncHelpers.ConvertPriceToNetIfNeeded(srcPrice, defaultTaxRate, importOptions, currencyService, storeCurrency);
+                        var taxRate = row.GetBool("VariantTaxable") == false ? 0m : defaultTaxRate;
+                        var convert = DataSyncHelpers.GetPriceConversion(
+                            importOptions.TaxPriceMode,
+                            storeSettings.Merchello.PricesIncludeTax,
+                            taxRate,
+                            price => currencyService.Round(price, storeCurrency));
                         preview.SamplePricePreviews.Add(new DataSyncPricePreviewDto
                         {
                             Sku = row.Get("VariantSku") ?? handle,
                             SourcePrice = srcPrice,
-                            StoredNetPrice = net,
-                            TaxRatePercent = importOptions.TaxPriceMode == DataSyncTaxPriceMode.GrossIncludingTax ? defaultTaxRate : 0m
+                            StoredNetPrice = convert?.Invoke(srcPrice) ?? currencyService.Round(srcPrice, storeCurrency),
+                            TaxRatePercent = convert == null ? 0m : taxRate
                         });
                     }
                 }
@@ -1240,8 +1246,6 @@ public class DataSyncValidator(
         var linkedCustomers = 0;
         var autoCreateCustomers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var totalLineItems = 0;
-        var anyNonZeroTax = false;
-        var anyTaxableLine = false;
         var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var group in grouped)
@@ -1266,10 +1270,18 @@ public class DataSyncValidator(
                 autoCreateCustomers.Add(syntheticKey);
             }
 
-            var taxes = primary.GetDecimal("Taxes") ?? 0m;
-            if (taxes > 0m)
+            var amounts = OrderAmounts.Read([.. group], importOptions.OrderTaxMode);
+            if (amounts.Taxes <= 0m)
             {
-                anyNonZeroTax = true;
+                preview.UntaxedOrderCount++;
+            }
+            else if (amounts.PricesIncludeTax)
+            {
+                preview.TaxInclusiveOrderCount++;
+            }
+            else
+            {
+                preview.TaxExclusiveOrderCount++;
             }
 
             var financial = (primary.Get("FinancialStatus") ?? string.Empty).Trim().ToLowerInvariant();
@@ -1303,11 +1315,6 @@ public class DataSyncValidator(
                 }
 
                 totalLineItems++;
-                if (lineRow.GetBool("LineitemTaxable") == true)
-                {
-                    anyTaxableLine = true;
-                }
-
                 var sku = lineRow.Get("LineitemSku");
                 if (!string.IsNullOrWhiteSpace(sku) && existingSkus.Contains(sku))
                 {
@@ -1335,11 +1342,13 @@ public class DataSyncValidator(
             ? Math.Round((decimal)totalMatchedLines / totalLineItems * 100m, 1)
             : 100m;
 
-        preview.DetectedOrderTaxMode = anyNonZeroTax
-            ? "Tax-Exclusive (separate tax amounts detected)"
-            : anyTaxableLine
-                ? "Tax-Inclusive / Zero-Tax (Taxes = 0.00 across taxable items)"
-                : "Zero-Tax";
+        preview.DetectedOrderTaxMode = (preview.TaxInclusiveOrderCount, preview.TaxExclusiveOrderCount) switch
+        {
+            (0, 0) => "Zero-Tax",
+            (_, 0) => "Tax-Inclusive",
+            (0, _) => "Tax-Exclusive",
+            _ => "Mixed"
+        };
 
         preview.HistoricalSafetyGuarantees.Add("Zero customer emails, webhooks, or 3PL fulfilment submissions will fire.");
         preview.HistoricalSafetyGuarantees.Add("Zero warehouse stock mutations (historical orders do not decrement live inventory).");

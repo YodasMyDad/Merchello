@@ -154,9 +154,9 @@ public class Phase16SocialProductFeedsTests : IClassFixture<ServiceTestFixture>
         var items = doc.Descendants("item").ToList();
         items.Count.ShouldBe(2);
         var itemA = items.Single(x => x.Element(GNs + "id")?.Value == variantA.Id.ToString());
-        itemA.Element(GNs + "availability")?.Value.ShouldBe("in stock");
-        itemA.Element(GNs + "inventory")?.Value.ShouldBe("15");
-        itemA.Element(GNs + "description")?.Value.ShouldBe("Soft merino wool hoodie & cuffs.");
+        itemA.Element(GNs + "availability").ShouldNotBeNull().Value.ShouldBe("in stock");
+        itemA.Element(GNs + "inventory").ShouldNotBeNull().Value.ShouldBe("15");
+        itemA.Element(GNs + "description").ShouldNotBeNull().Value.ShouldBe("Soft merino wool hoodie & cuffs.");
 
         var xmlValidation = ValidateStream(xmlResult.Content, xmlFeed, xmlResult.Items);
         xmlValidation.ErrorCount.ShouldBe(0);
@@ -213,9 +213,9 @@ public class Phase16SocialProductFeedsTests : IClassFixture<ServiceTestFixture>
         xmlResult.ItemCount.ShouldBe(2);
         var doc = XDocument.Parse(xmlResult.Content);
         var itemA = doc.Descendants("item").Single(x => x.Element(GNs + "id")?.Value == variantA.Id.ToString());
-        itemA.Element(GNs + "inventory_quantity")?.Value.ShouldBe("15");
-        itemA.Element(GNs + "availability")?.Value.ShouldBe("in stock");
-        itemA.Element(GNs + "description")?.Value.ShouldNotContain("<p>");
+        itemA.Element(GNs + "inventory_quantity").ShouldNotBeNull().Value.ShouldBe("15");
+        itemA.Element(GNs + "availability").ShouldNotBeNull().Value.ShouldBe("in stock");
+        itemA.Element(GNs + "description").ShouldNotBeNull().Value.ShouldNotContain("<p>");
 
         var validCheck = ValidateStream(xmlResult.Content, xmlFeed, xmlResult.Items);
         validCheck.ErrorCount.ShouldBe(0);

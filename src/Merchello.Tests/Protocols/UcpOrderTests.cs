@@ -57,7 +57,7 @@ public class UcpOrderTests : IClassFixture<ServiceTestFixture>
 
         // Assert
         response.Success.ShouldBeFalse();
-        response.Error?.Code.ShouldBe("not_found");
+        response.Error.ShouldNotBeNull().Code.ShouldBe("not_found");
     }
 
     [Fact]

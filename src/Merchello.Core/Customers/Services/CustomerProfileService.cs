@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -242,6 +243,7 @@ public class CustomerProfileService(
                     .ApplyStoreScope(storeContext, a => a.StoreId)
                     .Where(a => a.CustomerId == customerId ||
                                 (a.CustomerId == null && normalizedEmail != null && a.Email != null && a.Email.ToLower() == normalizedEmail))
+                    .WithoutOptOutRecords()
                     .OrderByDescending(a => a.LastActivityUtc)
                     .Take(50)
                     .ToListAsync(ct);

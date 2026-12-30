@@ -1151,6 +1151,7 @@ public class ShopifyAdminApiSourceAdapter(
                   tags
                   sourceName
                   discountCodes
+                  taxesIncluded
                   subtotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                   totalShippingPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                   totalTaxSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
@@ -1217,7 +1218,7 @@ public class ShopifyAdminApiSourceAdapter(
             "Name", "Id", "Email", "Phone", "Created at", "Financial Status", "Paid at",
             "Fulfillment Status", "Fulfilled at", "Cancelled at", "Source", "Currency",
             "Exchange Rate", "Shop Currency", "Shop Total",
-            "Subtotal", "Shipping", "Taxes", "Total", "Discount Code", "Discount Amount",
+            "Subtotal", "Shipping", "Taxes", "Taxes included", "Total", "Discount Code", "Discount Amount",
             "Refunded Amount", "Outstanding Balance", "Payment Method", "Payment Reference",
             "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL", "Merchello:FulfillmentsJson",
             "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
@@ -1407,6 +1408,7 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet", usePresentmentMoney);
                         values["Shipping"] = GetMoneyAmount(o, "totalShippingPriceSet", usePresentmentMoney);
                         values["Taxes"] = GetMoneyAmount(o, "totalTaxSet", usePresentmentMoney);
+                        values["Taxes included"] = GetFlag(o, "taxesIncluded");
                         values["Total"] = GetMoneyAmount(o, "totalPriceSet", usePresentmentMoney);
                         values["Discount Code"] = JoinStringArray(o, "discountCodes");
                         values["Discount Amount"] = GetMoneyAmount(o, "totalDiscountsSet", usePresentmentMoney);

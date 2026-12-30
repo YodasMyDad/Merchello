@@ -276,6 +276,16 @@ public interface IPaymentService
         CancellationToken cancellationToken = default) => Task.FromResult<Guid?>(null);
 
     /// <summary>
+    /// The payment that was recorded with this <see cref="RecordPaymentParameters.GatewayReference"/>, or null. Give the
+    /// invoice when it is known.
+    /// </summary>
+    Task<Payment?> FindPaymentByGatewayReferenceAsync(
+        string providerAlias,
+        string gatewayReference,
+        Guid? invoiceId = null,
+        CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
+
+    /// <summary>
     /// Saves the charge an earlier attempt with this idempotency key took but could not save, for example because the
     /// database was down. Call it before anything that can refuse a retry: the invoice may have been cancelled since.
     /// </summary>

@@ -68,6 +68,8 @@ public class GenericCsvSourceAdapter : IImportSourceAdapter
         ["Subtotal"] = ["subtotal", "itemsubtotal"],
         ["Shipping"] = ["shipping", "shippingcost", "shippingtotal", "freight"],
         ["Taxes"] = ["tax", "taxes", "taxtotal", "vat"],
+        ["TaxesIncluded"] = ["taxesincluded", "taxincluded", "vatincluded", "pricesincludetax", "pricesincludevat"],
+        ["ShippingTaxesIncluded"] = ["shippingtaxesincluded", "shippingtaxincluded", "shippingincludestax"],
         ["Total"] = ["total", "ordertotal", "grandtotal"],
         ["DiscountCode"] = ["discountcode", "coupon", "couponcode", "promocode"],
         ["DiscountAmount"] = ["discount", "discountamount", "discounttotal"],

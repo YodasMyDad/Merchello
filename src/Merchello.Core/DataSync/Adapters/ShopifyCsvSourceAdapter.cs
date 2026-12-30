@@ -151,6 +151,8 @@ public class ShopifyCsvSourceAdapter : IImportSourceAdapter
         ["Subtotal"] = "Subtotal",
         ["Shipping"] = "Shipping",
         ["Taxes"] = "Taxes",
+        ["Taxes included"] = "TaxesIncluded",
+        ["Shipping taxes included"] = "ShippingTaxesIncluded",
         ["Duties"] = "Duties",
         ["Total"] = "Total",
         ["Discount Code"] = "DiscountCode",
