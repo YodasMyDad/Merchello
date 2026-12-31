@@ -358,7 +358,7 @@ public class StoreSetupService(
             {
                 sampleDataWarning = "Sample data installation is disabled in configuration (Merchello:InstallSeedData is false).";
             }
-            else if (await productService.AnyProductsExistAsync(ct))
+            else if (!seedDataInstallationState.IsInstalling && await productService.AnyProductsExistAsync(ct))
             {
                 sampleDataInstalled = true;
             }
@@ -415,6 +415,8 @@ public class StoreSetupService(
             }
             else
             {
+                // An installation that stops halfway cannot be finished later, so a closed browser does not stop it.
+                ct = CancellationToken.None;
                 try
                 {
                     if (needsSampleSeed)
@@ -523,7 +525,8 @@ public class StoreSetupService(
 
         try
         {
-            var installResult = await starterSiteSetupContributor.InstallAsync(ct);
+            // Not stopped when the browser is closed: see CompleteSetupAsync.
+            var installResult = await starterSiteSetupContributor.InstallAsync(CancellationToken.None);
             if (!installResult.Success)
             {
                 result.AddErrorMessage(string.IsNullOrWhiteSpace(installResult.Message)

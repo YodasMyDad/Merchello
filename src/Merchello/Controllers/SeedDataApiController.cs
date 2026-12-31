@@ -102,6 +102,8 @@ public class SeedDataApiController(
                 });
             }
 
+            // An installation that stops halfway cannot be finished later, so a closed browser does not stop it.
+            cancellationToken = CancellationToken.None;
             try
             {
                 var runtime = storeSettingsService != null
