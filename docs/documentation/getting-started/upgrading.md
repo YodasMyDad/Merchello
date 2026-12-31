@@ -58,7 +58,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.1, 3.17.1 or 4.17.1](#new-in-2171) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.2, 3.17.2 or 4.17.2](#new-in-2172) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -210,6 +210,13 @@ There is nothing to do first, and no database migration.
 - **Check your invoice number template** in **Store Settings > General & Policies**. The help text named placeholders that do not exist: `{YYYY}`, `{YY}`, `{MM}`, `{DD}` and `{RAND:4}`. They are printed as they are, so an order is called `{YYYY}-00042`. Use `{Prefix}`, `{Year}`, `{Month}`, `{Day}`, `{Seq}`, `{Seq:00000}` and `{StoreKey}`, and press **Preview**. Numbers that were already given do not change.
 - **Refused PayPal and Braintree payments** now tell the shopper what to do, for example to choose another card. Before, they saw a technical text.
 - **Saved cards show the name of the card brand** as people know it, such as *Mastercard*, for cards saved from now on.
+
+### New in 2.17.2, 3.17.2 and 4.17.2 { #new-in-2172 }
+
+There is nothing to do first, and no database migration.
+
+- **PayPal Pay Later works again when a shopper asks to save the payment method** and PayPal has not approved your business account for saving. Before, PayPal refused the whole order. Now the shopper pays, nothing is saved, and the log has a warning. The same goes for your own checkout when it asks PayPal to save. The normal PayPal button of the Merchello checkout never asks to save, so it always worked.
+- **To let shoppers save PayPal,** ask PayPal to approve your account ([the two steps](../payments/saved-payment-methods.md)). Until then, you can switch off saving for PayPal in Merchello, and the box disappears.
 
 ---
 
