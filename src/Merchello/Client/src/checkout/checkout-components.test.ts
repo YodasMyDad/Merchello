@@ -694,11 +694,12 @@ describe("Light-DOM Lit Checkout Components", () => {
   });
 
   it.each([
-    [{ isShippingError: true }, "cannot be shipped to your selected address"],
-    [{ isStockError: true }, "out of stock or unavailable"],
-    [null, "Complete your contact email and"],
-  ])("the payment box says why its form is not there yet (%o)", async (problem, expected) => {
-    const payload = makePayload({ isLoggedIn: false, savedPaymentMethods: [] });
+    [{ isShippingError: true }, "cannot be shipped to your selected address", "ship"],
+    [{ isStockError: true }, "out of stock or unavailable", "ship"],
+    [{ isShippingError: true }, "cannot be picked up at this location", "pickup"],
+    [null, "Complete your contact email and", "ship"],
+  ])("the payment box says why its form is not there yet (%o)", async (problem, expected, fulfillmentMode) => {
+    const payload = makePayload({ isLoggedIn: false, savedPaymentMethods: [], fulfillmentMode: fulfillmentMode as "ship" | "pickup" });
     if (problem) {
       payload.state.basket.errors = [{ message: "Rug", isShippingError: false, isStockError: false, ...problem }];
     } else {

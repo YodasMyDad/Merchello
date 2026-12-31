@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Du måste godkänna återkommande prenumerationsdebitering för att slutföra den här beställningen.",
   "checkout.outOfStockSubmitError": "En eller flera varor i din beställning är slut i lager eller inte tillgängliga. Ta bort dem för att fortsätta.",
   "checkout.unshippableSubmitError": "En eller flera varor kan inte skickas till din valda adress.",
+  "checkout.pickupNotPossibleSubmitError": "Din beställning kan inte hämtas på den här platsen. Välj en annan upphämtningsplats eller leverans.",
   "checkout.selectShippingEveryShipment": "Välj ett fraktsätt för varje försändelse.",
   "checkout.selectPaymentMethod": "Välj en betalningsmetod.",
   "checkout.initializePaymentError": "Kunde inte initiera betalningsformuläret.",

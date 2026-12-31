@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Você deve autorizar a cobrança recorrente da assinatura para finalizar este pedido.",
   "checkout.outOfStockSubmitError": "Um ou mais itens do seu pedido estão sem estoque ou indisponíveis. Remova-os para continuar.",
   "checkout.unshippableSubmitError": "Um ou mais itens não podem ser enviados para o endereço selecionado.",
+  "checkout.pickupNotPossibleSubmitError": "Não é possível retirar seu pedido neste local. Escolha outro local de retirada ou a entrega.",
   "checkout.selectShippingEveryShipment": "Selecione uma opção de frete para cada envio.",
   "checkout.selectPaymentMethod": "Selecione uma forma de pagamento.",
   "checkout.initializePaymentError": "Não foi possível inicializar o formulário de pagamento.",

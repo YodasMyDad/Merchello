@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "You must authorise recurring subscription billing to place this order.",
   "checkout.outOfStockSubmitError": "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
   "checkout.unshippableSubmitError": "One or more items cannot be shipped to your selected address.",
+  "checkout.pickupNotPossibleSubmitError": "Your order cannot be picked up at this location. Choose another pickup location or delivery.",
   "checkout.selectShippingEveryShipment": "Please select a shipping method for every shipment.",
   "checkout.selectPaymentMethod": "Please select a payment method.",
   "checkout.initializePaymentError": "Unable to initialise payment form.",

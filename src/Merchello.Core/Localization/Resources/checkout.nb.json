@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Du må godkjenne gjentakende abonnementsfakturering for å legge inn denne ordren.",
   "checkout.outOfStockSubmitError": "Én eller flere varer i ordren din er utsolgt eller utilgjengelige. Vennligst fjern dem for å fortsette.",
   "checkout.unshippableSubmitError": "Én eller flere varer kan ikke sendes til den valgte adressen.",
+  "checkout.pickupNotPossibleSubmitError": "Bestillingen din kan ikke hentes på dette stedet. Velg et annet hentested eller levering.",
   "checkout.selectShippingEveryShipment": "Vennligst velg en leveringsmåte for hver forsendelse.",
   "checkout.selectPaymentMethod": "Vennligst velg en betalingsmåte.",
   "checkout.initializePaymentError": "Kunne ikke initialisere betalingsskjemaet.",

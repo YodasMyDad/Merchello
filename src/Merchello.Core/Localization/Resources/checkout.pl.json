@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Aby złożyć to zamówienie, musisz wyrazić zgodę na cykliczne obciążenia subskrypcyjne.",
   "checkout.outOfStockSubmitError": "Co najmniej jeden produkt w Twoim zamówieniu jest wyprzedany lub niedostępny. Usuń go, aby kontynuować.",
   "checkout.unshippableSubmitError": "Co najmniej jeden produkt nie może zostać wysłany na wybrany adres.",
+  "checkout.pickupNotPossibleSubmitError": "Zamówienia nie można odebrać w tym miejscu. Wybierz inne miejsce odbioru lub dostawę.",
   "checkout.selectShippingEveryShipment": "Wybierz metodę dostawy dla każdej przesyłki.",
   "checkout.selectPaymentMethod": "Wybierz metodę płatności.",
   "checkout.initializePaymentError": "Nie udało się zainicjować formularza płatności.",

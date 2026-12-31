@@ -560,6 +560,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
     const s = this.engine!.state;
     const selectedId = s.selectedPickupWarehouseId;
     const pickupErrors = s.basket.errors.filter((e) => e.isShippingError || e.isStockError);
+    // With pickup the shipping section is not there, so what it would say after Pay is said here
+    const blockingError = s.shippingError || (this.engine!.generalErrorScope === "shipping" ? s.generalError : "");
 
     return html`
       <div class="space-y-3" data-pickup-locations>
@@ -572,11 +574,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
             : nothing}
         </div>
 
-        ${s.shippingError
+        ${blockingError
           ? html`
               <div role="alert" data-checkout-error-anchor tabindex="-1" class="checkout-notice checkout-notice--error">
                 ${noticeIcons.error}
-                <p class="font-medium">${s.shippingError}</p>
+                <p class="font-medium">${blockingError}</p>
               </div>
             `
           : nothing}

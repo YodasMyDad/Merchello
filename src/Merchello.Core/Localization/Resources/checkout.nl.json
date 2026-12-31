@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Je moet akkoord gaan met terugkerende abonnementsbetaling om deze bestelling te plaatsen.",
   "checkout.outOfStockSubmitError": "Een of meer artikelen in je bestelling zijn niet op voorraad of niet beschikbaar. Verwijder ze om door te gaan.",
   "checkout.unshippableSubmitError": "Een of meer artikelen kunnen niet naar het geselecteerde adres worden verzonden.",
+  "checkout.pickupNotPossibleSubmitError": "Uw bestelling kan niet op deze locatie worden afgehaald. Kies een andere afhaallocatie of bezorging.",
   "checkout.selectShippingEveryShipment": "Selecteer een verzendmethode voor elke zending.",
   "checkout.selectPaymentMethod": "Selecteer een betaalmethode.",
   "checkout.initializePaymentError": "Kan het betaalformulier niet initialiseren.",

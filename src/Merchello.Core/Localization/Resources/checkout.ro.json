@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Trebuie să autorizați facturarea recurentă a abonamentului pentru a plasa această comandă.",
   "checkout.outOfStockSubmitError": "Unul sau mai multe articole din comanda dvs. sunt epuizate sau indisponibile. Vă rugăm să le eliminați pentru a continua.",
   "checkout.unshippableSubmitError": "Unul sau mai multe articole nu pot fi livrate la adresa selectată.",
+  "checkout.pickupNotPossibleSubmitError": "Comanda dvs. nu poate fi ridicată din această locație. Alegeți o altă locație de ridicare sau livrarea.",
   "checkout.selectShippingEveryShipment": "Vă rugăm să selectați o metodă de livrare pentru fiecare expediere.",
   "checkout.selectPaymentMethod": "Vă rugăm să selectați o metodă de plată.",
   "checkout.initializePaymentError": "Nu s-a putut inițializa formularul de plată.",
