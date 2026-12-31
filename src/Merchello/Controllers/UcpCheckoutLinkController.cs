@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Localization.Services.Interfaces;
@@ -142,18 +143,7 @@ public class UcpCheckoutLinkController(
     /// </summary>
     private async Task HandOverAsync(Basket basket, ProtocolSessionStateData state, CancellationToken ct)
     {
-        var billing = basket.BillingAddress;
-        var shipping = basket.ShippingAddress;
-        await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
-        {
-            BasketId = basket.Id,
-            Billing = billing,
-            Shipping = shipping,
-            SameAsBilling = string.IsNullOrWhiteSpace(shipping.AddressOne) ||
-                            string.Equals(billing.AddressOne, shipping.AddressOne, StringComparison.OrdinalIgnoreCase),
-            PreserveExistingMarketingPreference = true,
-            HasExplicitMarketingPreference = false
-        }, ct);
+        await BillingAddressBox.OpenAsync(checkoutSessionService, basket, ct);
 
         var page = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
         if (page.SelectedShippingOptions.Count == 0 && state.SelectedShippingOptions.Count > 0)

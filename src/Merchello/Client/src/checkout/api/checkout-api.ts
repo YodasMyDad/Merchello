@@ -86,6 +86,8 @@ export interface SaveAddressesPayload {
   shippingAddress: Partial<AddressDto>;
   shippingSameAsBilling: boolean;
   acceptsMarketing?: boolean;
+  /** False when the shopper did not tick or touch the box. A subscription then stays as it is. */
+  hasExplicitMarketingPreference?: boolean;
   password?: string | null;
   isLocalPickup?: boolean;
 }
@@ -129,10 +131,19 @@ export interface ValidatePasswordResponse {
   errorMessage?: string;
 }
 
+export interface SignInPayload {
+  email: string;
+  password: string;
+  /** True when the shopper typed or changed the address on this page. It is theirs then, whatever email they gave before. */
+  areDetailsTypedHere?: boolean;
+}
+
 export interface SignInResponse {
   success: boolean;
   errorMessage?: string;
   showForgotPassword?: boolean;
+  /** The basket had details of somebody else, which the server removed. The page must not show or save them again. */
+  areDetailsRemoved?: boolean;
 }
 
 export interface CreditCheckResponse {
@@ -657,10 +668,10 @@ export class CheckoutApiClient {
     });
   }
 
-  public async signIn(email: string, password: string, signal?: AbortSignal): Promise<SignInResponse> {
+  public async signIn(payload: SignInPayload, signal?: AbortSignal): Promise<SignInResponse> {
     return fetchJson<SignInResponse>(`${CHECKOUT_BASE_URL}/sign-in`, {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(payload),
       signal,
     });
   }

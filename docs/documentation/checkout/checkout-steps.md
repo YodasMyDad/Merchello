@@ -40,7 +40,7 @@ When `shippingSameAsBilling` is `true`, `shippingAddress` is ignored and copied 
 
 - **Responses:** `200 OK` `{ "success": true, "message": "Addresses saved successfully.", "basket": { ... } }` or `400` `{ "success": false, "message": "Validation failed.", "errors": { "billing.name": "Name is required." } }`.
 - **Early capture (blur auto-save):** `POST /api/merchello/checkout/capture-email` saves email + starts abandoned-cart tracking; `POST /api/merchello/checkout/capture-address` saves partial fields (`IsPartial = true`) without recalculation.
-- **Marketing & accounts:** `acceptsMarketing` saves to `CheckoutSession.AcceptsMarketing` and propagates to `Customer.AcceptsMarketing` at order creation (upgrading `false` → `true`). Guest vs. member rules and digital-product account gating are covered in [Checkout Authentication](./checkout-flow.md#checkout-authentication).
+- **Marketing & accounts:** `acceptsMarketing` saves to `CheckoutSession.AcceptsMarketing` and propagates to `Customer.AcceptsMarketing` at order creation, both `true` and `false`. Send `hasExplicitMarketingPreference: false` when the shopper did not touch the box and it is not ticked: a subscription then stays as it is. It also stays when the store does not show the box. Guest vs. member rules and digital-product account gating are covered in [Checkout Authentication](./checkout-flow.md#checkout-authentication).
 
 ### Validation & Canonical Field Names
 
@@ -113,6 +113,7 @@ Enable **Allow local pickup** in **Merchello → Logistics → Shipping** (Simpl
 
 - **Switch fulfillment mode (`POST /api/merchello/checkout/fulfillment-mode`):** Pass `{ "fulfillmentMode": "pickup", "pickupWarehouseId": "<guid>" }` (or `"ship"`) to switch modes. Pickup mode selects `pickup:{warehouseId}` at `$0` shipping, calculates tax using the pickup warehouse's jurisdiction, hides the shipping address form, courier methods, delivery instructions, and express wallets, and requires the customer's billing address directly.
 - **Lossless Ship ↔ Pickup address preservation:** Entering pickup mode stashes the shopper's typed shipping address and `ShippingSameAsBilling` flag in `CheckoutSession.StashedShippingAddress` / `StashedShippingSameAsBilling`, so toggling `Ship → Pickup → Ship` restores their entered delivery address cleanly without re-typing.
+- **Pickup in another browser:** The basket remembers the pickup location, so a customer who goes on in another browser still collects the order. A browser in which the shopper already typed a delivery address goes on delivering, and the basket follows the browser that goes on with the checkout.
 - **Order creation & 3PL guard:** Orders created with `pickup:{warehouseId}` record `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`, and the store's pickup address on the invoice, and are automatically excluded from 3PL fulfilment submission (ShipBob / Supplier Direct).
 
 ### Saving Selections, Delivery Dates & Quote Protection

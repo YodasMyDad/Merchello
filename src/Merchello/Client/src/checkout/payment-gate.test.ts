@@ -1039,6 +1039,66 @@ describe("payment gate", () => {
     expect(server.charges).toHaveLength(1);
   });
 
+  describe("when the order could not be placed as the page opened, and the total stays the same", () => {
+    const UNAVAILABLE = [{ message: "Selected pickup location is no longer available.", isShippingError: true, isStockError: false }];
+    const PICKUP = { ...STANDARD, selectionKey: "pickup:w2", isLocalPickup: true, pickupWarehouseId: "w2", isAvailable: true };
+    const pickupPage = { fulfillmentMode: "pickup", hasPickupLocations: true, shippingGroups: [], selectedShippingOptions: {} };
+
+    function open(overrides: Record<string, unknown> = {}): void {
+      start(IntegrationType.HostedFields, { basket: { ...basket(105), errors: UNAVAILABLE }, ...overrides });
+      vi.spyOn(api, "setFulfillmentMode").mockImplementation(async (p) => ({
+        success: true, basket: basket(105), fulfillmentMode: p.fulfillmentMode, shippingAddress: address(), shippingSameAsBilling: true,
+        selectedPickupWarehouseId: p.pickupWarehouseId, pickupLocations: [PICKUP],
+        shippingGroups: [{ ...group("pickup:w2"), shippingOptions: [PICKUP] }],
+      }) as never);
+      expect(engine.canInitializePaymentForm()).toBe(false);
+    }
+
+    afterEach(async () => {
+      await settle(700);
+      expect(engine.state.paymentSession?.invoiceId).toBe("inv-1");
+      expect(server.log.filter((e) => e.startsWith("open"))).toHaveLength(1);
+    });
+
+    it("opens the payment form after a change from pickup to delivery", async () => {
+      open(pickupPage);
+      await engine.setFulfillmentMode("ship");
+    });
+
+    it("opens the payment form after choosing another pickup location", async () => {
+      open(pickupPage);
+      await engine.selectPickupLocation("w2");
+    });
+
+    it("opens the payment form after removing the item that is not available", async () => {
+      open();
+      vi.spyOn(api, "removeLineItemFromBasket").mockResolvedValue({ success: true } as never);
+      await engine.removeBasketLineItem("li-2");
+    });
+
+    it("opens the payment form when a new look at the order finds it available", async () => {
+      open();
+      vi.mocked(api.getState).mockResolvedValue({
+        basket: basket(105), requiresShipping: true, isDigitalOnly: false, shippingGroups: [group("so:std")],
+        selectedShippingOptions: { g1: "so:std" }, selectedDeliveryDates: {}, paymentMethods: engine.state.paymentMethods,
+        savedPaymentMethods: [], isLoggedIn: false, appliedGiftCards: [],
+      } as never);
+      await engine.refreshStateFromServer();
+    });
+  });
+
+  it("loads the form for the changed order right after a change to pickup, also when the total stays the same", async () => {
+    start(IntegrationType.HostedFields);
+    await engine.initializeSelectedPaymentForm();
+    vi.spyOn(api, "setFulfillmentMode").mockResolvedValue({
+      success: true, basket: basket(105), fulfillmentMode: "pickup", selectedPickupWarehouseId: "w2",
+      shippingGroups: [{ ...group("pickup:w2"), shippingOptions: [{ ...STANDARD, selectionKey: "pickup:w2" }] }],
+    } as never);
+    await engine.setFulfillmentMode("pickup", "w2");
+    await settle(700);
+    expect(engine.state.paymentSession?.invoiceId).toBe("inv-2");
+  });
+
   describe("after an item could not be delivered to the new address", () => {
     beforeEach(async () => {
       start(IntegrationType.HostedFields);

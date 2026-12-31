@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Щоб оформити це замовлення, необхідно дозволити регулярне списання коштів за підписку.",
   "checkout.outOfStockSubmitError": "Один або кілька товарів у вашому замовленні відсутні на складі або недоступні. Видаліть їх, щоб продовжити.",
   "checkout.unshippableSubmitError": "Один або кілька товарів неможливо доставити за вибраною адресою.",
+  "checkout.pickupNotPossibleSubmitError": "Ваше замовлення не можна забрати в цьому місці. Виберіть інше місце самовивозу або доставку.",
   "checkout.selectShippingEveryShipment": "Будь ласка, виберіть спосіб доставки для кожного відправлення.",
   "checkout.selectPaymentMethod": "Будь ласка, виберіть спосіб оплати.",
   "checkout.initializePaymentError": "Не вдалося ініціалізувати форму оплати.",

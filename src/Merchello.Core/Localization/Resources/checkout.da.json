@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Du skal godkende løbende abonnementsbetaling for at gennemføre denne ordre.",
   "checkout.outOfStockSubmitError": "En eller flere varer i din ordre er udsolgt eller ikke tilgængelige. Fjern dem for at fortsætte.",
   "checkout.unshippableSubmitError": "En eller flere varer kan ikke leveres til den valgte adresse.",
+  "checkout.pickupNotPossibleSubmitError": "Din ordre kan ikke afhentes på dette sted. Vælg et andet afhentningssted eller levering.",
   "checkout.selectShippingEveryShipment": "Vælg venligst en leveringsmetode for hver forsendelse.",
   "checkout.selectPaymentMethod": "Vælg venligst en betalingsmetode.",
   "checkout.initializePaymentError": "Kunne ikke indlæse betalingsformularen.",

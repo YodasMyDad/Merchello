@@ -596,6 +596,7 @@ internal static partial class MerchelloBuilderExtensions
         // Web Services (require ASP.NET Core / Umbraco Web)
         // =====================================================
 
+        builder.Services.AddSingleton<IMemberSaveScope, MemberSaveScope>();
         builder.Services.AddScoped<ICheckoutMemberService, CheckoutMemberService>();
         builder.Services.AddScoped<ICustomerAccountActivationService, CustomerAccountActivationService>();
         builder.Services.AddScoped<ICheckoutDtoMapper, CheckoutDtoMapper>();

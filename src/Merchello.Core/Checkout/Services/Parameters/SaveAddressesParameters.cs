@@ -46,6 +46,12 @@ public class SaveAddressesParameters
     public bool AcceptsMarketing { get; init; }
 
     /// <summary>
+    /// Whether <see cref="AcceptsMarketing"/> is a choice of the customer. False when they were not asked, or did not touch
+    /// the box. Without a value it counts as a choice.
+    /// </summary>
+    public bool? HasExplicitMarketingPreference { get; init; }
+
+    /// <summary>
     /// Optional password for member account creation.
     /// When provided, an Umbraco member will be created and linked to the customer.
     /// </summary>

@@ -260,6 +260,8 @@ export class CheckoutEngine extends EventTarget {
   private _emailCaptureTimer: number | null = null;
   private _orderNotesDebounceTimer: number | null = null;
   private _orderNotesDirty = false;
+  /** Counts the changes of the notes made here, so an older answer of the server does not replace them. */
+  private _orderNotesEdits = 0;
   private _savedDeliveryInstructions: string | null = null;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
@@ -269,6 +271,12 @@ export class CheckoutEngine extends EventTarget {
   private _trackedImpressions = new Set<string>();
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
+  /** While signing in, the notes in the customer's own basket count, and not the ones on the page. */
+  private _isReadingBasketOfMember = false;
+  /** The page opened with details that were typed before. Somebody else can have left them on a shared computer. */
+  private _hasEarlierDetails = false;
+  /** The shopper filled in or changed who or where they are. A country, region or postcode alone is only for the price. */
+  private _hasTypedAddress = false;
   private _lastCapturedAddressHash = "";
   private _addressSaveError = "";
   private _basketWriteQueue: Promise<void> = Promise.resolve();
@@ -564,6 +572,13 @@ export class CheckoutEngine extends EventTarget {
     if (isValidEmail(initialEmail)) {
       this._lastCapturedEmail = initialEmail;
     }
+    this._hasEarlierDetails = [
+      initialEmail,
+      dto.customerNote,
+      dto.deliveryInstructions,
+      dto.giftMessage,
+      ...[dto.shippingAddress, dto.billingAddress].flatMap((address) => [address?.name, address?.company, address?.addressOne, address?.townCity]),
+    ].some((value) => Boolean(value?.trim()));
 
     this._paymentHost.setCallbacks({
       getVaultSettings: (): VaultSettings => ({
@@ -649,6 +664,25 @@ export class CheckoutEngine extends EventTarget {
       return true;
     }
     return !this._state.basket.errors.some((e) => e.isShippingError);
+  }
+
+  /** Why this order cannot be placed as it is, or empty. The one text for the payment box and for Pay. */
+  public get availabilityProblem(): string {
+    if (this.allItemsShippable) {
+      return "";
+    }
+    if (this.isLocalPickup) {
+      return this.t(
+        "checkout.pickupNotPossibleSubmitError",
+        "Your order cannot be picked up at this location. Choose another pickup location or delivery.",
+      );
+    }
+    return this.hasStockErrors
+      ? this.t(
+          "checkout.outOfStockSubmitError",
+          "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
+        )
+      : this.t("checkout.unshippableSubmitError", "One or more items cannot be shipped to your selected address.");
   }
 
   public get allShippingSelected(): boolean {
@@ -1404,7 +1438,11 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ isSigningIn: true, signInError: "", showForgotPasswordHint: false });
     try {
-      const res = await this._api.signIn(email, password);
+      const res = await this._api.signIn({
+        email,
+        password,
+        areDetailsTypedHere: !this._hasEarlierDetails || this._hasTypedAddress,
+      });
       if (!res.success) {
         this._patch({
           isSigningIn: false,
@@ -1431,13 +1469,18 @@ export class CheckoutEngine extends EventTarget {
       // selected method and the totals shown can never disagree.
       // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
       this._hasBuyerStarted = false;
+      this._isReadingBasketOfMember = true;
       if (!this.isWaitingForBuyer) {
+        if (res.areDetailsRemoved) {
+          this._clearDetails();
+        }
         await this._showAddressesOfMember();
         if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
           await this.recalculateShipping();
         }
       }
       await this.refreshStateFromServer(true);
+      this._isReadingBasketOfMember = false;
       if (!this.isWaitingForBuyer) {
         void this.captureCurrentAddresses(); // Also opens the payment form, which waits for a complete address
       }
@@ -1451,7 +1494,22 @@ export class CheckoutEngine extends EventTarget {
         isSigningIn: false,
         signInError: this.t("checkout.signInError", "Unable to sign in right now. Please try again."),
       });
+    } finally {
+      this._isReadingBasketOfMember = false;
     }
+  }
+
+  /** Somebody else left these on a shared computer. The country and region stay: the prices on the page are for them. */
+  private _clearDetails(): void {
+    const { shippingAddress, billingAddress } = this._state;
+    this._savedDeliveryInstructions = null;
+    this._clearAddressErrors("shipping");
+    this._clearAddressErrors("billing");
+    this._patch({
+      shippingAddress: mergeAddressDto(null, shippingAddress.countryCode, shippingAddress.regionCode),
+      billingAddress: mergeAddressDto(null, billingAddress.countryCode, billingAddress.regionCode),
+      ...(this._state.requiresShipping && !this.isLocalPickup ? { billingSameAsShipping: true } : {}),
+    });
   }
 
   /**
@@ -1515,6 +1573,11 @@ export class CheckoutEngine extends EventTarget {
       const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._hasTouchedAcceptsMarketing = false;
+      this._touchedAddressFields.clear();
+      this._hasEarlierDetails = false;
+      this._hasTypedAddress = false;
+      this._orderNotesDirty = false;
+      this._savedDeliveryInstructions = null;
       this._hasBuyerStarted = false;
       this._patch({
         email: "",
@@ -1687,6 +1750,7 @@ export class CheckoutEngine extends EventTarget {
     const current = addressType === "shipping" ? this._state.shippingAddress : this._state.billingAddress;
     const updated: AddressDto = { ...current, [field]: value };
     this._touchedAddressFields.add(`${addressType}.${field}`);
+    this._hasTypedAddress ||= !["countryCode", "regionCode", "postalCode"].includes(field);
 
     if (field === "countryCode") {
       const list = addressType === "shipping" ? this._state.shippingCountries : this._state.billingCountries;
@@ -1753,19 +1817,19 @@ export class CheckoutEngine extends EventTarget {
    * so tabbing through an untouched form never produces errors; everything is validated on submit.
    */
   public setCustomerNote(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ customerNote: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
   }
 
   public setDeliveryInstructions(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ deliveryInstructions: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
   }
 
   public setIsGift(isGift: boolean): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({
       isGift,
       giftMessage: isGift ? this._state.giftMessage : "",
@@ -1775,9 +1839,14 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setGiftMessage(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ giftMessage: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
+  }
+
+  private _markOrderNotesChanged(): void {
+    this._orderNotesDirty = true;
+    this._orderNotesEdits++;
   }
 
   private _scheduleOrderNotesSave(): void {
@@ -2062,6 +2131,7 @@ export class CheckoutEngine extends EventTarget {
         countryCode: nextCountry,
       };
 
+      this._hasTypedAddress = true;
       this._clearAddressErrors(addressType);
       this._patch({
         ...(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated }),
@@ -2148,9 +2218,17 @@ export class CheckoutEngine extends EventTarget {
     return !this._hasUnsavedAddress();
   }
 
-  /** Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. */
+  /**
+   * Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. The basket is in it:
+   * a customer who goes on in another browser can give this page another basket, which does not have the address yet.
+   */
   private _buildAddressHash(): string {
-    return JSON.stringify({ ...this._buildSaveAddressesPayload(null), acceptsMarketing: undefined });
+    return JSON.stringify({
+      basketId: this._state.basket.id,
+      ...this._buildSaveAddressesPayload(null),
+      acceptsMarketing: undefined,
+      hasExplicitMarketingPreference: undefined,
+    });
   }
 
   private _hasUnsavedAddress(): boolean {
@@ -2297,6 +2375,9 @@ export class CheckoutEngine extends EventTarget {
       } else if (nextMode === "ship" && !this._state.deliveryInstructions && this._savedDeliveryInstructions) {
         deliveryInstructionsPatch = { deliveryInstructions: this._savedDeliveryInstructions };
         this._savedDeliveryInstructions = null;
+        // The server forgot them when the shopper chose pickup
+        this._markOrderNotesChanged();
+        this._scheduleOrderNotesSave();
       }
 
       this._patch({
@@ -2358,11 +2439,14 @@ export class CheckoutEngine extends EventTarget {
       const currentBasket = this._state.basket;
       const nextCurrency = currentBasket.displayCurrencyCode || currentBasket.currency;
       if (
+        this._isFormReloadDue ||
         (wasZeroTotal && !this.isZeroTotalOrder) ||
         currentBasket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency
       ) {
         this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
+      } else {
+        this._renewPaymentSessionIfDetailsChanged();
       }
 
       this.announce(
@@ -4141,23 +4225,13 @@ export class CheckoutEngine extends EventTarget {
 
     let generalError = "";
     let generalErrorScope: "shipping" | "payment" | "" = "";
-    if (this.hasStockErrors) {
-      generalError = this.t(
-        "checkout.outOfStockSubmitError",
-        "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
-      );
-      generalErrorScope = "shipping";
-    } else if (!this.allItemsShippable) {
-      generalError = this.t(
-        "checkout.unshippableSubmitError",
-        "One or more items cannot be shipped to your selected address.",
-      );
+    if (this.availabilityProblem) {
+      generalError = this.availabilityProblem;
       generalErrorScope = "shipping";
     } else if (!this.allShippingSelected) {
-      generalError = this.t(
-        "checkout.selectShippingEveryShipment",
-        "Please select a shipping method for every shipment.",
-      );
+      generalError = this.isLocalPickup
+        ? this.t("checkout.selectPickupLocation", "Select pickup location")
+        : this.t("checkout.selectShippingEveryShipment", "Please select a shipping method for every shipment.");
       generalErrorScope = "shipping";
     } else if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
       // With nothing to choose from, "please select" would be a dead end: say what is actually wrong.
@@ -5194,7 +5268,7 @@ export class CheckoutEngine extends EventTarget {
         engine._setExpressError(message);
       },
       get acceptsMarketing(): boolean | undefined {
-        return engine._getExpressMarketingChoice();
+        return engine._getMarketingChoice();
       },
       saveBeforeOrder: () => engine._saveBeforeExpressOrder(),
       showNewTotal: (refusal: ExpressRefusal) => engine._showNewWalletTotal(refusal),
@@ -5290,6 +5364,8 @@ export class CheckoutEngine extends EventTarget {
     const hadBillingBox = previousRequiresShipping && !this.isLocalPickup;
     const previousIsDigitalOnly = this._state.isDigitalOnly;
     const previousHasDigitalProducts = this._state.hasDigitalProducts;
+    const wasAvailable = this.allItemsShippable;
+    const orderNotesEdits = this._orderNotesDirty ? -1 : this._orderNotesEdits;
 
     try {
       const dto: CheckoutStateDto = await this._api.getState({
@@ -5358,6 +5434,17 @@ export class CheckoutEngine extends EventTarget {
               ? this._state.billingSameAsShipping
               : dto.shippingSameAsBilling !== false,
         email: nextMemberEmail || this._state.email || dto.email || "",
+        acceptsMarketing: this._hasTouchedAcceptsMarketing
+          ? this._state.acceptsMarketing
+          : (dto.acceptsMarketing ?? this._state.acceptsMarketing),
+        ...(orderNotesEdits === this._orderNotesEdits && dto.customerNote !== undefined
+          ? {
+              customerNote: dto.customerNote ?? "",
+              deliveryInstructions: nextFulfillmentMode === "pickup" ? "" : (dto.deliveryInstructions ?? ""),
+              isGift: Boolean(dto.isGift),
+              giftMessage: dto.giftMessage ?? "",
+            }
+          : {}),
         isLoggedIn: nextIsLoggedIn,
         memberEmail: nextMemberEmail,
         guestCheckoutPolicy: nextGuestCheckoutPolicy,
@@ -5420,6 +5507,7 @@ export class CheckoutEngine extends EventTarget {
       }
       if (
         isReplaced ||
+        (!wasAvailable && this.allItemsShippable) ||
         this._state.basket.displayTotal !== previousTotal ||
         nextCurrency !== previousCurrency ||
         requiresShipping !== previousRequiresShipping ||
@@ -5536,7 +5624,7 @@ export class CheckoutEngine extends EventTarget {
       : this._basketWriteQueue;
   }
 
-  private _getExpressMarketingChoice(): boolean | undefined {
+  private _getMarketingChoice(): boolean | undefined {
     return this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing ? this._state.acceptsMarketing : undefined;
   }
 
@@ -5598,7 +5686,7 @@ export class CheckoutEngine extends EventTarget {
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       };
-      const acceptsMarketing = this._getExpressMarketingChoice();
+      const acceptsMarketing = this._getMarketingChoice();
       if (acceptsMarketing !== undefined) {
         expressPayload.acceptsMarketing = acceptsMarketing;
       }
@@ -5789,6 +5877,11 @@ export class CheckoutEngine extends EventTarget {
   private _buildSaveAddressesPayload(password: string | null) {
     const s = this._state;
     const email = s.email.trim();
+    // A box that nobody ticked or touched does not end a subscription
+    const marketing = {
+      acceptsMarketing: s.acceptsMarketing,
+      hasExplicitMarketingPreference: this._getMarketingChoice() !== undefined,
+    };
     if (!s.requiresShipping) {
       const billing = { ...s.billingAddress, email };
       return {
@@ -5796,7 +5889,7 @@ export class CheckoutEngine extends EventTarget {
         billingAddress: billing,
         shippingAddress: billing,
         shippingSameAsBilling: true,
-        acceptsMarketing: s.acceptsMarketing,
+        ...marketing,
         password,
       };
     }
@@ -5808,7 +5901,7 @@ export class CheckoutEngine extends EventTarget {
         billingAddress: billing,
         shippingAddress: { ...s.shippingAddress, email },
         shippingSameAsBilling: false,
-        acceptsMarketing: s.acceptsMarketing,
+        ...marketing,
         password,
         isLocalPickup: true,
       };
@@ -5821,7 +5914,7 @@ export class CheckoutEngine extends EventTarget {
       billingAddress: billing,
       shippingAddress: shipping,
       shippingSameAsBilling: s.billingSameAsShipping,
-      acceptsMarketing: s.acceptsMarketing,
+      ...marketing,
       password,
     };
   }
@@ -6261,7 +6354,15 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private _patch(partial: Partial<CheckoutEngineState>): void {
+    const isOtherBasket = partial.basket !== undefined && partial.basket.id !== this._state.basket.id;
+    const wasAvailable = this.allItemsShippable;
     this._state = { ...this._state, ...partial };
+    if (!wasAvailable && this.allItemsShippable) {
+      this._isFormReloadDue = true; // It could not load until now, not even when the page opened
+    }
+    if (isOtherBasket && partial.customerNote === undefined && !this._isReadingBasketOfMember && this._hasOrderNotes()) {
+      this._markOrderNotesChanged(); // The page shows them, so they belong to this order too
+    }
     if (partial.basket) {
       this._state.basket = correctOrderTotal(partial.basket, this._orderTotalCorrection);
     }
@@ -6273,6 +6374,11 @@ export class CheckoutEngine extends EventTarget {
       }
     }
     this._notify();
+  }
+
+  private _hasOrderNotes(): boolean {
+    const { customerNote, deliveryInstructions, isGift, giftMessage } = this._state;
+    return isGift || [customerNote, deliveryInstructions, giftMessage].some((value) => Boolean(value?.trim()));
   }
 
   private _notify(): void {

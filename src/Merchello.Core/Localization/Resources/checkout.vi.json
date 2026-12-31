@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Bạn phải ủy quyền thanh toán định kỳ cho gói đăng ký để đặt đơn hàng này.",
   "checkout.outOfStockSubmitError": "Một hoặc nhiều sản phẩm trong đơn hàng của bạn đã hết hàng hoặc không khả dụng. Vui lòng xóa chúng để tiếp tục.",
   "checkout.unshippableSubmitError": "Một hoặc nhiều sản phẩm không thể giao đến địa chỉ bạn đã chọn.",
+  "checkout.pickupNotPossibleSubmitError": "Không thể nhận đơn hàng của bạn tại địa điểm này. Hãy chọn địa điểm nhận hàng khác hoặc giao hàng.",
   "checkout.selectShippingEveryShipment": "Vui lòng chọn phương thức vận chuyển cho mỗi kiện hàng.",
   "checkout.selectPaymentMethod": "Vui lòng chọn phương thức thanh toán.",
   "checkout.initializePaymentError": "Không thể khởi tạo biểu mẫu thanh toán.",

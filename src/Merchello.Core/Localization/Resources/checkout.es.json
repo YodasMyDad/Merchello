@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Debes autorizar la facturación recurrente de la suscripción para realizar este pedido.",
   "checkout.outOfStockSubmitError": "Uno o más artículos de tu pedido están agotados o no disponibles. Elimínalos para continuar.",
   "checkout.unshippableSubmitError": "Uno o más artículos no se pueden enviar a la dirección seleccionada.",
+  "checkout.pickupNotPossibleSubmitError": "No es posible recoger tu pedido en esta ubicación. Elige otra ubicación de recogida o el envío.",
   "checkout.selectShippingEveryShipment": "Selecciona un método de envío para cada envío.",
   "checkout.selectPaymentMethod": "Selecciona un método de pago.",
   "checkout.initializePaymentError": "No se ha podido inicializar el formulario de pago.",

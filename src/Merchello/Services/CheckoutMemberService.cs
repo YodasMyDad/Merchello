@@ -43,7 +43,8 @@ public class CheckoutMemberService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICustomerAccountActivationService? accountActivationService = null,
     IRateLimiter? rateLimiter = null,
-    IEmailConfigurationService? emailConfigurationService = null) : ICheckoutMemberService
+    IEmailConfigurationService? emailConfigurationService = null,
+    IMemberSaveScope? memberSaveScope = null) : ICheckoutMemberService
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IdentityOptions _identityOptions = identityOptions.Value;
@@ -90,8 +91,8 @@ public class CheckoutMemberService(
             };
         }
 
-        var signInResult = await memberSignInManager.PasswordSignInAsync(
-            member.UserName!, password, isPersistent: false, lockoutOnFailure: true);
+        var signInResult = await SaveMemberAsync(() => memberSignInManager.PasswordSignInAsync(
+            member.UserName!, password, isPersistent: false, lockoutOnFailure: true));
 
         if (signInResult.Succeeded)
         {
@@ -121,11 +122,11 @@ public class CheckoutMemberService(
         if (existingMember != null)
         {
             // Validate password via PasswordSignInAsync with lockout enforcement to prevent account hijacking and brute-force
-            var signInResult = await memberSignInManager.PasswordSignInAsync(
+            var signInResult = await SaveMemberAsync(() => memberSignInManager.PasswordSignInAsync(
                 existingMember.UserName!,
                 parameters.Password,
                 isPersistent: false,
-                lockoutOnFailure: true);
+                lockoutOnFailure: true));
 
             if (!signInResult.Succeeded) return null;
 
@@ -156,14 +157,14 @@ public class CheckoutMemberService(
             name: parameters.Name
         );
 
-        var result = await memberManager.CreateAsync(identityUser, parameters.Password);
+        var result = await SaveMemberAsync(() => memberManager.CreateAsync(identityUser, parameters.Password));
         if (!result.Succeeded) return null;
 
         // 4. Add member to group
         await EnsureMemberInGroupAsync(identityUser);
 
         // 5. Auto-login
-        await memberSignInManager.SignInAsync(identityUser, isPersistent: false);
+        await SaveMemberAsync(() => memberSignInManager.SignInAsync(identityUser, isPersistent: false));
 
         return identityUser.Key;
     }
@@ -286,14 +287,18 @@ public class CheckoutMemberService(
         var roles = await memberManager.GetRolesAsync(member);
         if (roles.Contains(group.Name!)) return;
 
-        await memberManager.AddToRolesAsync(member, [group.Name!]);
+        await SaveMemberAsync(() => memberManager.AddToRolesAsync(member, [group.Name!]));
     }
 
     /// <inheritdoc />
     public async Task SignOutAsync(CancellationToken ct = default)
     {
-        await memberSignInManager.SignOutAsync();
+        await SaveMemberAsync(() => memberSignInManager.SignOutAsync());
     }
+
+    private Task<T> SaveMemberAsync<T>(Func<Task<T>> save) => memberSaveScope != null ? memberSaveScope.RunAsync(save) : save();
+
+    private Task SaveMemberAsync(Func<Task> save) => memberSaveScope != null ? memberSaveScope.RunAsync(save) : save();
 
     private ISession? TryGetHttpSession() =>
         httpContextAccessor.HttpContext?.Features.Get<ISessionFeature>()?.Session;
@@ -500,7 +505,7 @@ public class CheckoutMemberService(
         // The link was sent to this address, so whoever has it can read the mail there. Saved together with the password,
         // and not at all when the link is not valid.
         member.EmailConfirmed = true;
-        var resetResult = await memberManager.ResetPasswordAsync(member, parameters.Token, parameters.NewPassword);
+        var resetResult = await SaveMemberAsync(() => memberManager.ResetPasswordAsync(member, parameters.Token, parameters.NewPassword));
 
         if (!resetResult.Succeeded)
         {
@@ -646,7 +651,8 @@ public class CheckoutMemberService(
             };
         }
 
-        var changeResult = await memberManager.ChangePasswordAsync(member, parameters.CurrentPassword, parameters.NewPassword);
+        var changeResult = await SaveMemberAsync(() =>
+            memberManager.ChangePasswordAsync(member, parameters.CurrentPassword, parameters.NewPassword));
         if (!changeResult.Succeeded)
         {
             var isMismatch = changeResult.Errors.Any(e =>
@@ -666,11 +672,11 @@ public class CheckoutMemberService(
         // Refresh the member authentication cookie so the rotated security stamp does not invalidate the active session.
         if (memberSignInManager is SignInManager<MemberIdentityUser> signInManager)
         {
-            await signInManager.RefreshSignInAsync(member);
+            await SaveMemberAsync(() => signInManager.RefreshSignInAsync(member));
         }
         else
         {
-            await memberSignInManager.SignInAsync(member, isPersistent: false);
+            await SaveMemberAsync(() => memberSignInManager.SignInAsync(member, isPersistent: false));
         }
 
         logger.LogInformation("Password changed for member {MemberKey}", member.Key);

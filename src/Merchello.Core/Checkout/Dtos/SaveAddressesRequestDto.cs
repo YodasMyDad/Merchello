@@ -35,6 +35,12 @@ public class SaveAddressesRequestDto
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// Whether <see cref="AcceptsMarketing"/> is a choice of the customer. Send false when they did not touch the box and it
+    /// is not ticked: their subscription then stays as it is. Without a value it counts as a choice.
+    /// </summary>
+    public bool? HasExplicitMarketingPreference { get; set; }
+
+    /// <summary>
     /// When true, performs a partial save without recalculation (capture mode).
     /// </summary>
     public bool IsPartial { get; set; }

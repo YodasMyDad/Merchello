@@ -398,6 +398,55 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(el.querySelector("#checkout-billing-same-as-shipping")).toBeNull();
   });
 
+  it.each([
+    { isShippingError: true, isStockError: false, message: "Selected pickup location is no longer available." },
+    { isShippingError: true, isStockError: true, message: "Brooklyn: Out of stock" },
+  ])("says after Pay, and in the payment box, that the order cannot be picked up there ($message)", async (problem) => {
+    const base = makePayload();
+    const engine = new CheckoutEngine(
+      makePayload({
+        fulfillmentMode: "pickup",
+        selectedPickupWarehouseId: null,
+        shippingGroups: [],
+        basket: { ...base.state.basket, errors: [problem] },
+      }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const alerts = (): string[] =>
+      Array.from(el.querySelectorAll("[data-pickup-locations] [role=alert]")).map((a) => a.textContent!.trim());
+
+    expect(engine.availabilityProblem).toContain("cannot be picked up at this location");
+    expect(alerts()).toHaveLength(1);
+    expect(engine.validateForSubmit()).toBe(false);
+    await el.updateComplete;
+
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[0]).toContain("Choose another pickup location or delivery");
+    expect(el.textContent).not.toContain("shipped to your selected address");
+  });
+
+  it("asks for a pickup location after Pay when none is chosen", async () => {
+    const engine = new CheckoutEngine(
+      makePayload({ fulfillmentMode: "pickup", selectedPickupWarehouseId: null, shippingGroups: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(engine.validateForSubmit()).toBe(false);
+    await el.updateComplete;
+
+    expect(el.querySelector("[data-pickup-locations] [role=alert]")?.textContent).toContain("Select pickup location");
+  });
+
   it("never treats the pickup location as the shopper's delivery address, and re-quotes for the delivery form on return to Ship", async () => {
     const api = new CheckoutApiClient();
     // A reload while in pickup mode: the session's shipping address is the pickup location (plus contact name).

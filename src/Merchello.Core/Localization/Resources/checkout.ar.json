@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "يجب تفويض الفوترة المتكررة للاشتراك لإتمام هذا الطلب.",
   "checkout.outOfStockSubmitError": "عنصر واحد أو أكثر في طلبك غير متوفر في المخزون أو غير متاح. يرجى إزالته للمتابعة.",
   "checkout.unshippableSubmitError": "لا يمكن شحن عنصر واحد أو أكثر إلى العنوان المحدد.",
+  "checkout.pickupNotPossibleSubmitError": "لا يمكن استلام طلبك من هذا الموقع. اختر موقع استلام آخر أو التوصيل.",
   "checkout.selectShippingEveryShipment": "يرجى اختيار وسيلة شحن لكل شحنة.",
   "checkout.selectPaymentMethod": "يرجى اختيار وسيلة دفع.",
   "checkout.initializePaymentError": "تعذّر تهيئة نموذج الدفع.",
