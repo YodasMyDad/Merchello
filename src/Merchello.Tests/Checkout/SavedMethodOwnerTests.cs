@@ -92,6 +92,24 @@ public class SavedMethodOwnerTests(ServiceTestFixture fixture) : IClassFixture<S
         });
     }
 
+    /// <summary>A gateway that cannot save a method must not stop the sale, but a subscription needs it for its renewals.</summary>
+    [Theory]
+    [InlineData(Entry.PaymentForm, false)]
+    [InlineData(Entry.SessionForInvoice, false)]
+    [InlineData(Entry.Widget, false)]
+    [InlineData(Entry.PaymentForm, true)]
+    [InlineData(Entry.SessionForInvoice, true)]
+    [InlineData(Entry.Widget, true)]
+    public async Task TheGatewayMayGoOnWithoutSaving_ExceptForASubscription(Entry entry, bool isSubscription)
+    {
+        var shop = await StartAsync(Buyer.AccountHolder, isSubscription);
+
+        await shop.OpenAsync(entry, asksToSave: true);
+
+        shop.Session.ShouldNotBeNull().SavePaymentMethod.ShouldBeTrue();
+        shop.Session.IsSavingOptional.ShouldBe(!isSubscription);
+    }
+
     [Theory]
     [InlineData(Entry.PaymentForm, Buyer.AccountHolder)]
     [InlineData(Entry.PaymentForm, Buyer.OtherMember)]
@@ -341,6 +359,8 @@ public class SavedMethodOwnerTests(ServiceTestFixture fixture) : IClassFixture<S
             .ReturnsAsync(new RegisteredPaymentProvider(
                 Gateway.Object,
                 new PaymentProviderSetting { ProviderAlias = alias, DisplayName = alias, IsEnabled = true, IsVaultingEnabled = true }));
+
+        public PaymentRequest? Session => _session;
 
         /// <returns>What the gateway is told.</returns>
         public async Task<(bool SavePaymentMethod, Guid? CustomerId)> OpenAsync(Entry entry, bool asksToSave = false)
