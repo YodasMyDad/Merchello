@@ -1040,22 +1040,6 @@ public partial class CheckoutService(
         return shippingCountryChanged;
     }
 
-    /// <summary>
-    /// One address for both: the region and postcode of the quote belong to the billing address too. The session keeps a copy
-    /// of that one, and would forget the delivery choice as soon as the page saves the same address.
-    /// </summary>
-    private static void UseQuotedPlaceForBilling(Basket basket)
-    {
-        var (billing, shipping) = (basket.BillingAddress, basket.ShippingAddress);
-        if (!string.Equals(billing.AddressOne?.Trim() ?? string.Empty, shipping.AddressOne?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        billing.PostalCode = shipping.PostalCode;
-        billing.CountyState = new CountyState { Name = shipping.CountyState?.Name, RegionCode = shipping.CountyState?.RegionCode };
-    }
-
     /// <inheritdoc />
     public async Task<bool> IsLinkedToBuyerAsync(Basket basket, CancellationToken cancellationToken = default) =>
         basket.CustomerId == await ResolveBuyerOfAgentAsync(basket, cancellationToken);
@@ -4890,6 +4874,7 @@ public partial class CheckoutService(
                 // causes "The Scope being disposed is not the Ambient Scope" errors. Splitting
                 // into separate scope phases avoids this.
                 var shippingCountryChangedInit = false;
+                var usesDeliveryAddressForBilling = false;
                 var effectiveSettingsInit = await GetEffectiveSettingsAsync(cancellationToken);
                 updatedBasket = await GetBasketByIdAsync(new GetBasketByIdParameters { BasketId = basketId }, cancellationToken);
                 if (updatedBasket != null)
@@ -4900,6 +4885,8 @@ public partial class CheckoutService(
                         updatedBasket.DateUpdated = DateTime.UtcNow;
                     }
 
+                    // Before the new destination is on the delivery address only
+                    usesDeliveryAddressForBilling = BillingAddressBox.IsTicked(session, updatedBasket.BillingAddress, updatedBasket.ShippingAddress);
                     shippingCountryChangedInit = ApplyDestination(updatedBasket, parameters, effectiveSettingsInit);
                 }
 
@@ -5097,31 +5084,24 @@ public partial class CheckoutService(
                     }, cancellationToken);
                 }
 
-                // Keep billing country mirrored when shippingSameAsBilling is active so changing country
-                // does not silently uncheck "Use shipping address as billing address".
-                if (session.ShippingSameAsBilling)
+                // One address for both, so the billing address gets the new destination too. The session keeps a copy of that
+                // one, and would forget the delivery choice as soon as the page saves the same address.
+                if (usesDeliveryAddressForBilling)
                 {
-                    updatedBasket.BillingAddress.CountryCode = updatedBasket.ShippingAddress.CountryCode;
-                    UseQuotedPlaceForBilling(updatedBasket);
+                    BillingAddressBox.UseDeliveryAddress(updatedBasket);
                 }
 
                 // Save addresses and shipping selections to session BEFORE refreshing promotional discounts
                 // so BuildDiscountContextAsync sees the updated destination and selected shipping options.
                 // The order takes its address from the session and its prices from the basket, so once the session has the
                 // new country, an aborted request no longer stops the save of the basket.
-                var preserveSameAsBilling = session.ShippingSameAsBilling &&
-                    string.Equals(
-                        updatedBasket.BillingAddress.CountryCode,
-                        updatedBasket.ShippingAddress.CountryCode,
-                        StringComparison.OrdinalIgnoreCase);
-
                 var keepsEmailOfAgent = AgentBasket.KeepsEmail(updatedBasket, parameters.IsEmailOfMember);
                 await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
                 {
                     BasketId = updatedBasket.Id,
                     Billing = keepsEmailOfAgent ? WithEmail(updatedBasket.BillingAddress, parameters.Email) : updatedBasket.BillingAddress,
                     Shipping = keepsEmailOfAgent ? WithEmail(updatedBasket.ShippingAddress, parameters.Email) : updatedBasket.ShippingAddress,
-                    SameAsBilling = preserveSameAsBilling,
+                    SameAsBilling = usesDeliveryAddressForBilling,
                     AcceptsMarketing = session.AcceptsMarketing
                 }, cancellationToken);
 
@@ -7103,19 +7083,22 @@ public partial class CheckoutService(
             return;
         }
 
-        guestBasket.BillingAddress = CreateDestinationOnly(guestBasket.BillingAddress);
         guestBasket.ShippingAddress = CreateDestinationOnly(guestBasket.ShippingAddress);
+        guestBasket.BillingAddress = CreateDestinationOnly(
+            string.IsNullOrWhiteSpace(guestBasket.ShippingAddress.CountryCode) ? guestBasket.BillingAddress : guestBasket.ShippingAddress);
         guestBasket.CustomerNote = null;
         guestBasket.DeliveryInstructions = null;
         guestBasket.GiftMessage = null;
         if (httpContextAccessor.HttpContext is { Response.HasStarted: false })
         {
-            // Checkout shows what this browser has in its session
+            // Checkout shows what this browser has in its session. The customer starts with the box ticked, like anybody.
+            var session = await checkoutSessionService.GetSessionAsync(guestBasket.Id, cancellationToken);
             await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
             {
                 BasketId = guestBasket.Id,
                 Billing = guestBasket.BillingAddress,
                 Shipping = guestBasket.ShippingAddress,
+                SameAsBilling = !string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase),
                 PreserveExistingMarketingPreference = true
             }, cancellationToken);
         }

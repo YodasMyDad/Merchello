@@ -2440,6 +2440,13 @@ public class CheckoutApiController(
                                 signedInBasket.ShippingAddress?.CountryCode,
                                 ct);
                         }
+
+                        // The checkout page opens in the country of the storefront, and would put that in the address the
+                        // customer left in their basket
+                        if (!string.IsNullOrWhiteSpace(signedInBasket?.ShippingAddress?.AddressOne) && !AgentBasket.IsAgentBasket(signedInBasket))
+                        {
+                            await ShowStorefrontOfSavedAddressAsync(signedInBasket, ct);
+                        }
                     }
                 }
                 catch (Exception ex)
