@@ -233,10 +233,12 @@ There is no database migration. One thing to check afterwards: [lost subscriptio
 **Fixed at checkout**
 
 - **An order no longer ends a subscription to news and offers by itself.** Before, a subscriber who placed an order without touching the box, or in a shop that does not show it, was no longer subscribed afterwards.
+- **The box for news and offers also counts while a card form is open.** Before, ticking or unticking it after the form had opened was not saved, so a shopper who changed their mind stayed subscribed.
 - **On a shared computer, the next customer no longer gets the details of the previous one.** When a guest leaves an address and somebody else signs in, the items stay. The address, notes, gift message and gift cards of the guest are taken out, also from the page. Reminder emails for that basket no longer go to the guest.
 - **What a guest typed is kept when they sign in.** If their own older basket has no address yet, it gets the one they just typed, with the notes and the way of delivery.
 - **Pickup and delivery can no longer be mixed up between two browsers.** Before, a customer who chose pickup on their phone and went on at their computer could get an order that was to be delivered to the address of the shop, or pay for delivery of an order they collect.
 - **Choosing delivery again after pickup brings back the address and the delivery instructions.** This also works when the pickup location was closed in the meantime.
+- **A checkout page that is still open saves its address again when the customer starts another basket in a second browser.** Before, the card form said that the billing name was missing, although the form was filled in.
 - **A basket link shows two different addresses as two.** This is about reminder emails and links from AI assistants.
 - **Pressing the button of a reminder link several times at once always works.**
 

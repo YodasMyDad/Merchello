@@ -271,6 +271,8 @@ export class CheckoutEngine extends EventTarget {
   private _trackedImpressions = new Set<string>();
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
+  /** While signing in, the notes in the customer's own basket count, and not the ones on the page. */
+  private _isReadingBasketOfMember = false;
   /** The page opened with details that were typed before. Somebody else can have left them on a shared computer. */
   private _hasEarlierDetails = false;
   /** The shopper filled in or changed who or where they are. A country, region or postcode alone is only for the price. */
@@ -1448,6 +1450,7 @@ export class CheckoutEngine extends EventTarget {
       // selected method and the totals shown can never disagree.
       // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
       this._hasBuyerStarted = false;
+      this._isReadingBasketOfMember = true;
       if (!this.isWaitingForBuyer) {
         if (res.areDetailsRemoved) {
           this._clearDetails();
@@ -1458,6 +1461,7 @@ export class CheckoutEngine extends EventTarget {
         }
       }
       await this.refreshStateFromServer(true);
+      this._isReadingBasketOfMember = false;
       if (!this.isWaitingForBuyer) {
         void this.captureCurrentAddresses(); // Also opens the payment form, which waits for a complete address
       }
@@ -1471,6 +1475,8 @@ export class CheckoutEngine extends EventTarget {
         isSigningIn: false,
         signInError: this.t("checkout.signInError", "Unable to sign in right now. Please try again."),
       });
+    } finally {
+      this._isReadingBasketOfMember = false;
     }
   }
 
@@ -2193,9 +2199,13 @@ export class CheckoutEngine extends EventTarget {
     return !this._hasUnsavedAddress();
   }
 
-  /** Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. */
+  /**
+   * Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. The basket is in it:
+   * a customer who goes on in another browser can give this page another basket, which does not have the address yet.
+   */
   private _buildAddressHash(): string {
     return JSON.stringify({
+      basketId: this._state.basket.id,
       ...this._buildSaveAddressesPayload(null),
       acceptsMarketing: undefined,
       hasExplicitMarketingPreference: undefined,
@@ -6330,7 +6340,11 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private _patch(partial: Partial<CheckoutEngineState>): void {
+    const isOtherBasket = partial.basket !== undefined && partial.basket.id !== this._state.basket.id;
     this._state = { ...this._state, ...partial };
+    if (isOtherBasket && partial.customerNote === undefined && !this._isReadingBasketOfMember && this._hasOrderNotes()) {
+      this._markOrderNotesChanged(); // The page shows them, so they belong to this order too
+    }
     if (partial.basket) {
       this._state.basket = correctOrderTotal(partial.basket, this._orderTotalCorrection);
     }
@@ -6342,6 +6356,11 @@ export class CheckoutEngine extends EventTarget {
       }
     }
     this._notify();
+  }
+
+  private _hasOrderNotes(): boolean {
+    const { customerNote, deliveryInstructions, isGift, giftMessage } = this._state;
+    return isGift || [customerNote, deliveryInstructions, giftMessage].some((value) => Boolean(value?.trim()));
   }
 
   private _notify(): void {

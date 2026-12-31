@@ -73,6 +73,69 @@ public class MarketingChoiceHttpTests(MerchelloHttpFixture site) : IAsyncLifetim
         (await ReadCustomerAsync()).AcceptsMarketing.ShouldBeFalse();
     }
 
+    /// <summary>
+    /// A card form has an order as soon as it opens, and that order took the choice that was made until then. The shopper can
+    /// still change their mind.
+    /// </summary>
+    [Theory]
+    [InlineData("capture-address", true)]
+    [InlineData("capture-address", false)]
+    [InlineData("addresses", true)]
+    [InlineData("addresses", false)]
+    public async Task BoxChangedAfterTheCardFormOpened_ChangesTheSubscription(string save, bool accepts)
+    {
+        await SubscribeAsync(!accepts);
+        await StartAsync();
+        await SaveAddressAsync(accepts: !accepts, isChosen: false);
+        await OpenCardFormAsync();
+
+        await SaveAddressAsync(accepts, isChosen: true, save);
+
+        (await ReadCustomerAsync()).AcceptsMarketing.ShouldBe(accepts);
+    }
+
+    [Fact]
+    public async Task BoxNotTouchedAfterTheCardFormOpened_ChangesNothing()
+    {
+        await SubscribeAsync(true);
+        await StartAsync();
+        await SaveAddressAsync(accepts: false, isChosen: false);
+        await OpenCardFormAsync();
+
+        await SaveAddressAsync(accepts: false, isChosen: false, "capture-address");
+        await SaveAddressAsync(accepts: false, isChosen: false);
+
+        (await ReadCustomerAsync()).AcceptsMarketing.ShouldBeTrue();
+    }
+
+    /// <summary>The page repeats the choice with every address. It must not undo what the customer did elsewhere since.</summary>
+    [Fact]
+    public async Task UnsubscribedWithALinkInTheMeantime_SavingAnAddressDoesNotUndoIt()
+    {
+        await StartAsync();
+        await SaveAddressAsync(accepts: true, isChosen: true);
+        await OpenCardFormAsync();
+        await SubscribeAsync(false);
+
+        await SaveAddressAsync(accepts: true, isChosen: true, "capture-address");
+
+        (await ReadCustomerAsync()).AcceptsMarketing.ShouldBeFalse();
+    }
+
+    /// <summary>The order was made for another email address, and is replaced by one that has the choice.</summary>
+    [Fact]
+    public async Task GuestGaveAnotherEmailAddress_NothingChangesForTheFirst()
+    {
+        await SubscribeAsync(true);
+        await AddProductAsync();
+        await SaveAddressAsync(accepts: false, isChosen: false);
+        await OpenCardFormAsync();
+
+        await SaveAddressAsync(accepts: false, isChosen: true, "capture-address", $"other-{Guid.NewGuid():N}@example.com");
+
+        (await ReadCustomerAsync()).AcceptsMarketing.ShouldBeTrue();
+    }
+
     /// <summary>A page of the shop's own that does not say whether the box was touched works as before.</summary>
     [Theory]
     [InlineData(true)]
@@ -138,16 +201,30 @@ public class MarketingChoiceHttpTests(MerchelloHttpFixture site) : IAsyncLifetim
     private async Task StartAsync()
     {
         await _shop.SignInAsync(_browser, _member);
-        await _shop.PostOkAsync(_browser, "/api/merchello/storefront/basket/add", new { productId = _shop.Machine.Id, quantity = 1 });
+        await AddProductAsync();
     }
 
-    private Task SaveAddressAsync(bool accepts, bool? isChosen)
+    private Task AddProductAsync() =>
+        _shop.PostOkAsync(_browser, "/api/merchello/storefront/basket/add", new { productId = _shop.Machine.Id, quantity = 1 });
+
+    private async Task OpenCardFormAsync()
     {
-        var address = _shop.CreateAddress();
-        address.Email = _member.Email;
-        return _shop.PostOkAsync(_browser, "/api/merchello/checkout/addresses", new
+        var basketId = (await _shop.GetStateAsync(_browser)).GetProperty("basket").GetProperty("id").GetGuid();
+        await site.SeedAsync(data =>
         {
-            email = _member.Email, billingAddress = address, shippingAddress = address, shippingSameAsBilling = true, acceptsMarketing = accepts,
+            var invoice = data.CreateInvoiceWithOrders(1, 1, 10m);
+            (invoice.BasketId, invoice.CustomerId) = (basketId, _member.CustomerId);
+        });
+    }
+
+    private Task SaveAddressAsync(bool accepts, bool? isChosen, string save = "addresses", string? email = null)
+    {
+        email ??= _member.Email;
+        var address = _shop.CreateAddress();
+        address.Email = email;
+        return _shop.PostOkAsync(_browser, $"/api/merchello/checkout/{save}", new
+        {
+            email, billingAddress = address, shippingAddress = address, shippingSameAsBilling = true, acceptsMarketing = accepts,
             hasExplicitMarketingPreference = isChosen
         });
     }

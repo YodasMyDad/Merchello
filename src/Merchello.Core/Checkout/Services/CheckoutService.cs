@@ -1027,6 +1027,54 @@ public partial class CheckoutService(
         isBoxShown && parameters.HasExplicitMarketingPreference != false ? parameters.AcceptsMarketing : null;
 
     /// <summary>
+    /// A new order takes the choice from the checkout session. A card form has an order as soon as it opens, so a choice that
+    /// the shopper makes after that goes to the customer of that order.
+    /// </summary>
+    private async Task SaveMarketingChoiceOfOrderAsync(Basket basket, bool acceptsMarketing, CancellationToken cancellationToken)
+    {
+        if (customerService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var (customerId, email) = await FindCustomerOfOrderAsync(basket.Id, cancellationToken);
+
+            // An order with an email address that the shopper changed since is replaced by a new one
+            if (email == null || (basket.CustomerId != customerId && !EmailAddressMatch.IsSame(email, basket.BillingAddress.Email)))
+            {
+                return;
+            }
+
+            await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+            {
+                Email = email,
+                AcceptsMarketing = acceptsMarketing,
+                UpdateMarketingPreference = true,
+                MarketingConsentSource = Constants.MarketingConsentSources.Checkout,
+                HonorDoubleOptIn = !QuotedBasket.IsQuote(basket)
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Failed to save the choice about news and offers for basket {BasketId}", basket.Id);
+        }
+    }
+
+    private async Task<(Guid? Id, string? Email)> FindCustomerOfOrderAsync(Guid basketId, CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var customer = await scope.ExecuteWithContextAsync(async db => await db.Invoices
+            .Where(i => i.BasketId == basketId && !i.IsCancelled && !i.IsDeleted)
+            .OrderByDescending(i => i.DateCreated)
+            .Join(db.Customers, i => i.CustomerId, c => c.Id, (i, c) => new { c.Id, c.Email })
+            .FirstOrDefaultAsync(cancellationToken));
+        scope.Complete();
+        return (customer?.Id, customer?.Email);
+    }
+
+    /// <summary>
     /// Puts the destination that the checkout starts with on the basket.
     /// </summary>
     /// <returns>True when the country changed.</returns>
@@ -3692,6 +3740,13 @@ public partial class CheckoutService(
                             cancellationToken);
                     }
 
+                    // The page repeats the choice with every address
+                    if (GetMarketingChoice(parameters, isMarketingBoxShown) is { } choice &&
+                        (existingPartialSession.HasExplicitMarketingPreference != true || existingPartialSession.AcceptsMarketing != choice))
+                    {
+                        await SaveMarketingChoiceOfOrderAsync(updatedBasket, choice, cancellationToken);
+                    }
+
                     result.ResultObject = updatedBasket;
                     return result;
                 }
@@ -4028,6 +4083,11 @@ public partial class CheckoutService(
                         parameters.Email,
                         GetMarketingChoice(parameters, showMarketingOptIn),
                         cancellationToken);
+                }
+
+                if (GetMarketingChoice(parameters, showMarketingOptIn) is { } marketingChoice)
+                {
+                    await SaveMarketingChoiceOfOrderAsync(fullUpdatedBasket, marketingChoice, cancellationToken);
                 }
 
                 // Create member account if password provided (suppressed in GuestOnly mode unless basket requires an account)

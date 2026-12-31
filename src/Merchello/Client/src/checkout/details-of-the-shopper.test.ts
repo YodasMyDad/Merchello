@@ -152,6 +152,64 @@ describe("the details of the shopper", () => {
     });
   });
 
+  /** The customer goes on in another browser, and both show the basket that is the newest. */
+  describe("a page that gets another basket", () => {
+    const other = { ...createState().basket, id: "other basket" };
+
+    async function getOtherBasket(): Promise<void> {
+      await engine.captureCurrentAddresses();
+      await engine.flushOrderNotes();
+      sent = [];
+      vi.mocked(api.saveOrderNotes).mockClear();
+      vi.mocked(api.initialize).mockResolvedValue({ success: true, basket: other, shippingGroups });
+      await engine.recalculateShipping();
+    }
+
+    it("saves the address that it shows in that one too", async () => {
+      open({ shippingAddress: home, billingAddress: home, email: "ann@example.com" });
+      await getOtherBasket();
+
+      expect(await engine.captureCurrentAddresses()).toBe(true);
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0].shippingAddress).toMatchObject({ addressOne: "1 High Street" });
+      await engine.captureCurrentAddresses();
+      expect(sent).toHaveLength(1);
+    });
+
+    it("saves the notes that it shows in that one too", async () => {
+      open({ shippingAddress: home, billingAddress: home, email: "ann@example.com", customerNote: "Ring twice" });
+      await getOtherBasket();
+
+      await engine.flushOrderNotes();
+
+      expect(api.saveOrderNotes).toHaveBeenCalledWith(expect.objectContaining({ customerNote: "Ring twice" }));
+    });
+
+    it("has nothing to save without notes", async () => {
+      open({ shippingAddress: home, billingAddress: home, email: "ann@example.com" });
+      await getOtherBasket();
+
+      await engine.flushOrderNotes();
+
+      expect(api.saveOrderNotes).not.toHaveBeenCalled();
+    });
+  });
+
+  it("shows the note in the customer's own basket after signing in, not the one on the page", async () => {
+    const own = { ...createState().basket, id: "own basket" };
+    open(
+      { shippingAddress: home, billingAddress: home, customerNote: "Typed as a guest" },
+      { isLoggedIn: true, memberEmail: "ann@example.com", basket: own, shippingAddress: home, billingAddress: home, customerNote: "Own note" },
+    );
+    vi.mocked(api.initialize).mockResolvedValue({ success: true, basket: own, shippingGroups });
+
+    await signIn();
+
+    expect(engine.state.customerNote).toBe("Own note");
+    expect(api.saveOrderNotes).not.toHaveBeenCalled();
+  });
+
   describe("signing in on a shared computer", () => {
     const leftBySomebodyElse: Partial<CheckoutStateDto> = {
       email: "bob@example.com", shippingAddress: strangers, billingAddress: strangers, customerNote: "Bob's note",
