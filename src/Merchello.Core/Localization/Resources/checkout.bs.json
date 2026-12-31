@@ -921,6 +921,7 @@
   "widget.inStock": "Na zalihi",
   "widget.notAvailableInCountry": "Nije dostupno u {0}",
   "widget.onlyAvailable": "Samo {0} dostupno",
+  "widget.notEnoughStock": "Nema dovoljno na zalihi",
   "widget.preOrderCta": "Prednarudžba",
   "checkout.accountRequiredStorePolicy": "Za dovršetak kupovine potreban je račun.",
   "checkout.accountRequiredStorePolicySuffix": "da pratite svoje narudžbe i dovršite kupovinu.",

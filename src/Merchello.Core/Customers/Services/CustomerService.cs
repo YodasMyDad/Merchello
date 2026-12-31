@@ -97,7 +97,8 @@ public class CustomerService(
         string? BillingTownCity,
         string? ShippingCountryCode,
         string? ShippingCountry,
-        string? ShippingTownCity);
+        string? ShippingTownCity,
+        bool IsOrderWithSpend);
 
     private sealed record RawCustomerAddressLocationRow(
         Guid CustomerId,
@@ -1467,6 +1468,7 @@ public class CustomerService(
         List<Guid> deletedDeliveryIds = [];
         HashSet<string> customUploadTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> reviewPhotoTokensToDelete = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<Guid> importedReviewPhotosToDelete = [];
         DataSyncCustomerDataEraser? dataSyncEraser = null;
         var customLineItemFileService = serviceProvider?.GetService<Checkout.Services.Interfaces.ICustomLineItemFileService>();
         var reviewPhotoService = serviceProvider?.GetService<IReviewPhotoService>();
@@ -1493,6 +1495,7 @@ public class CustomerService(
             deletedDeliveryIds = [];
             customUploadTokensToDelete.Clear();
             reviewPhotoTokensToDelete.Clear();
+            importedReviewPhotosToDelete.Clear();
 
             using var scope = efCoreScopeProvider.CreateScope();
             deleted = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -1714,6 +1717,11 @@ public class CustomerService(
                             if (!string.IsNullOrWhiteSpace(photo.StorageToken))
                             {
                                 reviewPhotoTokensToDelete.Add(photo.StorageToken.Trim());
+                            }
+
+                            if (photo.MediaKey is { } mediaKey && mediaKey != Guid.Empty)
+                            {
+                                importedReviewPhotosToDelete.Add(mediaKey);
                             }
                         }
 
@@ -2167,6 +2175,11 @@ public class CustomerService(
                         logger.LogWarning(ex, "Failed to delete review photo {Token} while deleting customer {CustomerId}", token, customerId);
                     }
                 }
+            }
+
+            if (importedReviewPhotosToDelete.Count > 0 && serviceProvider?.GetService<IImportedReviewPhotoService>() is { } importedReviewPhotos)
+            {
+                await importedReviewPhotos.DeleteAsync(importedReviewPhotosToDelete, CancellationToken.None);
             }
 
             // Clean up any temp disk attachments for deleted outbound email deliveries outside DB transaction
@@ -2913,7 +2926,8 @@ public class CustomerService(
                     inv.BillingTownCity,
                     inv.ShippingCountryCode,
                     inv.ShippingCountry,
-                    inv.ShippingTownCity));
+                    inv.ShippingTownCity,
+                    CustomerSpendMathHelper.IsOrderWithSpend(refunds)));
             }
         }
 
@@ -3036,7 +3050,7 @@ public class CustomerService(
 
             if (custInvoices is { Count: > 0 })
             {
-                foreach (var inv in custInvoices)
+                foreach (var inv in custInvoices.Where(i => i.IsOrderWithSpend))
                 {
                     var cur = inv.SpendCurrency;
 

@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Tests.TestInfrastructure.Databases;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
@@ -74,6 +75,21 @@ public sealed class SqliteTestDatabaseTests : IDisposable
 
         await using var verification = _database.CreateDbContext();
         (await verification.TaxGroups.CountAsync()).ShouldBe(0);
+    }
+
+    [Fact]
+    public void FileThatIsStillOpen_IsDeletedLater()
+    {
+        var database = new SqliteTestDatabase();
+        using (File.OpenRead(database.FilePath))
+        {
+            database.Dispose();
+            File.Exists(database.FilePath).ShouldBe(OperatingSystem.IsWindows());
+        }
+
+        SqliteTestDatabase.DeleteHeldFiles();
+
+        File.Exists(database.FilePath).ShouldBeFalse();
     }
 
     public void Dispose() => _database.Dispose();

@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Se transfirió %0% unidad de %1%.",
     "stockTransferredPlural": "Se transfirieron %0% unidades de %1%.",
     "movementLedgerCountHeadline": "Registro de movimientos de inventario (%0%)",
-    "dateUtc": "Fecha (UTC)",
     "productSku": "Producto / SKU",
     "movement": "Movimiento",
     "stockChange": "Cambio de stock",

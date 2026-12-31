@@ -921,6 +921,7 @@
   "widget.inStock": "På lager",
   "widget.notAvailableInCountry": "Ikke tilgængelig i {0}",
   "widget.onlyAvailable": "Kun {0} tilgængelige",
+  "widget.notEnoughStock": "Ikke nok på lager",
   "widget.preOrderCta": "Forudbestil",
   "checkout.accountRequiredStorePolicy": "Konto er påkrævet for at gennemføre købet.",
   "checkout.accountRequiredStorePolicySuffix": "for at følge dine ordrer og gennemføre betalingen.",

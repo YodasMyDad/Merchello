@@ -921,6 +921,7 @@
   "widget.inStock": "Disponibile",
   "widget.notAvailableInCountry": "Non disponibile in {0}",
   "widget.onlyAvailable": "Solo {0} disponibili",
+  "widget.notEnoughStock": "Scorte insufficienti",
   "widget.preOrderCta": "Preordina",
   "checkout.accountRequiredStorePolicy": "È richiesto un account per completare l'acquisto.",
   "checkout.accountRequiredStorePolicySuffix": "per seguire i tuoi ordini e completare il checkout.",

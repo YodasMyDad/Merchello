@@ -921,6 +921,7 @@
   "widget.inStock": "متوفر في المخزون",
   "widget.notAvailableInCountry": "غير متاح في {0}",
   "widget.onlyAvailable": "متوفر {0} فقط",
+  "widget.notEnoughStock": "الكمية المتوفرة غير كافية",
   "widget.preOrderCta": "احجز مسبقاً",
   "checkout.accountRequiredStorePolicy": "يلزم وجود حساب لإتمام الطلب.",
   "checkout.accountRequiredStorePolicySuffix": "لتتبع طلباتك وإكمال الدفع.",

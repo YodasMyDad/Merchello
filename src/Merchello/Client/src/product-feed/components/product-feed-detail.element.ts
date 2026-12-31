@@ -3858,11 +3858,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               `
             : nothing}
 
-          <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelStartsAtUtc", "Starts At (UTC)")}>
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloFeeds_labelStartsAt", "Starts at")}
+            description=${localizeTerm(this, "merchelloProducts_localTimeHint", "Uses your local browser time zone; stored in UTC.")}>
             <input
               slot="editor"
               type="datetime-local"
-              aria-label=${localizeTerm(this, "merchelloFeeds_labelStartsAtUtc", "Starts At (UTC)")}
+              aria-label=${localizeTerm(this, "merchelloFeeds_labelStartsAt", "Starts at")}
               ?disabled=${!canWrite}
               .value=${this._toDateTimeLocal(promotion.startsAtUtc)}
               @change=${(event: Event) =>
@@ -3872,11 +3874,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 }))}>
           </umb-property-layout>
 
-          <umb-property-layout label=${localizeTerm(this, "merchelloFeeds_labelEndsAtUtc", "Ends At (UTC)")}>
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloFeeds_labelEndsAt", "Ends at")}
+            description=${localizeTerm(this, "merchelloProducts_localTimeHint", "Uses your local browser time zone; stored in UTC.")}>
             <input
               slot="editor"
               type="datetime-local"
-              aria-label=${localizeTerm(this, "merchelloFeeds_labelEndsAtUtc", "Ends At (UTC)")}
+              aria-label=${localizeTerm(this, "merchelloFeeds_labelEndsAt", "Ends at")}
               ?disabled=${!canWrite}
               .value=${this._toDateTimeLocal(promotion.endsAtUtc)}
               @change=${(event: Event) =>

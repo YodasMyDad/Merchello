@@ -2279,7 +2279,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                         <div class="table-container">
                           <uui-table class="data-table">
                             <uui-table-head>
-                              <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_dateUtc", "Date (UTC)")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_date", "Date")}</uui-table-head-cell>
                               <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_productSku", "Product / SKU")}</uui-table-head-cell>
                               <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_movement", "Movement")}</uui-table-head-cell>
                               <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_stockChange", "Stock Change")}</uui-table-head-cell>

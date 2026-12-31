@@ -8,6 +8,7 @@ import type {
   FulfilmentProviderFieldDto,
   InventorySyncMode,
 } from "@fulfilment-providers/types/fulfilment-providers.types.js";
+import { markdownContentStyles } from "@shared/styles/markdown-content.styles.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import {
   hasProviderConnectionTargetChanged,
@@ -16,6 +17,7 @@ import {
   isUsingGlobalProviderSettings,
   toProviderSettingsPayload,
 } from "@shared/utils/provider-secret.js";
+import { renderSafeMarkdownFragment } from "@shared/utils/sanitize-markdown.js";
 import type {
   FulfilmentProviderConfigModalData,
   FulfilmentProviderConfigModalValue,
@@ -452,6 +454,14 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
                     `
                   : nothing}
 
+                ${provider?.setupInstructions
+                  ? html`
+                      <div class="setup-instructions markdown-content">
+                        ${renderSafeMarkdownFragment(provider.setupInstructions, { openLinksInNewTab: true })}
+                      </div>
+                    `
+                  : nothing}
+
                 <div class="form-field">
                   <label for="displayName">${localizeTerm(this, "merchelloFulfilment_displayName", "Display Name")} *</label>
                   <p class="field-description">
@@ -566,6 +576,7 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
 
   static override readonly styles = [
     modalLayoutStyles,
+    markdownContentStyles,
     css`
     :host {
       display: block;
@@ -589,6 +600,16 @@ export class MerchelloFulfilmentProviderConfigModalElement extends UmbModalBaseE
       color: var(--uui-color-danger-contrast);
       border-radius: var(--uui-border-radius);
       margin-bottom: var(--uui-size-space-4);
+    }
+
+    .setup-instructions {
+      padding: var(--uui-size-space-4);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      margin-bottom: var(--uui-size-space-4);
+      font-size: 0.875rem;
+      overflow-wrap: anywhere;
     }
 
     .info-message {

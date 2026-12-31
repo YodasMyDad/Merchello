@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Prenesena %0% jedinica proizvoda %1%.",
     "stockTransferredPlural": "Preneseno %0% jedinica proizvoda %1%.",
     "movementLedgerCountHeadline": "Dnevnik kretanja zaliha (%0%)",
-    "dateUtc": "Datum (UTC)",
     "productSku": "Proizvod / SKU",
     "movement": "Kretanje",
     "stockChange": "Promjena zaliha",

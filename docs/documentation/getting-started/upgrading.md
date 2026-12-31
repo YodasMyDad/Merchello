@@ -58,7 +58,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.4, 3.17.4 or 4.17.4](#new-in-2174) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.5, 3.17.5 or 4.17.5](#new-in-2175) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -92,6 +92,7 @@ Most shops are done after the first list. If you come from a version before 2.15
 | Webhooks with your own headers | Look at each header once. One that was saved again or renamed in an earlier version may have lost its value, and the receiver got `********`. Enter it again. |
 | Automations | *Invoke Merchello Action* on an invoice or a product now needs **Edit Orders & Payments** or **Edit Catalog** instead of **Edit Store Settings**: check the user of the automation. Orders that an automation cancelled can still have an open invoice. Cancel these by hand, or the customer keeps getting reminders. |
 | Umbraco Automate | Its run history can hold customer data and is not cleaned by an erasure. Shorten how long it is kept ([GDPR](../customers/gdpr-and-privacy.md)). |
+| Mollie | [Check your Mollie payments](#check-mollie-payments). Earlier versions missed some. |
 | Payment links | Links that were left open on cancelled or refunded orders are now shown on the order. Close them there. |
 | Braintree with 3D Secure required | A card that cannot be looked up at Braintree is refused. Test one payment. |
 | Shop Pay | Refunds and disputes made in Shopify are only booked when Shopify accepts your **Admin API Access Token**. Health Checks says when it does not. |
@@ -103,7 +104,7 @@ Most shops are done after the first list. If you come from a version before 2.15
 | Tax groups | If you once deleted a tax group that delivery used, check the tax on delivery. Such a group can no longer be deleted. |
 | AI assistants (MCP) | Changing a market also needs **Edit Catalog**, and reading gift cards also needs **View Discounts & Upsells**. Bundle proposals that were waiting must be made again. |
 | Product feeds with margin labels | In a shop with tax-inclusive prices, the labels change. They now compare the cost with the price without tax. |
-| Reviews that you imported with their photos | New imports take hidden camera data out of the photos. Photos that you imported earlier keep it: replace the files in the media library if that matters. |
+| Reviews that you imported with their photos | Hidden camera data is taken out of the photos, also of those that you imported earlier ([2.17.5](#new-in-2175)). Clear your CDN or proxy cache of the media library. |
 | Your own addresses for Google's category lists (`TaxonomyUrls`) | An address that redirects, or needs more than 15 seconds, no longer works, and the list in the product editor stays empty. Enter the final address. |
 
 #### Cart emails: opt-outs that were deleted { #check-cart-opt-outs }
@@ -169,11 +170,9 @@ Only for shops with several stores. Each time the settings of the first store we
 
 1. Open **Stores**. When two stores are marked as default, press **Make this the only default store** on the right one.
 2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store. The first store is the one with the key `default`. Records of the right store that were saved without a store, such as reviews and imported orders, go there too, so look at those first.
-3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default.
+3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default. The **Provider Overrides** tab shows settings that it does not use.
 4. Look at the paid orders of each store that were never sent to your fulfilment provider.
 5. Look at archived stores. Their webhooks were refused until now. From this version on they finish their open orders and subscriptions, so an old order can move on after the upgrade.
-
-If your default store has a key other than `default`, its guests lose an open cart once.
 
 ### What Changes for You and Your Customers { #changes-2170 }
 
@@ -187,7 +186,7 @@ If your default store has a key other than `default`, its guests lose an open ca
 - **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
 - **Order numbers go on** when a shop has many older or imported numbers in another form, such as `INV-000123` next to `INV-0124`. Before, such a shop could take one new order and then no more.
 - **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
-- **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
+- **A subscription whose payment package was removed** can no longer be paused or resumed, and only be cancelled after you stopped it at the provider yourself. Otherwise the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
 
 ### What Developers Must Change { #developers-2170 }
 
@@ -268,6 +267,74 @@ ORDER BY AcceptsMarketingUpdatedAtUtc DESC;
 
 - **Your shop never showed the box:** they all lost their subscription through this fault. Open each customer, switch **Accepts marketing** on and save.
 - **Your shop shows the box, or did so before:** customers who really unticked it are in the list too, and Merchello cannot tell them apart. The same goes for customers who never confirmed when you use double opt-in. Do not switch them on without asking them.
+
+### New in 2.17.5, 3.17.5 and 4.17.5 { #new-in-2175 }
+
+There is no database migration. **If you take payments with Mollie, [check your Mollie payments](#check-mollie-payments) after the update.**
+
+**Payments**
+
+- **Merchello now receives the messages of Mollie.** Mollie sends its normal webhooks as a form, and every version until now answered them with an error. So an order was only marked as paid when the shopper came back to the shop after paying. Payments of a shopper who closed the browser, payments with a payment link, and refunds and chargebacks from the Mollie dashboard were missing. Mollie's newer, signed webhooks did work, in shops that set them up with a **Webhook Signing Secret**.
+- **A payment can have two open disputes.** Before, the end of the first one closed both: the order looked settled, and gift cards from it could be used again. Now the payment stays disputed until the last dispute has ended. This works when the gateway names its disputes; WorldPay does not.
+- **You can make a payment link for an order that was placed with a purchase order.** Before, the panel said that a payment was still being processed.
+
+**Subscriptions**
+
+- **Staff can cancel a subscription that the payment provider does not cancel,** for example because its package is gone. Stop it at the provider yourself first. Then press **Cancel** as usual, and confirm that you did ([Subscriptions](../products/subscriptions.md)).
+
+**Several stores**
+
+- **A change of the default store is refused when it would switch a store to other payment accounts.** The default store always uses the global provider settings. A store with settings of its own cannot become the default until you revert them to **Global**, and the message names them.
+- **The default store keeps open carts from before 2.17.0,** also when its key is not `default`. Before, its guests lost them.
+
+**Reports**
+
+- **Customer spend no longer counts gift cards that a customer bought.** The order that is paid with the card counts. This changes the customer list, segments, the customer value reports and the average order value of a customer. A segment such as *spent more than 500* can lose members.
+- **The product report no longer takes the discount on a gift card off the other products** of the order.
+
+**Products and stock**
+
+- **A shop that hides its stock levels no longer sends them to the browser.** Before, the page did not show them, but the number was in the source of the page, in the API and in some messages.
+- **A product on open orders cannot become a bundle with separate parts.** Before, the stock that those orders had reserved stayed reserved for ever. Finish the orders first.
+- **Two products can no longer get the same URL in a translation.** Before, one of the two could not be reached. Products that have the same URL now keep it until you change one.
+
+**Reviews**
+
+- **Photos that you imported before 2.17.0 lose their hidden camera data,** such as where they were taken. This happens once, about ten minutes after the first start. Clear your CDN cache of the media library afterwards.
+- **When you erase or delete a customer, the photos of their imported reviews are deleted too.** Before, they stayed in the media library with the name of the customer. For customers that you erased earlier, look in the media library under **Products**, in the folders that start with `reviews-`.
+
+**Backoffice**
+
+- **Promotions of a product feed:** the start and end say that they are in your own time zone. Before, the label said UTC. The times themselves do not change.
+- **Setup instructions** of tax providers are easier to read, and those of fulfilment providers are now shown.
+- **When you may not do something, or are signed out,** the message says so. Before, it was `HTTP 403:`.
+- **The limits for uploads count again.** Umbraco read every upload before Merchello could check who sent it and how large it was.
+- **Installing sample data or the starter storefront goes on when the browser is closed.** Before, it stopped halfway and could not be finished.
+
+**Your own storefront or code**
+
+- `availableStock` and `maxOrderableQuantity` of `GET /api/merchello/storefront/products/{id}/availability` are `null` when the store hides its stock levels. Look at `hasStock`, and ask with the `quantity` you want. In C#, `ProductAvailabilityDto.AvailableStock` is now an `int?`.
+- **If you started from the starter site,** copy `Views/Products/Default.cshtml`, `Views/Products/Partials/_ProductPurchasePanel.cshtml` and `wwwroot/scripts/storefront/product-page.js` again, or make the same changes. Your own page still puts the stock count in its source.
+- `POST /umbraco/api/v1/subscriptions/{id}/cancel` answers `409` when the provider did not cancel it. `POST …/cancel-stopped` cancels it in the shop only.
+- **Your own payment provider:** set `IsUnnamedDispute` on the webhook result when your gateway does not say which dispute an event is about.
+
+#### Mollie payments { #check-mollie-payments }
+
+This query lists the orders that a customer went to Mollie for and that have no payment in Merchello:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.BillingEmail, i.Total, i.CurrencyCode, i.IsCancelled
+FROM merchelloInvoices i
+WHERE i.ExtendedData LIKE '%mollie%'
+  AND NOT EXISTS (SELECT 1 FROM merchelloPayments p WHERE p.InvoiceId = i.Id AND p.PaymentSuccess = 1)
+ORDER BY i.DateCreated DESC;
+```
+
+1. Wait a day after the update. Mollie repeats a message that was refused for about a day, so the latest payments still come in by themselves.
+2. Most orders in the list are from shoppers who changed their mind. Look in the Mollie dashboard whether the payment is **Paid**.
+3. **Paid, and the order is open:** record the payment on the order by hand, and send the order.
+4. **Paid, and the order was cancelled:** the customer paid for nothing. Refund it at Mollie, or place the order again.
+5. Then look at **refunds and chargebacks** in the Mollie dashboard. Record the ones that Merchello does not have.
 
 ---
 

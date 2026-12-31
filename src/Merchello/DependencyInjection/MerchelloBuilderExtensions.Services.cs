@@ -448,6 +448,7 @@ internal static partial class MerchelloBuilderExtensions
         // Reviews & Pluggable Review Providers
         builder.Services.AddSingleton<Core.Reviews.Factories.ReviewFactory>();
         builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewPhotoService, Core.Reviews.Services.ReviewPhotoService>();
+        builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IImportedReviewPhotoService, Core.Reviews.Services.ImportedReviewPhotoService>();
         builder.Services.AddScoped<Core.Reviews.Providers.Interfaces.IReviewProviderManager, Core.Reviews.Providers.ReviewProviderManager>();
         builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewService, Core.Reviews.Services.ReviewService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Reviews.Services.ReviewsDsarExportContributor>();

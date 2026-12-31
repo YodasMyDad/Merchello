@@ -921,6 +921,7 @@
   "widget.inStock": "Còn hàng",
   "widget.notAvailableInCountry": "Không khả dụng tại {0}",
   "widget.onlyAvailable": "Chỉ còn {0} sản phẩm",
+  "widget.notEnoughStock": "Không đủ hàng trong kho",
   "widget.preOrderCta": "Đặt trước",
   "checkout.accountRequiredStorePolicy": "Cần có tài khoản để thanh toán.",
   "checkout.accountRequiredStorePolicySuffix": "để theo dõi đơn hàng và hoàn tất thanh toán.",

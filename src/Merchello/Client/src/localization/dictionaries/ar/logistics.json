@@ -547,7 +547,6 @@
     "stockTransferredSingular": "تم نقل %0% وحدة من %1%.",
     "stockTransferredPlural": "تم نقل %0% وحدات من %1%.",
     "movementLedgerCountHeadline": "دفتر حركات المخزون (%0%)",
-    "dateUtc": "التاريخ (UTC)",
     "productSku": "المنتج / SKU",
     "movement": "الحركة",
     "stockChange": "تغيير المخزون",

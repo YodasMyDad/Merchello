@@ -78,7 +78,8 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
     - **Discounts:** a discount on an order with a card stays in *Discounts* in full. The card can be spent for its full value, so the discount on it is a cost.
     - **Refunds:** a refund does not say what it was for. A return is always for goods. A refund of exactly the price of cards is for these cards. Any other refund is for the goods first, and for the cards when more was refunded.
     - **Expired cards:** the rest of a card that expires is in no report. Look at it with your accountant.
-    - **Customers:** the customer value report, the customer list and segments count what a customer paid, so they do count gift cards.
+    - **Customers:** the customer value report, the customer list and segments do not count gift cards that a customer bought either. They count the orders that are paid with them. Somebody who only bought gift cards is not in the customer value report yet.
+    - **Products:** the discount of an order is spread over all its lines, also over a gift card. The share of the card is not in the product report.
 
 !!! note "Refunds of a lowered order"
     When staff take something off a paid order, its sales and tax go down with the order total. Paying the difference back does not lower them again: only the part of the refunds above *amount paid minus order total* counts as a return. This also goes for an order that was paid twice. Example: an order of 120 is paid, staff lower it to 60 and refund 84. The reports show sales of 60 and a return of 24. Money above the order total is matched with refunds made on the order first, then with returns (RMA) and store credit, then with lost disputes, oldest first. All sales and tax reports, their exports, the customer value reports and the customer spend in lists and segments use this rule. The payment reconciliation report shows every refund in full, because it follows the money.

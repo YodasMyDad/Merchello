@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Przeniesiono %0% sztukę produktu %1%.",
     "stockTransferredPlural": "Przeniesiono %0% szt. produktu %1%.",
     "movementLedgerCountHeadline": "Rejestr ruchów magazynowych (%0%)",
-    "dateUtc": "Data (UTC)",
     "productSku": "Produkt / SKU",
     "movement": "Ruch",
     "stockChange": "Zmiana stanu",

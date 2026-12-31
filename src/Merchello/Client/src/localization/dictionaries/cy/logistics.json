@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Trosglwyddwyd %0% uned o %1%.",
     "stockTransferredPlural": "Trosglwyddwyd %0% uned o %1%.",
     "movementLedgerCountHeadline": "Cyfriflyfr Symudiadau Stoc (%0%)",
-    "dateUtc": "Dyddiad (UTC)",
     "productSku": "Cynnyrch / SKU",
     "movement": "Symudiad",
     "stockChange": "Newid Stoc",

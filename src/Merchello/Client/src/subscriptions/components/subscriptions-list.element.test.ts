@@ -5,12 +5,14 @@ import type {
   SubscriptionPageDto,
 } from "@subscriptions/types/subscription.types.js";
 
-const { getSubscriptions, getSubscriptionMetrics, getSubscription, updateSubscriptionShippingAddress, updateSubscriptionQuantity, openModal } = vi.hoisted(() => ({
+const { getSubscriptions, getSubscriptionMetrics, getSubscription, updateSubscriptionShippingAddress, updateSubscriptionQuantity, cancelSubscription, cancelStoppedSubscription, openModal } = vi.hoisted(() => ({
   getSubscriptions: vi.fn(),
   getSubscriptionMetrics: vi.fn(),
   getSubscription: vi.fn(),
   updateSubscriptionShippingAddress: vi.fn(),
   updateSubscriptionQuantity: vi.fn(),
+  cancelSubscription: vi.fn(),
+  cancelStoppedSubscription: vi.fn(),
   openModal: vi.fn(),
 }));
 
@@ -65,6 +67,8 @@ vi.mock("@api/merchello-api.js", () => ({
     getSubscription,
     updateSubscriptionShippingAddress,
     updateSubscriptionQuantity,
+    cancelSubscription,
+    cancelStoppedSubscription,
     getCountries: vi.fn().mockResolvedValue({ data: [] }),
     getLocalityRegions: vi.fn().mockResolvedValue({ data: [] }),
   },
@@ -97,6 +101,7 @@ vi.mock("@permissions/services/permissions.store.js", () => ({
   }),
 }));
 
+import { CancelRefusedError } from "@subscriptions/types/cancel-refused-error.js";
 import { RenewalPriceChangeError } from "@subscriptions/types/renewal-price-change-error.js";
 import { MerchelloSubscriptionsListElement } from "@subscriptions/components/subscriptions-list.element.js";
 
@@ -114,6 +119,7 @@ interface SubscriptionsTestAccess {
   _busyId: string | null;
   _handleSaveShippingAddress(): Promise<void>;
   _handleUpdateQuantity(): Promise<void>;
+  _handleCancel(sub: SubscriptionListItemDto, atPeriodEnd: boolean, reason?: string): Promise<void>;
 }
 
 interface Deferred<T> {
@@ -371,6 +377,55 @@ describe("MerchelloSubscriptionsListElement out-of-order response handling", () 
       expect(updateSubscriptionShippingAddress).toHaveBeenCalledTimes(1);
       expect(access._isEditingAddress).toBe(true);
       expect(access._busyId).toBeNull();
+    });
+  });
+
+  describe("a subscription that the payment provider does not cancel", () => {
+    const refused = { error: new CancelRefusedError("Payment provider 'old-pay' is unavailable.") };
+
+    async function open(answers: boolean[]): Promise<SubscriptionsTestAccess> {
+      getSubscriptions.mockResolvedValue({ data: createPage([createSubscription("sub-1", "Coffee")], 1) });
+      getSubscriptionMetrics.mockResolvedValue({ data: createMetrics(1) });
+      const el = new MerchelloSubscriptionsListElement();
+      document.body.appendChild(el);
+      const access = el as unknown as SubscriptionsTestAccess;
+      await access._loadData();
+      cancelSubscription.mockReset().mockResolvedValue(refused);
+      cancelStoppedSubscription.mockReset().mockResolvedValue({ data: { id: "sub-1", status: "Cancelled" } });
+      openModal.mockReset();
+      for (const isConfirmed of answers) {
+        openModal.mockReturnValueOnce({ onSubmit: () => (isConfirmed ? Promise.resolve() : Promise.reject(new Error("closed"))) });
+      }
+      return access;
+    }
+
+    it("is cancelled in the shop when staff say that they stopped it there", async () => {
+      const access = await open([true, true]);
+
+      await access._handleCancel(createSubscription("sub-1", "Coffee"), true, " Moved ");
+
+      expect(cancelStoppedSubscription.mock.calls).toEqual([["sub-1", "Moved"]]);
+      expect((openModal.mock.calls[1]![2] as { data: { content: string } }).data.content).toContain("'old-pay' is unavailable. If you have stopped");
+      expect(access._busyId).toBeNull();
+    });
+
+    it("stays as it is when they did not", async () => {
+      const access = await open([true, false]);
+
+      await access._handleCancel(createSubscription("sub-1", "Coffee"), false);
+
+      expect(cancelStoppedSubscription).not.toHaveBeenCalled();
+      expect(access._busyId).toBeNull();
+    });
+
+    it("is not asked about after another error", async () => {
+      const access = await open([true]);
+      cancelSubscription.mockResolvedValue({ error: new Error("Subscription is already Cancelled.") });
+
+      await access._handleCancel(createSubscription("sub-1", "Coffee"), false);
+
+      expect(openModal).toHaveBeenCalledTimes(1);
+      expect(cancelStoppedSubscription).not.toHaveBeenCalled();
     });
   });
 

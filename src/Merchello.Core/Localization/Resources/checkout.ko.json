@@ -921,6 +921,7 @@
   "widget.inStock": "재고 있음",
   "widget.notAvailableInCountry": "{0}에서는 구매할 수 없습니다",
   "widget.onlyAvailable": "{0}개만 남음",
+  "widget.notEnoughStock": "재고가 부족합니다",
   "widget.preOrderCta": "사전 주문",
   "checkout.accountRequiredStorePolicy": "결제를 진행하려면 계정이 필요합니다.",
   "checkout.accountRequiredStorePolicySuffix": "주문 내역을 확인하고 결제를 완료하세요.",
