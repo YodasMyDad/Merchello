@@ -177,4 +177,16 @@ public interface ICheckoutSessionService
         Guid? pickupWarehouseId,
         Address? effectiveShippingAddress = null,
         CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Takes out what a shopper typed: addresses, notes, the marketing choice and gift cards. The rest of the checkout stays.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task RemoveShopperDetailsAsync(RemoveShopperDetailsParameters parameters, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Takes what a shopper typed to the session of another basket, and ends the session of the basket that is gone.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task MoveSessionAsync(MoveCheckoutSessionParameters parameters, CancellationToken ct = default) => Task.CompletedTask;
 }

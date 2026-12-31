@@ -5,9 +5,12 @@ using System.Text.Json.Nodes;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Models;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
@@ -705,6 +708,24 @@ public class UcpCheckoutLinkHttpTests(MerchelloHttpFixture site) : IAsyncLifetim
         var invoice = await ReadInvoiceAsync(IdOf(session));
         invoice.PurchaseOrder.ShouldBe("PO-1");
         (invoice.Total * 100).ShouldBe(total);
+    }
+
+    /// <summary>An agent that says nothing about news and offers does not end the subscription of the buyer.</summary>
+    [Fact]
+    public async Task AgentPays_SubscriberStaysSubscribed()
+    {
+        await using (var services = site.Services.CreateAsyncScope())
+        {
+            await services.ServiceProvider.GetRequiredService<ICustomerService>().GetOrCreateByEmailAsync(
+                new GetOrCreateCustomerParameters { Email = "jane@example.com", BillingAddress = new Address { Name = "Jane Doe" } });
+        }
+
+        await ChangeAsync(db => db.Customers.Where(c => c.Email == "jane@example.com").ExecuteUpdateAsync(x => x.SetProperty(c => c.AcceptsMarketing, true)));
+        var (session, _) = await CreateSessionAsync();
+
+        (await CompleteAsync(session)).Success.ShouldBeTrue();
+
+        (await QueryAsync(db => db.Customers.AsNoTracking().SingleAsync(c => c.Email == "jane@example.com"))).AcceptsMarketing.ShouldBeTrue();
     }
 
     private static async Task SetFeeAsync(IPaymentProviderManager manager, Guid settingId, PaymentFeeType type, decimal? amount)

@@ -180,7 +180,10 @@ public class CheckoutSessionService(
         checkoutSession.BillingAddress = newBillingAddress;
         checkoutSession.ShippingAddress = newShippingAddress;
         checkoutSession.ShippingSameAsBilling = preservePickup ? false : parameters.SameAsBilling;
-        if (!parameters.PreserveExistingMarketingPreference)
+
+        // A page that was loaded again does not know that the shopper chose before
+        var isChoiceMadeBefore = parameters.HasExplicitMarketingPreference == false && checkoutSession.HasExplicitMarketingPreference == true;
+        if (!parameters.PreserveExistingMarketingPreference && !isChoiceMadeBefore)
         {
             checkoutSession.AcceptsMarketing = parameters.AcceptsMarketing;
             checkoutSession.HasExplicitMarketingPreference = parameters.HasExplicitMarketingPreference ?? true;
@@ -764,7 +767,7 @@ public class CheckoutSessionService(
             }
             else if (effectiveShippingAddress != null)
             {
-                session.ShippingSameAsBilling = AddressesMatch(effectiveShippingAddress, session.BillingAddress);
+                session.ShippingSameAsBilling = !BillingAddressBox.IsAnotherAddress(session.BillingAddress, effectiveShippingAddress);
             }
 
             if (effectiveShippingAddress == null && session.StashedShippingAddress != null)
@@ -794,13 +797,81 @@ public class CheckoutSessionService(
         await SaveSessionAsync(basketId, session, ct);
     }
 
+    /// <inheritdoc />
+    public async Task RemoveShopperDetailsAsync(RemoveShopperDetailsParameters parameters, CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(parameters.BasketId, ct);
+        var isPickup = BasketPickup.IsChosenIn(session);
+        session.BillingAddress = CloneAddress(parameters.Billing);
+        session.ShippingAddress = CloneAddress(parameters.Shipping);
+
+        // The next shopper starts with the box ticked, like anybody
+        session.ShippingSameAsBilling = !isPickup;
+        session.StashedShippingAddress = isPickup && parameters.StashedShipping != null ? CloneAddress(parameters.StashedShipping) : null;
+        session.StashedShippingSameAsBilling = isPickup ? true : null;
+        if (!isPickup)
+        {
+            // Chosen for the address that is gone
+            session.SelectedShippingOptions.Clear();
+            session.SelectedDeliveryDates.Clear();
+            session.QuotedShippingCosts.Clear();
+        }
+
+        session.AcceptsMarketing = false;
+        session.HasExplicitMarketingPreference = null;
+        session.MarketingConsentSource = null;
+        session.CustomerNote = null;
+        session.DeliveryInstructions = null;
+        session.IsGift = false;
+        session.GiftMessage = null;
+        if (!parameters.KeepGiftCards)
+        {
+            session.AppliedGiftCards = [];
+        }
+
+        await SaveSessionAsync(parameters.BasketId, session, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task MoveSessionAsync(MoveCheckoutSessionParameters parameters, CancellationToken ct = default)
+    {
+        var from = CloneCheckoutSession(await GetSessionAsync(parameters.FromBasketId, ct));
+        var to = await GetSessionAsync(parameters.ToBasketId, ct);
+        if (parameters.WithAddresses)
+        {
+            to.BillingAddress = from.BillingAddress;
+            to.ShippingAddress = from.ShippingAddress;
+            to.ShippingSameAsBilling = from.ShippingSameAsBilling;
+            to.FulfillmentMode = from.FulfillmentMode;
+            to.SelectedPickupWarehouseId = from.SelectedPickupWarehouseId;
+            to.StashedShippingAddress = from.StashedShippingAddress;
+            to.StashedShippingSameAsBilling = from.StashedShippingSameAsBilling;
+            to.DeliveryInstructions = from.DeliveryInstructions;
+            to.SelectedShippingOptions = from.SelectedShippingOptions;
+            to.SelectedDeliveryDates = from.SelectedDeliveryDates;
+            to.QuotedShippingCosts = from.QuotedShippingCosts;
+        }
+
+        if (to.HasExplicitMarketingPreference != true)
+        {
+            to.AcceptsMarketing = from.AcceptsMarketing;
+            to.HasExplicitMarketingPreference = from.HasExplicitMarketingPreference;
+            to.MarketingConsentSource = from.MarketingConsentSource;
+        }
+
+        to.CustomerNote ??= from.CustomerNote;
+        if (!to.IsGift)
+        {
+            to.IsGift = from.IsGift;
+            to.GiftMessage = from.GiftMessage;
+        }
+
+        to.AppliedGiftCards = [.. to.AppliedGiftCards.UnionBy(from.AppliedGiftCards, card => card.GiftCardId)];
+        await SaveSessionAsync(parameters.ToBasketId, to, ct);
+        await ClearSessionAsync(parameters.FromBasketId, ct);
+    }
+
     /// <summary>A page can send an empty region as text, and later without a value. That is not another place.</summary>
     private static bool IsSamePlace(string? a, string? b) =>
         string.Equals(a?.Trim() ?? string.Empty, b?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-
-    private static bool AddressesMatch(Address a, Address b) =>
-        string.Equals(a.AddressOne?.Trim(), b.AddressOne?.Trim(), StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.TownCity?.Trim(), b.TownCity?.Trim(), StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.PostalCode?.Trim(), b.PostalCode?.Trim(), StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.CountryCode?.Trim(), b.CountryCode?.Trim(), StringComparison.OrdinalIgnoreCase);
 }

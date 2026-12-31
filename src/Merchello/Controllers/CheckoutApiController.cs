@@ -669,9 +669,9 @@ public class CheckoutApiController(
         }
 
         // Honor active session pickup mode even if a headless client omits IsLocalPickup
-        var addressSession = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var addressSession = await GetSessionForAddressesAsync(basket, request, ct);
         if (!request.IsLocalPickup &&
-            string.Equals(addressSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) &&
+            BasketPickup.IsChosenIn(addressSession) &&
             addressSession.SelectedPickupWarehouseId.HasValue)
         {
             request.IsLocalPickup = true;
@@ -701,6 +701,7 @@ public class CheckoutApiController(
             ShippingAddress = request.ShippingAddress,
             ShippingSameAsBilling = request.ShippingSameAsBilling,
             AcceptsMarketing = request.AcceptsMarketing,
+            HasExplicitMarketingPreference = request.HasExplicitMarketingPreference,
             Password = request.Password
         }, ct);
 
@@ -1553,6 +1554,11 @@ public class CheckoutApiController(
 
         var initResult = result.ResultObject!;
         var activeInitBasket = initResult.Basket;
+        if (BasketPickup.GetLocation(activeInitBasket) != null)
+        {
+            // The order is collected there, whatever country the page started with
+            storefrontContext.ShowInCountryAndCurrencyOf(activeInitBasket);
+        }
 
         // Retry any pending shareable discount link now that country/market and email are initialized
         if (pendingDiscountCodeService != null)
@@ -1658,7 +1664,7 @@ public class CheckoutApiController(
             });
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
         var result = await checkoutService.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
         {
             Basket = basket,
@@ -2716,6 +2722,14 @@ public class CheckoutApiController(
     }
 
     /// <summary>
+    /// A page that collects the order says so. When the session of the browser has ended since, the basket still knows where.
+    /// </summary>
+    private Task<CheckoutSession> GetSessionForAddressesAsync(Basket basket, SaveAddressesRequestDto request, CancellationToken ct) =>
+        request.IsLocalPickup
+            ? BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct)
+            : checkoutSessionService.GetSessionAsync(basket.Id, ct);
+
+    /// <summary>
     /// Capture address data early for persistence.
     /// Call this on address field blur to auto-save as user enters data.
     /// </summary>
@@ -2742,6 +2756,7 @@ public class CheckoutApiController(
                 return BadRequest(new { success = false, message = "No items in basket." });
             }
 
+            await GetSessionForAddressesAsync(basket, request, ct);
             var (previousCountry, previousCurrency) = (basket.ShippingAddress?.CountryCode, basket.Currency);
             var addressEmail = await ResolveEmailAsync(request.Email, basket, ct);
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
@@ -2753,6 +2768,7 @@ public class CheckoutApiController(
                 ShippingAddress = request.ShippingAddress,
                 ShippingSameAsBilling = request.ShippingSameAsBilling,
                 AcceptsMarketing = request.AcceptsMarketing,
+                HasExplicitMarketingPreference = request.HasExplicitMarketingPreference,
                 IsPartial = true
             }, ct);
 

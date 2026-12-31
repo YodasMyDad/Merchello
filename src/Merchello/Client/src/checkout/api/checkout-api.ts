@@ -86,6 +86,8 @@ export interface SaveAddressesPayload {
   shippingAddress: Partial<AddressDto>;
   shippingSameAsBilling: boolean;
   acceptsMarketing?: boolean;
+  /** False when the shopper did not tick or touch the box. A subscription then stays as it is. */
+  hasExplicitMarketingPreference?: boolean;
   password?: string | null;
   isLocalPickup?: boolean;
 }

@@ -260,6 +260,8 @@ export class CheckoutEngine extends EventTarget {
   private _emailCaptureTimer: number | null = null;
   private _orderNotesDebounceTimer: number | null = null;
   private _orderNotesDirty = false;
+  /** Counts the changes of the notes made here, so an older answer of the server does not replace them. */
+  private _orderNotesEdits = 0;
   private _savedDeliveryInstructions: string | null = null;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
@@ -269,6 +271,8 @@ export class CheckoutEngine extends EventTarget {
   private _trackedImpressions = new Set<string>();
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
+  /** The email address that came with the details in the form. Somebody else can have left them on a shared computer. */
+  private _detailsEmail = "";
   private _lastCapturedAddressHash = "";
   private _addressSaveError = "";
   private _basketWriteQueue: Promise<void> = Promise.resolve();
@@ -564,6 +568,7 @@ export class CheckoutEngine extends EventTarget {
     if (isValidEmail(initialEmail)) {
       this._lastCapturedEmail = initialEmail;
     }
+    this._detailsEmail = initialEmail;
 
     this._paymentHost.setCallbacks({
       getVaultSettings: (): VaultSettings => ({
@@ -1404,6 +1409,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ isSigningIn: true, signInError: "", showForgotPasswordHint: false });
     try {
+      const isSomebodyElse = this._hasDetailsOfSomebodyElse(email);
       const res = await this._api.signIn(email, password);
       if (!res.success) {
         this._patch({
@@ -1431,7 +1437,11 @@ export class CheckoutEngine extends EventTarget {
       // selected method and the totals shown can never disagree.
       // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
       this._hasBuyerStarted = false;
+      this._detailsEmail = email;
       if (!this.isWaitingForBuyer) {
+        if (isSomebodyElse) {
+          this._clearDetails();
+        }
         await this._showAddressesOfMember();
         if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
           await this.recalculateShipping();
@@ -1452,6 +1462,33 @@ export class CheckoutEngine extends EventTarget {
         signInError: this.t("checkout.signInError", "Unable to sign in right now. Please try again."),
       });
     }
+  }
+
+  /**
+   * Whether the details in the form came with another email address than the one of the customer who signs in. The server
+   * then takes them out of the basket, so the page must not put them back. Changing the address here makes it the customer's.
+   */
+  private _hasDetailsOfSomebodyElse(email: string): boolean {
+    return (
+      this._touchedAddressFields.size === 0 &&
+      this._detailsEmail.toLowerCase() !== email.toLowerCase() &&
+      [this._state.shippingAddress, this._state.billingAddress].some((address) =>
+        [address.name, address.company, address.addressOne, address.addressTwo, address.townCity].some((value) => Boolean(value?.trim())),
+      )
+    );
+  }
+
+  /** The country and region stay: the prices on the page are for them. */
+  private _clearDetails(): void {
+    const { shippingAddress, billingAddress } = this._state;
+    this._savedDeliveryInstructions = null;
+    this._clearAddressErrors("shipping");
+    this._clearAddressErrors("billing");
+    this._patch({
+      shippingAddress: mergeAddressDto(null, shippingAddress.countryCode, shippingAddress.regionCode),
+      billingAddress: mergeAddressDto(null, billingAddress.countryCode, billingAddress.regionCode),
+      ...(this._state.requiresShipping && !this.isLocalPickup ? { billingSameAsShipping: true } : {}),
+    });
   }
 
   /**
@@ -1515,6 +1552,10 @@ export class CheckoutEngine extends EventTarget {
       const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._hasTouchedAcceptsMarketing = false;
+      this._touchedAddressFields.clear();
+      this._detailsEmail = "";
+      this._orderNotesDirty = false;
+      this._savedDeliveryInstructions = null;
       this._hasBuyerStarted = false;
       this._patch({
         email: "",
@@ -1753,19 +1794,19 @@ export class CheckoutEngine extends EventTarget {
    * so tabbing through an untouched form never produces errors; everything is validated on submit.
    */
   public setCustomerNote(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ customerNote: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
   }
 
   public setDeliveryInstructions(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ deliveryInstructions: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
   }
 
   public setIsGift(isGift: boolean): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({
       isGift,
       giftMessage: isGift ? this._state.giftMessage : "",
@@ -1775,9 +1816,14 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setGiftMessage(value: string): void {
-    this._orderNotesDirty = true;
+    this._markOrderNotesChanged();
     this._patch({ giftMessage: value, orderNotesError: "" });
     this._scheduleOrderNotesSave();
+  }
+
+  private _markOrderNotesChanged(): void {
+    this._orderNotesDirty = true;
+    this._orderNotesEdits++;
   }
 
   private _scheduleOrderNotesSave(): void {
@@ -2150,7 +2196,11 @@ export class CheckoutEngine extends EventTarget {
 
   /** Marketing consent is left out: it is saved on its own, and it never changes what a payment is for. */
   private _buildAddressHash(): string {
-    return JSON.stringify({ ...this._buildSaveAddressesPayload(null), acceptsMarketing: undefined });
+    return JSON.stringify({
+      ...this._buildSaveAddressesPayload(null),
+      acceptsMarketing: undefined,
+      hasExplicitMarketingPreference: undefined,
+    });
   }
 
   private _hasUnsavedAddress(): boolean {
@@ -2297,6 +2347,9 @@ export class CheckoutEngine extends EventTarget {
       } else if (nextMode === "ship" && !this._state.deliveryInstructions && this._savedDeliveryInstructions) {
         deliveryInstructionsPatch = { deliveryInstructions: this._savedDeliveryInstructions };
         this._savedDeliveryInstructions = null;
+        // The server forgot them when the shopper chose pickup
+        this._markOrderNotesChanged();
+        this._scheduleOrderNotesSave();
       }
 
       this._patch({
@@ -5194,7 +5247,7 @@ export class CheckoutEngine extends EventTarget {
         engine._setExpressError(message);
       },
       get acceptsMarketing(): boolean | undefined {
-        return engine._getExpressMarketingChoice();
+        return engine._getMarketingChoice();
       },
       saveBeforeOrder: () => engine._saveBeforeExpressOrder(),
       showNewTotal: (refusal: ExpressRefusal) => engine._showNewWalletTotal(refusal),
@@ -5290,6 +5343,7 @@ export class CheckoutEngine extends EventTarget {
     const hadBillingBox = previousRequiresShipping && !this.isLocalPickup;
     const previousIsDigitalOnly = this._state.isDigitalOnly;
     const previousHasDigitalProducts = this._state.hasDigitalProducts;
+    const orderNotesEdits = this._orderNotesDirty ? -1 : this._orderNotesEdits;
 
     try {
       const dto: CheckoutStateDto = await this._api.getState({
@@ -5358,6 +5412,17 @@ export class CheckoutEngine extends EventTarget {
               ? this._state.billingSameAsShipping
               : dto.shippingSameAsBilling !== false,
         email: nextMemberEmail || this._state.email || dto.email || "",
+        acceptsMarketing: this._hasTouchedAcceptsMarketing
+          ? this._state.acceptsMarketing
+          : (dto.acceptsMarketing ?? this._state.acceptsMarketing),
+        ...(orderNotesEdits === this._orderNotesEdits && dto.customerNote !== undefined
+          ? {
+              customerNote: dto.customerNote ?? "",
+              deliveryInstructions: nextFulfillmentMode === "pickup" ? "" : (dto.deliveryInstructions ?? ""),
+              isGift: Boolean(dto.isGift),
+              giftMessage: dto.giftMessage ?? "",
+            }
+          : {}),
         isLoggedIn: nextIsLoggedIn,
         memberEmail: nextMemberEmail,
         guestCheckoutPolicy: nextGuestCheckoutPolicy,
@@ -5536,7 +5601,7 @@ export class CheckoutEngine extends EventTarget {
       : this._basketWriteQueue;
   }
 
-  private _getExpressMarketingChoice(): boolean | undefined {
+  private _getMarketingChoice(): boolean | undefined {
     return this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing ? this._state.acceptsMarketing : undefined;
   }
 
@@ -5598,7 +5663,7 @@ export class CheckoutEngine extends EventTarget {
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
       };
-      const acceptsMarketing = this._getExpressMarketingChoice();
+      const acceptsMarketing = this._getMarketingChoice();
       if (acceptsMarketing !== undefined) {
         expressPayload.acceptsMarketing = acceptsMarketing;
       }
@@ -5789,6 +5854,11 @@ export class CheckoutEngine extends EventTarget {
   private _buildSaveAddressesPayload(password: string | null) {
     const s = this._state;
     const email = s.email.trim();
+    // A box that nobody ticked or touched does not end a subscription
+    const marketing = {
+      acceptsMarketing: s.acceptsMarketing,
+      hasExplicitMarketingPreference: this._getMarketingChoice() !== undefined,
+    };
     if (!s.requiresShipping) {
       const billing = { ...s.billingAddress, email };
       return {
@@ -5796,7 +5866,7 @@ export class CheckoutEngine extends EventTarget {
         billingAddress: billing,
         shippingAddress: billing,
         shippingSameAsBilling: true,
-        acceptsMarketing: s.acceptsMarketing,
+        ...marketing,
         password,
       };
     }
@@ -5808,7 +5878,7 @@ export class CheckoutEngine extends EventTarget {
         billingAddress: billing,
         shippingAddress: { ...s.shippingAddress, email },
         shippingSameAsBilling: false,
-        acceptsMarketing: s.acceptsMarketing,
+        ...marketing,
         password,
         isLocalPickup: true,
       };
@@ -5821,7 +5891,7 @@ export class CheckoutEngine extends EventTarget {
       billingAddress: billing,
       shippingAddress: shipping,
       shippingSameAsBilling: s.billingSameAsShipping,
-      acceptsMarketing: s.acceptsMarketing,
+      ...marketing,
       password,
     };
   }

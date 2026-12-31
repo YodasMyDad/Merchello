@@ -431,7 +431,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                             </h2>
                           </div>
 
-                          ${s.hasPickupLocations
+                          ${s.hasPickupLocations || this.engine.isLocalPickup
                             ? html`
                                 <div
                                   class="checkout-choice-cards mb-5"

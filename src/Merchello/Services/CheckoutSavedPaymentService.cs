@@ -452,7 +452,7 @@ public class CheckoutSavedPaymentService(
             }
 
             session = checkoutSessionService != null
-                ? await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+                ? await BasketPickup.GetSessionAsync(checkoutSessionService, currentBasket, cancellationToken)
                 : new CheckoutSession
                 {
                     BasketId = currentBasket.Id,

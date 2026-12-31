@@ -1389,7 +1389,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Get checkout session
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, cancellationToken);
 
         // Verify provider and storefront checkout method FIRST so DirectForm methods (e.g., Purchase Order)
         // can return their form field definitions immediately without prematurely requiring session progression or billing address completion.
@@ -2101,7 +2101,7 @@ public class CheckoutPaymentsOrchestrationService(
             };
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, cancellationToken);
         UseBasketAddressesWhenSessionIsEmpty(basket, session);
         var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId, cancellationToken);
         if (invoice == null ||
@@ -3301,7 +3301,7 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, currentBasket, cancellationToken);
 
         // Fallback to basket addresses if volatile HTTP session expired
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&
@@ -4158,7 +4158,7 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, currentBasket, cancellationToken);
 
         // Fallback to basket addresses if volatile HTTP session expired
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Name) &&

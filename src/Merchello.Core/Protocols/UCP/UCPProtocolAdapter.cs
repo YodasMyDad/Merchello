@@ -3658,6 +3658,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             ShippingAddress = shippingDto,
             ShippingSameAsBilling = shippingSameAsBilling,
             AcceptsMarketing = stateData.AcceptsMarketing,
+            HasExplicitMarketingPreference = stateData.BuyerConsent?.ContainsKey(UcpConsentPurposeNames.Marketing) == true,
             IsPartial = isPartial,
             PreserveCurrency = true // CRITICAL: never clobber explicitly requested UCP currency!
         }, ct);

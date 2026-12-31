@@ -167,7 +167,7 @@ public class CheckoutStateService(
             };
         }
 
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
 
         // Resolve effective destination without mutating persisted session addresses
         var resolvedCountryCode = ResolveEffectiveCountry(
@@ -411,7 +411,7 @@ public class CheckoutStateService(
             availableStoreCredit?.TotalBalance ?? 0m);
 
         var resolvedAcceptsMarketing = session.AcceptsMarketing;
-        if (!session.HasExplicitMarketingPreference.HasValue && !session.AcceptsMarketing)
+        if (session.HasExplicitMarketingPreference != true && !session.AcceptsMarketing)
         {
             if (validSignedInCustomer != null)
             {
@@ -423,7 +423,7 @@ public class CheckoutStateService(
             }
         }
 
-        if (!effectiveCheckoutSettings.ShowMarketingOptIn && !session.HasExplicitMarketingPreference.HasValue && currentMember == null)
+        if (!effectiveCheckoutSettings.ShowMarketingOptIn && session.HasExplicitMarketingPreference != true && currentMember == null)
         {
             resolvedAcceptsMarketing = false;
         }
