@@ -246,7 +246,7 @@ public class ResolveShippingServiceCodeTests
             email: "test@example.com");
 
         var invoice = InvoiceFactory.CreateManual(
-            invoiceNumber: $"INV-{Guid.NewGuid():N}"[..6],
+            invoiceNumber: $"INV-{Guid.NewGuid():N}",
             customerId: Guid.NewGuid(),
             billingAddress: billingAddress,
             shippingAddress: shippingAddress,
