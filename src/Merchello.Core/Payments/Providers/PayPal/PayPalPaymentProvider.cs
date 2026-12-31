@@ -353,9 +353,6 @@ public partial class PayPalPaymentProvider(
 
         try
         {
-            // Create PayPal order
-            var ordersController = _client.OrdersController;
-
             var brandName = Configuration?.GetValue("brandName");
             var isExpressOrder = request.InvoiceId == Guid.Empty;
             var experienceContext = new PaypalWalletExperienceContext()
@@ -424,7 +421,7 @@ public partial class PayPalPaymentProvider(
                 PaypalRequestId = requestId
             };
 
-            var response = await ordersController.CreateOrderAsync(createOrderInput, cancellationToken);
+            var response = await CreateOrderAsync(createOrderInput, request.IsSavingOptional, cancellationToken);
             var order = response.Data;
 
             if (order is null)
@@ -3933,7 +3930,9 @@ public partial class PayPalPaymentProvider(
                     "PayPal vault setup token creation failed ({StatusCode}): {Body}",
                     (int)createStatus,
                     createResponseContent);
-                return VaultSetupResult.Failed($"Failed to create PayPal vault setup token ({(int)createStatus}).");
+                return VaultSetupResult.Failed(createResponseContent.Contains(SavingNotAllowed, StringComparison.Ordinal)
+                    ? SavingNotAllowedMessage
+                    : $"Failed to create PayPal vault setup token ({(int)createStatus}).");
             }
 
             using var createDoc = JsonDocument.Parse(createResponseContent);

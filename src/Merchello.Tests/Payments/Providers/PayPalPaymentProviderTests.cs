@@ -1491,6 +1491,76 @@ public class PayPalPaymentProviderTests
         expressResult.IsTransientFailure.ShouldBeFalse();
     }
 
+    /// <summary>
+    /// PayPal refuses the whole order when its account may not save payment methods. The wish to save must not stop the sale.
+    /// </summary>
+    [Fact]
+    public async Task AccountThatMayNotSave_SellsWithoutSaving_WhenOnlyTheShopperAskedForIt()
+    {
+        List<(string? RequestId, bool Saves)> orders = [];
+        using var handler = CreateSavingRefusedHandler(orders);
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.CreatePaymentSessionAsync(CreateSavingRequest(isSavingOptional: true));
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+        result.SessionId.ShouldBe("ORDER-2");
+        orders.Select(order => order.Saves).ShouldBe([true, false]);
+        orders[1].RequestId.ShouldNotBe(orders[0].RequestId, "PayPal repeats its answer for the same ID");
+    }
+
+    [Fact]
+    public async Task AccountThatMayNotSave_DoesNotSellASubscription()
+    {
+        List<(string? RequestId, bool Saves)> orders = [];
+        using var handler = CreateSavingRefusedHandler(orders);
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.CreatePaymentSessionAsync(CreateSavingRequest(isSavingOptional: false));
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldBe("PayPal cannot save your account in this shop. Please use another payment method.");
+        orders.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task OrderRefusedForAnotherReason_IsNotSentAgain()
+    {
+        var calls = 0;
+        using var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)) return TokenResponse();
+            calls++;
+            return CreateRefusal("CURRENCY_NOT_SUPPORTED", "Currency code is not currently supported.");
+        });
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.CreatePaymentSessionAsync(CreateSavingRequest(isSavingOptional: true));
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldBe("Currency code is not currently supported.");
+        calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AccountThatMayNotSave_TellsTheCustomerInTheAccountPortal()
+    {
+        List<(string? RequestId, bool Saves)> orders = [];
+        using var handler = CreateSavingRefusedHandler(orders);
+        var provider = await CreateConfiguredProviderAsync(handler, wireSdkClient: true);
+
+        var result = await provider.CreateVaultSetupSessionAsync(new VaultSetupRequest
+        {
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com",
+            ReturnUrl = "https://shop.example.com/return",
+            CancelUrl = "https://shop.example.com/cancel"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldBe("PayPal cannot save your account in this shop. Please use another payment method.");
+    }
+
     [Fact]
     public async Task RefusedPayment_GivesTheReasonOfPayPal_AndIsNotDefinitive()
     {
@@ -1580,6 +1650,42 @@ public class PayPalPaymentProviderTests
         "unparseable" => JsonResponse(HttpStatusCode.Created, "<html>gateway</html>"),
         _ => JsonResponse((HttpStatusCode)int.Parse(failure), """{"name":"ERROR","message":"Request failed","debug_id":"d1"}""")
     };
+
+    private static PaymentRequest CreateSavingRequest(bool isSavingOptional) => new()
+    {
+        InvoiceId = Guid.NewGuid(),
+        Amount = 25m,
+        Currency = "GBP",
+        ReturnUrl = "https://shop.example.com/return",
+        CancelUrl = "https://shop.example.com/cancel",
+        CustomerId = Guid.NewGuid(),
+        SavePaymentMethod = true,
+        IsSavingOptional = isSavingOptional
+    };
+
+    private static HttpResponseMessage TokenResponse() =>
+        JsonResponse(HttpStatusCode.OK, """{"access_token":"tok_sdk","token_type":"Bearer","expires_in":3600}""");
+
+    /// <summary>The answers of the sandbox for a business account without the right to save payment methods.</summary>
+    private static StubHttpMessageHandler CreateSavingRefusedHandler(List<(string? RequestId, bool Saves)> orders) => new((req, body) =>
+    {
+        const string issue = "NOT_ENABLED_TO_VAULT_PAYMENT_SOURCE";
+        const string description = "The API caller or the merchant on whose behalf the API call is initiated is not allowed to vault the given source. Please contact PayPal customer support for assistance.";
+        var path = req.RequestUri!.AbsolutePath;
+        if (path.EndsWith("/v1/oauth2/token", StringComparison.Ordinal)) return TokenResponse();
+        if (path.EndsWith("/v3/vault/setup-tokens", StringComparison.Ordinal))
+        {
+            return JsonResponse(
+                HttpStatusCode.Forbidden,
+                $$"""{"name":"NOT_AUTHORIZED","message":"Authorization failed due to insufficient permissions.","details":[{"issue":"{{issue}}","description":"{{description}}"}],"debug_id":"d1"}""");
+        }
+
+        var saves = body!.Contains("store_in_vault", StringComparison.Ordinal);
+        orders.Add((req.Headers.TryGetValues("PayPal-Request-Id", out var ids) ? ids.Single() : null, saves));
+        return saves
+            ? CreateRefusal(issue, description)
+            : JsonResponse(HttpStatusCode.Created, $$"""{"id":"ORDER-{{orders.Count}}","status":"PAYER_ACTION_REQUIRED"}""");
+    });
 
     private static HttpResponseMessage CreateRefusal(string issue, string description) => JsonResponse(
         HttpStatusCode.UnprocessableEntity,

@@ -43,6 +43,12 @@ public class CreatePaymentSessionParameters
     public bool SavePaymentMethod { get; init; }
 
     /// <summary>
+    /// The payment goes on without saving when the provider cannot save the method, because only the shopper asked for it.
+    /// False when the order needs the saved method, for example for the renewals of a subscription.
+    /// </summary>
+    public bool IsSavingOptional { get; init; }
+
+    /// <summary>
     /// The signed-in member's own customer. Only when it is the customer of the invoice does the provider use what it
     /// keeps for that customer. Without it, a payment method can be saved for the renewals of this order only.
     /// </summary>

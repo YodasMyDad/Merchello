@@ -300,6 +300,7 @@ public class CheckoutPaymentsOrchestrationService(
                 CancelUrl = request.CancelUrl,
                 WebhookUrl = trustedWebhookUrl,
                 SavePaymentMethod = shouldSavePaymentMethod,
+                IsSavingOptional = !isSubscriptionOrder,
                 SignedInCustomerId = ownCustomerId,
                 CustomerEmail = invoice.BillingAddress?.Email,
                 CustomerName = invoice.BillingAddress?.Name
@@ -1921,6 +1922,7 @@ public class CheckoutPaymentsOrchestrationService(
                     CancelUrl = request.CancelUrl,
                     WebhookUrl = initiateWebhookUrl,
                     SavePaymentMethod = shouldSavePaymentMethod,
+                    IsSavingOptional = !isInitiateSubscriptionOrder,
                     SignedInCustomerId = ownCustomerId,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,

@@ -75,6 +75,12 @@ public class PaymentRequest
     public bool SavePaymentMethod { get; init; }
 
     /// <summary>
+    /// The payment goes on without saving when the provider cannot save the method, because only the shopper asked for it.
+    /// False when the order needs the saved method, for example for the renewals of a subscription.
+    /// </summary>
+    public bool IsSavingOptional { get; init; }
+
+    /// <summary>
     /// Indicates this is a test mode request (from backoffice testing).
     /// Providers should use this to generate appropriate test session IDs.
     /// </summary>
