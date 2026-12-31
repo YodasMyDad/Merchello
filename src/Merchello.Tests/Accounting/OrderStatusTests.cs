@@ -397,7 +397,7 @@ public class OrderStatusTests
             email: "test@example.com");
 
         var invoice = _invoiceFactory.CreateManual(
-            invoiceNumber: $"INV-{Guid.NewGuid():N}"[..12],
+            invoiceNumber: $"INV-{Guid.NewGuid():N}",
             customerId: Guid.NewGuid(),
             billingAddress: billing,
             shippingAddress: shipping,
