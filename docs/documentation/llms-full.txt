@@ -1262,7 +1262,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.3, 3.17.3 or 4.17.3](#new-in-2173) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.4, 3.17.4 or 4.17.4](#new-in-2174) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -1429,6 +1429,43 @@ There is nothing to do first, and no database migration.
 - **Addresses stay as the shopper left them when they sign in during checkout.** This is about customers who left a basket with an address, came back as a guest and signed in at checkout. Before, the address could be gone, or **Use shipping address as billing address** was no longer ticked and the payment form did not open.
 - **A different billing address no longer replaces the delivery address.** Before, this could happen when a customer came back to their basket in another browser or a new session. The page showed the billing address as the delivery address, and an order placed like that is sent there. Orders that were already placed do not change.
 - **Your own checkout page:** read `GET /api/merchello/checkout/state` after a sign-in and fill in the form from it, because the basket can have come back with addresses. `shippingSameAsBilling` is now `false` when the basket has two different addresses.
+
+### New in 2.17.4, 3.17.4 and 4.17.4 { #new-in-2174 }
+
+There is no database migration. One thing to check afterwards: [lost subscriptions](#check-lost-subscriptions).
+
+**Fixed at checkout**
+
+- **An order no longer ends a subscription to news and offers by itself.** Before, a subscriber who placed an order without touching the box, or in a shop that does not show it, was no longer subscribed afterwards.
+- **On a shared computer, the next customer no longer gets the details of the previous one.** When a guest leaves an address and somebody else signs in, the items stay. The address, notes, gift message and gift cards of the guest are taken out, also from the page. Reminder emails for that basket no longer go to the guest.
+- **What a guest typed is kept when they sign in.** If their own older basket has no address yet, it gets the one they just typed, with the notes and the way of delivery.
+- **Pickup and delivery can no longer be mixed up between two browsers.** Before, a customer who chose pickup on their phone and went on at their computer could get an order that was to be delivered to the address of the shop, or pay for delivery of an order they collect.
+- **Choosing delivery again after pickup brings back the address and the delivery instructions.** This also works when the pickup location was closed in the meantime.
+- **A basket link shows two different addresses as two.** This is about reminder emails and links from AI assistants.
+- **Pressing the button of a reminder link several times at once always works.**
+
+**Fixed elsewhere**
+
+- **On SQLite, creating an account or signing in could hang for about ten minutes** when something else was saved at the same moment. SQL Server never had this.
+- **A payment provider that sends its answer very slowly is now stopped at the time limit.** Before, the limit did not count while an answer was coming in.
+
+**Your own checkout page:** `POST /api/merchello/checkout/addresses` has a new optional field, `hasExplicitMarketingPreference`. Send `false` when the shopper did not touch the box and it is not ticked. Without the field nothing changes: `acceptsMarketing: false` then ends a subscription.
+
+#### Lost subscriptions { #check-lost-subscriptions }
+
+This matters only if you send news and offers to customers with **Accepts marketing**. This query lists the customers whose subscription ended with an order:
+
+```sql
+SELECT Email, FirstName, LastName, AcceptsMarketingUpdatedAtUtc
+FROM merchelloCustomers
+WHERE AcceptsMarketing = 0
+  AND MarketingOptInLevel = 0
+  AND MarketingConsentSource IN ('checkout', 'express_checkout', 'ucp')
+ORDER BY AcceptsMarketingUpdatedAtUtc DESC;
+```
+
+- **Your shop never showed the box:** they all lost their subscription through this fault. Open each customer, switch **Accepts marketing** on and save.
+- **Your shop shows the box, or did so before:** customers who really unticked it are in the list too, and Merchello cannot tell them apart. The same goes for customers who never confirmed when you use double opt-in. Do not switch them on without asking them.
 
 ---
 
@@ -6346,7 +6383,7 @@ await checkoutSessionService.ClearSessionAsync(basketId, ct);
 Merchello wraps Umbraco's member system (`IMemberManager`, `IMemberSignInManager`) via `ICheckoutMemberService` ([ICheckoutMemberService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Services/Interfaces/ICheckoutMemberService.cs) · [CheckoutMemberService.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Services/CheckoutMemberService.cs) · [CheckoutPasswordResetController.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/CheckoutPasswordResetController.cs)).
 
 - **Guest:** Email only; a `Customer` record is auto-created at invoice creation without an Umbraco member.
-- **Sign in:** `POST /api/merchello/checkout/sign-in` authenticates an existing Umbraco member, links `MemberKey` onto `Customer` (refusing to auto-link an unlinked guest customer with existing history via `ICustomerService.HasCustomerHistoryAsync`), and immediately merges any anonymous cookie basket into the customer's basket.
+- **Sign in:** `POST /api/merchello/checkout/sign-in` authenticates an existing Umbraco member, links `MemberKey` onto `Customer` (refusing to auto-link an unlinked guest customer with existing history via `ICustomerService.HasCustomerHistoryAsync`), and immediately merges any anonymous cookie basket into the customer's basket. What the guest typed (addresses, notes, gift message, gift cards) goes with the items only when the email address is the customer's own, or when there is no email address or street yet. Otherwise it is taken out, because somebody else can have used the computer. Read `GET /state` after a sign-in.
 - **Inline sign up:** Including `password` in `POST /api/merchello/checkout/addresses` creates (or password-verifies) an Umbraco member (`DefaultMemberTypeAlias`), assigns `DefaultMemberGroup`, signs them in, and links `MemberKey` onto `Customer`. To protect historical guest accounts from unverified takeover while still allowing a shopper to create an account mid-checkout, `CheckoutMemberService.CreateMemberAsync` checks **`ICustomerService.HasCustomerHistoryOutsideCheckoutAsync(customerId, checkoutBasketId)`**, which ignores *only* the current checkout basket's own unpaid, payment-free invoice and blocks auto-linking if any other history exists. When no new account can be made, Merchello emails the address a link instead: an account activation for a customer with earlier guest orders, a password reset for an existing account (`3/hour` per address, `10/hour` per IP). The shopper sees the same message for every address. Enable the **Customer Account Activation** and **Password Reset** emails for this, or returning guests cannot buy digital products or subscriptions.
 - **Guest Checkout Policy (`Merchello → Store Settings → Checkout → Flow & Recovery`):** Choose **`AllowGuest`** (default — shoppers can check out as guests or optionally sign in / create an account), **`RequireAccount`** (server-enforced across all payment paths), or **`GuestOnly`** (hides sign-in and account-creation prompts, blocks checkout sign-in/sign-out/account-creation/password-reset/card-vaulting server-side, and decouples standard orders from any active Umbraco Member session—ideal for sites with an existing Umbraco Members area). Digital products and recurring subscriptions still require an authenticated account regardless of policy.
 
@@ -6449,7 +6486,7 @@ When `shippingSameAsBilling` is `true`, `shippingAddress` is ignored and copied 
 
 - **Responses:** `200 OK` `{ "success": true, "message": "Addresses saved successfully.", "basket": { ... } }` or `400` `{ "success": false, "message": "Validation failed.", "errors": { "billing.name": "Name is required." } }`.
 - **Early capture (blur auto-save):** `POST /api/merchello/checkout/capture-email` saves email + starts abandoned-cart tracking; `POST /api/merchello/checkout/capture-address` saves partial fields (`IsPartial = true`) without recalculation.
-- **Marketing & accounts:** `acceptsMarketing` saves to `CheckoutSession.AcceptsMarketing` and propagates to `Customer.AcceptsMarketing` at order creation (upgrading `false` → `true`). Guest vs. member rules and digital-product account gating are covered in [Checkout Authentication](./checkout-flow.md#checkout-authentication).
+- **Marketing & accounts:** `acceptsMarketing` saves to `CheckoutSession.AcceptsMarketing` and propagates to `Customer.AcceptsMarketing` at order creation, both `true` and `false`. Send `hasExplicitMarketingPreference: false` when the shopper did not touch the box and it is not ticked: a subscription then stays as it is. It also stays when the store does not show the box. Guest vs. member rules and digital-product account gating are covered in [Checkout Authentication](./checkout-flow.md#checkout-authentication).
 
 ### Validation & Canonical Field Names
 
@@ -6522,6 +6559,7 @@ Enable **Allow local pickup** in **Merchello → Logistics → Shipping** (Simpl
 
 - **Switch fulfillment mode (`POST /api/merchello/checkout/fulfillment-mode`):** Pass `{ "fulfillmentMode": "pickup", "pickupWarehouseId": "<guid>" }` (or `"ship"`) to switch modes. Pickup mode selects `pickup:{warehouseId}` at `$0` shipping, calculates tax using the pickup warehouse's jurisdiction, hides the shipping address form, courier methods, delivery instructions, and express wallets, and requires the customer's billing address directly.
 - **Lossless Ship ↔ Pickup address preservation:** Entering pickup mode stashes the shopper's typed shipping address and `ShippingSameAsBilling` flag in `CheckoutSession.StashedShippingAddress` / `StashedShippingSameAsBilling`, so toggling `Ship → Pickup → Ship` restores their entered delivery address cleanly without re-typing.
+- **Pickup in another browser:** The basket remembers the pickup location, so a customer who goes on in another browser still collects the order. A browser in which the shopper already typed a delivery address goes on delivering, and the basket follows the browser that goes on with the checkout.
 - **Order creation & 3PL guard:** Orders created with `pickup:{warehouseId}` record `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`, and the store's pickup address on the invoice, and are automatically excluded from 3PL fulfilment submission (ShipBob / Supplier Direct).
 
 ### Saving Selections, Delivery Dates & Quote Protection
@@ -10680,7 +10718,7 @@ Send `Content-Type: application/json` on `POST` calls and `credentials: "include
 | `GET` | `/shipping/countries`, `/shipping/regions/{countryCode}` | `CountryDto[]` (`code`, `name`) / `RegionDto[]` (`countryCode`, `regionCode`, `name`) filtered by warehouse service regions. |
 | `GET` | `/billing/countries`, `/billing/regions/{countryCode}` | Unrestricted `CountryDto[]` / `RegionDto[]`. |
 | `GET` | `/saved-addresses` | `CustomerAddressDto[]` for signed-in member's customer (empty array for guests). |
-| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, isPartial?, isLocalPickup?, password? }` (`password` creates/links Umbraco member; `isLocalPickup` skips shopper shipping address requirements in Click & Collect pickup mode and auto-activates when the session is already in pickup mode; `isPartial` is used by `/capture-address`). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` unless destination is a postal-code-optional country such as `HK`/`IE`/`AE`, `regionCode`/`countyState` when the country defines regions, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket, warnings }`; `400` `{ success: false, message, errors }`; `429` above `60/min/IP`. *(Digital & subscription items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
+| `POST` | `/addresses` | `SaveAddressesRequestDto`: `{ email, billingAddress, shippingAddress, shippingSameAsBilling, acceptsMarketing, hasExplicitMarketingPreference?, isPartial?, isLocalPickup?, password? }` (`password` creates/links Umbraco member; `isLocalPickup` skips shopper shipping address requirements in Click & Collect pickup mode and auto-activates when the session is already in pickup mode; `isPartial` is used by `/capture-address`; `hasExplicitMarketingPreference: false` says that the shopper did not touch the marketing box, so a subscription stays as it is, and without it `acceptsMarketing` counts as their choice). Address fields: `name`, `company`, `addressOne`, `addressTwo`, `townCity`, `countyState`, `regionCode`, `postalCode`, `country`, `countryCode`, `phone` (required: `name`, `addressOne`, `townCity`, `countryCode`, `postalCode` unless destination is a postal-code-optional country such as `HK`/`IE`/`AE`, `regionCode`/`countyState` when the country defines regions, + billing `phone` if `BillingPhoneRequired`). `200` `{ success, message, basket, warnings }`; `400` `{ success: false, message, errors }`; `429` above `60/min/IP`. *(Digital & subscription items require member auth; see [Checkout Flow](../checkout/checkout-flow.md).)* |
 | `POST` | `/notes` | `SaveOrderNotesRequestDto`: `{ customerNote?, deliveryInstructions?, isGift, giftMessage? }`. Persists shopper notes and gift options on the active basket. Returns `200` `{ success, customerNote, deliveryInstructions, isGift, giftMessage }`, `400` if basket is empty/invalid, `429` above `60/min/IP`. |
 | `GET` | `/address-lookup/config` | `AddressLookupClientConfigDto` (`isEnabled`, `providerAlias`, `providerName`, `supportedCountries`, `minQueryLength`, `maxSuggestions`). |
 | `POST` | `/address-lookup/suggestions` | Req: `{ query, countryCode, limit, sessionId }` → `{ success, errorMessage, suggestions: [{ id, label, description }] }`. |
