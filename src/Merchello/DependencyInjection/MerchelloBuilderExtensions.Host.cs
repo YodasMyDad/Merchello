@@ -11,6 +11,7 @@ using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Middleware;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -19,6 +20,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -200,6 +202,10 @@ internal static partial class MerchelloBuilderExtensions
                 }
             });
         }
+
+        // Umbraco reads every posted form while it picks the endpoint. The endpoints of Merchello read their own bodies.
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, KeepFormUnreadPolicy>());
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, RestoreFormPolicy>());
 
         // Register optional ForwardedHeaders + migration readiness gate (pre-routing, before content finders
         // and MVC controllers touch Merchello tables), Merchello rate limiter at the start of post-pipeline
