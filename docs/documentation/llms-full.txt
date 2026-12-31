@@ -1262,7 +1262,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.4, 3.17.4 or 4.17.4](#new-in-2174) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.5, 3.17.5 or 4.17.5](#new-in-2175) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -1296,6 +1296,7 @@ Most shops are done after the first list. If you come from a version before 2.15
 | Webhooks with your own headers | Look at each header once. One that was saved again or renamed in an earlier version may have lost its value, and the receiver got `********`. Enter it again. |
 | Automations | *Invoke Merchello Action* on an invoice or a product now needs **Edit Orders & Payments** or **Edit Catalog** instead of **Edit Store Settings**: check the user of the automation. Orders that an automation cancelled can still have an open invoice. Cancel these by hand, or the customer keeps getting reminders. |
 | Umbraco Automate | Its run history can hold customer data and is not cleaned by an erasure. Shorten how long it is kept ([GDPR](../customers/gdpr-and-privacy.md)). |
+| Mollie | [Check your Mollie payments](#check-mollie-payments). Earlier versions missed some. |
 | Payment links | Links that were left open on cancelled or refunded orders are now shown on the order. Close them there. |
 | Braintree with 3D Secure required | A card that cannot be looked up at Braintree is refused. Test one payment. |
 | Shop Pay | Refunds and disputes made in Shopify are only booked when Shopify accepts your **Admin API Access Token**. Health Checks says when it does not. |
@@ -1307,7 +1308,7 @@ Most shops are done after the first list. If you come from a version before 2.15
 | Tax groups | If you once deleted a tax group that delivery used, check the tax on delivery. Such a group can no longer be deleted. |
 | AI assistants (MCP) | Changing a market also needs **Edit Catalog**, and reading gift cards also needs **View Discounts & Upsells**. Bundle proposals that were waiting must be made again. |
 | Product feeds with margin labels | In a shop with tax-inclusive prices, the labels change. They now compare the cost with the price without tax. |
-| Reviews that you imported with their photos | New imports take hidden camera data out of the photos. Photos that you imported earlier keep it: replace the files in the media library if that matters. |
+| Reviews that you imported with their photos | Hidden camera data is taken out of the photos, also of those that you imported earlier ([2.17.5](#new-in-2175)). Clear your CDN or proxy cache of the media library. |
 | Your own addresses for Google's category lists (`TaxonomyUrls`) | An address that redirects, or needs more than 15 seconds, no longer works, and the list in the product editor stays empty. Enter the final address. |
 
 #### Cart emails: opt-outs that were deleted { #check-cart-opt-outs }
@@ -1373,11 +1374,9 @@ Only for shops with several stores. Each time the settings of the first store we
 
 1. Open **Stores**. When two stores are marked as default, press **Make this the only default store** on the right one.
 2. If you made another store the default in an earlier version, orders from before you had several stores can appear in the wrong store. Make the first store the default, and then the right store again. They go back to the first store. The first store is the one with the key `default`. Records of the right store that were saved without a store, such as reviews and imported orders, go there too, so look at those first.
-3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default.
+3. A default store uses the **global** provider accounts, not its own. Check payments and delivery of a store that you made the default. The **Provider Overrides** tab shows settings that it does not use.
 4. Look at the paid orders of each store that were never sent to your fulfilment provider.
 5. Look at archived stores. Their webhooks were refused until now. From this version on they finish their open orders and subscriptions, so an old order can move on after the upgrade.
-
-If your default store has a key other than `default`, its guests lose an open cart once.
 
 ### What Changes for You and Your Customers { #changes-2170 }
 
@@ -1391,7 +1390,7 @@ If your default store has a key other than `default`, its guests lose an open ca
 - **A restart in the middle of a refund, or a changed bundle,** no longer leaves stock, gift cards or downloads wrong. When something could not be finished, the order has a note for staff.
 - **Order numbers go on** when a shop has many older or imported numbers in another form, such as `INV-000123` next to `INV-0124`. Before, such a shop could take one new order and then no more.
 - **After you switch stores,** the Backoffice asks again before unsaved changes are lost.
-- **A subscription whose payment package was removed** can no longer be cancelled, paused or resumed, because the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
+- **A subscription whose payment package was removed** can no longer be paused or resumed, and only be cancelled after you stopped it at the provider yourself. Otherwise the provider would go on charging ([Subscriptions](../products/subscriptions.md)).
 
 ### What Developers Must Change { #developers-2170 }
 
@@ -1472,6 +1471,73 @@ ORDER BY AcceptsMarketingUpdatedAtUtc DESC;
 
 - **Your shop never showed the box:** they all lost their subscription through this fault. Open each customer, switch **Accepts marketing** on and save.
 - **Your shop shows the box, or did so before:** customers who really unticked it are in the list too, and Merchello cannot tell them apart. The same goes for customers who never confirmed when you use double opt-in. Do not switch them on without asking them.
+
+### New in 2.17.5, 3.17.5 and 4.17.5 { #new-in-2175 }
+
+There is no database migration. **If you take payments with Mollie, [check your Mollie payments](#check-mollie-payments) after the update.**
+
+**Payments**
+
+- **Merchello now receives the messages of Mollie.** Mollie sends its normal webhooks as a form, and every version until now answered them with an error. So an order was only marked as paid when the shopper came back to the shop after paying. Payments of a shopper who closed the browser, payments with a payment link, and refunds and chargebacks from the Mollie dashboard were missing. Mollie's newer, signed webhooks did work, in shops that set them up with a **Webhook Signing Secret**.
+- **A payment can have two open disputes.** Before, the end of the first one closed both: the order looked settled, and gift cards from it could be used again. Now the payment stays disputed until the last dispute has ended. This works when the gateway names its disputes; WorldPay does not.
+- **You can make a payment link for an order that was placed with a purchase order.** Before, the panel said that a payment was still being processed.
+
+**Subscriptions**
+
+- **Staff can cancel a subscription that the payment provider does not cancel,** for example because its package is gone. Stop it at the provider yourself first. Then press **Cancel** as usual, and confirm that you did ([Subscriptions](../products/subscriptions.md)).
+
+**Several stores**
+
+- **A change of the default store is refused when it would switch a store to other payment accounts.** The default store always uses the global provider settings. A store with settings of its own cannot become the default until you revert them to **Global**, and the message names them.
+- **The default store keeps open carts from before 2.17.0,** also when its key is not `default`. Before, its guests lost them.
+
+**Reports**
+
+- **Customer spend no longer counts gift cards that a customer bought.** The order that is paid with the card counts. This changes the customer list, segments, the customer value reports and the average order value of a customer. A segment such as *spent more than 500* can lose members.
+- **The product report no longer takes the discount on a gift card off the other products** of the order.
+
+**Products and stock**
+
+- **A shop that hides its stock levels no longer sends them to the browser.** Before, the page did not show them, but the number was in the source of the page, in the API and in some messages.
+- **A product on open orders cannot become a bundle with separate parts.** Before, the stock that those orders had reserved stayed reserved for ever. Finish the orders first.
+- **Two products can no longer get the same URL in a translation.** Before, one of the two could not be reached. Products that have the same URL now keep it until you change one.
+
+**Reviews**
+
+- **Photos that you imported before 2.17.0 lose their hidden camera data,** such as where they were taken. This happens once, about ten minutes after the first start. Clear your CDN cache of the media library afterwards.
+- **When you erase or delete a customer, the photos of their imported reviews are deleted too.** Before, they stayed in the media library with the name of the customer. For customers that you erased earlier, look in the media library under **Products**, in the folders that start with `reviews-`.
+
+**Backoffice**
+
+- **Promotions of a product feed:** the start and end say that they are in your own time zone. Before, the label said UTC. The times themselves do not change.
+- **Setup instructions** of tax providers are easier to read, and those of fulfilment providers are now shown.
+- **When you may not do something, or are signed out,** the message says so. Before, it was `HTTP 403:`.
+- **The limits for uploads count again.** Umbraco read every upload before Merchello could check who sent it and how large it was.
+
+**Your own storefront or code**
+
+- `availableStock` and `maxOrderableQuantity` of `GET /api/merchello/storefront/products/{id}/availability` are `null` when the store hides its stock levels. Look at `hasStock`, and ask with the `quantity` you want. In C#, `ProductAvailabilityDto.AvailableStock` is now an `int?`.
+- **If you started from the starter site,** copy `Views/Products/Default.cshtml`, `Views/Products/Partials/_ProductPurchasePanel.cshtml` and `wwwroot/scripts/storefront/product-page.js` again, or make the same changes. Your own page still puts the stock count in its source.
+- `POST /umbraco/api/v1/subscriptions/{id}/cancel` answers `409` when the provider did not cancel it. `POST …/cancel-stopped` cancels it in the shop only.
+- **Your own payment provider:** set `IsUnnamedDispute` on the webhook result when your gateway does not say which dispute an event is about.
+
+#### Mollie payments { #check-mollie-payments }
+
+This query lists the orders that a customer went to Mollie for and that have no payment in Merchello:
+
+```sql
+SELECT i.InvoiceNumber, i.DateCreated, i.BillingEmail, i.Total, i.CurrencyCode, i.IsCancelled
+FROM merchelloInvoices i
+WHERE i.ExtendedData LIKE '%mollie%'
+  AND NOT EXISTS (SELECT 1 FROM merchelloPayments p WHERE p.InvoiceId = i.Id AND p.PaymentSuccess = 1)
+ORDER BY i.DateCreated DESC;
+```
+
+1. Wait a day after the update. Mollie repeats a message that was refused for about a day, so the latest payments still come in by themselves.
+2. Most orders in the list are from shoppers who changed their mind. Look in the Mollie dashboard whether the payment is **Paid**.
+3. **Paid, and the order is open:** record the payment on the order by hand, and send the order.
+4. **Paid, and the order was cancelled:** the customer paid for nothing. Refund it at Mollie, or place the order again.
+5. Then look at **refunds and chargebacks** in the Mollie dashboard. Record the ones that Merchello does not have.
 
 ---
 
@@ -2840,7 +2906,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | `PricesIncludeTax` / `ShippingPricesIncludeTax` | `false` | Catalog/shipping pricing mode: stored DB prices are **net** by default, or **tax-inclusive (gross)** when `PricesIncludeTax = true` (VAT backed out at calculation with a live Gross/Net calculator preview). |
 | `EnableCrossBorderDynamicVat` / `HomeTaxCountryCode` | `false` / `null` | For gross catalogs selling across VAT borders: strips embedded home-country VAT (using `HomeTaxCountryCode` or `DefaultShippingCountry`) and re-applies the destination country's VAT rate (EU OSS/IOSS). |
 | `FreezeBasketPrices` / `PriceFreezeDurationMinutes` | `false` / `1440` | Locks item unit prices (`FrozenUnitPrice` / `PriceFrozenAtUtc`) in a shopper's basket for the configured duration (`1440` min = 24 hours; `<= 0` freezes indefinitely while frozen) via `IPriceFreezerService` so catalog edits or flash-sale changes don't surprise shoppers mid-checkout. |
-| `ShowStockLevels` | `false` | Shows exact stock counts (`true`) or availability status only (`false`). |
+| `ShowStockLevels` | `false` | Shows exact stock counts (`true`) or availability status only (`false`). When it is off, the count is not in the API or in messages to shoppers either. |
 | `LowStockThreshold` | `5` | Flags tracked stock `<= threshold` (and `> 0`) as Low Stock when no per-warehouse `ReorderPoint` is set. |
 | **Back-in-Stock Waitlist** (`MerchelloStoreBackInStockSettings`) | `Enabled: true`, `MinimumAvailableStock: 1`, `NotificationBatchSize: 100`, `MaxNotificationsPerRun: 500`, `ExpireAfterDays: 90` | Controls "Notify Me" waitlist sign-ups, minimum restock threshold, per-product and per-run email batch caps, and automatic expiry (`0` = never expire). |
 | **Invoice Reminders** | `7d` before due, `7d` interval, `3` max, `24h` check | Automated payment reminder schedule for unpaid invoices with due dates. |
@@ -3795,7 +3861,7 @@ An order remembers what was in an **Explode Components** bundle when it was plac
 
 - If staff raise the quantity of a bundle on an order, the extra units have the same parts as the rest of the order. To send the new parts instead, remove the line and add the bundle again.
 - Orders placed before version 2.17.0, 3.17.0 or 4.17.0 have no such record. They follow the bundle as it is now until they are sent to a fulfilment provider, so finish or check them before you change a bundle.
-- Do not switch a product between its own stock (**Pre-Packed**, or no bundle) and **Explode Components** while it is on open orders. Those orders reserved the stock of the product itself, which is no longer used after the change.
+- A product with its own stock (**Pre-Packed**, or no bundle) cannot become an **Explode Components** bundle while it is on open orders or reserved for a draft order. Those reserved the stock of the product itself, which such a bundle does not use. Finish or cancel them first, or make a new product for the bundle. The other way round is possible: open orders remember their parts.
 
 ### Digital Parts
 
@@ -3914,7 +3980,9 @@ flowchart LR
 5. Manage live subscribers under **Merchello → Sales → Orders → Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
 
 !!! warning "Cancel first, then remove a payment package"
-    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be cancelled, paused or resumed, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. When the package is already gone, install it again for this. A customer with an active subscription cannot be erased either.
+    Without the package of its payment provider, Merchello cannot tell the provider to stop. A subscription of that provider can then not be paused or resumed, and Merchello refuses to cancel it, because the provider would go on charging the customer. Cancel its subscriptions before you remove the package. A customer with an active subscription cannot be erased either.
+
+    **When the provider does not cancel a subscription,** because its package is gone or it no longer knows the subscription, stop it in the dashboard of the provider first. Then press **Cancel** in Merchello. It says what the provider answered and asks whether you stopped it there yourself. When you confirm, the subscription ends at once in the shop, and the audit trail says who confirmed it. Do not confirm it when you did not stop it: the customer would go on paying.
 
 ## Subscribe & Save Selling Plans & $0 Upfront Free Trials
 
@@ -4353,7 +4421,7 @@ Merchello ships **3 self-hosted Web Components** (part of `widgets.js`, auto-det
 ### Photo Uploads & Orphan Cleanup
 
 - **Upload validation (`POST /api/merchello/storefront/reviews/photos`):** Enforces `StorefrontCsrfValidator`, magic-byte verification for `.jpg`/`.jpeg`, `.png`, and `.webp` (ignoring spoofed MIME headers), and the store's `MaxPhotoSizeMb` limit (`5 MB` default, `20 MB` server hard cap; multipart body limit `22,020,096` bytes). When guest reviews are disabled or verified-only is enabled, requires either an authenticated member or a valid `invitationToken` (query string, `X-Merchello-Review-Invitation-Token` header, or form field).
-- **No hidden data in published photos:** Many phones store in a photo where and when it was taken. Merchello removes that data on upload, with the camera details, comments and preview images. The picture, its colour profile and its rotation stay as they are, and the picture is not compressed again. A photo stored by an earlier version is cleaned each time it is shown; the file in `App_Data` stays as it was. Photos that an import stores in the media library are cleaned as well, except GIF and AVIF files. Photos that an earlier version imported, or that stay at their address on another site, are not changed. A file without a picture in it is refused.
+- **No hidden data in published photos:** Many phones store in a photo where and when it was taken. Merchello removes that data on upload, with the camera details, comments and preview images. The picture, its colour profile and its rotation stay as they are, and the picture is not compressed again. A photo stored by an earlier version is cleaned each time it is shown; the file in `App_Data` stays as it was. Photos that an import stores in the media library are cleaned as well, except GIF and AVIF files. Photos that a version before 2.17.0 imported are cleaned once, shortly after the update. Photos that stay at their address on another site are not changed. A file without a picture in it is refused.
 - **Safe storage & serving:** Files write outside `wwwroot` under `App_Data/Merchello/ReviewPhotos` with opaque 32-hex tokens and stream through `GET /api/merchello/storefront/reviews/photos/{token}` with `X-Content-Type-Options: nosniff`.
 - **Orphan cleanup (`ReviewPhotoCleanupJob`):** Runs every **6 hours** (`11m` startup delay, `500`-row keyset scans) on scheduling nodes to delete unreferenced photo uploads older than **24 hours**.
 
@@ -4372,7 +4440,7 @@ Merchello ships **3 self-hosted Web Components** (part of `widgets.js`, auto-det
 - **CSV Migration (`ReviewsCsvSourceAdapter`, alias `reviews-csv`):** Import historical reviews under **Merchello → Catalog & Marketing → Import & Export** (Step 6 in Store Migration Studio) from **Judge.me** (2026 17-column and legacy schemas), **REVIEWS.io**, **Feefo**, **Trustpilot**, **Yotpo**, or Merchello Reviews CSV exports. Automatically cross-matches verified buyers against imported Customers and Invoices, deduplicates by `ExternalReviewId`, imports merchant replies and photos, and explicitly leaves IP address columns (`ip_address`, `reviewer_ip`, etc.) unmapped so raw IP PII is never stored. See [DataSync: Import, Export & Shopify Migration](./product-import-export.md#product-reviews-csv-migration).
 - **GDPR DSAR & Right-to-Erasure:**
   - `ReviewsDsarExportContributor` includes both submitted `Reviews` and `ReviewInvitations` under the `"reviews"` section of customer DSAR export packages.
-  - `ICustomerPrivacyService.EraseCustomerAsync` scrubs `ProductReviews` (`AuthorName = "Anonymous"`, clears `CustomerId`, `AuthorEmail`, and `ReviewerLocation`, redacts customer name/email tokens from `Title`, `Body`, and `MerchantReply`, deletes uploaded local photo files from disk, and sets `IsAnonymized = true`) while cancelling and anonymizing `ReviewInvitations`.
+  - `ICustomerPrivacyService.EraseCustomerAsync` scrubs `ProductReviews` (`AuthorName = "Anonymous"`, clears `CustomerId`, `AuthorEmail`, and `ReviewerLocation`, redacts customer name/email tokens from `Title`, `Body`, and `MerchantReply`, deletes uploaded photo files from disk and imported photos from the media library, and sets `IsAnonymized = true`) while cancelling and anonymizing `ReviewInvitations`.
 - **Transactional Emails (2 Topics):** `review.request` and `review.reminder` (with built-in MJML starter templates).
 - **Outbound Webhooks (5 Topics):** `review.created`, `review.approved`, `review.status_changed`, `review.replied`, and `review.deleted`.
 - **Search Index Sync:** Approving, changing status on, or deleting reviews automatically triggers `SearchIndexNotificationHandler` so storefront `sortBy=rating` stays up to date across Database, Lucene, Umbraco Search, and custom providers.
@@ -5470,7 +5538,7 @@ Click **Manage** on a store to open its four configuration tabs. On **General & 
 - Update **Display Name**, **Store Mode**, **Active** status, and **Sort Order** (controls order in the sidebar switcher).
 - Administrators can promote a store to **Default Store**. It then serves every address that belongs to no other store.
   - **Orders, carts and customer records stay with their store.** Records from before the shop had several stores belong to the first store (key `default`) and stay there. If that store has a record twice, for example two order statuses with the same alias, the promotion is refused with their names: rename or delete one of the two. Orders and return reasons cannot be renamed or deleted, so they do not stop it: the older of two orders with the same number gets a suffix (`INV-0001-1`) and a staff note with its old number, and two return reasons with the same name become one.
-  - **Provider settings change.** The default store always uses the **global** provider settings (payments, shipping, tax, fulfilment), not settings of its own. If the store has its own payment account, enter that account in the global settings, and give the other stores their own settings, before you promote it.
+  - **Provider settings change.** The default store always uses the **global** provider settings (payments, shipping, tax, fulfilment), not settings of its own. A store that has settings of its own cannot be promoted, because its payments would go to other accounts. The message names them. Enter its accounts in the global settings, give the other stores their own settings, and revert the store to **Global** on its **Provider Overrides** tab. Then promote it.
   - There is one default store. If an older version left two, **Merchello → Health Checks** reports it, and the store has a button **Make this the only default store**.
 - Administrators can **archive** a store that is not the default store. Customers can then no longer reach it, and it can be reactivated later.
   - **What it already sold goes on:** payments, refunds and subscription renewals from the gateway, fulfilment updates, order emails and webhooks, the release of held orders, and the cancellation of unpaid orders so that their stock is free again. The dialog shows how many open orders and active subscriptions there are.
@@ -10442,7 +10510,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 
 | Cookie / Header | Purpose |
 | --- | --- |
-| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) on non-default stores in multi-store setups. |
+| `MerchBasketId` | `HttpOnly` guest basket cookie (30-day sliding expiry); automatically merged on sign-in. Suffixed with `_{storeKey}` (e.g. `MerchBasketId_uk`) in every store whose key is not `default`. When such a store is the default store, a cart in the cookie without a suffix, from before 2.17.0, moves to the new cookie. |
 | `MerchOwnBasketId` | `HttpOnly`, 30 days. Remembers a guest's own basket while a [draft order](../orders/draft-orders-and-quotes.md) or the [checkout of an AI agent](../ucp/ucp-overview.md#steps-for-the-buyer-requires_escalation) takes its place, and is removed when the basket comes back. Same store suffix. |
 | `MerchAgentCheckout` | `HttpOnly`. Marks that `MerchBasketId` holds the checkout of an AI agent. The checkout then uses the currency and country of that checkout, and the rest of the shop keeps the visitor's own. Same store suffix. |
 | `Merchello.ShippingCountry` / `ShippingRegion` | ISO alpha-2 country and optional region code (drives tax display, warehouse eligibility, default currency). Suffixed with `_{storeKey}` on non-default stores. |
@@ -10489,7 +10557,7 @@ Public JSON APIs for server-rendered and headless storefronts: baskets, location
 | `GET` | `/shipping/countries/{countryCode}/regions` | `countryCode` (ISO alpha-2; rate-limited to **120 req/min/IP**) | `RegionDto[]`: `[{ countryCode, regionCode, name }]` |
 | `GET` | `/currency` | — | `StorefrontCurrencyDto`: `{ currencyCode, currencySymbol, decimalPlaces }` |
 | `POST` | `/currency` | `{ currencyCode }` | `StorefrontCurrencyDto` (updates cookie & `Basket.Currency`; `400` if invalid/no FX rate) |
-| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `lowStockThreshold` is `null` unless the store shows its stock levels |
+| `GET` | `/products/{productId}/availability` | `?countryCode=&regionCode=&quantity=1` | `ProductAvailabilityDto`: `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, lowStockThreshold, … }` (`404` if missing). `availableStock`, `lowStockThreshold` and `maxOrderableQuantity` are `null` when the store hides its stock levels; `maxOrderableQuantity` is then only sent as `0`, when there is nothing to buy. To know whether an amount can be bought, send it as `quantity` and look at `hasStock` |
 
 ### JavaScript Basket Recipes
 
@@ -11218,7 +11286,7 @@ Merchello registers **32 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `SmartCollectionReconciliationJob` | Fixed `15m` (`60s` delay) | *(none)* | Reconciles automated (Smart) product collection memberships in `merchelloProductRootCollections` (rolling `DateCreated` windows and out-of-band catalog/stock updates) |
 | `BackInStockNotificationJob` | Signal-driven (`5s` debounce) + `2m` safety poll (`45s` delay) | *(none)* | Dispatches FIFO batched Back-in-Stock Waitlist restock emails across active stores whenever tracked stock or exploded bundle capacity transitions `<= 0 → > 0` |
 | `ReviewInvitationJob` | Fixed `10m` (`45s` delay, batch `50`, max `3` attempts, or `6` with the reminder) | Backoffice (**Store Settings → Returns & Reviews → Product Reviews**) | Dispatches scheduled post-purchase review invitations and single follow-up reminders across active stores via the active `IReviewProvider`. Checks the order first and sends nothing for cancelled, refunded or returned orders |
-| `ReviewPhotoCleanupJob` | Fixed `6h` (`11m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced storefront review photo uploads from `App_Data/Merchello/ReviewPhotos` |
+| `ReviewPhotoCleanupJob` | Fixed `6h` (`11m` delay, `24h` orphan age) | *(none)* | Deletes unreferenced storefront review photo uploads from `App_Data/Merchello/ReviewPhotos`. Once, it also takes hidden camera data out of the photos in the media library that versions before 2.17.0 imported with reviews |
 | `AuditTrailCleanupJob` | Fixed `24h` (`2m` delay) | `Merchello:AuditTrail` | Batch-purges `AuditTrailEntry` rows older than `RetentionDays` (`2555` default; `<= 0` disables cleanup) |
 | `TaxTransactionRetryJob` | `5m` | None | Sends sales, changes, refunds and cancellations again that the tax provider did not record. Once an hour it also looks for paid sales that the provider was never told about ([details](../tax/tax-providers.md#when-the-provider-does-not-answer)) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
