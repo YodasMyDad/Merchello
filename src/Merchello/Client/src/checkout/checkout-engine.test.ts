@@ -1723,8 +1723,9 @@ describe("CheckoutEngine", () => {
         shippingGroups: createPayload().state.shippingGroups,
       });
     });
-    vi.spyOn(api, "getState").mockImplementation(() => {
-      calls.push("getState");
+    vi.spyOn(api, "getState").mockImplementation((params) => {
+      // Before the quote only the member's addresses are read
+      calls.push(params?.includePaymentOptions ? "getState" : "getAddresses");
       return Promise.resolve({ ...createPayload().state, isLoggedIn: true, memberEmail: "jane@example.com" });
     });
 

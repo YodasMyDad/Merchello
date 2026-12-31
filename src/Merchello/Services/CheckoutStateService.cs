@@ -293,10 +293,10 @@ public class CheckoutStateService(
             await checkoutSessionService.SaveQuotePageShownAsync(basket.Id, ct);
         }
 
-        var billingAddress = checkoutDtoMapper.MapAddressToDto(
-            HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress);
-        var shippingAddress = checkoutDtoMapper.MapAddressToDto(
-            HasAnyAddressContent(session.ShippingAddress) ? session.ShippingAddress : basket.ShippingAddress);
+        var shownBilling = HasAnyAddressContent(session.BillingAddress) ? session.BillingAddress : basket.BillingAddress;
+        var shownDelivery = HasAnyAddressContent(session.ShippingAddress) ? session.ShippingAddress : basket.ShippingAddress;
+        var billingAddress = checkoutDtoMapper.MapAddressToDto(shownBilling);
+        var shippingAddress = checkoutDtoMapper.MapAddressToDto(shownDelivery);
 
         var resolvedEmail = !string.IsNullOrWhiteSpace(currentMember?.Email)
             ? currentMember.Email
@@ -451,7 +451,7 @@ public class CheckoutStateService(
             SelectedDeliveryDates = new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates),
             BillingAddress = billingAddress,
             ShippingAddress = shippingAddress,
-            ShippingSameAsBilling = session.ShippingSameAsBilling,
+            ShippingSameAsBilling = BillingAddressBox.IsTicked(session, shownBilling, shownDelivery),
             Email = resolvedEmail,
             AcceptsMarketing = resolvedAcceptsMarketing,
             RequireMarketingDoubleOptIn = effectiveCheckoutSettings.RequireMarketingDoubleOptIn,
