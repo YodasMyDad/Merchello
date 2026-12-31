@@ -23,10 +23,12 @@ public class GatewayCallBudgetTests
     {
         var tries = 0;
 
+        // Like an HTTP client: nothing is sent when the token has ended
         var result = await RunAsync(async token =>
         {
             while (true)
             {
+                token.ThrowIfCancellationRequested();
                 tries++;
                 await Task.Delay(20, token);
             }

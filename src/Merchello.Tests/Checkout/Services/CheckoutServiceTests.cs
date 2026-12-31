@@ -22,7 +22,7 @@ namespace Merchello.Tests.Checkout.Services;
 /// <summary>
 /// Integration tests for CheckoutService - manages basket, checkout flow, and order creation.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class CheckoutServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

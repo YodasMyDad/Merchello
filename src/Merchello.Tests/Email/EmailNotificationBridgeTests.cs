@@ -14,7 +14,7 @@ using Xunit;
 
 namespace Merchello.Tests.Email;
 
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class EmailNotificationBridgeTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;
