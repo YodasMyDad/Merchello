@@ -1513,6 +1513,7 @@ There is no database migration. **If you take payments with Mollie, [check your 
 - **Setup instructions** of tax providers are easier to read, and those of fulfilment providers are now shown.
 - **When you may not do something, or are signed out,** the message says so. Before, it was `HTTP 403:`.
 - **The limits for uploads count again.** Umbraco read every upload before Merchello could check who sent it and how large it was.
+- **Installing sample data or the starter storefront goes on when the browser is closed.** Before, it stopped halfway and could not be finished.
 
 **Your own storefront or code**
 
