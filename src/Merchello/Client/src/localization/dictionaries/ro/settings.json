@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Indexul de căutare a fost reconstruit",
     "indexRebuiltMessage": "S-au indexat %0% documente de produs.",
     "invalidTemplate": "Șablon nevalid",
-    "invoiceNumberTemplateDescription": "Model dinamic opțional care acceptă {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} și {RAND:4}. Lasă necompletat pentru a folosi prefixul standard de factură + secvența.",
+    "invoiceNumberTemplateDescription": "Model dinamic opțional care acceptă {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} și {StoreKey}. Lasă necompletat pentru a folosi prefixul standard de factură + secvența.",
     "invoiceNumberTemplateExample": "Exemplu: %0%",
     "invoiceNumberTemplateLabel": "Șablon număr factură",
     "invoicePrefixDescription": "Prefix utilizat la generarea numerelor de factură.",

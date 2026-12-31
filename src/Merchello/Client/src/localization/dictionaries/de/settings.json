@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Suchindex neu erstellt",
     "indexRebuiltMessage": "%0% Produktdokument(e) indiziert.",
     "invalidTemplate": "Ungültige Vorlage",
-    "invoiceNumberTemplateDescription": "Optionales dynamisches Muster mit Unterstützung für {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} und {RAND:4}. Leer lassen, um das Standard-Rechnungspräfix + laufende Nummer zu verwenden.",
+    "invoiceNumberTemplateDescription": "Optionales dynamisches Muster mit Unterstützung für {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} und {StoreKey}. Leer lassen, um das Standard-Rechnungspräfix + laufende Nummer zu verwenden.",
     "invoiceNumberTemplateExample": "Beispiel: %0%",
     "invoiceNumberTemplateLabel": "Rechnungsnummer-Vorlage",
     "invoicePrefixDescription": "Präfix, das beim Generieren von Rechnungsnummern verwendet wird.",

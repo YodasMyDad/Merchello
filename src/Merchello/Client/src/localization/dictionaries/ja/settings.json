@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "検索インデックスを再構築しました",
     "indexRebuiltMessage": "%0% 件の商品ドキュメントをインデックス登録しました。",
     "invalidTemplate": "無効なテンプレート",
-    "invoiceNumberTemplateDescription": "{PREFIX}、{YYYY}、{YY}、{MM}、{DD}、{SEQ:00000}、{RAND:4} に対応する任意の動的パターンです。空欄にすると標準の請求書プレフィックス + 連番が使用されます。",
+    "invoiceNumberTemplateDescription": "{Prefix}、{Year}、{Month}、{Day}、{Seq}、{Seq:00000}、{StoreKey} に対応する任意の動的パターンです。空欄にすると標準の請求書プレフィックス + 連番が使用されます。",
     "invoiceNumberTemplateExample": "例: %0%",
     "invoiceNumberTemplateLabel": "請求書番号テンプレート",
     "invoicePrefixDescription": "請求書番号を生成する際に使用されるプレフィックスです。",

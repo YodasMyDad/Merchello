@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Index de recherche reconstruit",
     "indexRebuiltMessage": "%0% document(s) produit indexé(s).",
     "invalidTemplate": "Modèle invalide",
-    "invoiceNumberTemplateDescription": "Modèle dynamique facultatif prenant en charge {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} et {RAND:4}. Laissez vide pour utiliser le préfixe de facture + séquence standard.",
+    "invoiceNumberTemplateDescription": "Modèle dynamique facultatif prenant en charge {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} et {StoreKey}. Laissez vide pour utiliser le préfixe de facture + séquence standard.",
     "invoiceNumberTemplateExample": "Exemple : %0%",
     "invoiceNumberTemplateLabel": "Modèle de numéro de facture",
     "invoicePrefixDescription": "Préfixe utilisé lors de la génération des numéros de facture.",

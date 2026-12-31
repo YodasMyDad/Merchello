@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Índice de pesquisa reconstruído",
     "indexRebuiltMessage": "%0% documento(s) de produto indexado(s).",
     "invalidTemplate": "Modelo inválido",
-    "invoiceNumberTemplateDescription": "Padrão dinâmico opcional que suporta {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} e {RAND:4}. Deixe em branco para utilizar o Prefixo da fatura padrão + sequência.",
+    "invoiceNumberTemplateDescription": "Padrão dinâmico opcional que suporta {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} e {StoreKey}. Deixe em branco para utilizar o Prefixo da fatura padrão + sequência.",
     "invoiceNumberTemplateExample": "Exemplo: %0%",
     "invoiceNumberTemplateLabel": "Modelo de número de fatura",
     "invoicePrefixDescription": "Prefixo utilizado ao gerar números de fatura.",

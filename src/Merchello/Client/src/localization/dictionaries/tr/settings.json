@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Arama dizini yeniden oluşturuldu",
     "indexRebuiltMessage": "%0% ürün belgesi dizine eklendi.",
     "invalidTemplate": "Geçersiz şablon",
-    "invoiceNumberTemplateDescription": "{PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} ve {RAND:4} belirteçlerini destekleyen isteğe bağlı dinamik desen. Standart Fatura Ön Eki + sıra numarasını kullanmak için boş bırakın.",
+    "invoiceNumberTemplateDescription": "{Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} ve {StoreKey} belirteçlerini destekleyen isteğe bağlı dinamik desen. Standart Fatura Ön Eki + sıra numarasını kullanmak için boş bırakın.",
     "invoiceNumberTemplateExample": "Örnek: %0%",
     "invoiceNumberTemplateLabel": "Fatura Numarası Şablonu",
     "invoicePrefixDescription": "Fatura numaraları oluşturulurken kullanılan ön ek.",

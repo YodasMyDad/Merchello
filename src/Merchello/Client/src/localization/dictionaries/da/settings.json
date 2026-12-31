@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Søgeindeks genopbygget",
     "indexRebuiltMessage": "Indekserede %0% produktdokument(er).",
     "invalidTemplate": "Ugyldig skabelon",
-    "invoiceNumberTemplateDescription": "Valgfrit dynamisk mønster der understøtter {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} og {RAND:4}. Lad feltet stå tomt for at bruge standard fakturapræfiks + løbenummer.",
+    "invoiceNumberTemplateDescription": "Valgfrit dynamisk mønster der understøtter {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} og {StoreKey}. Lad feltet stå tomt for at bruge standard fakturapræfiks + løbenummer.",
     "invoiceNumberTemplateExample": "Eksempel: %0%",
     "invoiceNumberTemplateLabel": "Skabelon til fakturanummer",
     "invoicePrefixDescription": "Præfiks brugt ved generering af fakturanumre.",

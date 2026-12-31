@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "تمت إعادة بناء فهرس البحث",
     "indexRebuiltMessage": "تمت فهرسة %0% مستند(ات) منتجات.",
     "invalidTemplate": "قالب غير صالح",
-    "invoiceNumberTemplateDescription": "نمط ديناميكي اختياري يدعم {PREFIX} و{YYYY} و{YY} و{MM} و{DD} و{SEQ:00000} و{RAND:4}. اتركه فارغاً لاستخدام بادئة الفاتورة القياسية والتسلسل.",
+    "invoiceNumberTemplateDescription": "نمط ديناميكي اختياري يدعم {Prefix} و{Year} و{Month} و{Day} و{Seq} و{Seq:00000} و{StoreKey}. اتركه فارغاً لاستخدام بادئة الفاتورة القياسية والتسلسل.",
     "invoiceNumberTemplateExample": "مثال: %0%",
     "invoiceNumberTemplateLabel": "قالب رقم الفاتورة",
     "invoicePrefixDescription": "البادئة المستخدمة عند إنشاء أرقام الفواتير.",

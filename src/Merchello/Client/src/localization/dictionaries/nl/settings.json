@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Zoekindex opnieuw opgebouwd",
     "indexRebuiltMessage": "%0% productdocument(en) geïndexeerd.",
     "invalidTemplate": "Ongeldig sjabloon",
-    "invoiceNumberTemplateDescription": "Optioneel dynamisch patroon met ondersteuning voor {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} en {RAND:4}. Laat leeg voor het standaard factuurvoorvoegsel + volgnummer.",
+    "invoiceNumberTemplateDescription": "Optioneel dynamisch patroon met ondersteuning voor {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} en {StoreKey}. Laat leeg voor het standaard factuurvoorvoegsel + volgnummer.",
     "invoiceNumberTemplateExample": "Voorbeeld: %0%",
     "invoiceNumberTemplateLabel": "Factuurnummersjabloon",
     "invoicePrefixDescription": "Voorvoegsel dat wordt gebruikt bij het genereren van factuurnummers.",

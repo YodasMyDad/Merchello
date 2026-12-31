@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Índice de búsqueda reconstruido",
     "indexRebuiltMessage": "Se indexaron %0% documento(s) de producto.",
     "invalidTemplate": "Plantilla no válida",
-    "invoiceNumberTemplateDescription": "Patrón dinámico opcional compatible con {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} y {RAND:4}. Déjalo vacío para usar el prefijo de factura estándar + secuencia.",
+    "invoiceNumberTemplateDescription": "Patrón dinámico opcional compatible con {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} y {StoreKey}. Déjalo vacío para usar el prefijo de factura estándar + secuencia.",
     "invoiceNumberTemplateExample": "Ejemplo: %0%",
     "invoiceNumberTemplateLabel": "Plantilla de número de factura",
     "invoicePrefixDescription": "Prefijo utilizado al generar números de factura.",
