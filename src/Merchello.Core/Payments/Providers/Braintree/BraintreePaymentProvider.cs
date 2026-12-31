@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Braintree;
 using Braintree.Exceptions;
+using Merchello.Core.Payments.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Providers;
@@ -710,7 +711,7 @@ public partial class BraintreePaymentProvider(
                         Last4 = card.LastFour,
                         ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m) ? m : (int?)null,
                         ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : (int?)null,
-                        DisplayLabel = $"{card.CardType} ending in {card.LastFour}"
+                        DisplayLabel = $"{card.CardType.ToString().ToCardBrandName()} ending in {card.LastFour}"
                     };
                 }
                 else if (pmResult.Target is PayPalAccount pp)
@@ -866,7 +867,7 @@ public partial class BraintreePaymentProvider(
                             Last4 = card.LastFour,
                             ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) ? month : (int?)null,
                             ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) ? year : (int?)null,
-                            DisplayLabel = $"{card.CardType} ending in {card.LastFour}",
+                            DisplayLabel = $"{card.CardType.ToString().ToCardBrandName()} ending in {card.LastFour}",
                             ExtendedData = new Dictionary<string, object>
                             {
                                 ["bin"] = card.Bin ?? string.Empty,
@@ -942,7 +943,7 @@ public partial class BraintreePaymentProvider(
             if (result.Transaction != null)
             {
                 return PaymentResult.Declined(
-                    $"Transaction {result.Transaction.Status}: {result.Message}");
+                    $"Payment declined: {result.Message}");
             }
 
             return PaymentResult.Failed(result.Message);
@@ -1196,7 +1197,9 @@ public partial class BraintreePaymentProvider(
 
             if (!result.IsSuccess())
             {
-                return ExpressCheckoutResult.Failed(FormatBraintreeErrors(result.Errors, result.Message));
+                var failure = ExpressCheckoutResult.Failed(FormatBraintreeErrors(result.Errors, result.Message));
+                failure.IsDefinitive = result.Transaction != null;
+                return failure;
             }
 
             var transaction = result.Target;
@@ -2842,7 +2845,7 @@ public partial class BraintreePaymentProvider(
                     Last4 = card.LastFour,
                     ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var month) ? month : (int?)null,
                     ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year) ? year : (int?)null,
-                    DisplayLabel = $"{card.CardType} ending in {card.LastFour}",
+                    DisplayLabel = $"{card.CardType.ToString().ToCardBrandName()} ending in {card.LastFour}",
                     ExtendedData = new Dictionary<string, object>
                     {
                         ["bin"] = card.Bin ?? string.Empty,

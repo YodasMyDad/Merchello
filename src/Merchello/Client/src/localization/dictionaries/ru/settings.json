@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Поисковый индекс перестроен",
     "indexRebuiltMessage": "Проиндексировано документов товаров: %0%.",
     "invalidTemplate": "Недопустимый шаблон",
-    "invoiceNumberTemplateDescription": "Необязательный динамический шаблон с поддержкой {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} и {RAND:4}. Оставьте пустым, чтобы использовать стандартный префикс счёта + порядковый номер.",
+    "invoiceNumberTemplateDescription": "Необязательный динамический шаблон с поддержкой {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} и {StoreKey}. Оставьте пустым, чтобы использовать стандартный префикс счёта + порядковый номер.",
     "invoiceNumberTemplateExample": "Пример: %0%",
     "invoiceNumberTemplateLabel": "Шаблон номера счёта",
     "invoicePrefixDescription": "Префикс, используемый при формировании номеров счетов.",

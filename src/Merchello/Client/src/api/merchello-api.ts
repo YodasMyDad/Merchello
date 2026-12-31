@@ -1258,7 +1258,7 @@ export interface StoreSettingsDto {
   defaultPaginationPageSize: number;
   /** Quick-select refund amount percentages shown in the refund modal. */
   refundQuickAmountPercentages: number[];
-  /** Optional dynamic invoice number template (e.g. INV-{YYYY}-{SEQ:00000}). */
+  /** Optional dynamic invoice number template (e.g. INV-{Year}-{Seq:00000}). */
   invoiceNumberTemplate?: string | null;
   /** Order calculation rounding mode (0=Default, 1=Unit, 2=Line, 3=Total). */
   orderRoundingMode?: number;

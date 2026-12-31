@@ -5987,13 +5987,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           description=${localizeTerm(
             this,
             "merchelloSettings_invoiceNumberTemplateDescription",
-            "Optional dynamic pattern supporting {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, and {RAND:4}. Leave blank to use the standard Invoice Prefix + sequence.",
+            "Optional dynamic pattern supporting {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000}, and {StoreKey}. Leave blank to use the standard Invoice Prefix + sequence.",
           )}>
           <div slot="editor" class="template-preview-row">
             <uui-input
               label=${invoiceTemplateLabel}
               .value=${store.invoiceNumberTemplate ?? ""}
-              placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
+              placeholder="${store.invoiceNumberPrefix || 'INV-'}{Year}-{Seq:00000}"
               ?disabled=${!canWriteSettings}
               @input=${(e: Event) => {
                 const val = (e.target as HTMLInputElement).value;

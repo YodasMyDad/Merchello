@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "搜尋索引已重建",
     "indexRebuiltMessage": "已索引 %0% 筆商品文件。",
     "invalidTemplate": "無效的範本",
-    "invoiceNumberTemplateDescription": "選用的動態格式，支援 {PREFIX}、{YYYY}、{YY}、{MM}、{DD}、{SEQ:00000} 與 {RAND:4}。留空則使用標準「發票前綴 + 序號」。",
+    "invoiceNumberTemplateDescription": "選用的動態格式，支援 {Prefix}、{Year}、{Month}、{Day}、{Seq}、{Seq:00000} 與 {StoreKey}。留空則使用標準「發票前綴 + 序號」。",
     "invoiceNumberTemplateExample": "範例：%0%",
     "invoiceNumberTemplateLabel": "發票號碼範本",
     "invoicePrefixDescription": "產生發票號碼時使用的前綴。",
