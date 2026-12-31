@@ -721,7 +721,11 @@ public partial class CheckoutService(
             needsMerge = false;
             if (anonBasket.CustomerId == null && resolvedCustomerId is { } newOwnerId)
             {
-                await RemoveDetailsOfSomeoneElseAsync(anonBasket, newOwnerId, cancellationToken);
+                if (!parameters.AreDetailsOfCustomer)
+                {
+                    await RemoveDetailsOfSomeoneElseAsync(anonBasket, newOwnerId, cancellationToken);
+                }
+
                 if (basket.Id != anonBasket.Id)
                 {
                     await SetAsideForCustomerAsync(anonBasket, basket, newOwnerId, cancellationToken);
@@ -757,7 +761,7 @@ public partial class CheckoutService(
         var isMovedToAnotherCountry = false;
         if (needsMerge && resolvedCustomerId.HasValue && parsedCookieBasketId.HasValue)
         {
-            var isWithoutDetails = anonBasket is { CustomerId: null } &&
+            var isWithoutDetails = !parameters.AreDetailsOfCustomer && anonBasket is { CustomerId: null } &&
                 await RemoveDetailsOfSomeoneElseAsync(anonBasket, resolvedCustomerId.Value, cancellationToken);
             var mergeSettings = await GetEffectiveSettingsAsync(cancellationToken);
             using var mergeScope = efCoreScopeProvider.CreateScope();
@@ -1336,7 +1340,7 @@ public partial class CheckoutService(
         await scope.ExecuteWriteWithContextAsync(async db =>
         {
             var checkout = await db.AbandonedCheckouts.FirstOrDefaultAsync(ac => ac.BasketId == basketId, cancellationToken);
-            if (checkout == null || !IsOpen(checkout) || IsSameEmail(checkout.Email, ownEmail))
+            if (checkout == null || !IsOpen(checkout) || DetailsOwner.IsSameEmail(checkout.Email, ownEmail))
             {
                 return 0;
             }
@@ -3540,6 +3544,7 @@ public partial class CheckoutService(
                 {
                     hasChanges = false;
                     string? previousShippingCountry = null;
+                    var detailsEmail = string.Empty;
 
                     // Load the basket and update its address fields. They are saved below, together with the prices of the
                     // country: see InitializeCheckoutAsync.
@@ -3549,6 +3554,7 @@ public partial class CheckoutService(
                         QuoteBuyer.UseIn(updatedBasket, existingPartialSession);
                         previousShippingCountry = updatedBasket.ShippingAddress.CountryCode;
                         hasChanges = BasketPickup.UseChoiceOf(existingPartialSession, updatedBasket);
+                        var detailsBefore = DetailsOwner.Read(updatedBasket, isPickupPartialSession);
 
                         if (!string.IsNullOrWhiteSpace(parameters.Email) && !AgentBasket.KeepsEmail(updatedBasket, parameters.IsEmailOfMember))
                         {
@@ -3586,6 +3592,8 @@ public partial class CheckoutService(
                         {
                             hasChanges |= UpdateAddressFromDto(updatedBasket.ShippingAddress, parameters.ShippingAddress);
                         }
+
+                        detailsEmail = DetailsOwner.FindEmail(existingPartialSession, detailsBefore, DetailsOwner.Read(updatedBasket, isPickupPartialSession));
                     }
 
                     // Sync currency and Market / Fixed Price Lists outside scope
@@ -3671,7 +3679,8 @@ public partial class CheckoutService(
                         AcceptsMarketing = parameters.AcceptsMarketing,
                         PreserveExistingMarketingPreference = !isMarketingBoxShown,
                         HasExplicitMarketingPreference = isMarketingBoxShown ? parameters.HasExplicitMarketingPreference : false,
-                        PreservePickupShippingAddress = isPickupPartialSession
+                        PreservePickupShippingAddress = isPickupPartialSession,
+                        DetailsEmail = detailsEmail
                     }, CancellationToken.None);
 
                     if (abandonedCheckoutService != null && !keepsEmailOfAgent && !string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
@@ -3750,6 +3759,7 @@ public partial class CheckoutService(
         Address? appliedShippingAddress = null;
         var addressesChanged = false;
         var shippingCountryChangedFull = false;
+        var fullDetailsEmail = string.Empty;
         var addressSettings = await GetEffectiveSettingsAsync(cancellationToken);
         const int fullMaxRetries = 3;
 
@@ -3882,6 +3892,7 @@ public partial class CheckoutService(
 
                     // Update basket addresses
                     QuoteBuyer.UseIn(fullUpdatedBasket, existingFullSession);
+                    var detailsBefore = DetailsOwner.Read(fullUpdatedBasket, isPickupFullSession);
                     if (AgentBasket.KeepsEmail(fullUpdatedBasket, parameters.IsEmailOfMember))
                     {
                         var emailOfAgent = fullUpdatedBasket.BillingAddress.Email;
@@ -3893,6 +3904,8 @@ public partial class CheckoutService(
                         fullUpdatedBasket.BillingAddress = billingAddress;
                         fullUpdatedBasket.ShippingAddress = shippingAddress;
                     }
+
+                    fullDetailsEmail = DetailsOwner.FindEmail(existingFullSession, detailsBefore, DetailsOwner.Read(fullUpdatedBasket, isPickupFullSession));
                 }
 
                 if (fullUpdatedBasket == null || appliedBillingAddress == null || appliedShippingAddress == null)
@@ -3965,7 +3978,8 @@ public partial class CheckoutService(
                     AcceptsMarketing = showMarketingOptIn && parameters.AcceptsMarketing,
                     PreserveExistingMarketingPreference = !showMarketingOptIn,
                     HasExplicitMarketingPreference = showMarketingOptIn ? parameters.HasExplicitMarketingPreference : false,
-                    PreservePickupShippingAddress = isPickupFullSession
+                    PreservePickupShippingAddress = isPickupFullSession,
+                    DetailsEmail = fullDetailsEmail
                 }, cancellationToken);
 
                 // Refresh promotional discounts (automatic + code) after address changes (skip for draft-locked baskets).
@@ -4921,6 +4935,7 @@ public partial class CheckoutService(
         CheckoutSession? session = await BasketPickup.GetSessionAsync(checkoutSessionService, requestBasket, cancellationToken);
         var isPickup = session != null && !QuotedBasket.IsQuote(requestBasket) && BasketPickup.IsChosenIn(session);
         var destination = parameters;
+        (Address Billing, Address Delivery)? detailsBeforeInit = null;
         OrderGroupingResult? groupingResult = null;
         Dictionary<Guid, string> finalSelections = [];
         decimal combinedShippingTotal = 0;
@@ -4962,6 +4977,8 @@ public partial class CheckoutService(
                         // The order is collected where the location is, whatever country the page starts with
                         destination = CreateDestinationOf(updatedBasket.ShippingAddress, parameters);
                     }
+
+                    detailsBeforeInit = DetailsOwner.Read(updatedBasket, isPickup);
 
                     // Before the new destination is on the delivery address only
                     usesDeliveryAddressForBilling = session != null &&
@@ -5184,7 +5201,10 @@ public partial class CheckoutService(
                     SameAsBilling = usesDeliveryAddressForBilling,
                     PreserveExistingMarketingPreference = true,
                     HasExplicitMarketingPreference = false,
-                    PreservePickupShippingAddress = isPickup
+                    PreservePickupShippingAddress = isPickup,
+                    DetailsEmail = detailsBeforeInit is { } detailsBefore
+                        ? DetailsOwner.FindEmail(session, detailsBefore, DetailsOwner.Read(updatedBasket, isPickup))
+                        : null
                 }, cancellationToken);
 
                 if (groupingResult.Groups.Count > 0)
@@ -7118,12 +7138,71 @@ public partial class CheckoutService(
         scope.Complete();
     }
 
+    /// <inheritdoc />
+    public async Task<bool> RemoveDetailsOfSomeoneElseAsync(
+        RemoveDetailsOfSomeoneElseParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var lookup = new GetBasketByIdParameters { BasketId = parameters.BasketId };
+        var basket = await GetBasketByIdAsync(lookup, cancellationToken);
+        if (basket is not { CustomerId: null } ||
+            AgentBasket.IsAgentBasket(basket) ||
+            !await RemoveDetailsOfSomeoneElseAsync(basket, _ => Task.FromResult<string?>(parameters.Email), cancellationToken))
+        {
+            return false;
+        }
+
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await UpdateLoadedBasketAsync(basket, cancellationToken);
+                break;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < maxAttempts)
+            {
+                // Another request of the same page changed the basket. The session no longer has the details.
+                var current = await GetBasketByIdAsync(lookup, cancellationToken);
+                if (current == null)
+                {
+                    return true;
+                }
+
+                CopyShopperDetails(basket, current);
+                basket = current;
+            }
+        }
+
+        if (httpContextAccessor.HttpContext?.Items[BasketCacheKey] is Basket cached && cached.Id == basket.Id)
+        {
+            httpContextAccessor.HttpContext.Items[BasketCacheKey] = basket;
+        }
+
+        return true;
+    }
+
+    private Task<bool> RemoveDetailsOfSomeoneElseAsync(Basket guestBasket, Guid customerId, CancellationToken cancellationToken) =>
+        RemoveDetailsOfSomeoneElseAsync(guestBasket, async ct =>
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var email = await scope.ExecuteWithContextAsync(async db => await db.Customers
+                .Where(c => c.Id == customerId)
+                .Select(c => c.Email)
+                .FirstOrDefaultAsync(ct));
+            scope.Complete();
+            return email;
+        }, cancellationToken);
+
     /// <summary>
     /// Somebody else can have used this browser as a guest. The customer who signs in gets their items, but what they typed
     /// only when the email address is the customer's own. A guest who typed nothing that tells who they are is the customer.
     /// </summary>
     /// <returns>Whether the details were taken out. They are out of the session then, and of the object, but not saved.</returns>
-    private async Task<bool> RemoveDetailsOfSomeoneElseAsync(Basket guestBasket, Guid customerId, CancellationToken cancellationToken)
+    private async Task<bool> RemoveDetailsOfSomeoneElseAsync(
+        Basket guestBasket,
+        Func<CancellationToken, Task<string?>> getOwnEmailAsync,
+        CancellationToken cancellationToken)
     {
         if (QuotedBasket.IsQuote(guestBasket))
         {
@@ -7135,7 +7214,10 @@ public partial class CheckoutService(
             : null;
         var isPickup = session == null ? BasketPickup.GetLocation(guestBasket) != null : BasketPickup.IsChosenIn(session);
         var delivery = isPickup ? session?.StashedShippingAddress : guestBasket.ShippingAddress;
-        List<string> emails = new[] { guestBasket.BillingAddress?.Email, guestBasket.ShippingAddress?.Email }
+        string?[] known = string.IsNullOrWhiteSpace(session?.DetailsEmail)
+            ? [guestBasket.BillingAddress?.Email, guestBasket.ShippingAddress?.Email, session?.StashedShippingAddress?.Email]
+            : [session.DetailsEmail];
+        List<string> emails = known
             .Where(email => !string.IsNullOrWhiteSpace(email))
             .Select(email => email!)
             .ToList();
@@ -7144,18 +7226,15 @@ public partial class CheckoutService(
             return false;
         }
 
-        string? ownEmail;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        var ownEmail = await getOwnEmailAsync(cancellationToken);
+        if (emails.Count > 0 && emails.All(email => DetailsOwner.IsSameEmail(email, ownEmail)))
         {
-            ownEmail = await scope.ExecuteWithContextAsync(async db => await db.Customers
-                .Where(c => c.Id == customerId)
-                .Select(c => c.Email)
-                .FirstOrDefaultAsync(cancellationToken));
-            scope.Complete();
-        }
+            if (session != null && DetailsOwner.IsStashOfSomebodyElse(session, ownEmail))
+            {
+                await checkoutSessionService.SaveDetailsEmailAsync(
+                    new SaveDetailsEmailParameters { BasketId = guestBasket.Id, Email = ownEmail!, IsSignIn = true }, cancellationToken);
+            }
 
-        if (emails.Count > 0 && emails.All(email => IsSameEmail(email, ownEmail)))
-        {
             return false;
         }
 
@@ -7188,9 +7267,6 @@ public partial class CheckoutService(
         await EndAbandonedCheckoutOfSomeoneElseAsync(guestBasket.Id, ownEmail, cancellationToken);
         return true;
     }
-
-    private static bool IsSameEmail(string? left, string? right) =>
-        string.Equals(left?.Trim(), right?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The address of a pickup location, without the shopper who was going to collect the order there.

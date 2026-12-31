@@ -22,6 +22,12 @@ public class CheckoutSession
     public Address ShippingAddress { get; set; } = new();
 
     /// <summary>
+    /// The email address that the details came with. The addresses can have another one by now, while the rest was left by
+    /// somebody else on a shared computer. Without a value the email addresses in the addresses tell.
+    /// </summary>
+    public string? DetailsEmail { get; set; }
+
+    /// <summary>
     /// Whether shipping address is same as billing
     /// </summary>
     public bool ShippingSameAsBilling { get; set; } = true;

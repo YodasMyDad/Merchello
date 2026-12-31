@@ -271,8 +271,10 @@ export class CheckoutEngine extends EventTarget {
   private _trackedImpressions = new Set<string>();
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
-  /** The email address that came with the details in the form. Somebody else can have left them on a shared computer. */
-  private _detailsEmail = "";
+  /** The page opened with details that were typed before. Somebody else can have left them on a shared computer. */
+  private _hasEarlierDetails = false;
+  /** The shopper filled in or changed who or where they are. A country, region or postcode alone is only for the price. */
+  private _hasTypedAddress = false;
   private _lastCapturedAddressHash = "";
   private _addressSaveError = "";
   private _basketWriteQueue: Promise<void> = Promise.resolve();
@@ -568,7 +570,13 @@ export class CheckoutEngine extends EventTarget {
     if (isValidEmail(initialEmail)) {
       this._lastCapturedEmail = initialEmail;
     }
-    this._detailsEmail = initialEmail;
+    this._hasEarlierDetails = [
+      initialEmail,
+      dto.customerNote,
+      dto.deliveryInstructions,
+      dto.giftMessage,
+      ...[dto.shippingAddress, dto.billingAddress].flatMap((address) => [address?.name, address?.company, address?.addressOne, address?.townCity]),
+    ].some((value) => Boolean(value?.trim()));
 
     this._paymentHost.setCallbacks({
       getVaultSettings: (): VaultSettings => ({
@@ -1409,8 +1417,11 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ isSigningIn: true, signInError: "", showForgotPasswordHint: false });
     try {
-      const isSomebodyElse = this._hasDetailsOfSomebodyElse(email);
-      const res = await this._api.signIn(email, password);
+      const res = await this._api.signIn({
+        email,
+        password,
+        areDetailsTypedHere: !this._hasEarlierDetails || this._hasTypedAddress,
+      });
       if (!res.success) {
         this._patch({
           isSigningIn: false,
@@ -1437,9 +1448,8 @@ export class CheckoutEngine extends EventTarget {
       // selected method and the totals shown can never disagree.
       // Their own basket is not merged into the checkout of an agent, and somebody else is the buyer from here on.
       this._hasBuyerStarted = false;
-      this._detailsEmail = email;
       if (!this.isWaitingForBuyer) {
-        if (isSomebodyElse) {
+        if (res.areDetailsRemoved) {
           this._clearDetails();
         }
         await this._showAddressesOfMember();
@@ -1464,21 +1474,7 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
-  /**
-   * Whether the details in the form came with another email address than the one of the customer who signs in. The server
-   * then takes them out of the basket, so the page must not put them back. Changing the address here makes it the customer's.
-   */
-  private _hasDetailsOfSomebodyElse(email: string): boolean {
-    return (
-      this._touchedAddressFields.size === 0 &&
-      this._detailsEmail.toLowerCase() !== email.toLowerCase() &&
-      [this._state.shippingAddress, this._state.billingAddress].some((address) =>
-        [address.name, address.company, address.addressOne, address.addressTwo, address.townCity].some((value) => Boolean(value?.trim())),
-      )
-    );
-  }
-
-  /** The country and region stay: the prices on the page are for them. */
+  /** Somebody else left these on a shared computer. The country and region stay: the prices on the page are for them. */
   private _clearDetails(): void {
     const { shippingAddress, billingAddress } = this._state;
     this._savedDeliveryInstructions = null;
@@ -1553,7 +1549,8 @@ export class CheckoutEngine extends EventTarget {
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       this._hasTouchedAcceptsMarketing = false;
       this._touchedAddressFields.clear();
-      this._detailsEmail = "";
+      this._hasEarlierDetails = false;
+      this._hasTypedAddress = false;
       this._orderNotesDirty = false;
       this._savedDeliveryInstructions = null;
       this._hasBuyerStarted = false;
@@ -1728,6 +1725,7 @@ export class CheckoutEngine extends EventTarget {
     const current = addressType === "shipping" ? this._state.shippingAddress : this._state.billingAddress;
     const updated: AddressDto = { ...current, [field]: value };
     this._touchedAddressFields.add(`${addressType}.${field}`);
+    this._hasTypedAddress ||= !["countryCode", "regionCode", "postalCode"].includes(field);
 
     if (field === "countryCode") {
       const list = addressType === "shipping" ? this._state.shippingCountries : this._state.billingCountries;
@@ -2108,6 +2106,7 @@ export class CheckoutEngine extends EventTarget {
         countryCode: nextCountry,
       };
 
+      this._hasTypedAddress = true;
       this._clearAddressErrors(addressType);
       this._patch({
         ...(addressType === "shipping" ? { shippingAddress: updated } : { billingAddress: updated }),

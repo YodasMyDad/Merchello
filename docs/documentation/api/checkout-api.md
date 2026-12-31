@@ -117,7 +117,7 @@ await fetch('/api/merchello/checkout/shipping', {
 | `POST` | `/check-email` | `{ email }` | Always `200` `{ hasExistingAccount: false }` (anti-enumeration) |
 | `POST` | `/credit-check` | `{ email }` | PO credit limit → `{ hasCreditLimit, creditLimitExceeded }` (both `false` if anonymous, if email ≠ member, or if the member has not [confirmed the address](../storefront/drop-in-widgets.md#orders-placed-without-signing-in)) |
 | `POST` | `/validate-password` | `{ password }` | Umbraco password policy → `{ isValid, errors[] }` |
-| `POST` | `/sign-in` | `{ email, password }` | Signs in member, links customer, merges guest basket → `SignInResultDto` |
+| `POST` | `/sign-in` | `{ email, password, areDetailsTypedHere? }` | Signs in member, links customer, merges guest basket → `SignInResultDto`. Send `areDetailsTypedHere: true` when the shopper typed the address on this page: it then stays, whatever email address they gave before. When `areDetailsRemoved` is `true` in the answer, the basket had details of somebody else: clear your form |
 | `POST` | `/sign-out` | — *(requires `StorefrontCsrfValidator` header/origin)* | Signs out member, prunes account store credit, clears `Merchello.ConfirmationToken` → `{ success: true }` (`403` on CSRF failure) |
 | `POST` | `/forgot-password` | `{ email, resetBaseUrl? }` | Always `200` (anti-enumeration) |
 | `POST` | `/validate-reset-token` | `{ email, token }` | `{ isValid, errorMessage }` |

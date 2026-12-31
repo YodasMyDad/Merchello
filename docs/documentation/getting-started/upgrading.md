@@ -247,6 +247,8 @@ There is no database migration. One thing to check afterwards: [lost subscriptio
 
 **Your own checkout page:** `POST /api/merchello/checkout/addresses` has a new optional field, `hasExplicitMarketingPreference`. Send `false` when the shopper did not touch the box and it is not ticked. Without the field nothing changes: `acceptsMarketing: false` then ends a subscription.
 
+`POST /api/merchello/checkout/sign-in` has one too, `areDetailsTypedHere`. Send `true` when the shopper typed the address on the page that signs in, so that it stays. When the answer has `areDetailsRemoved: true`, clear your form: it shows details of somebody else, and saving them would put them in the customer's basket.
+
 #### Lost subscriptions { #check-lost-subscriptions }
 
 This matters only if you send news and offers to customers with **Accepts marketing**. This query lists the customers whose subscription ended with an order:

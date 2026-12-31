@@ -84,13 +84,7 @@ public class CheckoutStateService(
         var effectiveMerchelloSettings = runtimeSettings.Merchello;
 
         var basket = parameters.PrecomputedBasket ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        if (basket != null &&
-            !basket.EffectiveShippingTaxRate.HasValue &&
-            basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var rawEffectiveShippingTaxRate) &&
-            decimal.TryParse(rawEffectiveShippingTaxRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedEffectiveShippingTaxRate))
-        {
-            basket.EffectiveShippingTaxRate = parsedEffectiveShippingTaxRate;
-        }
+        ReadShippingTaxRate(basket);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
 
@@ -167,6 +161,22 @@ public class CheckoutStateService(
             };
         }
 
+        var hasDigitalProducts = parameters.PrecomputedHasDigitalProducts
+            ?? await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                ct);
+        var hasSubscriptionProducts = guardService.BasketHasSubscriptionProducts(basket);
+        var isGuestOnly = effectiveCheckoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !hasDigitalProducts
+            && !hasSubscriptionProducts;
+        var currentMember = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
+        var basketOfMember = await SignedInGuest.RemoveDetailsOfSomeoneElseAsync(checkoutService, basket, currentMember?.Email, ct);
+        if (basketOfMember != basket)
+        {
+            basket = basketOfMember;
+            ReadShippingTaxRate(basket);
+        }
+
         var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
 
         // Resolve effective destination without mutating persisted session addresses
@@ -194,15 +204,6 @@ public class CheckoutStateService(
                 ? session.ShippingAddress.PostalCode
                 : basket.ShippingAddress?.PostalCode;
 
-        var hasDigitalProducts = parameters.PrecomputedHasDigitalProducts
-            ?? await checkoutService.BasketHasDigitalProductsAsync(
-                new BasketHasDigitalProductsParameters { Basket = basket },
-                ct);
-        var hasSubscriptionProducts = guardService.BasketHasSubscriptionProducts(basket);
-        var isGuestOnly = effectiveCheckoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
-            && !hasDigitalProducts
-            && !hasSubscriptionProducts;
-        var currentMember = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
         var signedInCustomer = currentMember != null && customerService != null
             ? await customerService.GetByMemberKeyAsync(currentMember.Key, ct)
@@ -505,6 +506,16 @@ public class CheckoutStateService(
             SelectedPickupWarehouseId = isPickupSession ? session.SelectedPickupWarehouseId : null,
             PickupLocations = requiresShipping ? pickupLocations : []
         };
+    }
+
+    private static void ReadShippingTaxRate(Basket? basket)
+    {
+        if (basket is { EffectiveShippingTaxRate: null } &&
+            basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var storedRate) &&
+            decimal.TryParse(storedRate, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var rate))
+        {
+            basket.EffectiveShippingTaxRate = rate;
+        }
     }
 
     private string? ResolvePolicyUrl(string? configuredUrl, string defaultCheckoutSuffix)

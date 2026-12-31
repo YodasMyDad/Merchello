@@ -158,12 +158,41 @@ describe("the details of the shopper", () => {
       deliveryInstructions: "Behind Bob's shed", isGift: true, giftMessage: "From Bob",
     };
     const member: Partial<CheckoutStateDto> = { isLoggedIn: true, memberEmail: "ann@example.com" };
+    const removedByServer = (): void => void vi.mocked(api.signIn).mockResolvedValue({ success: true, areDetailsRemoved: true });
+    const isTypedHere = (): boolean | undefined => vi.mocked(api.signIn).mock.calls[0][0].areDetailsTypedHere;
 
-    it("takes away what somebody else typed, and does not save it for the customer", async () => {
+    it.each([
+      ["countryCode", "FR", false],
+      ["regionCode", "IDF", false],
+      ["postalCode", "75001", false],
+      ["name", "Ann Buyer", true],
+      ["phone", "0190", true],
+    ] as const)("tells whether the shopper typed who or where they are: %s", async (field, value, isTold) => {
       open(leftBySomebodyElse, member);
+      engine.updateAddressField("shipping", field, value);
 
       await signIn();
 
+      expect(isTypedHere()).toBe(isTold);
+    });
+
+    it("counts an address chosen from the suggestions as typed", async () => {
+      open(leftBySomebodyElse, member);
+      vi.spyOn(api, "resolveAddressLookup").mockResolvedValue({ success: true, address: home } as never);
+
+      await engine.selectAddressSuggestion("shipping", "suggestion");
+      await signIn();
+
+      expect(isTypedHere()).toBe(true);
+    });
+
+    it("takes away what somebody else typed, and does not save it for the customer", async () => {
+      open(leftBySomebodyElse, member);
+      removedByServer();
+
+      await signIn();
+
+      expect(isTypedHere()).toBe(false);
       expect(engine.state.shippingAddress).toMatchObject({ name: "", addressOne: "", townCity: "", postalCode: "", phone: "", countryCode: "GB" });
       expect(engine.state.billingAddress).toMatchObject({ name: "", addressOne: "" });
       expect(engine.state.billingSameAsShipping).toBe(true);
@@ -174,6 +203,7 @@ describe("the details of the shopper", () => {
 
     it("shows the customer's own address instead", async () => {
       open(leftBySomebodyElse, { ...member, shippingAddress: home, billingAddress: home, customerNote: "Ann's note" });
+      removedByServer();
 
       await signIn();
 
@@ -184,6 +214,7 @@ describe("the details of the shopper", () => {
 
     it("fills in the customer's default address", async () => {
       open(leftBySomebodyElse, member);
+      removedByServer();
       vi.mocked(api.getSavedAddresses).mockResolvedValue([{ id: "default", addressType: "3", isDefault: true, ...home }] as never);
 
       await signIn();
@@ -191,7 +222,7 @@ describe("the details of the shopper", () => {
       await vi.waitFor(() => expect(engine.state.shippingAddress.addressOne).toBe("1 High Street"));
     });
 
-    it("keeps the address that was there with the customer's own email", async () => {
+    it("keeps the address that the server left in the basket", async () => {
       open({ email: "Ann@Example.com", shippingAddress: home, billingAddress: home }, member);
 
       await signIn();
@@ -206,8 +237,31 @@ describe("the details of the shopper", () => {
 
       await signIn();
 
+      expect(isTypedHere()).toBe(true);
       expect(engine.state.shippingAddress.addressOne).toBe("5 New Road");
       expect(sent[0].shippingAddress.addressOne).toBe("5 New Road");
+    });
+
+    it("says that everything is the shopper's own when the page opened empty", async () => {
+      open({}, member);
+      engine.setEmail("anm@example.com");
+      engine.setCustomerNote("My note");
+
+      await signIn();
+
+      expect(isTypedHere()).toBe(true);
+    });
+
+    it.each([
+      ["email address", { email: "bob@example.com" }],
+      ["note", { customerNote: "Bob's note" }],
+      ["billing address", { billingAddress: strangers }],
+    ])("lets the server decide when the page opened with an earlier %s", async (_, page) => {
+      open(page, member);
+
+      await signIn();
+
+      expect(isTypedHere()).toBe(false);
     });
 
     it("starts again after signing out", async () => {

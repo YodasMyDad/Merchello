@@ -2397,11 +2397,14 @@ public class CheckoutApiController(
             });
         }
 
+        // Read before the browser is the member's: from then on the basket is joined with theirs
+        var guestBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var result = await checkoutMemberService.SignInAsync(request.Email, request.Password, ct);
 
         if (result.Success)
         {
             logger.LogInformation("Member signed in during checkout: {Email}", request.Email);
+            result.AreDetailsRemoved = await RemoveDetailsOfSomeoneElseAsync(guestBasket, request, ct);
 
             // Link member to customer record only when it has no prior unverified history
             if (result.MemberKey.HasValue && customerService != null)
@@ -2438,7 +2441,11 @@ public class CheckoutApiController(
                     if (customer.MemberKey == result.MemberKey)
                     {
                         // Attach or merge the current guest basket to this signed-in customer immediately
-                        var signedInBasket = await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
+                        var signedInBasket = await checkoutService.GetBasket(new GetBasketParameters
+                        {
+                            CustomerId = customer.Id,
+                            AreDetailsOfCustomer = !result.AreDetailsRemoved
+                        }, ct);
                         if (signedInBasket != null && pendingDiscountCodeService != null)
                         {
                             await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
@@ -2463,6 +2470,36 @@ public class CheckoutApiController(
         }
 
         return Ok(result);
+    }
+
+    /// <summary>
+    /// Also for a member whose orders are not linked to the account yet: they keep the basket of the guest as it is.
+    /// </summary>
+    private async Task<bool> RemoveDetailsOfSomeoneElseAsync(Basket? guestBasket, SignInRequestDto request, CancellationToken ct)
+    {
+        if (guestBasket is not { CustomerId: null })
+        {
+            return false;
+        }
+
+        try
+        {
+            if (request.AreDetailsTypedHere)
+            {
+                await checkoutSessionService.SaveDetailsEmailAsync(
+                    new SaveDetailsEmailParameters { BasketId = guestBasket.Id, Email = request.Email, IsSignIn = true }, ct);
+                return false;
+            }
+
+            return await checkoutService.RemoveDetailsOfSomeoneElseAsync(
+                new RemoveDetailsOfSomeoneElseParameters { BasketId = guestBasket.Id, Email = request.Email }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The member is signed in. Better an empty form than the address of somebody else.
+            logger.LogError(ex, "Failed to remove what a guest typed in basket {BasketId} before a member signed in", guestBasket.Id);
+            return true;
+        }
     }
 
     /// <summary>
@@ -2671,6 +2708,14 @@ public class CheckoutApiController(
         }
 
         var (email, isEmailOfMember) = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
+
+        // Somebody else can have typed the rest, on a shared computer
+        var detailsEmail = DetailsOwner.FindEmail(await checkoutSessionService.GetSessionAsync(basket.Id, ct), basket, email);
+        if (detailsEmail.Length > 0)
+        {
+            await checkoutSessionService.SaveDetailsEmailAsync(
+                new SaveDetailsEmailParameters { BasketId = basket.Id, Email = detailsEmail }, ct);
+        }
 
         // Save email to checkout session for payment initialization
         await checkoutSessionService.SaveEmailAsync(basket.Id, email, ct);

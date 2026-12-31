@@ -545,6 +545,13 @@ public class MerchelloCheckoutController(
         var currentMember = isGuestOnlyCheckout ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
 
+        var basketOfMember = await SignedInGuest.RemoveDetailsOfSomeoneElseAsync(checkoutService, basket, currentMember?.Email, ct);
+        if (basketOfMember != basket)
+        {
+            basket = basketOfMember;
+            session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
+        }
+
         // Clean stale basket email for authenticated members before checkout initialization
         if (isLoggedIn
             && !isAgentCheckout

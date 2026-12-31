@@ -180,6 +180,10 @@ public class CheckoutSessionService(
         checkoutSession.BillingAddress = newBillingAddress;
         checkoutSession.ShippingAddress = newShippingAddress;
         checkoutSession.ShippingSameAsBilling = preservePickup ? false : parameters.SameAsBilling;
+        if (parameters.DetailsEmail != null)
+        {
+            checkoutSession.DetailsEmail = parameters.DetailsEmail.Length == 0 ? null : parameters.DetailsEmail;
+        }
 
         // A page that was loaded again does not know that the shopper chose before
         var isChoiceMadeBefore = parameters.HasExplicitMarketingPreference == false && checkoutSession.HasExplicitMarketingPreference == true;
@@ -634,6 +638,7 @@ public class CheckoutSessionService(
         BillingAddress = CloneAddress(source.BillingAddress),
         ShippingAddress = CloneAddress(source.ShippingAddress),
         ShippingSameAsBilling = source.ShippingSameAsBilling,
+        DetailsEmail = source.DetailsEmail,
         AcceptsMarketing = source.AcceptsMarketing,
         HasExplicitMarketingPreference = source.HasExplicitMarketingPreference,
         MarketingConsentSource = source.MarketingConsentSource,
@@ -804,6 +809,7 @@ public class CheckoutSessionService(
         var isPickup = BasketPickup.IsChosenIn(session);
         session.BillingAddress = CloneAddress(parameters.Billing);
         session.ShippingAddress = CloneAddress(parameters.Shipping);
+        session.DetailsEmail = null;
 
         // The next shopper starts with the box ticked, like anybody
         session.ShippingSameAsBilling = !isPickup;
@@ -833,6 +839,19 @@ public class CheckoutSessionService(
     }
 
     /// <inheritdoc />
+    public async Task SaveDetailsEmailAsync(SaveDetailsEmailParameters parameters, CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(parameters.BasketId, ct);
+        session.DetailsEmail = parameters.Email.Trim();
+        if (parameters.IsSignIn && DetailsOwner.IsStashOfSomebodyElse(session, parameters.Email))
+        {
+            session.StashedShippingAddress = DetailsOwner.CreateDestinationOnly(session.StashedShippingAddress!);
+        }
+
+        await SaveSessionAsync(parameters.BasketId, session, ct);
+    }
+
+    /// <inheritdoc />
     public async Task MoveSessionAsync(MoveCheckoutSessionParameters parameters, CancellationToken ct = default)
     {
         var from = CloneCheckoutSession(await GetSessionAsync(parameters.FromBasketId, ct));
@@ -842,6 +861,7 @@ public class CheckoutSessionService(
             to.BillingAddress = from.BillingAddress;
             to.ShippingAddress = from.ShippingAddress;
             to.ShippingSameAsBilling = from.ShippingSameAsBilling;
+            to.DetailsEmail = from.DetailsEmail;
             to.FulfillmentMode = from.FulfillmentMode;
             to.SelectedPickupWarehouseId = from.SelectedPickupWarehouseId;
             to.StashedShippingAddress = from.StashedShippingAddress;

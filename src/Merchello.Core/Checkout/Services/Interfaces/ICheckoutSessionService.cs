@@ -185,6 +185,12 @@ public interface ICheckoutSessionService
     Task RemoveShopperDetailsAsync(RemoveShopperDetailsParameters parameters, CancellationToken ct = default) => Task.CompletedTask;
 
     /// <summary>
+    /// Remembers which email address the details in the checkout came with.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveDetailsEmailAsync(SaveDetailsEmailParameters parameters, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Takes what a shopper typed to the session of another basket, and ends the session of the basket that is gone.
     /// Default interface implementation preserves backward compatibility for existing mocks.
     /// </summary>
