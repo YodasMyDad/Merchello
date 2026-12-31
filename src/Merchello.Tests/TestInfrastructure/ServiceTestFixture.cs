@@ -923,11 +923,9 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IPaymentHandlerExporter, PaymentHandlerExporter>();
         services.AddScoped<Merchello.Core.Protocols.Authentication.Interfaces.IAgentAuthenticator, Merchello.Core.Protocols.Authentication.UcpAgentAuthenticator>();
 
-        // ExtensionManager for protocol adapter and plugin discovery (ensure Merchello.Core is registered)
-        if (!AssemblyManager.Assemblies.Contains(typeof(MerchelloDbContext).Assembly))
-        {
-            AssemblyManager.SetAssemblies(AssemblyManager.Assemblies.Append(typeof(MerchelloDbContext).Assembly).ToArray());
-        }
+        // ExtensionManager for protocol adapter and plugin discovery (ensure Merchello.Core is registered). In one step:
+        // when two fixtures start together, a check beforehand can add it twice, and every plugin is then found twice.
+        AssemblyManager.AddAssembly(typeof(MerchelloDbContext).Assembly);
         services.AddSingleton<ExtensionManager>();
 
         // UCP Agent Profile Service (required by UCPProtocolAdapter)

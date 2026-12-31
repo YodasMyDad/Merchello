@@ -24,7 +24,7 @@ using Xunit;
 
 namespace Merchello.Tests.Webhooks.Services;
 
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class WebhookServiceReliabilityTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

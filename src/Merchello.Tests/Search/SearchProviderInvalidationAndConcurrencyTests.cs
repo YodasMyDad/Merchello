@@ -20,6 +20,8 @@ using Xunit;
 
 namespace Merchello.Tests.Search;
 
+/// <summary>Not at the same time as other tests: some of these change the list of assemblies for the whole process.</summary>
+[Collection("Integration Tests")]
 public class SearchProviderInvalidationAndConcurrencyTests
 {
     [Fact]

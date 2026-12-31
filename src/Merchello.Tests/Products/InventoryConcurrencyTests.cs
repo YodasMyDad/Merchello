@@ -193,6 +193,8 @@ public class InventoryConcurrencyTests
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: HighVolumeAvailableStock, trackStock: true);
         await dataBuilder.SaveChangesAsync();
 
+        await SqlServerConnectionPool.FillAsync(_fixture);
+
         // Act: Fire 60 concurrent requests
         var results = await ConcurrentTestHelper.RunWithResultTrackingAsync(
             HighVolumeConcurrentReservationCount,
@@ -424,6 +426,8 @@ public class InventoryConcurrencyTests
         var product = dataBuilder.CreateProduct("Digital Download");
         dataBuilder.CreateProductWarehouse(product, warehouse, stock: 0, trackStock: false);
         await dataBuilder.SaveChangesAsync();
+
+        await SqlServerConnectionPool.FillAsync(_fixture);
 
         // Act: 60 concurrent reservations
         var results = await ConcurrentTestHelper.RunWithResultTrackingAsync(

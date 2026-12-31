@@ -8,7 +8,7 @@ namespace Merchello.Tests.Customers;
 /// <summary>
 /// Integration tests for CustomerService.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class CustomerServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;
