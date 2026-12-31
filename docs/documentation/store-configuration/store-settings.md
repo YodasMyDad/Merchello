@@ -56,7 +56,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | `StoreMode` | `Simple` | `Simple` (single-location) vs `Advanced` (multi-warehouse/3PL). |
 | `StoreCurrencyCode` | `"USD"` | ISO 4217 base currency for stored prices and baskets. Locked once the first invoice exists. |
 | `DefaultShippingCountry` | `null` (`"US"` fallback) | Default destination country before customer selection. |
-| `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{YYYY}-{MM}-{SEQ:0000}`) for generated invoice numbers. |
+| `InvoiceNumberPrefix` / `InvoiceNumberTemplate` | `"INV-"` / `null` | Prefix or customizable format template (e.g. `INV-{Year}-{Month}-{Seq:D4}`; also `{Prefix}`, `{Day}`, `{StoreKey}`) for generated invoice numbers. |
 | `Name`, `Email`, `Phone`, `Logo`, `Address` | Empty / `null` | Store identity for checkout, emails, PDFs, and statements. |
 | `TaxRegistrationNumber` / `DocumentFooterNotes` | `null` | Optional VAT / GST / tax registration number (max 100 chars) and multi-line footer notes (max 1000 chars) printed on PDF invoices, packing slips, pick lists, and draft order quotes. |
 | `WebsiteUrl` | `null` | Canonical storefront URL for emails, download links, and UCP manifests (falls back to active HTTP host when blank). |
