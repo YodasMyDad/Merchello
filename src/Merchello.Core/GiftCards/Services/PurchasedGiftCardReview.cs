@@ -50,7 +50,7 @@ internal static class PurchasedGiftCardReview
     /// <param name="paymentService">Adds up the payments.</param>
     /// <param name="currencyService">Rounds amounts.</param>
     /// <param name="ct">Cancels the work.</param>
-    /// <returns>Null when the invoice has no issued card.</returns>
+    /// <returns>Null when there is nothing to decide.</returns>
     public static async Task<PurchasedGiftCardReviewResult?> DecideAsync(
         MerchelloDbContext db,
         Guid invoiceId,
@@ -68,6 +68,12 @@ internal static class PurchasedGiftCardReview
             .ThenBy(g => g.Id)
             .ToListAsync(ct);
         if (cards.Count == 0 || await PurchasedGiftCards.LoadInvoiceAsync(db, invoiceId, ct) is not { } invoice)
+        {
+            return null;
+        }
+
+        // A payment can have another dispute that is still open. The end of that one decides about the cards.
+        if ((invoice.Payments ?? []).Any(p => p.Id == endedDisputePaymentId && p.IsDisputed))
         {
             return null;
         }
@@ -150,7 +156,7 @@ internal static class PurchasedGiftCardReview
         }
 
         // A lost dispute is not for an item, so it only takes the cards that the store has no money for
-        var isCoveredChargeback = trigger == PurchasedGiftCardReviewTrigger.DisputeLost &&
+        var isCoveredChargeback = trigger is PurchasedGiftCardReviewTrigger.DisputeLost or PurchasedGiftCardReviewTrigger.DisputeWon &&
             status.TotalRefunded <= 0m &&
             IsCovered(cards.Where(IsInUse).Concat(waiting));
         foreach (var ofLine in waiting

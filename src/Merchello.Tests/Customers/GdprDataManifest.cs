@@ -379,6 +379,7 @@ internal static class GdprDataManifest
         ("Merchello.Core/DataSync/Services/DataSyncArtifactService.cs", "Import and export files. Erasure and deletion delete every file that holds the customer. The rest go after the retention period."),
         ("Merchello.Core/Email/Services/EmailAttachmentStorageService.cs", "Email attachments. Erasure and deletion delete the folder of every email to or about the customer."),
         ("Merchello.Core/Reviews/Services/ReviewPhotoService.cs", "Review photos. Erasure deletes the photos of the customer's reviews."),
+        ("Merchello.Core/Reviews/Services/ImportedReviewPhotoService.cs", "Photos of an import of reviews, in the media library. Erasure and deletion delete the photos of the customer's reviews."),
         ("Merchello.Core/ProductFeeds/Services/ProductFeedService.cs", "Product feeds. They hold no customers."),
         ("Merchello/Controllers/ProductFeedsPublicController.cs", "Compressed product feeds. They hold no customers."),
         ("Merchello.Core/ProductSync/Services/ProductSyncArtifactService.cs", "Product import and export files. They hold no customers."),

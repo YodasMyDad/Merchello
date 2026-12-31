@@ -16,12 +16,12 @@ internal static class PaymentLinkHolds
     /// <param name="nowUtc">The current time.</param>
     internal static PaymentLinkHold? Get(IReadOnlyCollection<Invoice> basketInvoices, DateTime nowUtc)
     {
-        if (LatePaymentHandler.GetPaymentHold(basketInvoices, nowUtc) is not { } hold)
+        var invoices = basketInvoices.Where(i => !i.IsDeleted && !WaitsOnlyForPurchaseOrder(i)).ToList();
+        if (LatePaymentHandler.GetPaymentHold(invoices, nowUtc) is not { } hold)
         {
             return null;
         }
 
-        var invoices = basketInvoices.Where(i => !i.IsDeleted).ToList();
         var reason = hold.MessageKey switch
         {
             "checkout.paymentAlreadyReceived" => PaymentLinkHoldReason.PaidElsewhere,
@@ -69,6 +69,16 @@ internal static class PaymentLinkHolds
 
         return null;
     }
+
+    /// <summary>
+    /// Whether the only payment in flight is a purchase order. The marker keeps the basket from being ordered twice, but
+    /// no provider is charging anything: the customer pays later, for example with a link.
+    /// </summary>
+    private static bool WaitsOnlyForPurchaseOrder(Invoice invoice) =>
+        invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.AcceptedWithoutPayment) &&
+        string.Equals(InFlightPayment.GetProviderAlias(invoice), Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
+        !PaymentAttempts.HasOpenElsewhere(invoice, Constants.PaymentProviders.Aliases.Manual) &&
+        !(invoice.IsCancelled && LatePaymentHandler.GetHeldGatewayMoney(invoice.Payments) > 0m);
 
     private static string CreateId(IEnumerable<Invoice> invoices)
     {

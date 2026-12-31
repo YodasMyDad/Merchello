@@ -1,4 +1,6 @@
 using Merchello.Core.DataSync.Models;
+using Merchello.Core.Localization.Dtos;
+using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -161,6 +163,78 @@ public class ProductPageUrlTests : IClassFixture<ServiceTestFixture>
     }
 
     /// <summary>
+    /// A request finds the URL of a product before a translated one, and only one product per language. The other product
+    /// would have no page.
+    /// </summary>
+    [Theory]
+    [InlineData("shirt")]
+    [InlineData("/Shirt/")]
+    [InlineData("chemise")]
+    [InlineData("chemise?couleur=bleu")]
+    public async Task TranslatedUrlThatLeadsToAnotherProduct_IsRefused_AndNothingIsSaved(string typed)
+    {
+        var shirt = await CreatedAsync("Shirt");
+        (await TranslateAsync(shirt, "fr", "chemise")).Success.ShouldBeTrue();
+        var other = await CreatedAsync("Other");
+
+        var saved = await TranslateAsync(other, "fr", typed);
+
+        saved.Success.ShouldBeFalse();
+        saved.Messages.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain(typed.Trim('/').ToLowerInvariant());
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductRootTranslations.SingleAsync()).ProductRootId.ShouldBe(shirt.Id);
+    }
+
+    [Theory]
+    [InlineData("de", "chemise")]
+    [InlineData("fr", "other")]
+    [InlineData("fr", "vêtements/chemise-été")]
+    [InlineData("fr", null)]
+    public async Task TranslatedUrlThatOnlyThisProductHas_IsSaved(string culture, string? url)
+    {
+        (await TranslateAsync(await CreatedAsync("Shirt"), "fr", "chemise")).Success.ShouldBeTrue();
+        var other = await CreatedAsync("Other");
+
+        var saved = await TranslateAsync(other, culture, url);
+
+        saved.Success.ShouldBeTrue(saved.Messages.FirstOrDefault()?.Message);
+        (await TranslateAsync(other, culture, url)).Success.ShouldBeTrue("nothing changed");
+        await using var db = _fixture.CreateDbContext();
+        (await db.ProductRootTranslations.SingleAsync(t => t.ProductRootId == other.Id)).RootUrl.ShouldBe(url);
+    }
+
+    [Fact]
+    public async Task TranslatedUrlOfAnotherProduct_IsNotFreeForAProductEither()
+    {
+        var shirt = await CreatedAsync("Shirt");
+        (await TranslateAsync(shirt, "fr", "chemise")).Success.ShouldBeTrue();
+
+        Error(await CreateAsync("New", "chemise")).ShouldContain("chemise");
+        (await CreatedAsync("Chemise")).RootUrl.ShouldBe("chemise-2");
+        (await UpdatedAsync(shirt, "chemise")).RootUrl.ShouldBe("chemise", "it is its own");
+    }
+
+    /// <summary>An earlier version saved these. The name of the product can still be translated.</summary>
+    [Theory]
+    [InlineData("shirt")]
+    [InlineData("chemise?bleu")]
+    public async Task TranslatedUrlOfAnEarlierVersionThatIsRefusedNow_StaysWhileOtherThingsAreSaved(string stored)
+    {
+        await CreatedAsync("Shirt");
+        var other = await CreatedAsync("Other");
+        (await TranslateAsync(other, "fr", "autre")).Success.ShouldBeTrue();
+        await _fixture.DbContext.ProductRootTranslations.ExecuteUpdateAsync(set => set.SetProperty(t => t.RootUrl, stored));
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var saved = await TranslateAsync(other, "fr", stored, "Chemise bleue");
+
+        saved.Success.ShouldBeTrue(saved.Messages.FirstOrDefault()?.Message);
+        await using var db = _fixture.CreateDbContext();
+        var translation = await db.ProductRootTranslations.SingleAsync();
+        (translation.RootName, translation.RootUrl).ShouldBe(("Chemise bleue", stored));
+    }
+
+    /// <summary>
     /// The import gives products the URL of the old shop. Another product has it already, so this one keeps its own, and
     /// everything else in the file is saved.
     /// </summary>
@@ -200,6 +274,10 @@ public class ProductPageUrlTests : IClassFixture<ServiceTestFixture>
     }
 
     private IProductService Products => _fixture.GetService<IProductService>();
+
+    private Task<CrudResult<ProductRootTranslationDto>> TranslateAsync(ProductRoot product, string culture, string? url, string? name = null) =>
+        _fixture.GetService<ICatalogLocalizationService>().SaveProductRootTranslationAsync(
+            new ProductRootTranslationDto { ProductRootId = product.Id, Culture = culture, RootName = name, RootUrl = url });
 
     private Task<CrudResult<ProductRoot>> CreateAsync(string name, string? url = null, string? sku = null) =>
         Products.CreateProductRoot(new CreateProductRootDto

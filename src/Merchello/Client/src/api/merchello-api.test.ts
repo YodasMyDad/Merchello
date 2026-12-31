@@ -747,6 +747,18 @@ describe("merchello api client", () => {
     expect(result.error?.message).toBe("HTTP 500: Server Error");
   });
 
+  it.each([
+    [401, "You are signed out. Sign in again and try once more."],
+    [403, "You do not have permission to do this."],
+    [413, "This is too large to upload."],
+    [500, "HTTP 500"],
+  ])("says in words what a %i without a text means", async (status, message) => {
+    fetchMock.mockResolvedValue(createMockResponse({ ok: false, status, statusText: "", textData: "" }));
+
+    expect((await MerchelloApi.getSettings()).error?.message).toBe(message);
+    expect((await MerchelloApi.downloadProductSyncExport("run-1")).error?.message).toBe(message);
+  });
+
   it("returns undefined data for non-json POST success responses", async () => {
     fetchMock.mockResolvedValueOnce(
       createMockResponse({

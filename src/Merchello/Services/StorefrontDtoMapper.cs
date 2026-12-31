@@ -574,7 +574,7 @@ public class StorefrontDtoMapper(
         {
             CanShipToLocation = availability.CanShipToLocation,
             HasStock = availability.HasStock,
-            AvailableStock = availability.AvailableStock,
+            AvailableStock = availability.ShowStockLevels ? availability.AvailableStock : null,
             Message = availability.StatusMessage,
             ShowStockLevels = availability.ShowStockLevels,
             LowStockThreshold = availability.ShowStockLevels ? availability.LowStockThreshold : null,
@@ -582,7 +582,10 @@ public class StorefrontDtoMapper(
             IsPreOrder = availability.IsPreOrder,
             ExpectedReleaseDateUtc = availability.ExpectedReleaseDateUtc,
             AllowBackorder = availability.AllowBackorder,
-            MaxOrderableQuantity = availability.MaxOrderableQuantity
+            // 0 says no more than that there is nothing to buy
+            MaxOrderableQuantity = availability.ShowStockLevels || availability.MaxOrderableQuantity == 0
+                ? availability.MaxOrderableQuantity
+                : null
         };
     }
 

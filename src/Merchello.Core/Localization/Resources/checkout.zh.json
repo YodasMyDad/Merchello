@@ -921,6 +921,7 @@
   "widget.inStock": "有货",
   "widget.notAvailableInCountry": "不支持配送至 {0}",
   "widget.onlyAvailable": "仅剩 {0} 件可用",
+  "widget.notEnoughStock": "库存不足",
   "widget.preOrderCta": "立即预订",
   "checkout.accountRequiredStorePolicy": "结账需要客户账号。",
   "checkout.accountRequiredStorePolicySuffix": "以跟踪订单并完成结账。",

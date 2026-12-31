@@ -4883,6 +4883,7 @@ public partial class PaymentService(
         Payment? updatedPayment = null;
         Payment? reversedChargeback = null;
         string? previousDisputeStatus = null;
+        string? resolvedOutcome = null;
         var wasNeverOpened = false;
 
         // Resolve invoice ID up front so we can serialize dispute mutations under the per-invoice lock
@@ -4954,6 +4955,8 @@ public partial class PaymentService(
                     var history = owningInvoice != null && disputeIdNormalized != null
                         ? DisputeHistory.Read(owningInvoice.ExtendedData, payment.Id, disputeIdNormalized)
                         : null;
+                    var isOpen = payment.IsDisputed && string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase);
+                    var isAnotherOpen = isOpen && IsAnotherDisputeOpen(payment, owningInvoice, disputeIdNormalized, parameters);
                     var outcome = parameters.IsResolved
                         ? (string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim())
                         : null;
@@ -4991,14 +4994,17 @@ public partial class PaymentService(
                             return true;
                         }
 
-                        previousDisputeStatus = payment.IsDisputed
-                            ? "open"
-                            : (string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
+                        previousDisputeStatus = history?.LastOutcome ??
+                            (payment.IsDisputed || string.IsNullOrWhiteSpace(payment.DisputeStatus) ? "open" : payment.DisputeStatus);
                         wasNeverOpened = isLost &&
-                                         !payment.IsDisputed &&
+                                         (!payment.IsDisputed || isAnotherOpen) &&
                                          (history is { IsEmpty: false } ? !history.WasOpened : string.IsNullOrWhiteSpace(payment.DisputeStatus));
-                        payment.IsDisputed = false;
-                        payment.DisputeStatus = normalizedOutcome;
+                        if (!isAnotherOpen)
+                        {
+                            payment.IsDisputed = false;
+                            payment.DisputeStatus = normalizedOutcome;
+                        }
+
                         payment.DateDisputedUtc ??= DateTime.UtcNow;
 
                         if (chargebackToReverse != null)
@@ -5143,11 +5149,18 @@ public partial class PaymentService(
                     else
                     {
                         // Never allow a replayed DisputeOpened webhook to re-open a dispute that is already open or already resolved.
-                        if ((payment.IsDisputed &&
-                             string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase)) ||
-                            history is { WasOpened: true } or { WasResolved: true } ||
+                        var isKnown = history is { WasOpened: true } or { WasResolved: true };
+                        if ((isOpen && !isAnotherOpen) ||
+                            isKnown ||
                             (disputeIdNormalized == null && !payment.IsDisputed && !string.IsNullOrWhiteSpace(payment.DisputeStatus)))
                         {
+                            if (!isKnown && !IsUnnamedDispute(payment, disputeIdNormalized, parameters))
+                            {
+                                // An earlier version did not write down which dispute it is
+                                history?.AddOpened();
+                                await db.SaveChangesAsync(cancellationToken);
+                            }
+
                             result.ResultObject = payment;
                             logger.LogInformation(
                                 "Dispute event already recorded or resolved for payment {PaymentId} (DisputeId={DisputeId}, Status={Status}); skipping duplicate update and notification.",
@@ -5160,7 +5173,11 @@ public partial class PaymentService(
                         payment.DateDisputedUtc = DateTime.UtcNow;
                     }
 
-                    if (!parameters.IsResolved || wasNeverOpened)
+                    if ((!parameters.IsResolved || wasNeverOpened) && !isAnotherOpen)
+                    {
+                        history?.AddFirstOpened();
+                    }
+                    else if (!parameters.IsResolved || wasNeverOpened)
                     {
                         history?.AddOpened();
                     }
@@ -5170,7 +5187,7 @@ public partial class PaymentService(
                         history?.AddOutcome(normalizedOutcome, parameters.OccurredAtUtc);
                     }
 
-                    if (!string.IsNullOrWhiteSpace(parameters.Reason))
+                    if (!string.IsNullOrWhiteSpace(parameters.Reason) && !(parameters.IsResolved && isAnotherOpen))
                     {
                         var trimmedReason = parameters.Reason.Trim();
                         payment.DisputeReason = trimmedReason.Length > 500 ? trimmedReason[..500] : trimmedReason;
@@ -5205,6 +5222,7 @@ public partial class PaymentService(
                     }
 
                     updatedPayment = payment;
+                    resolvedOutcome = normalizedOutcome;
                     result.ResultObject = payment;
 
                     logger.LogWarning(
@@ -5213,8 +5231,8 @@ public partial class PaymentService(
                         payment.Id,
                         payment.InvoiceId,
                         parameters.DisputeId,
-                        payment.DisputeStatus,
-                        payment.DisputeReason);
+                        normalizedOutcome ?? payment.DisputeStatus,
+                        parameters.Reason);
                     return true;
                 });
             scope.Complete();
@@ -5245,7 +5263,7 @@ public partial class PaymentService(
                         new PaymentDisputeResolvedNotification(
                             updatedPayment,
                             parameters.DisputeId,
-                            updatedPayment.DisputeStatus,
+                            resolvedOutcome,
                             parameters.Amount)
                         {
                             CurrencyCode = parameters.CurrencyCode,

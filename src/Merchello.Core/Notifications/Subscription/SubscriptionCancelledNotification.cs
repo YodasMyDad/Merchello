@@ -10,4 +10,9 @@ public class SubscriptionCancelledNotification(
     public Subscriptions.Models.Subscription Subscription { get; } = subscription;
     public bool CancelAtPeriodEnd { get; } = cancelAtPeriodEnd;
     public string? Reason { get; } = reason;
+
+    /// <summary>
+    /// True when the payment provider did not cancel the subscription, and staff said that they stopped it there themselves.
+    /// </summary>
+    public bool IsOnlyInShop { get; init; }
 }

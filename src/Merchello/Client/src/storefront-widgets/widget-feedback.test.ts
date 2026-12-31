@@ -77,6 +77,7 @@ describe("the stock from which the availability badge says that a product is low
     ["can be set on the page", { "low-stock-threshold": "3" }, { lowStockThreshold: 10 }, "available"],
     ["can be set higher on the page", { "low-stock-threshold": "9" }, { lowStockThreshold: 2 }, "low"],
     ["ignores a value that makes no sense", { "low-stock-threshold": "0" }, { lowStockThreshold: 10 }, "low"],
+    ["does not matter when the store hides its stock", { "low-stock-threshold": "9" }, { showStockLevels: false, availableStock: null }, "available"],
   ])("%s", async (_name, attributes, availability, expected) => {
     expect(await show(attributes as Record<string, string>, availability)).toBe(expected);
   });

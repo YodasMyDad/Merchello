@@ -15,6 +15,7 @@ using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Filters;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +30,7 @@ namespace Merchello.Controllers;
 [ApiController]
 [Route("umbraco/merchello/webhooks/payments")]
 [AllowAnonymous]
+[ReadsOwnBody]
 public class PaymentWebhookController(
     IPaymentProviderManager providerManager,
     IPaymentService paymentService,
@@ -1411,6 +1413,7 @@ public class PaymentWebhookController(
                 {
                     ProviderAlias = providerAlias,
                     DisputeId = result.TransactionId ?? webhookEventId,
+                    IsUnnamedDispute = result.IsUnnamedDispute || result.TransactionId == null,
                     OriginalTransactionId = result.OriginalTransactionId,
                     FallbackOriginalTransactionIds = result.FallbackOriginalTransactionIds,
                     InvoiceId = result.InvoiceId,

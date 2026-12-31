@@ -22,6 +22,11 @@ public class WarehouseSelectionResult
     public string? FailureReason { get; set; }
 
     /// <summary>
+    /// The same reason without the stock count, for a store that does not show its stock levels to shoppers.
+    /// </summary>
+    public string? FailureReasonWithoutStockCount { get; set; }
+
+    /// <summary>
     /// Whether the failure is due to insufficient stock (vs region/eligibility)
     /// </summary>
     public bool IsStockFailure { get; set; }

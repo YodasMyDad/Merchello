@@ -18,6 +18,7 @@ import type {
   AuditTrailQueryParams,
 } from "@audit-trail/types/audit-trail.types.js";
 import { ExportFormat } from "@audit-trail/types/audit-trail.types.js";
+import { lookupLocalizedTerm } from "@localization/utils/localize.js";
 import type {
   ReviewAdminDto,
   ReviewAdminPageDto,
@@ -155,7 +156,8 @@ async function toSaveError(response: Response): Promise<Error> {
   const priceChange = response.status === 409 ? parseRenewalPriceChange(rawText) : null;
   if (priceChange) return new RenewalPriceChangeError(priceChange);
   const message = toApiErrorMessage(response, rawText);
-  if (response.status === 409 && isChangedSinceLoaded(rawText)) return new ChangedSinceLoadedError(message);
+  if (response.status === 409 && hasFlag(rawText, 'isChangedSinceLoaded')) return new ChangedSinceLoadedError(message);
+  if (response.status === 409 && hasFlag(rawText, 'canCancelInShop')) return new CancelRefusedError(message);
   const stockConflicts = parseConflicts<StockConflictDto>(rawText, 'stockConflicts');
   if (stockConflicts.length > 0) return new StockConflictError(message, stockConflicts);
   const settingConflicts = parseConflicts<StoreSettingConflictDto>(rawText, 'settingConflicts');
@@ -171,9 +173,9 @@ function parseRenewalPriceChange(rawText: string): SubscriptionRenewalPriceChang
   }
 }
 
-function isChangedSinceLoaded(rawText: string): boolean {
+function hasFlag(rawText: string, name: 'isChangedSinceLoaded' | 'canCancelInShop'): boolean {
   try {
-    return (JSON.parse(rawText) as { isChangedSinceLoaded?: boolean } | null)?.isChangedSinceLoaded === true;
+    return (JSON.parse(rawText) as Record<string, unknown> | null)?.[name] === true;
   } catch {
     return false;
   }
@@ -188,8 +190,22 @@ function parseConflicts<T>(rawText: string, name: 'stockConflicts' | 'settingCon
   }
 }
 
+/** What to say about a refused request when the response has no text of its own. */
+function describeStatus(response: Response): string {
+  switch (response.status) {
+    case 401:
+      return lookupLocalizedTerm("merchelloCommon_signedOut") ?? "You are signed out. Sign in again and try once more.";
+    case 403:
+      return lookupLocalizedTerm("merchelloCommon_notPermitted") ?? "You do not have permission to do this.";
+    case 413:
+      return lookupLocalizedTerm("merchelloCommon_requestTooLarge") ?? "This is too large to upload.";
+    default:
+      return response.statusText ? `HTTP ${response.status}: ${response.statusText}` : `HTTP ${response.status}`;
+  }
+}
+
 function toApiErrorMessage(response: Response, rawText: string): string {
-  const fallback = `HTTP ${response.status}: ${response.statusText}`;
+  const fallback = describeStatus(response);
 
   if (!rawText) {
     return fallback;
@@ -356,8 +372,7 @@ async function apiPost<T>(
     });
 
     if (!response.ok) {
-      const message = await extractApiErrorMessage(response);
-      return { error: new Error(message), statusCode: response.status };
+      return { error: await toSaveError(response), statusCode: response.status };
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -511,7 +526,7 @@ async function apiPostProposal(
           const message =
             parsed?.message?.trim() ||
             parsed?.error?.trim() ||
-            `HTTP ${response.status}: ${response.statusText}`;
+            describeStatus(response);
           return {
             error: new Error(message),
             errorCode: parsed?.errorCode || parsed?.error,
@@ -523,7 +538,7 @@ async function apiPostProposal(
         }
       }
       return {
-        error: new Error(`HTTP ${response.status}: ${response.statusText}`),
+        error: new Error(describeStatus(response)),
         statusCode: response.status,
       };
     }
@@ -955,6 +970,7 @@ import type {
 import type { ChangeStoreConfigurationDto, StoreSettingConflictDto } from '@settings/types/setting-change.types.js';
 import { SettingConflictError } from '@settings/types/setting-conflict-error.js';
 import { ChangedSinceLoadedError } from '@shared/types/changed-since-loaded-error.js';
+import { CancelRefusedError } from '@subscriptions/types/cancel-refused-error.js';
 import { RenewalPriceChangeError } from '@subscriptions/types/renewal-price-change-error.js';
 
 // Import localization types (Milestone P4)
@@ -2847,8 +2863,7 @@ export const MerchelloApi = {
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        return { error: new Error(errorText || `HTTP ${response.status}: ${response.statusText}`) };
+        return { error: new Error(await extractApiErrorMessage(response)) };
       }
 
       const blob = await response.blob();
@@ -4809,11 +4824,16 @@ export const MerchelloApi = {
   resumeSubscription: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/resume`),
 
+  /** When the payment provider does not cancel it, nothing is changed and the error is a CancelRefusedError. */
   cancelSubscription: (id: string, body?: { cancelAtPeriodEnd?: boolean; reason?: string | null }) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/cancel`, {
       cancelAtPeriodEnd: body?.cancelAtPeriodEnd ?? true,
       reason: body?.reason ?? null,
     }),
+
+  /** For a subscription that staff stopped at the payment provider themselves, after a CancelRefusedError. */
+  cancelStoppedSubscription: (id: string, reason?: string | null) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/cancel-stopped`, { reason: reason ?? null }),
 
   /** With a confirmed total that is not the real one, nothing is changed and the answer is a RenewalPriceChangeError. */
   updateSubscriptionQuantity: (id: string, quantity: number, confirmedRenewalTotal?: number) =>

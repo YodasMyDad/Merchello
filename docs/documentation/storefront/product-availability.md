@@ -35,11 +35,11 @@ public record ProductLocationAvailability(
 | Pre-order (`Product.IsPreOrder == true`) with stock or backorder capacity | `true` | `true` | `true`/`false` | `"Pre-Order — Expected {date}"` or `"Pre-Order"` |
 | Backorder-enabled (`AllowBackorder == true`) with remaining backorder capacity | `true` | `true` | `true` | `"Backorder — Expected {date}"` or `"Available on Backorder"` |
 | `availableStock <= 0` (and backorder not allowed/exhausted) | `true` | `false` | `false` | `"Out of Stock"` |
-| `0 < availableStock < quantity` (and backorder not allowed/exhausted) | `true` | `false` | `false` | `"Only {availableStock} available"` |
+| `0 < availableStock < quantity` (and backorder not allowed/exhausted) | `true` | `false` | `false` | `"Only {availableStock} available"`, or `"Not enough in stock"` when the store hides its stock levels |
 
 ## Displaying Stock Badges in Razor
 
-`ShowStockLevels` (default **`false`**) is returned on `availability.ShowStockLevels`; the store's `LowStockThreshold` (default **`5`**) on `availability.LowStockThreshold`:
+`ShowStockLevels` (default **`false`**) is returned on `availability.ShowStockLevels`. In C#, `AvailableStock` always has the real number, so do not write it into the page when `ShowStockLevels` is `false`, not even in a script. The store's `LowStockThreshold` (default **`5`**) is on `availability.LowStockThreshold`:
 
 ```razor
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
@@ -104,7 +104,7 @@ var basketAvail = await storefrontContext.GetBasketAvailabilityAsync(
 
 REST endpoints (full schemas in [Storefront & Basket REST API](../api/storefront-api.md)):
 
-- `GET /api/merchello/storefront/products/{productId}/availability?countryCode=DE&regionCode=&quantity=2` → `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, isBackorder, isPreOrder, expectedReleaseDateUtc, allowBackorder, maxOrderableQuantity }` (`404` if missing)
+- `GET /api/merchello/storefront/products/{productId}/availability?countryCode=DE&regionCode=&quantity=2` → `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, isBackorder, isPreOrder, expectedReleaseDateUtc, allowBackorder, maxOrderableQuantity }` (`404` if missing). `availableStock` and `maxOrderableQuantity` are `null` when the store hides its stock levels
 - `GET /api/merchello/storefront/basket/availability?countryCode=GB`
 - `GET /api/merchello/storefront/basket?includeAvailability=true` *(recommended—bundles availability with basket totals)*
 

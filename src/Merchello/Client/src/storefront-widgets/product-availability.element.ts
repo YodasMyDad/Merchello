@@ -15,7 +15,8 @@ import {
 export interface ProductAvailabilityState {
   canShipToLocation: boolean;
   hasStock: boolean;
-  availableStock: number;
+  /** null when the store does not show its stock levels */
+  availableStock: number | null;
   message?: string | null;
   showStockLevels: boolean;
   lowStockThreshold?: number | null;
@@ -185,7 +186,8 @@ export class MerchelloProductAvailabilityElement extends LitElement {
     const isAvailable = avail.canShipToLocation && avail.hasStock;
     // A store that sets 0 in Store Settings never says that stock is low
     const threshold = Number(this.lowStockThreshold) > 0 ? Number(this.lowStockThreshold) : (avail.lowStockThreshold ?? 5);
-    const isLow = isAvailable && avail.showStockLevels && avail.availableStock > 0 && avail.availableStock <= threshold;
+    const stock = avail.showStockLevels ? (avail.availableStock ?? 0) : 0;
+    const isLow = isAvailable && stock > 0 && stock <= threshold;
     const statusClass = !isAvailable ? "unavailable" : isLow ? "low" : "available";
 
     let text: string;
@@ -193,10 +195,10 @@ export class MerchelloProductAvailabilityElement extends LitElement {
       text = avail.message || this._t("widget.doesNotShipToCountry", "Does not ship to your selected country");
     } else if (!avail.hasStock) {
       text = avail.message || this._t("widget.outOfStock", "Out of stock");
-    } else if (this.showStockCount && avail.showStockLevels && avail.availableStock > 0) {
+    } else if (this.showStockCount && stock > 0) {
       text = isLow
-        ? this._t("widget.onlyLeftInStock", "Only {0} left in stock", avail.availableStock)
-        : this._t("widget.inStockCount", "{0} in stock", avail.availableStock);
+        ? this._t("widget.onlyLeftInStock", "Only {0} left in stock", stock)
+        : this._t("widget.inStockCount", "{0} in stock", stock);
     } else {
       text = avail.message || this._t("widget.inStockReadyToShip", "In stock & ready to ship");
     }

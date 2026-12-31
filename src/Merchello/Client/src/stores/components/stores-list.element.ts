@@ -1380,7 +1380,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderSelectedStoreDetail(store: StoreDetailDto) {
-    const overrideCount = store.providerOverrides.filter((p) => p.hasStoreOverride).length;
+    const overrideCount = store.providerOverrides.filter((p) => p.hasStoreOverride && !p.isStoreOverrideUnused).length;
     const generalTabLabel = localizeTerm(this, "merchelloStores_tabGeneralAccess", "General & Access");
     const domainsTabLabel = localizeTerm(this, "merchelloStores_tabDomainsRouting", "Domains & Routing");
     const catalogTabLabel = localizeTerm(
@@ -2164,6 +2164,11 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
       "merchelloStores_inheritsGlobal",
       "Inherits Global",
     );
+    const overrideUnusedLabel = localizeTerm(
+      this,
+      "merchelloStores_overrideUnused",
+      "Uses Global: override not used",
+    );
     const copyWebhookUrlLabel = localizeTerm(
       this,
       "merchelloStores_copyWebhookUrl",
@@ -2182,12 +2187,19 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
           <div class="providers-banner-text">
             <strong>${localizeTerm(this, "merchelloStores_providersBannerTitle", "Global inheritance with store-level overrides")}</strong>
             <p>
-              ${localizeTerm(
-                this,
-                "merchelloStores_providersBannerBody",
-                "Providers inherit Global credentials by default. Open Providers while switched into %0% to create a store-specific override, or revert overrides back to Global below.",
-                store.displayName,
-              )}
+              ${store.isDefault
+                ? localizeTerm(
+                    this,
+                    "merchelloStores_providersBannerDefaultBody",
+                    "The default store always uses the global provider settings. What you change in Providers while switched into %0% also applies to every store without settings of its own.",
+                    store.displayName,
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloStores_providersBannerBody",
+                    "Providers inherit Global credentials by default. Open Providers while switched into %0% to create a store-specific override, or revert overrides back to Global below.",
+                    store.displayName,
+                  )}
             </p>
           </div>
           ${store.isActive
@@ -2228,7 +2240,11 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                             color=${item.hasStoreOverride ? "warning" : "default"}
                             look="secondary"
                           >
-                            ${item.hasStoreOverride ? storeOverrideLabel : inheritsGlobalLabel}
+                            ${item.isStoreOverrideUnused
+                              ? overrideUnusedLabel
+                              : item.hasStoreOverride
+                                ? storeOverrideLabel
+                                : inheritsGlobalLabel}
                           </uui-tag>
                         </uui-table-cell>
                         <uui-table-cell>

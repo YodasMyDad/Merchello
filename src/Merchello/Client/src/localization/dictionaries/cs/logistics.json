@@ -547,7 +547,6 @@
     "stockTransferredSingular": "Převeden %0% kus produktu %1%.",
     "stockTransferredPlural": "Převedeno %0% kusů produktu %1%.",
     "movementLedgerCountHeadline": "Kniha pohybů zásob (%0%)",
-    "dateUtc": "Datum (UTC)",
     "productSku": "Produkt / SKU",
     "movement": "Pohyb",
     "stockChange": "Změna zásob",

@@ -21,6 +21,7 @@ using Merchello.Core.Warehouses.Models;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Shouldly;
@@ -61,6 +62,8 @@ public class RandomStockAgreementTests(ServiceTestFixture fixture, ITestOutputHe
         var shapes = new Dictionary<Guid, string>();
         var onlyDigital = new HashSet<Guid>();
         var all = new List<Product>();
+        // A product with reserved stock cannot become a bundle, but earlier versions left bundles with some
+        var reservedOfBundles = new List<(ProductWarehouse Row, int Reserved)>();
         for (var i = 0; i < 240; i++)
         {
             var root = b.CreateProductRoot($"P{i:000}", tax, type);
@@ -78,6 +81,11 @@ public class RandomStockAgreementTests(ServiceTestFixture fixture, ITestOutputHe
                 pw.AllowBackorder = r.Next(4) == 0;
                 pw.BackorderLimit = r.Next(2) == 0 ? r.Next(0, 6) : null;
                 shape += $" {w.Name}(s{pw.Stock} r{pw.ReservedStock} t{pw.TrackStock} b{pw.AllowBackorder}/{pw.BackorderLimit})";
+                if (i >= 200)
+                {
+                    reservedOfBundles.Add((pw, pw.ReservedStock));
+                    pw.ReservedStock = 0;
+                }
             }
 
             shapes[p.Id] = shape;
@@ -95,6 +103,13 @@ public class RandomStockAgreementTests(ServiceTestFixture fixture, ITestOutputHe
             await bundles.SaveBundleAsync(bundle, comps);
             if (comps.All(c => c.p.ProductRoot.IsDigitalProduct || onlyDigital.Contains(c.p.Id))) onlyDigital.Add(bundle.Id);
             shapes[bundle.Id] = $"BUNDLE {shapes[bundle.Id]} of " + string.Join(" + ", comps.Select(c => $"{c.Item2}x{c.Item1.Name}{{{shapes[c.Item1.Id]}}}"));
+        }
+
+        foreach (var (row, reserved) in reservedOfBundles.Where(x => x.Reserved > 0))
+        {
+            await fixture.DbContext.ProductWarehouses
+                .Where(pw => pw.ProductId == row.ProductId && pw.WarehouseId == row.WarehouseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(pw => pw.ReservedStock, reserved));
         }
 
         fixture.DbContext.ChangeTracker.Clear();
