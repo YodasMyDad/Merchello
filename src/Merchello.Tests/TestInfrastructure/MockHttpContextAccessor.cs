@@ -12,15 +12,12 @@ public class MockHttpContextAccessor : IHttpContextAccessor
 {
     private readonly DefaultHttpContext _httpContext;
     private readonly MockSession _session;
+    private readonly AsyncLocal<HttpContext?> _ownRequest = new();
 
     public MockHttpContextAccessor()
     {
         _session = new MockSession();
-        _httpContext = new DefaultHttpContext { Items = new MockRequestItems() };
-        _httpContext.Features.Set<ISessionFeature>(new MockSessionFeature(_session));
-
-        // ASP.NET Core makes these on first use, which is not safe when several threads do that at the same moment.
-        _ = (_httpContext.Request.Cookies, _httpContext.Request.Query, _httpContext.User);
+        _httpContext = CreateRequest();
     }
 
     /// <summary>
@@ -31,9 +28,15 @@ public class MockHttpContextAccessor : IHttpContextAccessor
 
     public HttpContext? HttpContext
     {
-        get => HasRequest ? _httpContext : null;
+        get => HasRequest ? _ownRequest.Value ?? _httpContext : null;
         set { }
     }
+
+    /// <summary>
+    /// Gives the rest of the current async method, and what it calls, a request of its own in the same session. Use it in
+    /// calls that a test runs side by side: what the shop keeps for one request is not safe for use by several threads.
+    /// </summary>
+    public void StartOwnRequest() => _ownRequest.Value = CreateRequest();
 
     /// <summary>
     /// Sets how long the current request may wait in total for emails and webhooks, instead of the five seconds of a shop.
@@ -60,4 +63,14 @@ public class MockHttpContextAccessor : IHttpContextAccessor
     /// Gets the mock session for direct access in tests.
     /// </summary>
     public ISession Session => _session;
+
+    private DefaultHttpContext CreateRequest()
+    {
+        var request = new DefaultHttpContext { Items = new MockRequestItems() };
+        request.Features.Set<ISessionFeature>(new MockSessionFeature(_session));
+
+        // ASP.NET Core makes these on first use, which is not safe when several threads do that at the same moment.
+        _ = (request.Request.Cookies, request.Request.Query, request.User);
+        return request;
+    }
 }

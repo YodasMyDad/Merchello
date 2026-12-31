@@ -82,6 +82,7 @@ public class UcpLatePaidOrderTests(ServiceTestFixture fixture) : UcpAgentTestBas
 
         await Task.WhenAll(Enumerable.Range(0, 6).Select(n => Task.Run(async () =>
         {
+            Fixture.MockHttpContext.StartOwnRequest();
             await using var server = Fixture.ServiceProvider.CreateAsyncScope();
             var services = server.ServiceProvider;
             if (n % 3 == 0)

@@ -432,6 +432,7 @@ public class UcpPaymentClaimTests : UcpAgentTestBase
             {
                 await Task.Yield();
                 await Task.Delay(delay);
+                Fixture.MockHttpContext.StartOwnRequest();
                 await using var scope = Fixture.ServiceProvider.CreateAsyncScope();
                 return await call(scope.ServiceProvider.GetRequiredService<ICommerceProtocolAdapter>());
             }
@@ -512,6 +513,7 @@ public class UcpPaymentClaimTests : UcpAgentTestBase
     private async Task<T> OnItsOwnAsync<T>(Func<IServiceProvider, Task<T>> call)
     {
         await Task.Yield();
+        Fixture.MockHttpContext.StartOwnRequest();
         await using var scope = Fixture.ServiceProvider.CreateAsyncScope();
         return await call(scope.ServiceProvider);
     }
