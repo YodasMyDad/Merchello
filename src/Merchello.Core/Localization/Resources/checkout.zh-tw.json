@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "您必須授權定期訂閱扣款才能送出此訂單。",
   "checkout.outOfStockSubmitError": "您的訂單中有一項或多項商品缺貨或無法購買。請先移除後再繼續。",
   "checkout.unshippableSubmitError": "有一項或多項商品無法運送至您選擇的地址。",
+  "checkout.pickupNotPossibleSubmitError": "您的訂單無法在此地點取貨。請選擇其他取貨地點或配送。",
   "checkout.selectShippingEveryShipment": "請為每筆貨件選擇運送方式。",
   "checkout.selectPaymentMethod": "請選擇付款方式。",
   "checkout.initializePaymentError": "無法初始化付款表單。",

@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Tem de autorizar a faturação recorrente da subscrição para efetuar esta encomenda.",
   "checkout.outOfStockSubmitError": "Um ou mais artigos na sua encomenda estão esgotados ou indisponíveis. Por favor, remova-os para continuar.",
   "checkout.unshippableSubmitError": "Um ou mais artigos não podem ser enviados para a morada selecionada.",
+  "checkout.pickupNotPossibleSubmitError": "Não é possível levantar a sua encomenda neste local. Escolha outro local de levantamento ou a entrega.",
   "checkout.selectShippingEveryShipment": "Por favor, selecione um método de envio para cada expedição.",
   "checkout.selectPaymentMethod": "Por favor, selecione um método de pagamento.",
   "checkout.initializePaymentError": "Não foi possível inicializar o formulário de pagamento.",

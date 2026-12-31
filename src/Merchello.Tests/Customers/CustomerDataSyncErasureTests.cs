@@ -87,7 +87,7 @@ public class CustomerDataSyncErasureTests
         {
             text.ShouldNotContain("erase_me", Case.Insensitive);
             text.ShouldNotContain("Personname");
-            text.ShouldNotContain("7946");
+            text.Replace(" ", "").ShouldNotContain("207946"); // Shorter, it could be part of an ID
         }
 
         (await _sync.GetMappingPresetsAsync(null)).ShouldHaveSingleItem().ColumnMappings

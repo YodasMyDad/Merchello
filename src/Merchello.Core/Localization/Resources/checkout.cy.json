@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Rhaid i chi awdurdodi bilio tanysgrifiad cylchol i osod yr archeb hon.",
   "checkout.outOfStockSubmitError": "Mae un neu fwy o eitemau yn eich archeb allan o stoc neu ddim ar gael. Tynnwch nhw i barhau.",
   "checkout.unshippableSubmitError": "Ni ellir cludo un neu fwy o eitemau i'r cyfeiriad a ddewiswyd gennych.",
+  "checkout.pickupNotPossibleSubmitError": "Ni ellir casglu eich archeb o'r lleoliad hwn. Dewiswch leoliad casglu arall neu ddanfoniad.",
   "checkout.selectShippingEveryShipment": "Dewiswch ddull cludo ar gyfer pob llwyth.",
   "checkout.selectPaymentMethod": "Dewiswch ddull talu.",
   "checkout.initializePaymentError": "Methu ymgychwyn y ffurflen dalu.",

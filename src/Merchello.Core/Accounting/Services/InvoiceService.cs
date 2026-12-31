@@ -465,7 +465,7 @@ public class InvoiceService(
             BillingAddress = checkoutSession.BillingAddress,
             IsFromAccountHolder = basketOwner != null,
             AcceptsMarketing = checkoutSession.AcceptsMarketing,
-            UpdateMarketingPreference = checkoutSession.HasExplicitMarketingPreference ?? true,
+            UpdateMarketingPreference = checkoutSession.HasExplicitMarketingPreference ?? checkoutSession.AcceptsMarketing,
             MarketingConsentSource = marketingSource,
             HonorDoubleOptIn = !string.Equals(source?.Type, Constants.InvoiceSources.Draft, StringComparison.OrdinalIgnoreCase)
         }, cancellationToken);

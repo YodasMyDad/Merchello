@@ -29,4 +29,10 @@ public class SignInResultDto
     /// The member key of the signed-in member, used to link the customer record.
     /// </summary>
     public Guid? MemberKey { get; set; }
+
+    /// <summary>
+    /// Whether the basket had details of somebody else, such as an address or a note, which were removed. The page must no
+    /// longer show or save them.
+    /// </summary>
+    public bool AreDetailsRemoved { get; set; }
 }

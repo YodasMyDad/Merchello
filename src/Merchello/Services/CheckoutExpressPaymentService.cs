@@ -204,7 +204,9 @@ public partial class CheckoutExpressPaymentService(
         }
 
         // Work on a detached clone so wallet address/option probes NEVER mutate tracked basket or session.
+        // An express order is always delivered, also when another browser chose to collect the basket.
         var quoteBasket = CloneForWallet(sourceBasket);
+        BasketPickup.SetLocation(quoteBasket, null);
         var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
         var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode)
             ? null
@@ -1167,6 +1169,7 @@ public partial class CheckoutExpressPaymentService(
                 await checkoutSessionService.SaveSelectedPaymentMethodAsync(basket.Id, null, null, cancellationToken);
             }
 
+            var isNoLongerCollected = BasketPickup.SetLocation(basket, null);
             var shippingCountryChanged = !string.Equals(
                 basket.ShippingAddress?.CountryCode,
                 session.ShippingAddress?.CountryCode,
@@ -1182,6 +1185,7 @@ public partial class CheckoutExpressPaymentService(
 
             var basketAddressOrShippingChanged =
                 shippingCountryChanged ||
+                isNoLongerCollected ||
                 hadStandardPaymentSelection ||
                 !guardService.AddressesMatch(basket.BillingAddress, session.BillingAddress) ||
                 !guardService.AddressesMatch(basket.ShippingAddress, session.ShippingAddress) ||
@@ -2655,7 +2659,7 @@ public partial class CheckoutExpressPaymentService(
                 shouldSavePaymentMethod = false;
             }
 
-            var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+            var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, cancellationToken);
 
             if (await checkoutService.BasketHasDigitalProductsAsync(
                     new BasketHasDigitalProductsParameters { Basket = basket },

@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Pro dokončení této objednávky musíte povolit opakované platby předplatného.",
   "checkout.outOfStockSubmitError": "Jedna nebo více položek ve vaší objednávce je vyprodaná nebo nedostupná. Chcete-li pokračovat, odeberte je.",
   "checkout.unshippableSubmitError": "Jednu nebo více položek nelze doručit na vybranou adresu.",
+  "checkout.pickupNotPossibleSubmitError": "Vaši objednávku nelze na tomto místě vyzvednout. Vyberte jiné místo vyzvednutí nebo doručení.",
   "checkout.selectShippingEveryShipment": "Vyberte prosím způsob dopravy pro každou zásilku.",
   "checkout.selectPaymentMethod": "Vyberte prosím způsob platby.",
   "checkout.initializePaymentError": "Nepodařilo se inicializovat platební formulář.",

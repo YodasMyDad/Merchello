@@ -636,14 +636,8 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
   /** Why the payment form is not there yet. */
   private _describeWhatPaymentNeeds(): string {
     const engine = this.engine;
-    if (engine.hasStockErrors) {
-      return engine.t(
-        "checkout.outOfStockSubmitError",
-        "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
-      );
-    }
-    if (!engine.allItemsShippable) {
-      return engine.t("checkout.unshippableSubmitError", "One or more items cannot be shipped to your selected address.");
+    if (engine.availabilityProblem) {
+      return engine.availabilityProblem;
     }
     return engine.state.requiresShipping && engine.state.billingSameAsShipping
       ? engine.t(

@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "您必须授权定期订阅扣款才能提交此订单。",
   "checkout.outOfStockSubmitError": "您的订单中有一件或多件商品缺货或不可用，请移除后继续。",
   "checkout.unshippableSubmitError": "有一件或多件商品无法配送至您选择的地址。",
+  "checkout.pickupNotPossibleSubmitError": "您的订单无法在此地点自提。请选择其他自提地点或配送。",
   "checkout.selectShippingEveryShipment": "请为每个包裹选择配送方式。",
   "checkout.selectPaymentMethod": "请选择支付方式。",
   "checkout.initializePaymentError": "无法初始化支付表单。",

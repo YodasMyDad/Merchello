@@ -8,6 +8,7 @@ using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Protocols.UCP;
 using Merchello.Core.Shared.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.AddressLookup.Services.Interfaces;
@@ -483,7 +484,7 @@ public class MerchelloCheckoutController(
         }
 
         // Load checkout session if basket exists
-        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
 
         // Load available countries for billing (all countries) and shipping (restricted by warehouse regions)
         var billingCountriesResult = await checkoutService.GetAllCountriesAsync(
@@ -544,6 +545,13 @@ public class MerchelloCheckoutController(
         var currentMember = isGuestOnlyCheckout ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
 
+        var basketOfMember = await SignedInGuest.RemoveDetailsOfSomeoneElseAsync(checkoutService, basket, currentMember?.Email, ct);
+        if (basketOfMember != basket)
+        {
+            basket = basketOfMember;
+            session = await BasketPickup.GetSessionAsync(checkoutSessionService, basket, ct);
+        }
+
         // Clean stale basket email for authenticated members before checkout initialization
         if (isLoggedIn
             && !isAgentCheckout
@@ -567,7 +575,7 @@ public class MerchelloCheckoutController(
 
             CrudResult<InitializeCheckoutResult> initResult;
             if (session != null &&
-                string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+                BasketPickup.IsChosenIn(session))
             {
                 initResult = await checkoutService.SetFulfillmentModeAsync(
                     new SetFulfillmentModeParameters

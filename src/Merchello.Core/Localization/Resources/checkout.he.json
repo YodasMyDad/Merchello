@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "עליך לאשר חיוב חוזר למנוי כדי לבצע הזמנה זו.",
   "checkout.outOfStockSubmitError": "פריט אחד או יותר בהזמנתך אזל מהמלאי או אינו זמין. נא להסיר אותם כדי להמשיך.",
   "checkout.unshippableSubmitError": "לא ניתן לשלוח פריט אחד או יותר לכתובת שבחרת.",
+  "checkout.pickupNotPossibleSubmitError": "לא ניתן לאסוף את ההזמנה שלך במיקום הזה. יש לבחור מיקום איסוף אחר או משלוח.",
   "checkout.selectShippingEveryShipment": "נא לבחור שיטת משלוח עבור כל משלוח.",
   "checkout.selectPaymentMethod": "נא לבחור אמצעי תשלום.",
   "checkout.initializePaymentError": "לא ניתן לאתחל את טופס התשלום.",
