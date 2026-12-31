@@ -267,6 +267,7 @@ public partial class PaymentService(
             CustomerName = parameters.CustomerName ?? invoice.BillingAddress?.Name,
             Description = $"Payment for Invoice {invoice.InvoiceNumber}",
             SavePaymentMethod = parameters.SavePaymentMethod,
+            IsSavingOptional = parameters.IsSavingOptional,
             BillingCountryCode = invoice.BillingAddress?.CountryCode,
             BillingAddressOne = invoice.BillingAddress?.AddressOne,
             BillingAddressTwo = invoice.BillingAddress?.AddressTwo,

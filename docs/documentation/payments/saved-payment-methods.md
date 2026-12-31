@@ -19,8 +19,11 @@ Vaulting is opt-in per provider (**Merchello → Configuration → Providers →
 | **Braintree** | Yes | Yes (creates Braintree Customer) |
 | **All other 15 providers** *(WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, TrueLayer, Gift Card, Zero-Value, Manual)* | **No** | N/A |
 
-!!! note "PayPal: switch on Vault in your PayPal app"
-    In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/applications) open the app whose client ID you use, and select **Accept payments > Advanced options > Vault**. Sandbox and live are separate. Without it the payment works, but PayPal does not save the account, and a customer who adds a PayPal account in the account portal gets an error (`403` in the log).
+!!! note "PayPal: allow saved accounts at PayPal first"
+    1. **The app:** in the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/applications) open the app whose client ID you use, and select **Accept payments > Advanced options > Vault**. Sandbox and live are separate.
+    2. **The business account:** PayPal must approve it. In your PayPal account open **Account Settings > Payment Preferences > Save PayPal and Venmo payment methods** and select **Get Started**.
+
+    Without the approval PayPal refuses to save. A shopper who asked for it can still pay, but nothing is saved, and the log has a warning. A subscription that needs the saved account for its renewals cannot be bought with PayPal then.
 
     PayPal can also take a payment and confirm the saved account only later. Merchello does not add such an account to the customer; the customer can add it in the account portal.
 
@@ -28,7 +31,7 @@ Vaulting is opt-in per provider (**Merchello → Configuration → Providers →
     Only signed-in Umbraco members can save or reuse methods. At checkout the order must also belong to the member's own customer: an order gets its customer from the email address when the member has none, so it can be somebody else's. Guest checkouts ignore `savePaymentMethod: true` and receive `401` from `/api/merchello/storefront/payment-methods/*`. Every mutating request (`POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}`) also requires `X-Requested-With: fetch` (or `XMLHttpRequest`) or `X-Merchello-Csrf: 1` from a trusted same-origin, Store Website URL, or credentialed CORS origin (`403` otherwise); `<merchello-account-portal>` sends this header automatically.
 
 !!! note "Custom providers and code"
-    `CustomerId` on `PaymentRequest` and `ProcessPaymentRequest` says whose record at the provider to use. It is the customer when the account holder is signed in, the **invoice ID** when a payment method is kept only for the renewals of a subscription bought by somebody else, and `null` otherwise. Do not look a provider customer up by email address. Your own calls to `IPaymentService.CreatePaymentSessionAsync` need `SignedInCustomerId` to save a method for the customer. A provider can set `VaultConfirmResult.IsForOrderOnly` when a method must not be saved in an account.
+    `CustomerId` on `PaymentRequest` and `ProcessPaymentRequest` says whose record at the provider to use. It is the customer when the account holder is signed in, the **invoice ID** when a payment method is kept only for the renewals of a subscription bought by somebody else, and `null` otherwise. Do not look a provider customer up by email address. Your own calls to `IPaymentService.CreatePaymentSessionAsync` need `SignedInCustomerId` to save a method for the customer. A provider can set `VaultConfirmResult.IsForOrderOnly` when a method must not be saved in an account. When `PaymentRequest.IsSavingOptional` is `true` and your gateway refuses to save, create the session again without saving, so that the shopper can still pay.
 
 ## Saving During Checkout vs. "My Account → Add Card"
 
