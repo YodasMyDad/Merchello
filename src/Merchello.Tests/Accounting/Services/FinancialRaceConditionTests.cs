@@ -96,20 +96,16 @@ public class FinancialRaceConditionTests
         // 1. Concurrent unpaid invoice creation: serialized via BasketCheckoutLocks, superseding prior unpaid
         //    invoices and releasing their reservations so exactly 1 active invoice and 1 reserved unit remain.
         const int workers = 4;
-        using var unpaidReady = new CountdownEvent(workers);
-        var unpaidStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unpaidStart = new StartTogether(workers);
 
         var unpaidTasks = Enumerable.Range(0, workers)
             .Select(_ => Task.Run(async () =>
             {
-                unpaidReady.Signal();
-                await unpaidStartGate.Task;
+                await unpaidStart.ArriveAsync();
                 return await invoiceService.CreateOrderFromBasketAsync(basket, session, suppressNotifications: true);
             }))
             .ToArray();
 
-        unpaidReady.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        unpaidStartGate.SetResult();
         var unpaidResults = await Task.WhenAll(unpaidTasks);
         unpaidResults.Count(r => r.Success && r.ResultObject != null).ShouldBeGreaterThanOrEqualTo(1);
 
@@ -129,14 +125,12 @@ public class FinancialRaceConditionTests
 
         // 2. Concurrent confirmed (PO-settled) same-basket checkout: once the first invoice confirms,
         //    every contending worker MUST fail closed so only 1 confirmed invoice is ever minted.
-        using var settledReady = new CountdownEvent(workers);
-        var settledStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settledStart = new StartTogether(workers);
 
         var settledTasks = Enumerable.Range(0, workers)
             .Select(i => Task.Run(async () =>
             {
-                settledReady.Signal();
-                await settledStartGate.Task;
+                await settledStart.ArriveAsync();
                 return await invoiceService.CreateOrderFromBasketAsync(
                     basket,
                     session,
@@ -145,8 +139,6 @@ public class FinancialRaceConditionTests
             }))
             .ToArray();
 
-        settledReady.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        settledStartGate.SetResult();
         var settledResults = await Task.WhenAll(settledTasks);
 
         var succeeded = settledResults.Where(r => r.Success && r.ResultObject != null).ToList();
@@ -228,13 +220,11 @@ public class FinancialRaceConditionTests
         }
 
         // Two concurrent $40 redemptions against the same $50 card behind a deterministic barrier
-        using var ready = new CountdownEvent(2);
-        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = new StartTogether(2);
 
         async Task<GiftCardRedemptionResult> RunRedeemAsync(Guid invoiceId, string txRef)
         {
-            ready.Signal();
-            await startGate.Task;
+            await start.ArriveAsync();
             return await giftCardService.RedeemAsync(new RedeemGiftCardParameters
             {
                 Code = rawCode,
@@ -248,8 +238,6 @@ public class FinancialRaceConditionTests
         var t1 = Task.Run(() => RunRedeemAsync(invoiceId1, "wal-tx-1"));
         var t2 = Task.Run(() => RunRedeemAsync(invoiceId2, "wal-tx-2"));
 
-        ready.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        startGate.SetResult();
         var results = await Task.WhenAll(t1, t2);
 
         var totalRedeemedFromResponses = results.Where(r => r.Success).Sum(r => r.AmountRedeemed);
@@ -387,13 +375,11 @@ public class FinancialRaceConditionTests
         var orch1 = BuildOrchestration(basket1, session1);
         var orch2 = BuildOrchestration(basket2, session2);
 
-        using var ready = new CountdownEvent(2);
-        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var start = new StartTogether(2);
 
         async Task<CheckoutApiResult> RunPoAsync(CheckoutPaymentsOrchestrationService orch, string poNumber)
         {
-            ready.Signal();
-            await startGate.Task;
+            await start.ArriveAsync();
             return await orch.ProcessDirectPaymentAsync(new ProcessDirectPaymentDto
             {
                 ProviderAlias = Constants.PaymentProviders.Aliases.Manual,
@@ -406,8 +392,6 @@ public class FinancialRaceConditionTests
         var t1 = Task.Run(() => RunPoAsync(orch1, "WAL-PO-1001"));
         var t2 = Task.Run(() => RunPoAsync(orch2, "WAL-PO-1002"));
 
-        ready.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
-        startGate.SetResult();
         var results = await Task.WhenAll(t1, t2);
 
         var okCount = results.Count(r => r.StatusCode == StatusCodes.Status200OK);
