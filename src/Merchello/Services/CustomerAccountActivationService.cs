@@ -55,7 +55,8 @@ public class CustomerAccountActivationService(
     IEmailConfigurationService? emailConfigurationService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IOptions<AuditTrailOptions>? auditTrailOptions = null) : ICustomerAccountActivationService
+    IOptions<AuditTrailOptions>? auditTrailOptions = null,
+    IMemberSaveScope? memberSaveScope = null) : ICustomerAccountActivationService
 {
     public const string ProtectorPurpose = "Merchello.CustomerAccountActivation.v1";
     public const int MaxExplicitCustomerBatchSize = 200;
@@ -609,7 +610,7 @@ public class CustomerAccountActivationService(
             // The invitation was sent to this address, so only somebody who reads its mail has the link.
             identityUser.EmailConfirmed = true;
 
-            var createMemberResult = await memberManager.CreateAsync(identityUser, parameters.NewPassword);
+            var createMemberResult = await SaveMemberAsync(() => memberManager.CreateAsync(identityUser, parameters.NewPassword));
             if (!createMemberResult.Succeeded)
             {
                 var errors = createMemberResult.Errors.Select(e => e.Description).ToList();
@@ -756,7 +757,11 @@ public class CustomerAccountActivationService(
             {
                 try
                 {
-                    await memberSignInManager.SignInAsync(identityUser, isPersistent: false);
+                    await SaveMemberAsync(async () =>
+                    {
+                        await memberSignInManager.SignInAsync(identityUser, isPersistent: false);
+                        return true;
+                    });
                 }
                 catch (Exception signInEx)
                 {
@@ -1014,8 +1019,10 @@ public class CustomerAccountActivationService(
             return;
         }
 
-        await memberManager.AddToRolesAsync(member, [group.Name]);
+        await SaveMemberAsync(() => memberManager.AddToRolesAsync(member, [group.Name]));
     }
+
+    private Task<T> SaveMemberAsync<T>(Func<Task<T>> save) => memberSaveScope != null ? memberSaveScope.RunAsync(save) : save();
 
     internal static bool IsInvitableEmail(string? email, Dictionary<string, object>? extendedData)
     {

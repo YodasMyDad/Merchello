@@ -178,7 +178,7 @@ public class WebhookSlowReceiverTests
     public async Task LinkThatGivesAccess_IsSentButNotShownOrStoredReadable()
     {
         _fixture.MockHttpContext.SetDeliveryLimit(TimeSpan.FromMinutes(5)); // Both sends belong to the same request here.
-        const string link = "https://shop.example.com/checkout/recover/abc123";
+        const string link = "https://shop.example.com/checkout/recover/token-xyz";
         var subscription = await SubscribeAsync(Constants.WebhookTopics.CheckoutAbandonedFirst);
 
         var id = await _service.QueueDeliveryAsync(Constants.WebhookTopics.CheckoutAbandonedFirst, new { recoveryLink = link, total = 5 });
@@ -186,10 +186,10 @@ public class WebhookSlowReceiverTests
 
         _receiver.CapturedRequestBodies.ShouldHaveSingleItem().ShouldContain(link);
         var shown = (await _service.GetDeliveryAsync(id))!.RequestBody.ShouldNotBeNull();
-        shown.ShouldNotContain("abc123");
+        shown.ShouldNotContain("token-xyz");
         shown.ShouldContain("\"recoveryLink\":\"[hidden]\"");
         shown.ShouldContain("\"total\":5");
-        (await _service.GetRecentDeliveriesAsync(subscription.Id)).Single().RequestBody.ShouldNotBeNull().ShouldNotContain("abc123");
+        (await _service.GetRecentDeliveriesAsync(subscription.Id)).Single().RequestBody.ShouldNotBeNull().ShouldNotContain("token-xyz");
 
         await _service.RetryDeliveryAsync(id);
         await WaitForAsync(id, OutboundDeliveryStatus.Succeeded);

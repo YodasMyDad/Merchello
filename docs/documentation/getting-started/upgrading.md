@@ -58,7 +58,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.3, 3.17.3 or 4.17.3](#new-in-2173) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.4, 3.17.4 or 4.17.4](#new-in-2174) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -225,6 +225,47 @@ There is nothing to do first, and no database migration.
 - **Addresses stay as the shopper left them when they sign in during checkout.** This is about customers who left a basket with an address, came back as a guest and signed in at checkout. Before, the address could be gone, or **Use shipping address as billing address** was no longer ticked and the payment form did not open.
 - **A different billing address no longer replaces the delivery address.** Before, this could happen when a customer came back to their basket in another browser or a new session. The page showed the billing address as the delivery address, and an order placed like that is sent there. Orders that were already placed do not change.
 - **Your own checkout page:** read `GET /api/merchello/checkout/state` after a sign-in and fill in the form from it, because the basket can have come back with addresses. `shippingSameAsBilling` is now `false` when the basket has two different addresses.
+
+### New in 2.17.4, 3.17.4 and 4.17.4 { #new-in-2174 }
+
+There is no database migration. One thing to check afterwards: [lost subscriptions](#check-lost-subscriptions).
+
+**Fixed at checkout**
+
+- **An order no longer ends a subscription to news and offers by itself.** Before, a subscriber who placed an order without touching the box, or in a shop that does not show it, was no longer subscribed afterwards.
+- **The box for news and offers also counts while a card form is open.** Before, ticking or unticking it after the form had opened was not saved, so a shopper who changed their mind stayed subscribed.
+- **On a shared computer, the next customer no longer gets the details of the previous one.** When a guest leaves an address and somebody else signs in, the items stay. The address, notes, gift message and gift cards of the guest are taken out, also from the page. Reminder emails for that basket no longer go to the guest.
+- **What a guest typed is kept when they sign in.** If their own older basket has no address yet, it gets the one they just typed, with the notes and the way of delivery.
+- **Pickup and delivery can no longer be mixed up between two browsers.** Before, a customer who chose pickup on their phone and went on at their computer could get an order that was to be delivered to the address of the shop, or pay for delivery of an order they collect.
+- **Choosing delivery again after pickup brings back the address and the delivery instructions.** This also works when the pickup location was closed in the meantime.
+- **A checkout page that is still open saves its address again when the customer starts another basket in a second browser.** Before, the card form said that the billing name was missing, although the form was filled in.
+- **A basket link shows two different addresses as two.** This is about reminder emails and links from AI assistants.
+- **Pressing the button of a reminder link several times at once always works.**
+
+**Fixed elsewhere**
+
+- **On SQLite, creating an account or signing in could hang for about ten minutes** when something else was saved at the same moment. SQL Server never had this.
+- **A payment provider that sends its answer very slowly is now stopped at the time limit.** Before, the limit did not count while an answer was coming in.
+
+**Your own checkout page:** `POST /api/merchello/checkout/addresses` has a new optional field, `hasExplicitMarketingPreference`. Send `false` when the shopper did not touch the box and it is not ticked. Without the field nothing changes: `acceptsMarketing: false` then ends a subscription.
+
+`POST /api/merchello/checkout/sign-in` has one too, `areDetailsTypedHere`. Send `true` when the shopper typed the address on the page that signs in, so that it stays. When the answer has `areDetailsRemoved: true`, clear your form: it shows details of somebody else, and saving them would put them in the customer's basket.
+
+#### Lost subscriptions { #check-lost-subscriptions }
+
+This matters only if you send news and offers to customers with **Accepts marketing**. This query lists the customers whose subscription ended with an order:
+
+```sql
+SELECT Email, FirstName, LastName, AcceptsMarketingUpdatedAtUtc
+FROM merchelloCustomers
+WHERE AcceptsMarketing = 0
+  AND MarketingOptInLevel = 0
+  AND MarketingConsentSource IN ('checkout', 'express_checkout', 'ucp')
+ORDER BY AcceptsMarketingUpdatedAtUtc DESC;
+```
+
+- **Your shop never showed the box:** they all lost their subscription through this fault. Open each customer, switch **Accepts marketing** on and save.
+- **Your shop shows the box, or did so before:** customers who really unticked it are in the list too, and Merchello cannot tell them apart. The same goes for customers who never confirmed when you use double opt-in. Do not switch them on without asking them.
 
 ---
 
