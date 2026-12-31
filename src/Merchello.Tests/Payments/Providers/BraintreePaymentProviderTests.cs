@@ -1180,6 +1180,33 @@ public class BraintreePaymentProviderTests
     }
 
     /// <summary>
+    /// What Braintree answers when the bank says no: the sale failed, and the declined transaction says why.
+    /// </summary>
+    [Fact]
+    public async Task DeclinedSale_IsDefinitive_AndGivesTheReason()
+    {
+        var declined = new Mock<Transaction>();
+        declined.SetupGet(t => t.Id).Returns("bt_declined");
+        declined.SetupGet(t => t.Status).Returns(TransactionStatus.PROCESSOR_DECLINED);
+        var answer = new Mock<Result<Transaction>>();
+        answer.Setup(r => r.IsSuccess()).Returns(false);
+        answer.SetupGet(r => r.Message).Returns("Insufficient Funds");
+        answer.SetupGet(r => r.Transaction).Returns(declined.Object);
+        var transactions = new Mock<ITransactionGateway>();
+        transactions.Setup(t => t.SaleAsync(It.IsAny<TransactionRequest>())).ReturnsAsync(answer.Object);
+        SetTransactionGateway(transactions);
+
+        var result = await _provider.ProcessPaymentAsync(CreateProcessRequest());
+        result.ErrorMessage.ShouldBe("Payment declined: Insufficient Funds");
+        result.IsDefinitive.ShouldBeTrue();
+
+        var expressResult = await _provider.ProcessExpressCheckoutAsync(CreateExpressRequest());
+        expressResult.Success.ShouldBeFalse();
+        expressResult.IsDefinitive.ShouldBeTrue();
+        expressResult.IsTransientFailure.ShouldBeFalse();
+    }
+
+    /// <summary>
     /// An account that may not use keys refuses the sale because of the key. A nonce works once, so it can be sent without.
     /// </summary>
     [Fact]

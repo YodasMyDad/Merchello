@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "搜索索引已重建",
     "indexRebuiltMessage": "已索引 %0% 个商品文档。",
     "invalidTemplate": "无效的模板",
-    "invoiceNumberTemplateDescription": "可选动态格式，支持 {PREFIX}、{YYYY}、{YY}、{MM}、{DD}、{SEQ:00000} 和 {RAND:4}。留空则使用标准的发票前缀 + 序号。",
+    "invoiceNumberTemplateDescription": "可选动态格式，支持 {Prefix}、{Year}、{Month}、{Day}、{Seq}、{Seq:00000} 和 {StoreKey}。留空则使用标准的发票前缀 + 序号。",
     "invoiceNumberTemplateExample": "示例：%0%",
     "invoiceNumberTemplateLabel": "发票编号模板",
     "invoicePrefixDescription": "生成发票编号时使用的前缀。",

@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Sökindex har byggts om",
     "indexRebuiltMessage": "Indexerade %0% produktdokument.",
     "invalidTemplate": "Ogiltig mall",
-    "invoiceNumberTemplateDescription": "Valfritt dynamiskt mönster som stöder {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} och {RAND:4}. Lämna tomt för att använda standardinställningen Fakturaprefix + löpnummer.",
+    "invoiceNumberTemplateDescription": "Valfritt dynamiskt mönster som stöder {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} och {StoreKey}. Lämna tomt för att använda standardinställningen Fakturaprefix + löpnummer.",
     "invoiceNumberTemplateExample": "Exempel: %0%",
     "invoiceNumberTemplateLabel": "Mall för fakturanummer",
     "invoicePrefixDescription": "Prefix som används när fakturanummer genereras.",

@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "אינדקס החיפוש נבנה מחדש",
     "indexRebuiltMessage": "אוינדקסו %0% מסמכי מוצרים.",
     "invalidTemplate": "תבנית לא חוקית",
-    "invoiceNumberTemplateDescription": "תבנית דינמית אופציונלית התומכת ב-{PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} ו-{RAND:4}. השאר ריק כדי להשתמש בקידומת החשבונית התקנית + רצף.",
+    "invoiceNumberTemplateDescription": "תבנית דינמית אופציונלית התומכת ב-{Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} ו-{StoreKey}. השאר ריק כדי להשתמש בקידומת החשבונית התקנית + רצף.",
     "invoiceNumberTemplateExample": "דוגמה: %0%",
     "invoiceNumberTemplateLabel": "תבנית מספר חשבונית",
     "invoicePrefixDescription": "קידומת המשמשת בעת יצירת מספרי חשבוניות.",

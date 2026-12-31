@@ -1,3 +1,4 @@
+using Merchello.Core.Payments.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Extensions;
@@ -103,24 +104,9 @@ public class SavedPaymentMethodFactory
         string? last4,
         string? email) => type switch
     {
-        SavedPaymentMethodType.Card => $"{FormatCardBrand(brand)} ending in {last4}",
+        SavedPaymentMethodType.Card => $"{brand.ToCardBrandName()} ending in {last4}",
         SavedPaymentMethodType.PayPal => $"PayPal - {email ?? "account"}",
         SavedPaymentMethodType.BankAccount => $"Bank account ending in {last4}",
         _ => $"Payment method ending in {last4}"
-    };
-
-    /// <summary>
-    /// Format a card brand for display.
-    /// </summary>
-    private static string FormatCardBrand(string? brand) => brand?.ToLowerInvariant() switch
-    {
-        "visa" => "Visa",
-        "mastercard" => "Mastercard",
-        "amex" or "american_express" => "American Express",
-        "discover" => "Discover",
-        "diners" or "diners_club" => "Diners Club",
-        "jcb" => "JCB",
-        "unionpay" => "UnionPay",
-        _ => brand ?? "Card"
     };
 }

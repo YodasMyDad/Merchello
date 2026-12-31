@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Đã tạo lại chỉ mục tìm kiếm",
     "indexRebuiltMessage": "Đã lập chỉ mục %0% tài liệu sản phẩm.",
     "invalidTemplate": "Mẫu không hợp lệ",
-    "invoiceNumberTemplateDescription": "Mẫu động tùy chọn hỗ trợ {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} và {RAND:4}. Để trống để sử dụng Tiền tố hóa đơn + số thứ tự tiêu chuẩn.",
+    "invoiceNumberTemplateDescription": "Mẫu động tùy chọn hỗ trợ {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} và {StoreKey}. Để trống để sử dụng Tiền tố hóa đơn + số thứ tự tiêu chuẩn.",
     "invoiceNumberTemplateExample": "Ví dụ: %0%",
     "invoiceNumberTemplateLabel": "Mẫu số hóa đơn",
     "invoicePrefixDescription": "Tiền tố được sử dụng khi tạo số hóa đơn.",

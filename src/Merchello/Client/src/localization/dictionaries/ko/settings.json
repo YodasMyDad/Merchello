@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "검색 인덱스 재구축 완료",
     "indexRebuiltMessage": "%0%개의 상품 문서를 인덱싱했습니다.",
     "invalidTemplate": "잘못된 템플릿",
-    "invoiceNumberTemplateDescription": "{PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, {RAND:4}를 지원하는 선택적 동적 패턴입니다. 비워 두면 표준 청구서 접두사 + 순번이 사용됩니다.",
+    "invoiceNumberTemplateDescription": "{Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000}, {StoreKey}를 지원하는 선택적 동적 패턴입니다. 비워 두면 표준 청구서 접두사 + 순번이 사용됩니다.",
     "invoiceNumberTemplateExample": "예: %0%",
     "invoiceNumberTemplateLabel": "청구서 번호 템플릿",
     "invoicePrefixDescription": "청구서 번호를 생성할 때 사용되는 접두사입니다.",

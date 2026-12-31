@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Vyhledávací index obnoven",
     "indexRebuiltMessage": "Indexováno produktových dokumentů: %0%.",
     "invalidTemplate": "Neplatná šablona",
-    "invoiceNumberTemplateDescription": "Volitelný dynamický vzor podporující {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000} a {RAND:4}. Ponechte prázdné pro použití standardního předčíslí faktur + pořadového čísla.",
+    "invoiceNumberTemplateDescription": "Volitelný dynamický vzor podporující {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000} a {StoreKey}. Ponechte prázdné pro použití standardního předčíslí faktur + pořadového čísla.",
     "invoiceNumberTemplateExample": "Příklad: %0%",
     "invoiceNumberTemplateLabel": "Šablona čísla faktury",
     "invoicePrefixDescription": "Předčíslí používané při generování čísel faktur.",

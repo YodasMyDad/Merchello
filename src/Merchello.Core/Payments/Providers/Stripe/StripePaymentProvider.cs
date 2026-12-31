@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using Merchello.Core.Payments.Extensions;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services;
@@ -1477,7 +1478,7 @@ public partial class StripePaymentProvider(
                         ExpiryMonth = (int?)card?.ExpMonth,
                         ExpiryYear = (int?)card?.ExpYear,
                         DisplayLabel = card != null
-                            ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                            ? $"{card.Brand.ToCardBrandName()} ending in {card.Last4}"
                             : paymentMethod.Type ?? "Saved payment method",
                         ExtendedData = card == null
                             ? null
@@ -4255,7 +4256,7 @@ public partial class StripePaymentProvider(
                 ExpiryMonth = (int?)card?.ExpMonth,
                 ExpiryYear = (int?)card?.ExpYear,
                 DisplayLabel = card != null
-                    ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                    ? $"{card.Brand.ToCardBrandName()} ending in {card.Last4}"
                     : paymentMethod.Type ?? "Saved payment method",
                 ExtendedData = card == null
                     ? null
@@ -4903,21 +4904,6 @@ public partial class StripePaymentProvider(
 
         return newCustomer.Id;
     }
-
-    /// <summary>
-    /// Format a card brand for display.
-    /// </summary>
-    private static string FormatCardBrand(string? brand) => brand?.ToLowerInvariant() switch
-    {
-        "visa" => "Visa",
-        "mastercard" => "Mastercard",
-        "amex" or "american_express" => "American Express",
-        "discover" => "Discover",
-        "diners" or "diners_club" => "Diners Club",
-        "jcb" => "JCB",
-        "unionpay" => "UnionPay",
-        _ => brand ?? "Card"
-    };
 
     // =========================================================================
     // ISubscriptionPaymentProvider (Stripe Billing — Milestone P5.1)
@@ -5669,7 +5655,7 @@ public partial class StripePaymentProvider(
                 ExpiryMonth = (int?)card?.ExpMonth,
                 ExpiryYear = (int?)card?.ExpYear,
                 DisplayLabel = card != null
-                    ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                    ? $"{card.Brand.ToCardBrandName()} ending in {card.Last4}"
                     : paymentMethod.Type ?? "Saved payment method",
                 ExtendedData = card == null
                     ? null
@@ -5806,7 +5792,7 @@ public partial class StripePaymentProvider(
                 ExpiryMonth = (int?)card?.ExpMonth,
                 ExpiryYear = (int?)card?.ExpYear,
                 DisplayLabel = card != null
-                    ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                    ? $"{card.Brand.ToCardBrandName()} ending in {card.Last4}"
                     : paymentMethod.Type ?? "Saved payment method",
                 ExtendedData = card == null
                     ? null

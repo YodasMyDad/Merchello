@@ -475,7 +475,7 @@ public partial class PayPalPaymentProvider(
         catch (ApiException ex)
         {
             return PaymentSessionResult.Failed(
-                errorMessage: ex.Message,
+                errorMessage: DescribeRefusal(ex),
                 errorCode: ex.ResponseCode.ToString());
         }
         catch (Exception ex)
@@ -752,9 +752,9 @@ public partial class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return PaymentResult.Failed(
-                errorMessage: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            return IsDeclined(ex)
+                ? PaymentResult.Declined(DescribeRefusal(ex), ex.ResponseCode.ToString())
+                : PaymentResult.Failed(DescribeRefusal(ex), ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
@@ -1101,9 +1101,9 @@ public partial class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return ExpressCheckoutResult.Failed(
-                error: ex.Message,
-                errorCode: ex.ResponseCode.ToString());
+            var failure = ExpressCheckoutResult.Failed(DescribeRefusal(ex), ex.ResponseCode.ToString());
+            failure.IsDefinitive = IsDeclined(ex);
+            return failure;
         }
         catch (Exception ex)
         {
@@ -1585,7 +1585,7 @@ public partial class PayPalPaymentProvider(
         }
         catch (ApiException ex)
         {
-            return CaptureFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString());
+            return CaptureFailure.FromStatus(ex.ResponseCode, DescribeRefusal(ex), ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {
@@ -1631,7 +1631,7 @@ public partial class PayPalPaymentProvider(
         catch (ApiException ex)
         {
             return PaymentVoidResult.Failure(
-                errorMessage: ex.Message,
+                errorMessage: DescribeRefusal(ex),
                 errorCode: ex.ResponseCode.ToString());
         }
         catch (Exception ex)
@@ -1750,8 +1750,8 @@ public partial class PayPalPaymentProvider(
         catch (ApiException ex)
         {
             return isSent
-                ? RefundFailure.FromStatus(ex.ResponseCode, ex.Message, ex.ResponseCode.ToString())
-                : RefundResult.Refused(ex.Message, ex.ResponseCode.ToString());
+                ? RefundFailure.FromStatus(ex.ResponseCode, DescribeRefusal(ex), ex.ResponseCode.ToString())
+                : RefundResult.Refused(DescribeRefusal(ex), ex.ResponseCode.ToString());
         }
         catch (Exception ex)
         {

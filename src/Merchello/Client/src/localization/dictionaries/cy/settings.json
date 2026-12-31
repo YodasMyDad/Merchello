@@ -257,7 +257,7 @@
     "indexRebuiltHeadline": "Ailadeiladwyd y mynegai chwilio",
     "indexRebuiltMessage": "Mynegeiwyd %0% dogfen(nau) cynnyrch.",
     "invalidTemplate": "Templed annilys",
-    "invoiceNumberTemplateDescription": "Patrwm deinamig dewisol sy'n cefnogi {PREFIX}, {YYYY}, {YY}, {MM}, {DD}, {SEQ:00000}, a {RAND:4}. Gadewch yn wag i ddefnyddio'r Rhagddodiad Anfoneb safonol + dilyniant.",
+    "invoiceNumberTemplateDescription": "Patrwm deinamig dewisol sy'n cefnogi {Prefix}, {Year}, {Month}, {Day}, {Seq}, {Seq:00000}, a {StoreKey}. Gadewch yn wag i ddefnyddio'r Rhagddodiad Anfoneb safonol + dilyniant.",
     "invoiceNumberTemplateExample": "Enghraifft: %0%",
     "invoiceNumberTemplateLabel": "Templed Rhif Anfoneb",
     "invoicePrefixDescription": "Rhagddodiad a ddefnyddir wrth gynhyrchu rhifau anfoneb.",
