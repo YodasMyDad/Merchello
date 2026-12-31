@@ -58,6 +58,9 @@ internal static class GatewayCallBudget
 
     private static async Task LogLateAnswerAsync<T>(Task<T> call, CancellationTokenSource budget, ILogger logger, string description)
     {
+        // On a busy server the time can be over before the timer of the token has run. This runs before the answer is given,
+        // so the provider sends nothing more after it.
+        var stopping = budget.CancelAsync();
         try
         {
             await call;
@@ -69,6 +72,7 @@ internal static class GatewayCallBudget
         }
         finally
         {
+            await stopping.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             budget.Dispose();
         }
     }
