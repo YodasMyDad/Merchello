@@ -52,20 +52,21 @@ public class MerchelloP2AiAndAutomateTests : IClassFixture<ServiceTestFixture>
         var giftCardService = _fixture.GetService<IGiftCardService>();
         var draftOrderService = _fixture.GetService<IDraftOrderService>();
 
+        // A generated PIN is four digits, and an ID or a time in the answers can have the same four by chance.
+        const string rawPin = "QZXWVK";
         var createdCard = await giftCardService.CreateGiftCardAsync(new CreateGiftCardParameters
         {
             InitialBalance = 75m,
             CurrencyCode = "USD",
             ActivateImmediately = true,
-            GeneratePin = true,
+            Pin = rawPin,
             RecipientEmail = "vip@example.com",
             RecipientName = "VIP Buyer"
         });
         createdCard.Success.ShouldBeTrue();
         var card = createdCard.ResultObject!;
         var rawCode = card.Code;
-        var rawPin = card.ExtendedData["_TransientPin"]?.ToString()!;
-        rawPin.ShouldNotBeNullOrWhiteSpace();
+        card.ExtendedData["_TransientPin"].ShouldBe(rawPin);
 
         var createdDraft = await draftOrderService.CreateAsync(new CreateDraftOrderDto
         {
