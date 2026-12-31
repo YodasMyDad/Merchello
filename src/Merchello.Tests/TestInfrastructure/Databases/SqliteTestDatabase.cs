@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using Merchello.Core.Data;
 using Merchello.Core.Sqlite;
@@ -18,6 +19,9 @@ internal sealed class SqliteTestDatabase : TestDatabase
 {
     private static readonly Lazy<byte[]> MigratedDatabase = new(LoadMigratedDatabase);
 
+    /// <summary>Files that something still had open when their database was destroyed, such as a virus scanner.</summary>
+    private static readonly ConcurrentQueue<string> HeldFiles = CreateHeldFiles();
+
     private readonly string _filePath = NewFilePath();
     private readonly string _connectionString;
 
@@ -31,7 +35,18 @@ internal sealed class SqliteTestDatabase : TestDatabase
         _connectionString = BuildConnectionString(_filePath, busyTimeoutSeconds);
     }
 
+    internal string FilePath => _filePath;
+
     public override void Configure(DbContextOptionsBuilder builder) => builder.UseSqlite(_connectionString);
+
+    /// <summary>Tries once more to delete the files that were still open. Runs when the test process ends.</summary>
+    internal static void DeleteHeldFiles()
+    {
+        for (var left = HeldFiles.Count; left > 0 && HeldFiles.TryDequeue(out var path); left--)
+        {
+            DeleteOrKeepForLater(path);
+        }
+    }
 
     protected override IDbContextTransaction BeginScopeTransaction(MerchelloDbContext db)
     {
@@ -173,22 +188,42 @@ internal sealed class SqliteTestDatabase : TestDatabase
         SqliteConnection.ClearPool(connection);
     }
 
-    private static void DeleteFiles(string filePath)
+    private static ConcurrentQueue<string> CreateHeldFiles()
     {
-        TryDelete(filePath);
-        TryDelete(filePath + "-wal");
-        TryDelete(filePath + "-shm");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            SqliteConnection.ClearAllPools();
+            DeleteHeldFiles();
+        };
+        return [];
     }
 
-    private static void TryDelete(string path)
+    private static void DeleteFiles(string filePath)
+    {
+        DeleteOrKeepForLater(filePath);
+        DeleteOrKeepForLater(filePath + "-wal");
+        DeleteOrKeepForLater(filePath + "-shm");
+    }
+
+    private static void DeleteOrKeepForLater(string path)
+    {
+        if (!TryDelete(path))
+        {
+            HeldFiles.Enqueue(path);
+        }
+    }
+
+    private static bool TryDelete(string path)
     {
         try
         {
             File.Delete(path);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best effort: a connection a test leaked may still hold the file open on Windows.
+            // On Windows, a file cannot be deleted while a connection or another program has it open.
+            return false;
         }
     }
 }
