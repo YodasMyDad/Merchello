@@ -69,6 +69,7 @@ public class UcpUnusualPaymentTests(ServiceTestFixture fixture) : UcpAgentTestBa
         {
             webhook = Task.Run(async () =>
             {
+                Fixture.MockHttpContext.StartOwnRequest();
                 await using var server = Fixture.ServiceProvider.CreateAsyncScope();
                 await server.ServiceProvider.GetRequiredService<IPaymentService>().RecordPaymentAsync(new RecordPaymentParameters
                 {
