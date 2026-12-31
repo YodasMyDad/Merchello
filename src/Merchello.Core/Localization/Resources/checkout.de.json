@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Sie müssen der wiederkehrenden Abrechnung des Abonnements zustimmen, um diese Bestellung aufzugeben.",
   "checkout.outOfStockSubmitError": "Ein oder mehrere Artikel in Ihrer Bestellung sind nicht auf Lager oder nicht verfügbar. Bitte entfernen Sie diese, um fortzufahren.",
   "checkout.unshippableSubmitError": "Ein oder mehrere Artikel können nicht an Ihre ausgewählte Adresse geliefert werden.",
+  "checkout.pickupNotPossibleSubmitError": "Ihre Bestellung kann an diesem Standort nicht abgeholt werden. Wählen Sie einen anderen Abholstandort oder die Lieferung.",
   "checkout.selectShippingEveryShipment": "Bitte wählen Sie für jede Sendung eine Versandart aus.",
   "checkout.selectPaymentMethod": "Bitte wählen Sie eine Zahlungsmethode aus.",
   "checkout.initializePaymentError": "Zahlungsformular konnte nicht initialisiert werden.",

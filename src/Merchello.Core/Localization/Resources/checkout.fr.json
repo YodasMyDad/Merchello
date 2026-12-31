@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Vous devez autoriser la facturation récurrente de l'abonnement pour passer cette commande.",
   "checkout.outOfStockSubmitError": "Un ou plusieurs articles de votre commande sont en rupture de stock ou indisponibles. Veuillez les retirer pour continuer.",
   "checkout.unshippableSubmitError": "Un ou plusieurs articles ne peuvent pas être expédiés à l'adresse sélectionnée.",
+  "checkout.pickupNotPossibleSubmitError": "Votre commande ne peut pas être retirée à cet endroit. Choisissez un autre point de retrait ou la livraison.",
   "checkout.selectShippingEveryShipment": "Veuillez sélectionner un mode de livraison pour chaque expédition.",
   "checkout.selectPaymentMethod": "Veuillez sélectionner un moyen de paiement.",
   "checkout.initializePaymentError": "Impossible d'initialiser le formulaire de paiement.",

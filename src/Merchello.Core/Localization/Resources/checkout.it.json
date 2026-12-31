@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "Devi autorizzare la fatturazione ricorrente dell'abbonamento per effettuare questo ordine.",
   "checkout.outOfStockSubmitError": "Uno o più articoli nel tuo ordine sono esauriti o non disponibili. Rimuovili per continuare.",
   "checkout.unshippableSubmitError": "Uno o più articoli non possono essere spediti all'indirizzo selezionato.",
+  "checkout.pickupNotPossibleSubmitError": "Il tuo ordine non può essere ritirato in questa sede. Scegli un altro punto di ritiro o la consegna.",
   "checkout.selectShippingEveryShipment": "Seleziona un metodo di spedizione per ogni spedizione.",
   "checkout.selectPaymentMethod": "Seleziona un metodo di pagamento.",
   "checkout.initializePaymentError": "Impossibile inizializzare il modulo di pagamento.",

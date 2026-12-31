@@ -341,6 +341,7 @@
   "checkout.recurringBillingRequired": "이 주문을 진행하려면 정기 구독 결제에 동의해야 합니다.",
   "checkout.outOfStockSubmitError": "주문 상품 중 하나 이상이 품절되었거나 구매할 수 없습니다. 계속하려면 해당 상품을 삭제해 주세요.",
   "checkout.unshippableSubmitError": "하나 이상의 상품을 선택하신 주소로 배송할 수 없습니다.",
+  "checkout.pickupNotPossibleSubmitError": "이 장소에서는 주문하신 상품을 수령할 수 없습니다. 다른 수령 장소 또는 배송을 선택해 주세요.",
   "checkout.selectShippingEveryShipment": "모든 배송 건에 대해 배송 방법을 선택해 주세요.",
   "checkout.selectPaymentMethod": "결제 수단을 선택해 주세요.",
   "checkout.initializePaymentError": "결제 양식을 초기화할 수 없습니다.",
