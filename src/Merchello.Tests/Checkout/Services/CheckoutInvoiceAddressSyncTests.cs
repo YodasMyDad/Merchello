@@ -15,7 +15,7 @@ namespace Merchello.Tests.Checkout.Services;
 /// Card forms that load inside the checkout page create the invoice when the form mounts and reuse it when the
 /// shopper presses Pay. These tests pin that address corrections made in between reach that invoice.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class CheckoutInvoiceAddressSyncTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Merchello.Tests.Checkout.Services;
 
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class GoogleAutoDiscountIntegrationTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

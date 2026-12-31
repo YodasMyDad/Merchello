@@ -11,7 +11,7 @@ namespace Merchello.Tests.Tax.Services;
 /// Integration tests for TaxCalculationService - the centralized tax calculation service
 /// that handles pro-rating of discounts, proper rounding, and consistent tax algorithms.
 /// </summary>
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class TaxCalculationServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ITaxCalculationService _taxCalculationService;

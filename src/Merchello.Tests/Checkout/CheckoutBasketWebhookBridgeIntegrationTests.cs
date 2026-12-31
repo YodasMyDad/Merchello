@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Merchello.Tests.Checkout;
 
-[Collection("Integration")]
+[Collection("Integration Tests")]
 public class CheckoutBasketWebhookBridgeIntegrationTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;

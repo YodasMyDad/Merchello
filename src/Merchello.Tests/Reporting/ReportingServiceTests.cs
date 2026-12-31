@@ -15,7 +15,7 @@ namespace Merchello.Tests.Reporting;
 /// Tests for ReportingService, specifically testing profit calculations
 /// that use LineItem.Cost for accurate profit margins.
 /// </summary>
-[Collection("IntegrationTests")]
+[Collection("Integration Tests")]
 public class ReportingServiceTests : IClassFixture<ServiceTestFixture>
 {
     private readonly ServiceTestFixture _fixture;
