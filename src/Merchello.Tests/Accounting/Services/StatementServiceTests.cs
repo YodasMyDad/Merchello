@@ -560,7 +560,7 @@ public class StatementServiceTests : IDisposable
             email: "john@test.com");
 
         var invoice = _invoiceFactory.CreateManual(
-            invoiceNumber: $"INV-{Guid.NewGuid().ToString()[..6]}",
+            invoiceNumber: $"INV-{Guid.NewGuid():N}",
             customerId: _customerId,
             billingAddress: billingAddress,
             shippingAddress: shippingAddress,
