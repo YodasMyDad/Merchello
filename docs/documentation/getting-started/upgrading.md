@@ -58,7 +58,7 @@ On first boot, `RunMerchMigration` detects `v1.x` schemas (`Initial` / `AddAutoD
 
 ## Upgrading to 2.17.0, 3.17.0 or 4.17.0 { #this-release }
 
-For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.2, 3.17.2 or 4.17.2](#new-in-2172) right away: it has everything below.
+For shops on 2.16.0, 3.16.0, 4.16.0 or earlier. The content is the same for Umbraco 17 (`2.x`), 18 (`3.x`) and 19 (`4.x`). This release corrects faults in privacy, payments, tax, imports and shops with several stores. There are no database migrations, and your own code keeps compiling. Install [2.17.3, 3.17.3 or 4.17.3](#new-in-2173) right away: it has everything below.
 
 Most shops are done after the first list. If you come from a version before 2.15.0, 3.15.0 or 4.15.0, follow [that section](#upgrading-to-2150) as well.
 
@@ -217,6 +217,14 @@ There is nothing to do first, and no database migration.
 
 - **PayPal Pay Later works again when a shopper asks to save the payment method** and PayPal has not approved your business account for saving. Before, PayPal refused the whole order. Now the shopper pays, nothing is saved, and the log has a warning. The same goes for your own checkout when it asks PayPal to save. The normal PayPal button of the Merchello checkout never asks to save, so it always worked.
 - **To let shoppers save PayPal,** ask PayPal to approve your account ([the two steps](../payments/saved-payment-methods.md)). Until then, you can switch off saving for PayPal in Merchello, and the box disappears.
+
+### New in 2.17.3, 3.17.3 and 4.17.3 { #new-in-2173 }
+
+There is nothing to do first, and no database migration.
+
+- **Addresses stay as the shopper left them when they sign in during checkout.** This is about customers who left a basket with an address, came back as a guest and signed in at checkout. Before, the address could be gone, or **Use shipping address as billing address** was no longer ticked and the payment form did not open.
+- **A different billing address no longer replaces the delivery address.** Before, this could happen when a customer came back to their basket in another browser or a new session. The page showed the billing address as the delivery address, and an order placed like that is sent there. Orders that were already placed do not change.
+- **Your own checkout page:** read `GET /api/merchello/checkout/state` after a sign-in and fill in the form from it, because the basket can have come back with addresses. `shippingSameAsBilling` is now `false` when the basket has two different addresses.
 
 ---
 
