@@ -183,7 +183,7 @@ public class RecoveryLinkHttpTests
         var ownProductId = await FillOwnBasketAsync(shopper);
         var formToken = ReadFormToken(await shopper.GetStringAsync(Link));
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Run(() => PressButtonAsync(shopper, formToken))));
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => PressButtonAsync(shopper, formToken))));
 
         responses.ShouldAllBe(r => r.StatusCode == HttpStatusCode.Redirect);
         (await GetUnitsAsync(shopper)).ShouldBe(
