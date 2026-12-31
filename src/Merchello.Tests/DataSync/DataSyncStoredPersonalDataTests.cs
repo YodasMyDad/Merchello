@@ -213,7 +213,7 @@ public class DataSyncStoredPersonalDataTests
             text.ShouldNotContain("jane.sample", Case.Insensitive);
             text.ShouldNotContain("Janesample", Case.Insensitive);
             text.ShouldNotContain("Personname", Case.Insensitive);
-            text.ShouldNotContain("7946");
+            text.Replace(" ", "").ShouldNotContain("207946"); // Shorter, it could be part of an ID
         }
     }
 }

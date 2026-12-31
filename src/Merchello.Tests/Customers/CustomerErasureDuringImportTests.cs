@@ -214,7 +214,7 @@ public class CustomerErasureDuringImportTests
         {
             var text = await File.ReadAllTextAsync(report);
             text.ShouldNotContain(Email);
-            text.ShouldNotContain("7946");
+            text.Replace(" ", "").ShouldNotContain("207946"); // Shorter, it could be part of an ID
         }
 
         // The mark goes with the next clean-up.
